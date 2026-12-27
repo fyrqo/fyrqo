@@ -17,7 +17,8 @@ import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { Adapter, ConfigOverrides, ResolvedConfig } from './config.ts'
 import { findCrates, rustTarget } from './crates.ts'
-import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
+import { leavesRoutes, routesElsewhere } from './css-elsewhere.ts'
+import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
 import { foreignPages } from './languages/hosts.ts'
@@ -146,13 +147,15 @@ export async function buildApp(
   console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
 }
 
-/** `css.missing`: pages that use classes whose rules only other routes load. */
-function sayMissing(
-  missing: MissingStyles[],
-  { css, root }: ResolvedConfig,
+/** `css.missing`: pages that use classes whose rules only other routes load, in this build or outside of it. */
+async function sayMissing(
+  check: ReturnType<typeof pageStyleCheck>,
+  config: ResolvedConfig,
   warn: (m: string) => void,
-): void {
-  const notes = missingStylesNotes(missing, root)
+): Promise<void> {
+  const { css, root } = config
+  if (check.bare() && leavesRoutes(config)) check.elsewhere(await routesElsewhere(config, warn))
+  const notes = missingStylesNotes(check.found(), root)
   if (css.missing === 'error' && notes.length > 0) throw new Error(notes.join('\n  '))
   for (const note of notes) warn(note)
 }
@@ -240,13 +243,13 @@ async function buildInto(
         )
   const previews = og && previewsWith(config, og, progress, log)
   if (previews && prerendered.length > 0) await previews(clientDir, prerendered)
-  const checkPages = (): void => {
+  const checkPages = async (): Promise<void> => {
     report.finish()
-    if (styleCheck) sayMissing(styleCheck.found(), config, warn)
+    if (styleCheck) await sayMissing(styleCheck, config, warn)
     checkPageBudgets(config.budgets, result.routeSizes, loading)
   }
   // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
-  if (!isStatic) checkPages()
+  if (!isStatic) await checkPages()
   const icon = config.icon
   if (duoryn) {
     progress('compiling the server in Duoryn')
@@ -296,7 +299,7 @@ async function buildInto(
     log,
   })
   if (rust && duoryn) await duoryn.writeFileTable(config.outDir)
-  if (isStatic) checkPages()
+  if (isStatic) await checkPages()
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
   writeService(config, schedules)

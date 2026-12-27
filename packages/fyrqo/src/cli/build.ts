@@ -47,6 +47,7 @@ import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import { findCrates, rustTarget, workerClientGuard } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
+import { leavesRoutes } from './css-elsewhere.ts'
 import type { PageStyles } from './css-missing.ts'
 import {
   type CssPlan,
@@ -81,6 +82,7 @@ import { serverHost } from './host-modules.ts'
 import {
   appI18nOptions,
   compileCatalogs,
+  contentIds,
   type Entry,
   type Extraction,
   extractProject,
@@ -247,7 +249,7 @@ export interface BuildResult {
   /** Client JS files with brotli sizes, for the report and budgets. */
   sizes: { file: string; bytes: number; brotli: number }[]
   cssBytes: number
-  /** With `css.split`: what tells a page that misses styles (`css.missing`). */
+  /** With `css.split`, or where the project has other routes: what tells a page that misses styles (`css.missing`). */
   pageStyles?: PageStyles
   /** Documents served at fixed paths (OpenAPI, API docs): part of the app options. */
   builtins: Builtin[]
@@ -697,6 +699,7 @@ export async function build(
     mkdirSync(join(config.workDir, 'types'), { recursive: true })
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
+  const texts = extraction && contentIds(extraction.messages)
   const i18nDefine = {
     __FYRQO_I18N_ON__: String(!!i18n),
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
@@ -1218,7 +1221,10 @@ export async function build(
     // `+loading` pages, prerendered: the router shows them while the next page loads.
     const { renderLoading }: { renderLoading?: RenderLoading } = await import(entryModule)
     const pages = renderLoading
-      ? loadingPages(renderLoading, i18n && { ...i18n, catalogs, patterns, pathTranslations })
+      ? loadingPages(
+          renderLoading,
+          i18n && { ...i18n, catalogs, texts, patterns, pathTranslations },
+        )
       : []
     if (pages.length > 0) {
       const json = JSON.stringify(pages)
@@ -1301,6 +1307,7 @@ export async function build(
               : undefined,
             unlocalized,
             pathTranslations,
+            texts,
           ),
         }
       : {}),
@@ -1447,7 +1454,15 @@ export async function build(
       : {}),
     sizes,
     cssBytes: styles.bytes,
-    ...(plan && !dev ? { pageStyles: { plan, graph: cssGraph, routes: sources.routes } } : {}),
+    ...(!dev && !apiOnly && (plan || leavesRoutes(config))
+      ? {
+          pageStyles: {
+            plan: plan ?? { shared: allCss, routes: new Map(), order: allCss },
+            graph: cssGraph,
+            routes: sources.routes,
+          },
+        }
+      : {}),
     builtins: api.builtins,
     headers,
     fileHeaders,

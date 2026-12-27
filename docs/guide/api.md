@@ -3665,7 +3665,7 @@ How the stylesheets are written. The dev server gives a page the same ones, unmi
 | `split?` | `boolean \| 'layout'` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033). |
 | `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and `1` for `'layout'`. Set `0` to share every file. |
 | `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
-| `missing?` | `'warn' \| 'error' \| false` | With `split`: a prerendered page that uses a class whose rules are bundled for other routes only. `'warn'` (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
+| `missing?` | `'warn' \| 'error' \| false` | A prerendered page that uses a class whose rules only other routes load, with `split` or in another service. `'warn'` (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `transpile?` | `boolean` | Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. |
 | `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
 
@@ -6430,11 +6430,11 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `locales` | Every locale with its own name, in config order. |
 | `localesFor` | Languages published for this path, in configuration order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
-| `message` | Declare a literal in static data. |
+| `message` | Declare a text for `resolveMessage`. |
 | `navigateLocale` | Navigate without persisting a choice. |
 | `plural` | The form for `n`, with `#` replaced by it. |
 | `rememberLocale` | Remember an explicit choice, including the current locale, without navigating. |
-| `resolveMessage` | Resolve in the current render scope, or independently against one exported catalog. |
+| `resolveMessage` | Resolve in the current request's language, or independently against one exported catalog. |
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
@@ -6467,7 +6467,7 @@ function l(href: unknown, target?: unknown): unknown
 
 #### `locale`
 
-The current locale: the request's on the server, a signal in the browser.
+The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. Without `i18n`: `app.lang`.
 
 ```ts
 function locale(): string
@@ -6510,7 +6510,8 @@ function m(id: number, src: string, slots?: Record<string, unknown>, tags?: Tag[
 
 #### `message`
 
-Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog.
+Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. Call
+`resolveMessage` while rendering or with an explicit catalog.
 
 ```ts
 function message(text: string, context?: string): DeferredMessage
@@ -6547,7 +6548,8 @@ function rememberLocale(code: string): void
 
 #### `resolveMessage`
 
-Resolve in the current render scope, or independently against one exported catalog.
+Resolve in the current request's language, or independently against one exported catalog. A text from a document
+(`i18n.content`) is found on the server: give an island the result as a prop.
 
 ```ts
 function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string
@@ -6675,6 +6677,7 @@ The request's locale, in the render scope (set by the server for each request).
 | --- | --- | --- |
 | `locale` | `string` |  |
 | `catalog` | `readonly (Entry \| null)[] \| undefined` | Message id → translation (`null`: the source). |
+| `find?` | `(key: string) => number \| undefined` | The id of a text of `i18n.content`, by its key. Only a server has them. |
 | `protocol` | `string` | `http:` or `https:`, for links to another locale's domain. |
 | `links?` | `LinkOptions` | The app's link rules (the server's options, so links don't depend on the bundle's define). |
 

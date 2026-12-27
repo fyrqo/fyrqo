@@ -25,6 +25,7 @@ const emptied = (why: string): Bound => ({ emptied: why })
  */
 export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/beside.rs:KEPT': limit('BESIDE_ERROR_NAMES'),
+  'crates/fyrqo/src/i18n.rs:REPORTED': limit('I18N_REPORTS'),
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
@@ -102,6 +103,7 @@ export const BOUNDS: Record<string, Bound> = {
   ),
   'server/cache.ts:hosts': limit('CACHE_MAX_HOSTS'),
   'server/webhooks.ts:seen': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
+  'server/i18n.ts:reported': limit('I18N_REPORTS'),
   'server/inventory.ts:reported': limit('SECURITY_REPORT_MAX_ENTRIES'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
   'server/cache.ts:variants': keys("The app's codec types (`codecs` in src/hooks.ts)."),

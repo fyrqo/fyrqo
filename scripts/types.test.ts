@@ -44,7 +44,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   'packages/fyrqo/src': {
     any: 3,
     'as unknown as': 0,
-    'as never': 11,
+    'as never': 9,
     'as any': 0,
     // 735 since `preference()` was read without casts (stores on the Rust runtime, RFC 0016). 718 since the
     // OpenAPI declarations read the document through `record`/`records` (clients from OpenAPI documents, RFC 0019);

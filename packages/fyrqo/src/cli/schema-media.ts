@@ -311,7 +311,7 @@ export const cssOptions: Spec = {
     missing: {
       type: 'enum',
       values: ['warn', 'error', false],
-      doc: "With `split`: a prerendered page uses a class whose rules are bundled for other routes only. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build.",
+      doc: "A prerendered page uses a class whose rules only other routes load, with `split` or in another service. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build.",
       default: d.CSS_MISSING,
     },
     transpile: bool(

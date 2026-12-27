@@ -1122,9 +1122,34 @@ pub struct Page {
     pub locale: String,
     /// `http:` or `https:`, for links to another locale's domain.
     pub protocol: String,
+    /// In dev and prerendering, a text of a document that has no catalog entry is reported.
+    pub report: bool,
 }
 
 impl Page {
+    /// The id of a text of `i18n.content`, by its key. Says what stays untranslated.
+    #[cfg(feature = "renderer")]
+    fn find(&self, key: &str, in_island: bool) -> Option<u32> {
+        let id = self.i18n.options.texts.as_ref()?.get(key).copied();
+        if !self.report || (id.is_some() && !in_island) {
+            return id;
+        }
+        let text = unescape_message(key.split_once('\u{4}').map_or(key, |(_, source)| source));
+        if !is_language(&text) || !first_report(key) {
+            return id;
+        }
+        if id.is_some() {
+            eprintln!(
+                "[fyrqo] i18n: \"{text}\" is looked up in an island. The browser has no catalog of i18n.content: give the island the translated text as a prop."
+            );
+        } else {
+            eprintln!(
+                "[fyrqo] i18n: \"{text}\" has no catalog entry and stays as it is. resolveMessage(message(value)) finds the texts of the documents that i18n.content names, with the context they have there."
+            );
+        }
+        id
+    }
+
     /// The tokens of message `id` in this locale (its source `src` when untranslated).
     pub fn message(&self, id: u32, src: &str) -> Vec<Token> {
         match self.i18n.entry(&self.locale, id) {
@@ -1150,17 +1175,51 @@ pub fn t(page: Option<&Page>, id: u32, src: &str, slots: &Value) -> Value {
 }
 
 /// A static message descriptor. Resolve against one explicit catalog or the current render.
-pub fn resolve_message(page: Option<&Page>, value: &Value, catalog: &Value) -> Value {
+#[cfg(feature = "renderer")]
+pub fn resolve_message(render: Option<&crate::render::Render>, value: &Value, catalog: &Value) -> Value {
     let source = value.get("source").to_js_string();
     if !catalog.is_nullish() {
         let text = catalog.get("messages").get(&value.get("key").to_js_string());
         return Value::str(render_plain(text.as_str().unwrap_or(&source), &Value::Undefined, None));
     }
+    let page = render.and_then(crate::render::Render::i18n);
     let id = value.get("id");
-    if id.is_nullish() {
-        return Value::str(render_plain(&source, &Value::Undefined, None));
+    let id = if id.is_nullish() {
+        page.and_then(|p| {
+            p.find(&value.get("key").to_js_string(), render.is_some_and(crate::render::Render::in_island))
+        })
+    } else {
+        Some(id.to_number() as u32)
+    };
+    match id {
+        Some(id) => t(page, id, &source, &Value::Undefined),
+        None => Value::str(render_plain(&source, &Value::Undefined, None)),
     }
-    t(page, id.to_number() as u32, &source, &Value::Undefined)
+}
+
+/// `message(value)`: a text from data, which `resolve_message` finds among those of `i18n.content`.
+pub fn deferred(text: &Value, context: &Value) -> Value {
+    let source = escape_message(&text.to_js_string());
+    let key = if context.truthy() { format!("{}\u{4}{source}", context.to_js_string()) } else { source.clone() };
+    Value::object([("source", Value::str(source)), ("key", Value::str(key))])
+}
+
+/// Whether a value of a document is language: it has a letter and is not an address.
+#[cfg(feature = "renderer")]
+fn is_language(text: &str) -> bool {
+    let start = text.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let address = text.starts_with('/')
+        || (text.contains(':') && matches!(start.as_str(), "http" | "https" | "mailto" | "tel" | "data"));
+    !address && text.chars().any(char::is_alphabetic)
+}
+
+/// Whether `key` was not reported yet: each once, and no more than a reader of the log can use.
+#[cfg(feature = "renderer")]
+fn first_report(key: &str) -> bool {
+    static REPORTED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
+    let Ok(mut seen) = REPORTED.lock() else { return false };
+    let seen = seen.get_or_insert_with(HashSet::new);
+    (seen.len() as u64) < d::I18N_REPORTS && seen.insert(key.to_string())
 }
 
 /// `plural(n, forms, id, lang, slots)`: the form for `n`, with `#` replaced by it. The compiler writes the forms as
@@ -1217,14 +1276,17 @@ pub fn l(page: Option<&Page>, href: &Value, target: &Value) -> Value {
 }
 
 /// `locale()`.
-pub fn locale(page: Option<&Page>) -> Value {
-    Value::str(page.map_or("", |p| p.locale.as_str()))
+#[cfg(feature = "renderer")]
+pub fn locale(r: &crate::render::Render) -> Value {
+    Value::str(r.locale())
 }
 
 /// The configured Intl locale, without altering the language of the content.
-pub fn format_locale(page: Option<&Page>, code: &Value) -> Value {
-    let code = code.as_str().unwrap_or_else(|| page.map_or("", |p| &p.locale));
-    let mapped = page.and_then(|p| p.i18n.options.locales.iter().find(|l| l.code == code)?.format_locale.as_deref());
+#[cfg(feature = "renderer")]
+pub fn format_locale(r: &crate::render::Render, code: &Value) -> Value {
+    let code = code.as_str().unwrap_or_else(|| r.locale());
+    let mapped =
+        r.i18n().and_then(|p| p.i18n.options.locales.iter().find(|l| l.code == code)?.format_locale.as_deref());
     Value::str(mapped.unwrap_or(code))
 }
 

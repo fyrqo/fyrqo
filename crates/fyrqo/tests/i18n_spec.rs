@@ -75,7 +75,12 @@ fn locale_route_is_the_matched_path() {
         let o = options(&c["options"]);
         // The page's own language is the source: the address alone names another.
         let locale = o.source.clone();
-        let page = i18n::Page { i18n: std::sync::Arc::new(i18n::I18n::new(o)), locale, protocol: "https:".into() };
+        let page = i18n::Page {
+            i18n: std::sync::Arc::new(i18n::I18n::new(o)),
+            locale,
+            protocol: "https:".into(),
+            report: false,
+        };
         let url = fyrqo::Value::str(str_of(&c["request"], "url").unwrap());
         let id = i18n::locale_route(Some(&page), &url).get("id");
         let path = str_of(e, "path").unwrap().trim_end_matches('/');
@@ -105,7 +110,8 @@ fn links() {
 fn a_link_that_names_its_language() {
     for c in vectors()["named"].as_array().unwrap() {
         let i18n = std::sync::Arc::new(i18n::I18n::new(options(&c["options"])));
-        let page = i18n::Page { i18n, locale: str_of(c, "locale").unwrap().into(), protocol: "https:".into() };
+        let page =
+            i18n::Page { i18n, locale: str_of(c, "locale").unwrap().into(), protocol: "https:".into(), report: false };
         let hreflang = str_of(c, "hreflang").map_or(fyrqo::Value::Undefined, fyrqo::Value::str);
         let got = i18n::l(Some(&page), &fyrqo::Value::str(str_of(c, "href").unwrap()), &hreflang);
         assert_eq!(got.as_str(), str_of(c, "expect"), "{}", str_of(c, "name").unwrap());
@@ -255,4 +261,38 @@ fn source_prefix_redirect_stays_on_this_site() {
         let r = i18n::resolve(&o, &url, LocaleRequest { cookie: None, accept_language: None, user_agent: None });
         assert_eq!((r.redirect.as_deref(), r.status), (Some(to), Some(308)), "{target}");
     }
+}
+
+/// `resolveMessage(message(value))`: a text of `i18n.content` in the page's language, found by its key.
+#[test]
+fn texts_of_documents() {
+    let o: fyrqo::spec::I18nOptions = serde_json::from_value(serde_json::json!({
+        "source": "en",
+        "locales": [
+            { "code": "en", "name": "English", "dir": "ltr", "plural": { "expr": "0", "categories": ["other"] } },
+            { "code": "fr", "name": "Français", "dir": "ltr", "plural": { "expr": "0", "categories": ["other"] } }
+        ],
+        "routing": "prefix",
+        "detect": [],
+        "cookie": false,
+        "domains": {},
+        "queryParam": "lang",
+        "crawlers": null,
+        "catalogs": { "fr": ["Allez \\{loin}", "Ouvrir"] },
+        "texts": { "Go \\{far}": 0, "menu\u{4}Open": 1 }
+    }))
+    .unwrap();
+    let i18n = std::sync::Arc::new(i18n::I18n::new(o));
+    let found = |locale: &str, text: &str, context: Option<&str>| {
+        let page = i18n::Page { i18n: i18n.clone(), locale: locale.into(), protocol: "https:".into(), report: true };
+        let r = fyrqo::render::Render::new(Default::default(), false, false).with_page(Some(page), Vec::new());
+        let context = context.map_or(fyrqo::Value::Undefined, fyrqo::Value::str);
+        let value = i18n::deferred(&fyrqo::Value::str(text), &context);
+        i18n::resolve_message(Some(&r), &value, &fyrqo::Value::Undefined).as_str().unwrap().to_string()
+    };
+    assert_eq!(found("fr", "Go {far}", None), "Allez {loin}");
+    assert_eq!(found("en", "Go {far}", None), "Go {far}");
+    assert_eq!(found("fr", "Open", Some("menu")), "Ouvrir");
+    assert_eq!(found("fr", "Open", None), "Open");
+    assert_eq!(found("fr", "https://example.com", None), "https://example.com");
 }
