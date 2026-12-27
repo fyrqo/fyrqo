@@ -75,7 +75,7 @@ function shared(
     return id
   }
   const locals = requestLocals()
-  const own: Omit<RequestContext, 'requestId' | 'jobs' | 'channels'> = {
+  const own = {
     request,
     url: new URL(url),
     path: ctx.path,
@@ -85,7 +85,8 @@ function shared(
     locale: ctx.locale,
     platform: hostPlatform(sharedPlatform(ctx.platform)),
     tls: platformTls(undefined),
-    audit: (event, details = {}) => writeAudit(event, details, idOf(), null, locals, undefined),
+    audit: (event: string, details: Record<string, unknown> = {}) =>
+      writeAudit(event, details, idOf(), null, locals, undefined),
     defer: ctx.defer,
     kv: ctx.kv,
     db: ctx.db,

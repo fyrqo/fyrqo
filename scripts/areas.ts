@@ -50,6 +50,7 @@ export const AREAS = {
     log: 'log.ts',
     // Steps of a request that wait only when they must.
     maybe: 'maybe.ts',
+    'read-late': 'read-late.ts',
     packages: 'packages.ts',
     paths: 'paths.ts',
     prefetched: 'prefetched.ts',
