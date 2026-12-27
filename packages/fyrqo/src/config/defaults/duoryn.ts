@@ -54,7 +54,10 @@ export const DUORYN_MOST_WORKERS = 512
 export const DUORYN_PROGRAM = 'app'
 /** The same in front of a Rust server, which has the other name, and with this ending the table of the app's files. */
 export const DUORYN_FRONT = 'fyrqo-front'
-/** One place for so many of `DUORYN_WAITING` comes on top, for requests that wait in an endpoint of the program. */
+/**
+ * One place for so many of `DUORYN_WAITING` comes on top, for requests that wait in an endpoint of the program. As many
+ * within it are not for WebSockets and event streams, which stay open: other requests still find a place.
+ */
 export const DUORYN_KEPT = 8
 /** Seconds a request may take at most, which is the longest that Duoryn knows: also a stream ends then. */
 export const DUORYN_SERVER_SECONDS = 86_400

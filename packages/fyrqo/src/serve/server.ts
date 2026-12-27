@@ -81,6 +81,8 @@ export interface FyrqoServer {
    * `grace` milliseconds to finish (default: `shutdown.timeout`), then they go back to the queue.
    */
   drain(grace?: number): void
+  /** Ends the connections to the channels of the app. A server that drains does so itself. */
+  closeChannels(): void
   readonly draining: boolean
   /** Requests being handled right now. */
   readonly inflight: number
@@ -727,6 +729,9 @@ export function serverWith(
     over()
     return answered
   }
+  const closeChannels = (): void => {
+    channelsClosed ??= app.closeChannels?.()
+  }
   const over = (): void => {
     inflight--
     settle()
@@ -746,8 +751,9 @@ export function serverWith(
       readiness.end()
       jobMetrics?.end()
       jobsStopped ??= jobs?.stop(grace)
-      channelsClosed ??= app.closeChannels?.()
+      closeChannels()
     },
+    closeChannels,
     async start() {
       if (!app.start) return
       starting = true

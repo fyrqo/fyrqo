@@ -1,5 +1,5 @@
 /** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
-import { copyFileSync, existsSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
@@ -102,8 +102,6 @@ export async function buildDuoryn(
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
   const itself = files ? ', and sends the files of the app' : ''
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
-  if (existsSync(config.channelsDir))
-    log('The program passes no WebSocket on, so channels go over SSE')
   if (around.length)
     log(
       `${rest} answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${config.backend.runtime}\` answers them faster`,

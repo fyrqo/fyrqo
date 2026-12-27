@@ -240,7 +240,7 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **When something fails.** A compiled endpoint that crashes stops one process of the program, and the others go on. The visitor gets a 500. One that never ends is stopped after `server.limits.requestTimeout`, with a 504. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
-**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. About 2,048 of them can wait for the JavaScript at once. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
+**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. About 2,048 of them can wait for the JavaScript at once. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. WebSockets and event streams count too, and take at most 1,792 of these places, so that other requests find one. An open WebSocket takes about 90 to 115 KB beside what the app needs for it. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
 `duoryn.workers` is how many requests can compute at once, 256 without it and 512 at most. **As many calculations that never end stop the whole server** until their time is over: 256 of them at the same moment, or 16 when you set 16. Fewer workers answer more evenly when all processors are busy. With 4 processors and 64 connections, an endpoint with a checked body answered 90,000 requests a second with 256 workers and 104,000 with 16, and the slowest of 1,000 took 160 ms and 14 ms. With 1.2 ms of work for each answer, the slowest 1% took about 105 ms and 34 ms. So when Duoryn answers all routes and none can take long, set about four for each processor. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
 
@@ -248,7 +248,7 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **What it can't do yet:**
 
-- It passes no WebSocket on. [Channels](/docs/realtime) go over SSE, which the client chooses by itself. A stream ends after a day at the latest; the client connects again.
+- When the server stops, the visitors of [channels](/docs/realtime) often see their WebSocket end with code 1006 in place of 1001. The client connects again after both. An event stream ends after a day at the latest.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
 - The headers of one answer take up to 8 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
 - `server.limits.connections` counts nothing here.

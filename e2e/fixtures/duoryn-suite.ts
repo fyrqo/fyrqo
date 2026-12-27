@@ -19,22 +19,15 @@ import {
 import { getPriority, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
-import { s } from '../../packages/fyrqo/src/openapi/index.ts'
-import { channel, connect } from '../../packages/fyrqo/src/realtime/index.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
 import { LOAD_FILES, loadTests } from './duoryn-load.ts'
 import { RAW_FILES, rawTests } from './duoryn-raw.ts'
+import { SOCKET_CONFIG, SOCKET_FILES, socketTests } from './duoryn-sockets.ts'
 
 const runs = Boolean(process.env.FYRQO_DUORYN) && thisSystem()?.startsWith('linux-x64') === true
 const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
 const { create, remove } = projects()
-/** As in `src/channels/chat.ts` of the app. */
-const contract = channel({
-  client: { send: s.object({ text: s.string() }) },
-  server: { message: s.object({ text: s.string() }) },
-  rpc: { twice: { input: s.object({ n: s.number() }), output: s.number() } },
-})
 const work = mkdtempSync(join(tmpdir(), 'duoryn-main-'))
 
 const SERVER = "import { type EndpointHandler, error, json } from 'fyrqo/server'\n"
@@ -44,6 +37,7 @@ const FILES = {
 export default defineConfig({
   headers: { '/*': { 'x-shop': 'one, two' } },
   server: { limits: { requestTimeout: 5000 } },
+  ${SOCKET_CONFIG}
   security: { contentTypeOptions: 'nosniff', frameOptions: true },
 })\n`,
   // As the starters have it: the build writes the types of the routes there.
@@ -57,6 +51,7 @@ export default defineConfig({
   'public/large.mp4': 'z'.repeat(3_000_000),
   ...LOAD_FILES,
   ...RAW_FILES,
+  ...SOCKET_FILES,
   'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
   // Compiled.
   'src/routes/api/hello/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ hello: 'world' })\n`,
@@ -182,18 +177,6 @@ export const POST = async ({ request }) => new Response(String((await request.ar
     { headers: { 'content-type': 'text/plain' } },
   )
 }\n`,
-  'src/channels/chat.ts': `import { s } from 'fyrqo/openapi'
-import { type Conn, channel } from 'fyrqo/realtime'
-export const contract = channel({
-  client: { send: s.object({ text: s.string() }) },
-  server: { message: s.object({ text: s.string() }) },
-  rpc: { twice: { input: s.object({ n: s.number() }), output: s.number() } },
-})
-export const join = (conn: Conn) => conn.join('all')
-export const send = (conn: Conn<typeof contract>, msg: { text: string }) =>
-  conn.to('all').emit('message', { text: msg.text })
-export const twice = (_conn: Conn, input: { n: number }) => input.n * 2
-`,
   'src/routes/api/slow/+server.ts': `import { appendFileSync } from 'node:fs'
 import type { EndpointHandler } from 'fyrqo/server'
 export const GET: EndpointHandler = async ({ request, url }) => {
@@ -648,13 +631,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       await until(() => duo.seen().includes('left'), 'the JavaScript hears that the visitor left')
     })
 
-    test('a WebSocket is refused with a reason', async () => {
-      const answer = await fetch(`${duo.url}/`, {
-        headers: { connection: 'upgrade', upgrade: 'websocket' },
-      })
-      expect(answer.status).toBe(426)
-    })
-
     test('JavaScript that stops takes no compiled route with it, and starts again', async () => {
       const server = await start('duoryn')
       const pid = async (): Promise<number> =>
@@ -705,17 +681,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect((await fetch(`${server.url}/api/users/1`)).status).toBe(201)
     }, 20_000)
 
-    test('a channel works over SSE, and says who is asked', async () => {
-      const chat = connect<typeof contract>('chat', { baseUrl: duo.url })
-      const heard: string[] = []
-      chat.on('message', ({ text }) => heard.push(text))
-      expect(await chat.rpc.twice({ n: 21 })).toBe(42)
-      expect(chat.transport).toBe('sse')
-      chat.emit('send', { text: 'hello' })
-      await until(() => heard.includes('hello'), 'the message comes back')
-      chat.close()
-    }, 20_000)
-
     test('`fyrqo start` and `fyrqo preview` run the same server', async () => {
       for (const command of ['start', 'preview']) {
         const at = (port: number): string[] => [
@@ -727,14 +692,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ]
         const server = await start('duoryn', { FYRQO_RUNTIME: 'duoryn' }, at, root)
         expect(await ask(server, '/api/users/7?as=x')).toEqual(await ask(duo, '/api/users/7?as=x'))
-        // The program answers, and the JavaScript is beside it.
-        expect(
-          (
-            await fetch(`${server.url}/`, {
-              headers: { connection: 'upgrade', upgrade: 'websocket' },
-            })
-          ).status,
-        ).toBe(426)
+        expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
         server.child.kill('SIGTERM')
         await ended(server.child)
         await expect(fetch(`${server.url}/api/hello`)).rejects.toThrow()
@@ -744,6 +702,12 @@ export const duorynSuite = (server: Behind, name: string): void =>
 
     loadTests(() => start('duoryn'), programOf, until)
     rawTests(() => ({ duo, alone }))
+    socketTests(
+      () => ({ duo, alone }),
+      () => start('duoryn'),
+      until,
+      server.alone === 'ts',
+    )
 
     test('a server that is killed keeps no port', async () => {
       const server = await start('duoryn')

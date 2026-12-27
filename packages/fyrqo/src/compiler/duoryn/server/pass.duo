@@ -54,6 +54,9 @@ private fn headOf(data: Bytes) -> Result<Head> {
 /// Headers that stay here: they are about the visitor's connection, or say what only this server may say.
 private const OURS: List<Text> = ["connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "x-fyrqo-peer"]
 
+/// Whether the visitor asks for a WebSocket. No other protocol goes on.
+fn wantsSocket() -> Bool uses net { return requestHeader("upgrade").lower() == "websocket" }
+
 /// The request as it goes on, with all other headers as they came. The two servers are one to a visitor, so also a header
 /// that `connection` names goes on: the app sees what it would see without this server.
 private fn asked(request: Request) -> Bytes uses net {
@@ -64,6 +67,11 @@ private fn asked(request: Request) -> Bytes uses net {
         out += "\r\n".asBytes()
     }
     out += ("x-fyrqo-peer: " + requestAddress() + "\r\n").asBytes()
+    if wantsSocket() {
+        out += "upgrade: websocket\r\n".asBytes()
+        // Without it the app refuses the request, as it does without this server.
+        if requestHeader("connection").lower().split(",").map(part => part.trim()).contains("upgrade") { out += "connection: upgrade\r\n".asBytes() }
+    }
     if request.body.len > 0 || request.method == "POST" || request.method == "PUT" || request.method == "PATCH" { out += ("content-length: " + intText(request.body.len) + "\r\n").asBytes() }
     out += "\r\n".asBytes()
     return if request.body.len > 0 { out + request.body } else { out }
@@ -214,6 +222,17 @@ private fn rest(id: Int, first: Bytes, length: Int, millis: Int) -> Result<Bytes
     return Ok(body)
 }
 
+/// An answer that says no length and closes: it ends with its connection.
+private fn untilEnd(id: Int, first: Bytes, millis: Int) -> Result<Bytes> uses net, connect {
+    var body = first
+    while body.len <= WHOLE {
+        let data = next(id, millis, PIECE)?
+        if data.len == 0 { return Ok(body) }
+        body += data
+    }
+    return Err("a long answer without a length")
+}
+
 private fn returned(id: Int, keep: Bool) uses connect {
     let _ = if keep { keepConnection(id) } else { closeConnection(id) }
 }
@@ -224,7 +243,7 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     var end = one.end
     var head = headOf(data.slice(0, end))?
     // What comes before the answer itself, such as 103.
-    while head.status < 200 {
+    while head.status < 200 && head.status != 101 {
         data = data.slice(end)
         end = headEnd(data)
         while end == 0 {
@@ -233,7 +252,18 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
         }
         head = headOf(data.slice(0, end))?
     }
-    if !head.chunked && head.length < 0 && head.status != 204 && head.status != 304 && request.method != "HEAD" { return Err("an answer without a length") }
+    if head.status == 101 {
+        if !wantsSocket() { return Err("a change of the protocol that nobody asked for") }
+        // The visitor gets the answer as it came, and from there on both sides send what they like until one ends.
+        if !joinConnection(one.id, data) { return Err(if clientGone() { GONE } else { "too many connections stay open" }) }
+        let _ = closeConnection(one.id)
+        return Ok(Response { body: "" })
+    }
+    if !head.chunked && head.length < 0 && head.status != 204 && head.status != 304 && request.method != "HEAD" {
+        if head.keep { return Err("an answer without a length") }
+        data = data.take(end) + untilEnd(one.id, data.slice(end), millis)?
+        head.length = data.len - end
+    }
     // All or none: an error in place of this answer has nothing of it.
     responseHeaderLines(head.lines)?
     let first = data.slice(end)

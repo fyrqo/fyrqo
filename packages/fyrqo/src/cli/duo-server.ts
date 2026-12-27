@@ -253,8 +253,9 @@ private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHI
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
 private fn beside(request: Request) -> Response uses ${uses} {
-    if requestHeader("upgrade").lower() == "websocket" { return refused(426, "This server passes no WebSocket on; use SSE") }
-    if poolState()[15] >= ${DUORYN_WAITING} {
+    // What may stay open for hours leaves some places to the requests that end.
+    let most = if wantsSocket() || requestHeader("accept").contains("text/event-stream") { ${DUORYN_WAITING - Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} } else { ${DUORYN_WAITING} }
+    if poolState()[15] >= most {
         responseHeader("retry-after", "1")
         return refused(503, title(503))
     }

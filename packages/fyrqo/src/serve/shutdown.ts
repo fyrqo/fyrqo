@@ -138,6 +138,8 @@ export async function startOrClose(
 
 /** What the supervisor of several workers sends one to stop it (`hosts/cluster.ts`). */
 export const STOP_WORKER = 'fyrqo:stop'
+/** The same before that: a server in front stops, and waits for the channels, which only their worker can end. */
+export const CLOSE_CHANNELS = 'fyrqo:close-channels'
 
 /** Whether somebody sits at this process's terminal: any of its standard streams is one. */
 const atTerminal = (): boolean => [0, 1, 2].some((fd) => isatty(fd))
@@ -219,6 +221,7 @@ export function onSignals(
   const { proc } = thisProcess()
   const asked = (message: unknown): void => {
     if (message === STOP_WORKER) begin()
+    if (message === CLOSE_CHANNELS) server?.closeChannels()
   }
   // Only a process started with a channel to its parent has `send`.
   if (proc?.send) proc.on('message', asked)
