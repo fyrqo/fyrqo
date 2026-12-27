@@ -631,6 +631,9 @@ pub struct I18nOptions {
     /// `head` strings (title, description, meta content) → message id.
     #[serde(default)]
     pub head: IndexMap<String, u32>,
+    /// Texts of the documents in `i18n.content`, by message key → message id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texts: Option<IndexMap<String, u32>>,
     /// `query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,

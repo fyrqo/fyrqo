@@ -29,6 +29,7 @@ import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { needsCredential, operationOf } from './contract.ts'
 import { createCookies, headerSetter } from './cookies.ts'
+import { localeState } from './i18n.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
 import { field, platformTls, sharedPlatform } from './platform.ts'
@@ -181,6 +182,14 @@ function namedBy(
   }
 }
 
+/** A key of the app's CDN: a binding of the host, or the environment. */
+const secretOf =
+  (bindings: () => Record<string, unknown> | undefined) =>
+  (name: string): string | undefined => {
+    const v = bindings()?.[name] ?? readEnv(name)
+    return typeof v === 'string' ? v : undefined
+  }
+
 /** Resolve cache policy once for this app and build per-request entries only when eligible. */
 export function routeCache(
   pages: PageContext,
@@ -202,6 +211,7 @@ export function routeCache(
     maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
     maxHosts: app.options?.cache?.maxHosts,
     translated: i18n !== null,
+    localeOf: (ctx) => localeState(app, ctx),
     spell:
       i18n?.o.pathTranslations &&
       ((path, locale, back) => i18n.rt.routeSpelling(i18n.o, path, locale, back)),
@@ -212,13 +222,7 @@ export function routeCache(
     ...(ownCdn
       ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
       : cdn && cdnPurge
-        ? {
-            purge: (tags: readonly string[]) =>
-              cdnPurge(cdn, tags, (name) => {
-                const v = bindings()?.[name] ?? readEnv(name)
-                return typeof v === 'string' ? v : undefined
-              }),
-          }
+        ? { purge: (tags: readonly string[]) => cdnPurge(cdn, tags, secretOf(bindings)) }
         : {}),
   })
   const defaultStale = app.options?.revalidate?.stale ?? REVALIDATE_STALE

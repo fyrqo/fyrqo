@@ -1058,6 +1058,15 @@
           "default": {},
           "description": "`head` strings (title, description, meta content) → message id."
         },
+        "texts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "description": "Texts of the documents in `i18n.content`, by message key → message id."
+        },
         "script": {
           "type": "string",
           "description": "`query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file."

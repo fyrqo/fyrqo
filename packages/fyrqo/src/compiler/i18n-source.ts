@@ -31,6 +31,8 @@ export interface LocalizeOptions {
   queryParam?: string
   /** This file's script strings use the heuristic (`i18n.scripts`). */
   scripts?: boolean
+  /** `i18n.content` names documents: `message(value)` can take a text of theirs. */
+  content?: boolean
   /** This file's language, when it is not the source (`i18n.sourceByPath`). */
   lang?: string
   /** Module the lookups are imported from. */

@@ -495,6 +495,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   I18N_FUZZY_CELLS: fixed(
     'Caps edit-distance work during optional fuzzy matching of changed catalog text.',
   ),
+  I18N_REPORTS: fixed(
+    'Bounds what texts without a catalog entry can write into the log of dev and prerendering, each once.',
+  ),
   I18N_PO_WIDTH: fixed(
     "The width gettext's own tools wrap at, so catalogs don't change when they rewrite them.",
   ),
