@@ -532,6 +532,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
   ),
   DUORYN_ERROR: fixed('What code compares `e.name` with. The generated types name it too.'),
+  DUORYN_SERVER_LEAST: fixed('A fault of the older releases of Duoryn, which no option changes.'),
   DUORYN_LONGEST: fixed('The longest time that Duoryn itself can limit a process to.'),
   DUORYN_START_TIMEOUT: fixed(
     'A Duoryn program starts within a few milliseconds: one that takes this long never will.',
@@ -564,6 +565,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines.',
   ),
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
+  DUORYN_FILES: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
+  DUORYN_FILE_TABLE: fixed(
+    'Names a file in the private folder that the server and its Duoryn program share.',
+  ),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
   DUORYN_MOST_WORKERS: fixed('More than these Duoryn does not start.'),
   DUORYN_BODY_LIMIT: fixed(

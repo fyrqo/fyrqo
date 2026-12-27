@@ -91,7 +91,7 @@ export const CONTEXT = {
   ),
   functionField: refused(
     'a function of the context kept in a variable',
-    'const { setHeader } = ctx',
+    'const set = ctx.setHeader',
     (name: string) =>
       `Call \`ctx.${name}(…)\` where you need it: portable code can't keep a function in a variable.`,
   ),

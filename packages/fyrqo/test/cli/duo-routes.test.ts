@@ -29,7 +29,13 @@ async function said(app: Partial<BuiltRoutes> = {}, files: Record<string, string
 
 describe('the routes that a server in Duoryn may answer', () => {
   test('an endpoint with nothing around it', async () => {
-    expect(await said()).toEqual({ around: [], may: ['/a'], stays: [], headers: [] })
+    expect(await said()).toEqual({
+      around: [],
+      may: ['/a'],
+      stays: [],
+      headers: [],
+      files: true,
+    })
   })
 
   test('none when something of the app runs around every request', async () => {
@@ -38,15 +44,18 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(hooks.may).toEqual([])
     const options = await said({ options: { etag: true, lang: 'de', prerender: false } })
     expect(options.around).toEqual(['`etag`'])
+    // A file is sent before any of these run.
+    expect([hooks.files, options.files]).toEqual([true, true])
     const server = await said({ serveOptions: { port: 1, compression: true, reserve: 0.2 } })
     expect(server.around).toEqual(['`server.compression`'])
+    expect(server.files).toBe(false)
   })
 
   test('headers that every answer has are no reason, others are', async () => {
     const all = [{ path: '/*', set: { 'X-A': '1' } }]
     expect((await said({ options: { headers: all } })).headers).toEqual([['x-a', '1']])
     const removed = [...all, { path: '/', remove: ['x-a'] }]
-    expect((await said({ options: { headers: removed } })).headers).toEqual([])
+    expect((await said({ options: { headers: removed } })).headers).toEqual([['x-a', null]])
     for (const rule of [
       { path: '/a', set: { 'x-a': '1' } },
       { path: '/*', set: { 'cache-control': 'no-store' } },

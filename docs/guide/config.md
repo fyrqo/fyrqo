@@ -897,6 +897,7 @@ These can't be changed, and this is why.
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
+| `DUORYN_SERVER_LEAST` | `"0.11.1"` | A fault of the older releases of Duoryn, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
@@ -909,6 +910,8 @@ These can't be changed, and this is why.
 | `DUORYN_TAKE_BACK` | `4294967295` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |

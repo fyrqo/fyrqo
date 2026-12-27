@@ -20,11 +20,19 @@ import {
   type Type,
   text,
 } from '#compiler/duoryn'
-import { CLEAR_PAGES_AHEAD, SERVER_HOST, SERVER_PORT } from '#config/defaults'
+import {
+  CACHE_GUARDED,
+  CACHE_PAGE,
+  CLEAR_PAGES_AHEAD,
+  SERVER_HOST,
+  SERVER_PORT,
+} from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_FILE_TABLE,
+  DUORYN_FILES,
   DUORYN_KEPT,
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
@@ -192,7 +200,7 @@ function runner(
     }),
   ]
   lines.push(`return ${fn}(${given.join(', ')})`)
-  return `private fn ${name}(asked: Asked, request: Request) -> Result<Response> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
+  return `private fn ${name}(asked: Asked, request: Request) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
 }
 
 /** What the generated main is made of besides the endpoints. */
@@ -205,12 +213,14 @@ export interface MainParts {
   readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
   /** The headers that a request keeps on its way to the JavaScript. */
   readonly headers: readonly string[]
-  /** Headers that all answers of this app have. */
-  readonly set: readonly (readonly [string, string])[]
+  /** Headers that all answers of this app have, or none may have (`null`). */
+  readonly set: readonly (readonly [string, string | null])[]
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
   readonly workers: number
+  /** It sends the app's files itself. */
+  readonly files: boolean
   /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
   readonly paged: boolean
   /** Browsers may have made pages of this app ahead: an answer to a change lets go of them. */
@@ -245,19 +255,35 @@ private fn beside(request: Request) -> Response uses ${uses} {
 }
 
 /// What an endpoint threw, as an answer. The text of other errors is for the log alone.
-private fn thrown(route: Int, reason: Text) -> Response uses console, net {
+private fn thrown(route: Int, text: Text) -> Answer uses console, net {
+    let sent = text.startsWith("\\u0003")
+    let reason = if sent { text.slice(1) } else { text }
 ${paged ? '    responseHeader("vary", "Accept")\n' : ''}    if reason.startsWith(${text(ANSWER)}) {
         let end = reason.indexOf(" ")
         let status = parseInt(reason.slice(1, end)).getOr(500)
-        return failure(status, title(status), reason.slice(end + 1))
+        return madeFor(failure(status, title(status), reason.slice(end + 1)), sent)
     }
     eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
-    return failure(500, title(500), "Something went wrong")
+    return madeFor(failure(500, title(500), "Something went wrong"), sent)
 }
 
-/// An answer of this program with what the app's config adds to each.
-private fn own(${ahead ? 'request' : '_request'}: Request, response: Response) -> Response uses net {
-${set.map(([name, value]) => `    responseHeader(${text(name)}, ${text(value)})\n`).join('')}${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
+/// An answer of this program with its headers, and what the app's config adds to each or takes away.
+private fn own(request: Request, answer: Answer) -> Response uses net, console {
+    var response = answer.response
+    let mine = answer.sent && ["GET", "HEAD"].contains(request.method)
+    for i in 0..answer.names.len {
+        if ${listText(set.flatMap(([name, value]) => (value === null ? [name] : [])))}.contains(answer.names[i]) { continue }
+        var value = answer.values[i]
+        if mine && answer.names[i] == "cache-control" && tryText(value).getOr("") == ${text(CACHE_PAGE)} { value = ${text(CACHE_GUARDED)}.asBytes() }
+        match tryResponseHeader(answer.names[i], value) {
+            Ok(_done) { }
+            Err(reason) {
+                eprint("[fyrqo] header " + answer.names[i] + ": " + reason)
+                response = failure(500, title(500), "Something went wrong").response
+            }
+        }
+    }
+${set.some(([name]) => name === 'cache-control') ? '' : '    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }\n'}${set.map(([name, value]) => (value === null ? '' : `    if !answer.names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }\n`)).join('')}${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
 
 /** The generated main of the server. */
@@ -265,8 +291,8 @@ export function serverMain(
   { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged } = parts
-  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'net', ...duo.needs])]
+  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files } = parts
+  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', ...duo.needs])]
     .sort()
     .join(', ')
   const { emitted, roots } = checksOf(operations, duorynCheck)
@@ -286,7 +312,7 @@ export function serverMain(
       })
     return methods.length
       ? [
-          `        ${i} { match request.method { ${methods.join(' ')} else { return Ok(None<Response>()) } } }`,
+          `        ${i} { match request.method { ${methods.join(' ')} else { return Ok(None<Answer>()) } } }`,
         ]
       : []
   })
@@ -298,6 +324,7 @@ use http
 use web
 use server
 use pass
+use files
 ${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${code.replaceAll(ENDPOINT_NEEDS, uses)}
@@ -306,27 +333,27 @@ ${[...duo.code, ...emitted, ...runners].join('\n\n')}
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
 private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
 private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
-
+${files ? `private const FILES: FileTable uses env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}")\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
     responseHeader("cache-control", "no-store")
-    return failure(status, title(status), detail)
+    return failure(status, title(status), detail).response
 }
 
 /// The answer of an endpoint in this program, or none where the JavaScript has it.
-private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Response>> uses ${uses} {
+private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
     match route {
 ${cases.join('\n')}
-        else { return Ok(None<Response>()) }
+        else { return Ok(None<Answer>()) }
     }
 }
 
 ${helpers(parts, uses)}
 
 fn answer(request: Request) -> Response uses ${uses} {
-    if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes") }
-    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
+    if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
+${files ? '    match sentFile(FILES, request, requestTarget().slice(0, requestTarget().indexOf("?"))) { Some(response) { return response } None { } }\n' : ''}    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
     // Another form of an address, and a form that a page has sent, are the app's to look at.
 ${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if environment("${DUORYN_ALL_BEHIND}").getOr("") != "" || withoutSlash(path).isSome() || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
     match matchPath(ROUTES, path) {
@@ -424,6 +451,7 @@ export async function buildDuoServer(
       'main.duo': main,
       'server.duo': runtime,
       'pass.duo': part('pass.duo'),
+      'files.duo': part('files.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

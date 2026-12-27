@@ -344,17 +344,17 @@ impl Run<'_> {
             if issues.full() {
                 break;
             }
-            if props.contains_key(k) || matches!(x, Value::Undefined) {
+            if props.contains_key(k.as_str()) || matches!(x, Value::Undefined) {
                 continue;
             }
             let path = Path::Key(at.path, k);
             match s.get("additionalProperties") {
                 Some(Json::Bool(false)) => issues.add(&path, || "Unknown property".into()),
                 Some(extra @ Json::Object(_)) => {
-                    out.insert(k.clone(), self.check(extra, x, at.inside(&path), issues));
+                    out.set(k.clone(), self.check(extra, x, at.inside(&path), issues));
                 }
                 _ => {
-                    out.insert(k.clone(), x.clone());
+                    out.set(k.clone(), x.clone());
                 }
             }
         }

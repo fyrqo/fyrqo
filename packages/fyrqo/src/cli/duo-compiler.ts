@@ -15,7 +15,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { codeFrame } from '#compiler/rust'
-import { ENV_DUORYN } from '#config/defaults-duoryn'
+import { DUORYN_SERVER_LEAST, ENV_DUORYN } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { display } from './boundary.ts'
 import type { ResolvedConfig } from './config.ts'
@@ -143,6 +143,17 @@ function versionOf(file: string, root: string): Promise<string> {
   versions.set(key, asked)
   return asked
 }
+
+/** What is wrong with a server that a Duoryn of this version makes, or `undefined`. `said`: what `--version` prints. */
+export function oldForServer(said: string): string | undefined {
+  const version = /\d+\.\d+\.\d+/.exec(said)?.[0]
+  if (!version || Bun.semver.order(version, DUORYN_SERVER_LEAST) >= 0) return undefined
+  return `Duoryn ${version} makes servers that can keep files open when a request crashes, until they take no more clients. Update it to ${DUORYN_SERVER_LEAST} or newer, and build again`
+}
+
+/** The same for the compiler of this app. */
+export const compilerNote = async (config: DuoConfig): Promise<string | undefined> =>
+  oldForServer(await versionOf(compilerFile(config), config.root))
 
 /** The packages that `duoryn.toml` in `dir` names, with their places. */
 function packagesIn(dir: string): { file: string; places: Map<string, string> } | undefined {

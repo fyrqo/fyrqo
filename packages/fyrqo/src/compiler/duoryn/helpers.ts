@@ -83,7 +83,13 @@ const HELPERS = {
    * taken away until less than `_b` is left. No step of that rounds.
    */
   js_remainder: {
+    // First what loops count with: whole numbers above zero.
     code: `private fn js_remainder(_a: Float, _b: Float) -> Float {
+    if _a > 0.0 && _b >= 1.0 && _a <= 9007199254740991.0 && _b <= 9007199254740991.0 {
+        let _i = _a.toInt()
+        let _j = _b.toInt()
+        if toFloat(_i) == _a && toFloat(_j) == _b { return toFloat(_i % _j) }
+    }
     if _a - _a != 0.0 || _b != _b || _b == 0.0 { return 0.0 / 0.0 }
     let _y = abs(_b)
     var _x = abs(_a)
@@ -97,6 +103,14 @@ const HELPERS = {
         _x = _x - _part
     }
     return if _a < 0.0 { -_x } else { _x }
+}`,
+  },
+  /** `a % b` of whole numbers. What is left of one below zero is below zero too, also when it is `-0`. */
+  js_rest: {
+    code: `private fn js_rest(_a: Int, _b: Int) -> Float {
+    if _b == 0 { return 0.0 / 0.0 }
+    let _by = if _b < 0 { -_b } else { _b }
+    return if _a < 0 { -toFloat((-_a) % _by) } else { toFloat(_a % _by) }
 }`,
   },
   /** `Math.max` and `Math.min` tell `-0` from `0`, which Duoryn promises nothing of. */
@@ -113,6 +127,12 @@ const HELPERS = {
   js_at: {
     code: `private fn js_at<T>(_xs: List<T>, _i: Float) -> Option<T> {
     if _i >= 0.0 && _i < toFloat(_xs.len) && floor(_i) == _i { return Some(_xs[_i.toInt()]) }
+    return None
+}`,
+  },
+  js_item: {
+    code: `private fn js_item<T>(_xs: List<T>, _i: Int) -> Option<T> {
+    if _i >= 0 && _i < _xs.len { return Some(_xs[_i]) }
     return None
 }`,
   },
