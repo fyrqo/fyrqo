@@ -4,6 +4,7 @@
  * by the checks of that layout and those around it. A route asks before it renders. An error page asks what a page in
  * its folder would be asked, unless the request was. The Rust runtime's is `crates/fyrqo/src/app/access.rs`.
  */
+import { firstOf, given, type Maybe, thenOver, unlessFailed, whenHere } from '#config/maybe'
 import type { Before, Guard, HookRequestContext, LayoutModule, RouteDef } from '#router'
 import { beforeAnswer, HttpError, isAnswer, unlessError } from '#router/answers'
 import type { App } from './app-types.ts'
@@ -69,63 +70,72 @@ export function checksOf(
 /** Whether every check let the request in. */
 export const admitted = (a: Access): boolean => a.passed === a.checks.length
 
-/** Asks what the route asks; `undefined` (not a promise) when that is nothing, the common case. */
-export function ask(
-  route: RouteDef,
-  ctx: HookRequestContext,
-  access: Access,
-  dev: boolean,
-): Promise<Response | undefined> | undefined {
-  if (access.checks.length === 0) return undefined
-  const watch = dev ? watchLocals(route, ctx) : undefined
-  const asking = askAll(route, ctx, access, (check) => watch?.next(nameOf(check)))
-  return watch ? asking.finally(watch.end) : asking
-}
-
 /** A check as a message in development names it. */
 const nameOf = (check: Check): string => {
   const { name } = functionOf(check)
   return 'guard' in check ? 'a `guard`' : `the hook${name ? ` \`${name}\`` : ''}`
 }
 
-/** The checks in order, and how far the request comes: the first that refuses, or answers itself, ends it. */
-async function askAll(
+/**
+ * Asks what the route asks, in order: the first check that refuses, or answers itself, ends it. `access` has how far the
+ * request comes.
+ */
+export function ask(
   route: RouteDef,
   ctx: HookRequestContext,
   access: Access,
-  next: (check: Check) => void,
-): Promise<Response | undefined> {
-  for (const check of access.checks) {
-    access.asked++
-    next(check)
-    const answer = await ('guard' in check
-      ? timed(ctx.request, 'guard', () => askGuard(check.guard, route, ctx))
-      : timed(ctx.request, 'hooks', async () => beforeAnswer(await check.before(ctx), ctx.locals)))
-    if (answer) return answer
-    access.passed++
-  }
-  return undefined
+  dev: boolean,
+): Maybe<Response | undefined> {
+  const watch = dev && access.checks.length > 0 ? watchLocals(route, ctx) : undefined
+  const asking = (): Maybe<Response | undefined> =>
+    firstOf(access.checks, (check) => {
+      access.asked++
+      watch?.next(nameOf(check))
+      return whenHere(askOne(check, route, ctx), (answer) => {
+        if (!answer) access.passed++
+        return answer
+      })
+    })
+  return watch ? thenOver(asking, watch.end) : asking()
 }
 
-/** `false` is a 403. An answer counts the same returned or thrown: an error renders the error page. */
-async function askGuard(
+const askOne = (
+  check: Check,
+  route: RouteDef,
+  ctx: HookRequestContext,
+): Maybe<Response | undefined> =>
+  'guard' in check
+    ? timed(ctx.request, 'guard', () => askGuard(check.guard, route, ctx))
+    : timed(ctx.request, 'hooks', () =>
+        given(check.before(ctx), (out) => beforeAnswer(out, ctx.locals)),
+      )
+
+/** What a guard refuses with: `false` is a 403. An error in place of an answer is thrown. */
+function refusalOf(returned: unknown): Response | HttpError | undefined {
+  const out: unknown = unlessError(returned)
+  if (out === false) return new HttpError(403, 'Forbidden')
+  return out instanceof Response ? out : undefined
+}
+
+/** An answer counts the same returned or thrown: an error renders the error page. */
+function askGuard(
   guard: Guard,
   route: RouteDef,
   ctx: HookRequestContext,
-): Promise<Response | undefined> {
-  let refusal: Response | HttpError | undefined
-  try {
-    const result = unlessError(await guard(ctx))
-    if (result === false) refusal = new HttpError(403, 'Forbidden')
-    else if (result instanceof Response) refusal = result
-  } catch (e) {
-    if (!isAnswer(e)) throw e
-    refusal = e
-  }
-  if (!refusal) return undefined
-  ctx.audit('guard.denied', { route: route.id, status: refusal.status })
-  if (refusal instanceof Response) return refusal
-  throw refusal
+): Maybe<Response | undefined> {
+  const refusal = unlessFailed(
+    () => given(guard(ctx), refusalOf),
+    (e) => {
+      if (!isAnswer(e)) throw e
+      return e
+    },
+  )
+  return whenHere(refusal, (refused) => {
+    if (!refused) return undefined
+    ctx.audit('guard.denied', { route: route.id, status: refused.status })
+    if (refused instanceof Response) return refused
+    throw refused
+  })
 }
 
 /** Whether a check lets a request in to a folder: its answer is not sent. */

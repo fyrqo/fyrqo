@@ -4,6 +4,7 @@
  * server stands between `fyrqo dev` and the browser. The Rust runtime does the same in `crates/fyrqo/src/timing.rs`.
  */
 import { ROUTE_HEADER, TIMING_HEADER } from '#config/defaults'
+import { type Maybe, thenOver } from '#config/maybe'
 import { type Observe, observeOf, type Phase, Timing } from '#config/timing'
 import { isUpgrade } from './upgrade.ts'
 
@@ -40,20 +41,13 @@ export function observeAs(request: Request, by: Request): void {
 }
 
 /** `run`, its time added to `phase` when the request is timed; with no record, `run()` alone, no clock read. */
-export function timed<T>(request: Request, phase: Phase, run: () => Promise<T>): Promise<T> {
+export function timed<T>(request: Request, phase: Phase, run: () => Maybe<T>): Maybe<T> {
   const timing = records.get(request)?.timing
   if (!timing) return run()
   const since = timing.now()
-  let running: Promise<T>
-  try {
-    running = run()
-  } catch (e) {
-    // A function that throws before it returns its promise (a loader that is not `async`): its time counts too,
-    // as it does on Rust, where the error is the future's value.
-    timing.add(phase, since)
-    throw e
-  }
-  return running.finally(() => timing.add(phase, since))
+  // A function that throws before it returns its promise (a loader that is not `async`): its time counts too, as it
+  // does on Rust, where the error is the future's value.
+  return thenOver(run, () => timing.add(phase, since))
 }
 
 /** The response with what the record holds: the route and phases for the server, or in dev `Server-Timing`. */

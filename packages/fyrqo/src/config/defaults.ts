@@ -308,7 +308,7 @@ export const COMPRESS_COPY_WAIT = 1000
 export const COMPRESS_COPY_RUNS = 2
 /** Bytes of a file that one piece of work compresses. A server that stops waits for the piece it has begun. */
 export const COMPRESS_COPY_PIECE = 256 * 1024
-/** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
+/** A page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
 export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */
 export const COMPRESSIBLE =

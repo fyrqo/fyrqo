@@ -41,7 +41,7 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   }
   /** The built-in page a GET at `path` gets. */
   const builtin = (request: Request, path: string) => {
-    const page = builtins.get(path)
+    const page = builtins.size > 0 ? builtins.get(path) : undefined
     return page && (request.method === 'GET' || request.method === 'HEAD') ? page : undefined
   }
   const versionOf = (request: Request, path: string, platform: unknown): Found | null => {
@@ -64,17 +64,18 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   }
   /** The route that answers a request; `null` for none, a 404. Throws as `at` does. */
   const find = (
-    { request, url, platform }: HookContext,
+    request: Request,
+    pathname: string,
+    platform: unknown,
     loc: Resolution | undefined,
   ): Found | null => {
-    const picked = versionOf(request, url.pathname, platform)
+    const picked = versionOf(request, pathname, platform)
     if (picked) return picked
-    const path = loc?.path ?? url.pathname
+    const path = loc?.path ?? pathname
     const found = match(path)
     if (!found || !isServed(path, platform)) return null
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
-    const elsewhere =
-      loc?.notFound && found.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
+    const elsewhere = loc?.notFound && found.route.pattern.split('/')[1] !== pathname.split('/')[1]
     return elsewhere ? null : found
   }
   const infoOf = (ctx: HookContext, loc: Resolution | undefined): RouteInfo => {
@@ -83,7 +84,7 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
     if (live) return channelInfo(live.name)
     if (builtin(request, url.pathname)) return NO_ROUTE
     try {
-      const found = find(ctx, loc)
+      const found = find(request, url.pathname, platform, loc)
       return found ? routeInfo(found.route) : NO_ROUTE
     } catch {
       // A malformed address: a 400.

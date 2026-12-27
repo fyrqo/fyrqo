@@ -7,6 +7,7 @@
 import { lifecycleHeaders } from '#config/api'
 import { SCHEMA_LARGE_BODY } from '#config/defaults-schema'
 import { problemJson, statusTitle } from '#config/http'
+import { given, type Maybe, whenHere } from '#config/maybe'
 import {
   type After,
   type ApiStatus,
@@ -16,11 +17,10 @@ import {
   type RequestContext,
   type Rules,
   routed,
-  runAfter,
-  runBefore,
 } from '#router'
 import { type HttpError, unlessError } from '#router/answers'
 import { answerFor, codecsOf } from '#router/codecs'
+import { passAfter, passBefore } from '#router/hooks'
 import { checkQuery, fields, formField, queryValues, repeated } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
@@ -370,11 +370,6 @@ interface Read {
   unsupported?: Response
 }
 
-/** `f(r)`: now when `r` is a value, once it settles when a promise. A synchronous validator costs no microtask. */
-function then<T, U>(r: T | Promise<T>, f: (v: T) => U | Promise<U>): U | Promise<U> {
-  return r instanceof Promise ? r.then(f) : f(r)
-}
-
 /**
  * Validates params, query and body against a route's schemas, of any source. Synchronous when every check is (the
  * common case, and a request with no body): a promise only for a body or an asynchronous library schema.
@@ -401,19 +396,19 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
       else if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
-      } else return then(body.check(b.value, '/body', b.strings, b.large), into('body'))
+      } else return whenHere(body.check(b.value, '/body', b.strings, b.large), into('body'))
     })
-  return then(
-    params && then(params.check({ ...ctx.params }, '/params', true), into('params')),
+  return whenHere(
+    params && whenHere(params.check({ ...ctx.params }, '/params', true), into('params')),
     () =>
-      then(
+      whenHere(
         query &&
-          then(
+          whenHere(
             query.check(queryValues(query.json, ctx.url.searchParams), '/query', true),
             into('query'),
           ),
         () =>
-          then(readBodyNow(), () =>
+          whenHere(readBodyNow(), () =>
             unsupported ? { input, issues, raw, unsupported } : { input, issues, raw },
           ),
       ),
@@ -555,29 +550,31 @@ export function validated<
     }
     return readSources(ctx, sources)
   }
-  const run = async (ctx: RequestContext, input: Read['input']): Promise<unknown> => {
+  const run = (ctx: RequestContext, input: Read['input']): Maybe<unknown> => {
     const typed = input as RouteInput<P, Q, B>
-    const before = spec.before
+    const { before, after } = spec
     const hooked = routed(ctx)
-    const early = before
-      ? await runBefore(
-          before.map((hook) => (c: HookRequestContext) => hook(c, typed)),
-          hooked,
+    const handled = (): Maybe<unknown> =>
+      given(handler(hooked, typed), (returned) => answerOf(ctx, unlessError(returned)))
+    const answer = before
+      ? whenHere(
+          passBefore(
+            before.map((hook) => (c: HookRequestContext) => hook(c, typed)),
+            hooked,
+          ),
+          (early) => (early ? answerOf(ctx, early) : handled()),
         )
-      : undefined
-    let out = early ?? unlessError(await handler(hooked, typed))
-    // Data rather than a `Response`, as an endpoint: written by `Accept` with the app's codecs, before `after`.
-    const codecs = out instanceof Response ? undefined : codecsOf(ctx)
-    if (codecs) out = await codecs.respond(out)
-    else if (out instanceof Response) out = await answerFor(out, ctx.request)
-    return spec.after && out instanceof Response ? runAfter(spec.after, hooked, out) : out
+      : handled()
+    return after
+      ? whenHere(answer, (out) => (out instanceof Response ? passAfter(after, hooked, out) : out))
+      : answer
   }
-  const fn = (async (ctx: RequestContext) => {
-    const r = read(ctx)
-    const { input, issues, unsupported } = r instanceof Promise ? await r : r
-    if (unsupported) return unsupported
-    return issues.length > 0 ? invalid(issues) : run(ctx, input)
-  }) as RouteHandler
+  // A promise, as its type says: an app may call its own handlers.
+  const fn = (async (ctx: RequestContext) =>
+    whenHere(read(ctx), ({ input, issues, unsupported }) => {
+      if (unsupported) return unsupported
+      return issues.length > 0 ? invalid(issues) : run(ctx, input)
+    })) as RouteHandler
   fn.openapi = spec
   fn['~submit'] = async (ctx) => {
     const { input, issues, raw } = await read(ctx)
@@ -586,6 +583,12 @@ export function validated<
       : { value: await run(ctx, input) }
   }
   return fn
+}
+
+/** What a handler gave, as the answer: data rather than a `Response` is written by `Accept` with the app's codecs. */
+function answerOf(ctx: RequestContext, out: unknown): Maybe<unknown> {
+  if (out instanceof Response) return answerFor(out, ctx.request)
+  return codecsOf(ctx)?.respond(out) ?? out
 }
 
 /** Fails now on a `deprecated` or `sunset` that isn't a date, and says so when the sunset comes first. */

@@ -27,8 +27,12 @@ export class Late {
   }
 }
 
+/** Whether a place was ever kept: in most apps none is, and no HTML is searched for one. */
+let kept = false
+
 /** Keeps a place for `late` in the HTML that is being made. */
 export function keepPlace(holder: { late?: LateValues }, late: LateValue): string {
+  kept = true
   holder.late ??= { mark: `fyrqo-late-${crypto.randomUUID()}-`, values: [] }
   return `${holder.late.mark}${holder.late.values.push(late) - 1};`
 }
@@ -52,7 +56,7 @@ export function fillPlaces(
 
 /** `html` without the places of what is still to come: nobody would fill them. */
 export const dropPlaces = (html: string): string =>
-  html.includes('fyrqo-late-') ? html.replace(/fyrqo-late-[\da-f-]{36}-\d+;/g, '') : html
+  kept && html.includes('fyrqo-late-') ? html.replace(/fyrqo-late-[\da-f-]{36}-\d+;/g, '') : html
 
 const AsyncFunction = (async () => {}).constructor
 

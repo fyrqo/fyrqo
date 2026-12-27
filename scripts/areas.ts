@@ -17,6 +17,10 @@ export const AREAS = {
     wasm: 'wasm/index.ts',
   },
   config: {
+    // The path of a request, without a `URL` where that is not needed.
+    address: 'address.ts',
+    // An app's answer without a promise, from the handler to the server.
+    'at-once': 'at-once.ts',
     api: 'api.ts',
     defaults: 'defaults.ts',
     'defaults-addresses': 'defaults/addresses.ts',
@@ -43,6 +47,8 @@ export const AREAS = {
     // Addresses as bytes and as text, for the servers and the rate limits.
     ip: 'ip.ts',
     log: 'log.ts',
+    // Steps of a request that wait only when they must.
+    maybe: 'maybe.ts',
     packages: 'packages.ts',
     paths: 'paths.ts',
     prefetched: 'prefetched.ts',
@@ -119,6 +125,8 @@ export const AREAS = {
     codecs: 'codecs.ts',
     // What an answer returned by app code counts as, in every area that calls the app.
     answers: 'answers.ts',
+    // The hooks, run without a promise where none of them makes one.
+    hooks: 'hooks.ts',
   },
   // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
   // every host (a Workers app would type-check Node's modules). `listen`: the addresses in them, for the same reason.

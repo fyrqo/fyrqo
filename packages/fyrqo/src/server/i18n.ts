@@ -88,7 +88,7 @@ function finder(
  */
 export function localeState(
   app: App,
-  ctx: Pick<HookContext, 'locale' | 'url' | 'request' | 'platform'>,
+  ctx: Pick<HookContext, 'request' | 'platform'> & { locale: string; url: { protocol: string } },
 ): RequestState {
   const { locale, url } = ctx
   const o = app.options?.i18n

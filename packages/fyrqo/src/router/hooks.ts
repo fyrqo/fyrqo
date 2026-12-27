@@ -3,6 +3,7 @@
  * (every request), a layout (every route below it), a page or endpoint, or given to one method in `route()`.
  */
 
+import { firstOf, given, type Maybe, whenHere } from '#config/maybe'
 import { beforeAnswer, unlessError } from './answers.ts'
 import type { PluginValues } from './plugins.ts'
 import type {
@@ -91,6 +92,13 @@ export function routed(ctx: RequestContext): HookRequestContext {
   throw new TypeError('hooks run for a matched route: this context has no `route.id`')
 }
 
+/** `runBefore`, without a promise when no hook makes one. */
+export const passBefore = (
+  hooks: readonly Before[],
+  ctx: HookRequestContext,
+): Maybe<Response | undefined> =>
+  firstOf(hooks, (hook) => given(hook(ctx), (returned) => beforeAnswer(returned, ctx.locals)))
+
 /**
  * Runs `before` hooks in order: the first `Response` is the answer, a returned `error()` is thrown, and `{ locals }`
  * is added to `ctx.locals`.
@@ -99,11 +107,23 @@ export async function runBefore(
   hooks: readonly Before[],
   ctx: HookRequestContext,
 ): Promise<Response | undefined> {
-  for (const hook of hooks) {
-    const answer = beforeAnswer(await hook(ctx), ctx.locals)
-    if (answer) return answer
-  }
-  return undefined
+  return passBefore(hooks, ctx)
+}
+
+/** `runAfter`, without a promise when no hook makes one. */
+export function passAfter(
+  hooks: readonly After[],
+  ctx: HookRequestContext,
+  response: Response,
+): Maybe<Response> {
+  let current = response
+  const ran = firstOf([...hooks].reverse(), (hook) =>
+    given(hook({ ctx, response: current }), (returned): undefined => {
+      const out: unknown = unlessError(returned)
+      if (out instanceof Response) current = out
+    }),
+  )
+  return whenHere(ran, () => current)
 }
 
 /** Runs `after` hooks, last first: each may return a replacement for the response (a returned `error()` is thrown). */
@@ -112,10 +132,5 @@ export async function runAfter(
   ctx: HookRequestContext,
   response: Response,
 ): Promise<Response> {
-  let current = response
-  for (let i = hooks.length - 1; i >= 0; i--) {
-    const out = unlessError(await hooks[i]?.({ ctx, response: current }))
-    if (out instanceof Response) current = out
-  }
-  return current
+  return passAfter(hooks, ctx, response)
 }

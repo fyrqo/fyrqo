@@ -35,13 +35,21 @@ export function bindErrors(request: Request, report: Reporter): void {
   reporters.set(request, report)
 }
 
+/** Whom the request at work tells of its failures: found when a transport asks, as few endpoints have one. */
+let atWork: (request: Request) => Reporter | undefined = () => undefined
+
+/** The server's part of `reportError`: how it finds the request at work. */
+export function reportsOf(find: typeof atWork): void {
+  atWork = find
+}
+
 /** Report an unexpected failure without disclosing it to the caller. */
 export function reportError(
   request: Request | undefined,
   error: unknown,
   where: 'request' | 'stream',
 ): void {
-  const report = request && reporters.get(request)
+  const report = request && (reporters.get(request) ?? atWork(request))
   if (report) report(error, where)
   else console.error('[fyrqo] Transport failed:', error)
 }
@@ -72,6 +80,9 @@ export function answerFor(response: Response, request: Request): Response | Prom
   const send = senders?.get(response)
   if (!send) return response
   senders?.delete(response)
+  // It may fail long after this, where nobody can tell which request is at work.
+  const report = reporters.has(request) ? undefined : atWork(request)
+  if (report) bindErrors(request, report)
   return send(request)
 }
 

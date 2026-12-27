@@ -116,6 +116,31 @@ export function resolveHeaders(
   return out
 }
 
+type Said = readonly (readonly [name: string, value: string | null])[]
+/** What lists of rules said so far, by which of their rules matched: most lists say the same of every path. */
+const said = new WeakMap<readonly FileRule[], Map<string, Said>>()
+
+/** `resolveHeaders`, worked out once for the paths that the same rules match. */
+function saidOf(rules: readonly FileRule[], path: string | readonly string[]): Said {
+  let matching = ''
+  let i = 0
+  for (const rule of rules) {
+    if (ruleMatches(rule, path)) matching += `${i} `
+    i++
+  }
+  let known = said.get(rules)
+  if (!known) {
+    known = new Map()
+    said.set(rules, known)
+  }
+  let now = known.get(matching)
+  if (!now) {
+    now = [...resolveHeaders(rules, path)]
+    known.set(matching, now)
+  }
+  return now
+}
+
 /**
  * Applies the rules that match `path` (see `resolveHeaders`) to `headers`, in order; a later rule wins for a header. A
  * header is set when the response lacks it or when the framework set it as a default (`defaults`); headers the app set
@@ -127,7 +152,7 @@ export function applyHeaderRules(
   rules: readonly HeaderRule[],
   defaults?: ReadonlySet<string>,
 ): void {
-  for (const [name, value] of resolveHeaders(rules, path)) {
+  for (const [name, value] of saidOf(rules, path)) {
     if (value === null) headers.delete(name)
     else if (!headers.has(name) || defaults?.has(name)) headers.set(name, value)
   }

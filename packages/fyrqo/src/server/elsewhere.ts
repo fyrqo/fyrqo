@@ -4,10 +4,11 @@
  * `timeout` is the time there is to ask. Past one of them, nothing more is asked of the request, and it gets the error
  * page of a visitor nobody let in. The Rust runtime's is in `crates/fyrqo/src/app/access.rs`.
  */
-import type { RequestContext } from '#router'
+import { type RequestContext, withPluginValues } from '#router'
 import type { Access, Enter } from './access.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
+import { NO_ROUTE, withRoute } from './context.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import type { HttpError } from './responses.ts'
 import { applyLimits, limitsOf, unrouted } from './route-handler.ts'
@@ -55,11 +56,18 @@ export function answerElsewhere(
   pages: PageContext,
   code: BuiltinCode,
   rulesFor: RulesOf,
-): (e: HttpError, base: HookContext, headers: Headers, path: string) => Promise<Response> {
+): (
+  e: HttpError,
+  base: HookContext,
+  headers: Headers,
+  path: string,
+  unseen?: boolean,
+) => Promise<Response> {
   const { app } = pages
   const letIn = !pluginsAsk(app)
-  return async (e, base, headers, path) => {
-    const ctx = unrouted(base)
+  // `unseen`: nothing of the app has the request's context yet, so what is asked here may have it, not a copy.
+  return async (e, base, headers, path, unseen = false) => {
+    const ctx = unseen ? withPluginValues(withRoute(base, {}, NO_ROUTE)) : unrouted(base)
     const enter = rulesFirst(app, code, rulesFor, ctx, headers, path)
     const access: Access = { checks: [], asked: 0, passed: 0, enter }
     const answer = await fromThrown(pages, e, ctx, headers, null, letIn ? access : undefined)

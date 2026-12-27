@@ -1,4 +1,5 @@
 import { join, normalize, sep } from 'node:path'
+import { pathnameOf } from '#config/address'
 import {
   CACHE_IMMUTABLE,
   CACHE_REVALIDATE,
@@ -17,6 +18,7 @@ export { fileEtag, ifRangeHolds, parseRange }
 
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
+import { firstOf, type Maybe, whenHere } from '#config/maybe'
 import {
   builtAddress,
   canonicalPath,
@@ -71,25 +73,32 @@ const extension = (path: string): string => {
   return dot > slash ? path.slice(dot).toLowerCase() : ''
 }
 
+/** An address without an ending, an escape or a last slash: one name, and that with `.html`, are all it can be. */
+const UNENDING = /^(?:\/[^/.%\\]+)+$/
+
 /**
  * Serves a file from `options.dir` when one matches, or returns `null` for the app to handle.
  * `/` → `index.html`, `/about` → `about.html` (prerendered pages), hashed assets cached forever,
  * ETag / Last-Modified with 304, `Range` with 206/416, and no path traversal or dotfiles.
  */
-export async function serveStatic(
+export function answerFile(
   request: Request,
   options: StaticOptions,
   files: Files,
   page: (address: string) => PageFile | null = (path) => ({ path }),
-): Promise<Response | null> {
+): Maybe<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null
-  const url = new URL(request.url)
-  let pathname: string
-  try {
-    pathname = decodeURIComponent(url.pathname)
-  } catch {
+  const written = pathnameOf(request.url)
+  // Most addresses of an app are no file's, and the names it has say so.
+  if (UNENDING.test(written) && files.has?.(written) === false && !files.has(`${written}.html`))
     return null
-  }
+  let pathname = written
+  if (written.includes('%'))
+    try {
+      pathname = decodeURIComponent(written)
+    } catch {
+      return null
+    }
   // A NUL byte can't be in a file name (and makes file APIs throw); `\` is a separator on Windows.
   if (pathname.includes('//') || pathname.split('/').some((p) => p === '..' || p === '.'))
     return null
@@ -120,7 +129,7 @@ export async function serveStatic(
           : [`${pathname}.html`, pathname]
   // The address as the app reads it. The build keeps some characters escaped in a file name (`/a%3Ab` →
   // `a%3Ab.html`): that file comes before one with the character itself.
-  const address = url.pathname.includes('%') ? canonicalPath(url.pathname, mode) : undefined
+  const address = written.includes('%') ? canonicalPath(written, mode) : undefined
   if (address !== undefined)
     for (const ending of [...(slashed ? [] : [false]), ...(pretty ? [true] : [])]) {
       const built = `/${fileFor(address, ending)}`
@@ -131,12 +140,12 @@ export async function serveStatic(
   if (!options.dir) return null
   const root = normalize(options.dir)
   const { endpoints = {} } = options
-  for (const candidate of candidates) {
-    if (!ending && files.has?.(candidate) === false) continue
-    const path = normalize(join(root, candidate))
-    if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
-    const info = await files.stat(path)
-    if (!info) continue
+  // `null` ends the search: no other name is looked for, and the app answers.
+  const send = async (
+    candidate: string,
+    path: string,
+    info: { size: number; mtimeMs: number },
+  ): Promise<Response | null> => {
     // A prerendered endpoint's file, whatever it is called: a route, with the headers of its answer.
     const endpoint = Object.hasOwn(endpoints, candidate) ? endpoints[candidate] : undefined
     const isPage = !endpoint && candidate.endsWith('.html')
@@ -151,7 +160,9 @@ export async function serveStatic(
     if (isPage && slash && 'redirect' in slash)
       return new Response(null, {
         status: 308,
-        headers: { location: `/${url.pathname.replace(/^[/\\]+/, '')}/${url.search}` },
+        headers: {
+          location: `/${written.replace(/^[/\\]+/, '')}/${new URL(request.url).search}`,
+        },
       })
     // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
     // app's to render.
@@ -167,8 +178,18 @@ export async function serveStatic(
     if (noStore) response.headers.set('cache-control', 'private, no-store')
     return response
   }
-  return null
+  const found = firstOf(candidates, (candidate) => {
+    if (!ending && files.has?.(candidate) === false) return undefined
+    const path = normalize(join(root, candidate))
+    if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
+    return files.stat(path).then((info) => (info ? send(candidate, path, info) : undefined))
+  })
+  return whenHere(found, (response) => response ?? null)
 }
+
+/** `answerFile` for callers that expect a promise. */
+export const serveStatic = async (...of: Parameters<typeof answerFile>): Promise<Response | null> =>
+  answerFile(...of)
 
 /** The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`. */
 function pagePath(file: string, index: string | false): string {

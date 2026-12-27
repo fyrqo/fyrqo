@@ -208,7 +208,9 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
       const { dist, said } = output('duoryn', files(both), '', ['--runtime', 'duoryn'])
       expect(said).toContain('server in Duoryn')
       expect(existsSync(join(dist, 'server', 'app'))).toBe(true)
-      await asked(dist, [process.execPath, 'index.js'], both)
+      // With Rust in the app no Bun runs beside the program: a Rust server starts it.
+      const start = cargo ? [join(dist, 'server', 'app')] : [process.execPath, 'index.js']
+      await asked(dist, start, both)
     },
     1_200_000,
   )

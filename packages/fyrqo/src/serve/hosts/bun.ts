@@ -2,6 +2,7 @@ import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { PEER_HEADER } from '#config/defaults-duoryn'
+import { thenOver, whenHere } from '#config/maybe'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { watchBody } from '../failures.ts'
 import type { Files } from '../files.ts'
@@ -182,7 +183,7 @@ function openAll(
       ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
       // Not our own limit: Bun would answer with an empty 413 before our check, whose 413 says what the limit is.
       maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
-      async fetch(request, srv) {
+      fetch(request, srv) {
         let upgraded = false
         let file = false
         limit.begin(request, srv)
@@ -190,20 +191,24 @@ function openAll(
           ? request.headers.get(PEER_HEADER) || undefined
           : srv.requestIP(request)?.address
         if (behind) request.headers.delete(PEER_HEADER)
-        try {
-          const response = await server.fetch(request, {
-            remoteAddress,
-            gone: remoteAddress === undefined && address.kind === 'tcp',
-            upgradeWebSocket: bunUpgrader(srv, request),
-          })
+        const answered = (response: Response): Response | undefined => {
           upgraded = isUpgraded(response)
           file = fileAnswers.has(response)
           if (isEventStream(response)) streams.add(request, srv)
           // Upgraded: Bun has answered the handshake.
           return upgraded ? undefined : response
-        } finally {
-          if (!upgraded) limit.end(request, srv, file)
         }
+        const connection = {
+          remoteAddress,
+          gone: remoteAddress === undefined && address.kind === 'tcp',
+          upgradeWebSocket: bunUpgrader(srv, request),
+        }
+        return thenOver(
+          () => whenHere(server.answer(request, connection), answered),
+          () => {
+            if (!upgraded) limit.end(request, srv, file)
+          },
+        )
       },
       websocket: bunWebSocket,
     })
@@ -235,14 +240,13 @@ function openAdmin(
       hostname: address.host,
       ...(worker ? { reusePort: true } : {}),
       idleTimeout: idle,
-      async fetch(request, srv) {
+      fetch(request, srv) {
         limit.begin(request, srv)
-        try {
-          const connection = { remoteAddress: srv.requestIP(request)?.address, admin: true }
-          return await server.fetch(request, connection)
-        } finally {
-          limit.end(request, srv)
-        }
+        const connection = { remoteAddress: srv.requestIP(request)?.address, admin: true }
+        return thenOver(
+          () => server.answer(request, connection),
+          () => limit.end(request, srv),
+        )
       },
     })
   } catch (e) {

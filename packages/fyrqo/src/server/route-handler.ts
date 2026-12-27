@@ -7,6 +7,7 @@ import {
   REALTIME_TRANSPORTS,
 } from '#config/defaults'
 import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
+import { given, type Maybe, whenHere } from '#config/maybe'
 import type { PubSub } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { visitorOf } from '#realtime/limits'
@@ -20,11 +21,11 @@ import {
   type LayoutModule,
   type RequestContext,
   type RouteDef,
-  runBefore,
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
+import { passBefore } from '#router/hooks'
 import type * as Spec from '#spec'
 import { rateLimiter } from './app-options.ts'
 import type { App, HookContext, SearchParser } from './app-types.ts'
@@ -33,7 +34,7 @@ import { waitUntil } from './cache.ts'
 import { NO_ROUTE } from './context.ts'
 import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
-import { observed, timed } from './observe.ts'
+import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
@@ -116,7 +117,7 @@ export async function applyLimits(
   limits: Limits,
   ctx: RequestContext,
   routeId: string,
-  headers: Headers,
+  headers: Pick<Headers, 'append' | 'set'>,
 ): Promise<HttpError | undefined> {
   const limited = await rateLimiter(code).check(
     limits,
@@ -189,39 +190,42 @@ export function hooksOf<T>(
   return out ?? NO_HOOKS
 }
 
+/** The methods an endpoint, and a page beside it, answers. */
+function allowOf(mod: EndpointModule, page: RouteDef['page']): string {
+  // A page beside it answers what the endpoint does not.
+  const byPage = (m: string): unknown => page && (m === 'GET' || (m === 'POST' && page.action))
+  return ENDPOINT_METHODS.filter((m) => mod[m] || byPage(m)).join(', ')
+}
+
 /**
  * An endpoint's answer, with the `cache` of its rules when neither the handler nor a hook gave a `Cache-Control`.
  * `set`: the headers they set through `ctx`, which the caller puts on the answer.
  */
-async function answerEndpoint(
+function answerEndpoint(
   { page }: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
-  set: Headers,
+  set: Pick<Headers, 'has' | 'set'>,
   cache: string | undefined,
-): Promise<Response> {
+): Maybe<Response> {
   const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
   // A host may pass any name on as the method, and the module exports more than its handlers.
   const method = ENDPOINT_METHODS.find((m) => m === asked)
   const fn = method && mod[method]
-  if (!fn) {
-    // A page beside it answers what the endpoint does not.
-    const byPage = (m: string): unknown => page && (m === 'GET' || (m === 'POST' && page.action))
-    const allow = ENDPOINT_METHODS.filter((m) => mod[m] || byPage(m)).join(', ')
-    throw refusal(set, 405, 'Method Not Allowed', { allow })
-  }
-  const response = await callEndpoint(fn, ctx)
-  if (cache === undefined || response.headers.has('cache-control') || set.has('cache-control'))
-    return response
-  try {
-    response.headers.set('cache-control', cache)
-    return response
-  } catch {
-    // An immutable response (a `fetch()` passed on): a copy takes the header.
-    const copy = new Response(response.body, response)
-    copy.headers.set('cache-control', cache)
-    return copy
-  }
+  if (!fn) throw refusal(set, 405, 'Method Not Allowed', { allow: allowOf(mod, page) })
+  if (cache === undefined) return callEndpoint(fn, ctx)
+  return whenHere(callEndpoint(fn, ctx), (response) => {
+    if (response.headers.has('cache-control') || set.has('cache-control')) return response
+    try {
+      response.headers.set('cache-control', cache)
+      return response
+    } catch {
+      // An immutable response (a `fetch()` passed on): a copy takes the header.
+      const copy = new Response(response.body, response)
+      copy.headers.set('cache-control', cache)
+      return copy
+    }
+  })
 }
 
 /** An endpoint's answer, checked against the schema it declares when the app checks responses (in dev, say). */
@@ -230,27 +234,28 @@ export function checkedAnswer(
   route: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
-  set: Headers,
+  set: Pick<Headers, 'has' | 'set'>,
   cache: string | undefined,
-): Promise<Response> {
+): Maybe<Response> {
   const answer = answerEndpoint(route, mod, ctx, set, cache)
   const { method } = ctx.request
   const check = method === 'HEAD' ? undefined : app.checkResponse
   if (!check) return answer
-  return answer.then((response) =>
+  return whenHere(answer, (response) =>
     check(Reflect.get(mod, method), `${method} ${route.pattern}`, response),
   )
 }
 
-async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<Response> {
-  const out: unknown = unlessError(
-    await (observed(ctx.request) ? timed(ctx.request, 'handler', async () => fn(ctx)) : fn(ctx)),
-  )
-  if (isResponse(out)) return answerFor(out, ctx.request)
-  // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
-  const codecs = codecsOf(ctx)
-  if (codecs) return codecs.respond(out)
-  throw noResponse(ctx, out)
+function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Maybe<Response> {
+  const call = (): Maybe<unknown> => given(fn(ctx), (out): unknown => out)
+  return whenHere(timed(ctx.request, 'handler', call), (returned) => {
+    const out: unknown = unlessError(returned)
+    if (isResponse(out)) return answerFor(out, ctx.request)
+    // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
+    const codecs = codecsOf(ctx)
+    if (codecs) return codecs.respond(out)
+    throw noResponse(ctx, out)
+  })
 }
 
 /** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */
@@ -263,7 +268,7 @@ async function channelHooks(
   const before = hooksOf(pages.app.hooks?.before, [], layoutBefore, mod.before)
   if (before.length === 0) return undefined
   try {
-    const early = await timed(ctx.request, 'hooks', () => runBefore(before, ctx))
+    const early = await timed(ctx.request, 'hooks', () => passBefore(before, ctx))
     return early && withHeaders(early, headers)
   } catch (e) {
     return fromThrown(pages, e, ctx, headers, null)
