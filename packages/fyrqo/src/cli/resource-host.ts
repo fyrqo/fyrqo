@@ -1,7 +1,7 @@
 import { readFileSync, statfsSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
-import { cgroupPaths, cpuAllowance, percentage } from '#config'
+import { cgroupPaths, cpuAllowance, memoryAllowance, percentage } from '#config'
 import { bytes, type Resources } from './resource-options.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -34,10 +34,10 @@ export function hostCapacity(dir: string, lookup = read): Capacity {
   if (process.platform !== 'linux') return result
   const paths = cgroupPaths(lookup('/proc/self/cgroup'))
   result.cpu = cpuAllowance(result.cpu, paths, lookup)
+  result.memory = memoryAllowance(result.memory, paths, lookup)
   for (const path of paths) {
     const memory = Number(lookup(join(path, 'memory.max')))
     if (memory > 0) {
-      result.memory = Math.min(result.memory, memory)
       // The kernel drops cached files when a process asks for memory: they count as free.
       const cached = /^inactive_file (\d+)$/m.exec(lookup(join(path, 'memory.stat')) ?? '')?.[1]
       const used = Number(lookup(join(path, 'memory.current'))) - Number(cached ?? 0)

@@ -301,6 +301,12 @@ export interface DuorynOptions {
    */
   workers?: number
   /**
+   * Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 6371.
+   * Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of
+   * the memory that the server may use, at least 256.
+   */
+  waiting?: number
+  /**
    * The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call
    * at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that
    * the server leaves free (`server.reserve`).

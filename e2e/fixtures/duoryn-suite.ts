@@ -23,7 +23,7 @@ import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
 import { BODY_FILES, bodyTests } from './duoryn-bodies.ts'
-import { LOAD_FILES, loadTests } from './duoryn-load.ts'
+import { LOAD_FILES, loadTests, WAITING } from './duoryn-load.ts'
 import { RAW_FILES, rawTests } from './duoryn-raw.ts'
 import { SOCKET_CONFIG, SOCKET_FILES, socketTests } from './duoryn-sockets.ts'
 
@@ -40,6 +40,7 @@ export default defineConfig({
   headers: { '/*': { 'x-shop': 'one, two' } },
   server: { limits: { requestTimeout: 5000 } },
   ${SOCKET_CONFIG}
+  duoryn: { waiting: ${WAITING} },
   security: { contentTypeOptions: 'nosniff', frameOptions: true },
 })\n`,
   // As the starters have it: the build writes the types of the routes there.

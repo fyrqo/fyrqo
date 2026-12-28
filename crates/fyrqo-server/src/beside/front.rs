@@ -23,6 +23,12 @@ fn workers(cores: usize) -> u64 {
     cores.saturating_mul(d::DUORYN_WORKERS_EACH).clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_MOST_WORKERS)
 }
 
+/// How many requests may wait in it at once with so many bytes of memory, where the config does not say it.
+fn waiting(memory: u64) -> u64 {
+    let room = memory / d::DUORYN_WAITING_PART / d::DUORYN_WAITING_BYTES;
+    room.clamp(d::DUORYN_WAITING_LEAST, d::DUORYN_WAITING_MOST)
+}
+
 /// The program with the public address.
 pub(crate) struct Front {
     file: PathBuf,
@@ -125,6 +131,7 @@ impl Front {
         command.env(d::ENV_PORT, port.to_string()).env(d::ENV_HOST, host);
         command.env(d::DUORYN_BEHIND, &self.folder.0).env(d::DUORYN_BEHIND_COUNT, "1");
         command.env(d::DUORYN_WORKERS_ENV, workers(crate::capacity::cores()).to_string());
+        command.env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
@@ -315,6 +322,15 @@ mod tests {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
         let all = [(1, 8), (2, 16), (3, 24), (4, 32), (16, 128), (128, 512), (usize::MAX, 512)];
         assert_eq!(all.map(|(cores, _)| (cores, workers(cores))), all);
+    }
+
+    #[test]
+    fn the_memory_says_how_many_requests_may_wait() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        const GB: u64 = 1 << 30;
+        let all = [(0, 256), (GB / 8, 256), (GB / 2, 994), (GB, 1988), (2 * GB, 3976), (8 * GB, 6371)];
+        assert_eq!(all.map(|(memory, _)| (memory, waiting(memory))), all);
+        assert!(crate::capacity::memory() > GB / 8);
     }
 
     /// A script in place of the program: it says what it was started with.

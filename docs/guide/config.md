@@ -389,6 +389,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
 | `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
+| `duoryn.waiting` | `number` | — | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 6371 at most. Further ones get a 503 at once. Each takes about 135 KB of memory. Default: as many as fit into a quarter of the memory that the server may use, at least 256. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -711,6 +712,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `JOB_CONCURRENCY` | `1` | `job({ concurrency })` |
 | `JOB_OVERLAP` | `false` | `job({ overlap })` |
 | `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
+| `DUORYN_WAITING_PART` | `4` | `duoryn.waiting` |
 
 ### Fixed by design
 
@@ -933,8 +935,16 @@ These can't be changed, and this is why.
 | `DUORYN_SHORT_BODY` | `16384` | Decides only whether a request has a timer of its own. A body this short is read and checked in no time. |
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
-| `DUORYN_KEPT` | `8` | Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow. |
-| `DUORYN_WAITING` | `2048` | Bounds memory only: a request that waits takes about 135 KB, and nothing is taken before it waits. |
+| `DUORYN_KEPT` | `8` | Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow. |
+| `DUORYN_WAITING_ENV` | `"FYRQO_FRONT_WAITING"` | As `DUORYN_BEHIND`. The config has `duoryn.waiting`. |
+| `DUORYN_WHOLE` | `4194304` | Bounds memory only. A longer answer is passed on while it comes. |
+| `DUORYN_PIECE` | `65536` | What a buffer of a local socket holds: more at once is no faster. |
+| `DUORYN_HEAD` | `4096` | Decides only how the first read is cut. A longer head is read on. |
+| `DUORYN_CONNECTIONS` | `65536` | More than one server can hold, so that it never closes one that it needs again. |
+| `DUORYN_TRIES` | `40` | Two seconds in all, in which JavaScript that stopped has started again. |
+| `DUORYN_PAUSE` | `50` | As `DUORYN_TRIES`. |
+| `DUORYN_LOOK` | `1000` | How soon a request ends whose visitor has gone. An answer is passed on at once all the same. |
+| `DUORYN_DEEPEST` | `512` | A deeper body goes to the JavaScript, which answers it as without Duoryn. |
 | `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
 | `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |

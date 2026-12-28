@@ -20,7 +20,7 @@ private record Read { value: Json, end: Int }
 private record ReadText { value: Text, end: Int }
 
 /// Lists and objects inside each other, up to which a body is read.
-private const DEEPEST = 512
+private const DUORYN_DEEPEST = 512
 
 private fn blank(data: Bytes, from: Int) -> Int {
     var at = from
@@ -126,7 +126,7 @@ private fn known(data: Bytes, from: Int, name: Text, value: Json) -> Result<Read
 
 private fn read(data: Bytes, from: Int, depth: Int) -> Result<Read> {
     let at = blank(data, from)
-    if at >= data.len || depth > DEEPEST { return Err("no value") }
+    if at >= data.len || depth > DUORYN_DEEPEST { return Err("no value") }
     let c = data[at]
     if c == 34 {
         let text = word(data, at + 1)?
@@ -406,7 +406,7 @@ record Issue { path: Text, message: Text }
 record Checked { value: Json, issues: List<Issue> }
 
 /// No more issues than this are looked for.
-const MOST_ISSUES = 100
+const SCHEMA_MAX_ISSUES = 100
 
 /// The name of a field, its default as JSON, and whether it is required.
 record Field { name: Text, default: Option<Text>, required: Bool }
@@ -513,7 +513,7 @@ fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Fi
             var outValues = emptyList<Json>()
             var issues = emptyList<Issue>()
             for i in 0..fields.len {
-                if found + issues.len >= MOST_ISSUES { break }
+                if found + issues.len >= SCHEMA_MAX_ISSUES { break }
                 let field = fields[i]
                 let at = names.indexOf(field.name)
                 if at < names.len {
@@ -532,10 +532,10 @@ fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Fi
                 }
             }
             for name in needs {
-                if found + issues.len < MOST_ISSUES && !names.contains(name) { issues += issue(path + "/" + name, "Required") }
+                if found + issues.len < SCHEMA_MAX_ISSUES && !names.contains(name) { issues += issue(path + "/" + name, "Required") }
             }
             for i in 0..names.len {
-                if found + issues.len >= MOST_ISSUES { break }
+                if found + issues.len >= SCHEMA_MAX_ISSUES { break }
                 if fields.any(f => f.name == names[i]) { continue }
                 if strict { issues += issue(path + "/" + names[i], "Unknown property") continue }
                 var kept = values[i]
@@ -558,7 +558,7 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
     var out = emptyList<Json>()
     var issues = emptyList<Issue>()
     for i in 0..items.len {
-        if found + issues.len >= MOST_ISSUES { break }
+        if found + issues.len >= SCHEMA_MAX_ISSUES { break }
         let one = check(items[i], path + "/" + intText(i), found + issues.len, texts)
         out.push(one.value)
         issues += one.issues

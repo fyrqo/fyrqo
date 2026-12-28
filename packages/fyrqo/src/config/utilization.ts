@@ -25,6 +25,14 @@ export function cgroupPaths(membership: string | undefined): string[] {
   return paths
 }
 
+/** The memory of the machine in bytes, or the least that a group this process is in may use. */
+export const memoryAllowance = (
+  total: number,
+  paths: readonly string[],
+  read: (file: string) => string | undefined,
+): number =>
+  Math.min(total, ...paths.map((path) => Number(read(`${path}/memory.max`))).filter((n) => n > 0))
+
 /** Kernel quotas can be fractional even though worker counts are integers. */
 export function cpuAllowance(
   cores: number,

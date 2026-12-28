@@ -612,10 +612,23 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program.",
   ),
   DUORYN_KEPT: fixed(
-    'Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow.',
+    'Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow.',
   ),
-  DUORYN_WAITING: fixed(
-    'Bounds memory only: a request that waits takes about 135 KB, and nothing is taken before it waits.',
+  DUORYN_WAITING_PART: option('`duoryn.waiting`'),
+  DUORYN_WAITING_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.waiting`.'),
+  DUORYN_WHOLE: fixed('Bounds memory only. A longer answer is passed on while it comes.'),
+  DUORYN_PIECE: fixed('What a buffer of a local socket holds: more at once is no faster.'),
+  DUORYN_HEAD: fixed('Decides only how the first read is cut. A longer head is read on.'),
+  DUORYN_CONNECTIONS: fixed(
+    'More than one server can hold, so that it never closes one that it needs again.',
+  ),
+  DUORYN_TRIES: fixed('Two seconds in all, in which JavaScript that stopped has started again.'),
+  DUORYN_PAUSE: fixed('As `DUORYN_TRIES`.'),
+  DUORYN_LOOK: fixed(
+    'How soon a request ends whose visitor has gone. An answer is passed on at once all the same.',
+  ),
+  DUORYN_DEEPEST: fixed(
+    'A deeper body goes to the JavaScript, which answers it as without Duoryn.',
   ),
   DUORYN_PRIORITY: fixed(
     'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',

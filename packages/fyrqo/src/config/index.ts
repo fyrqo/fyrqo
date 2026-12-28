@@ -18,4 +18,10 @@ export {
   validate,
 } from './schema.ts'
 export { parseTraceparent, type TraceContext, traceFor } from './trace.ts'
-export { cgroupPaths, cpuAllowance, percentage, reserveFor } from './utilization.ts'
+export {
+  cgroupPaths,
+  cpuAllowance,
+  memoryAllowance,
+  percentage,
+  reserveFor,
+} from './utilization.ts'

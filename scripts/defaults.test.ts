@@ -9,14 +9,19 @@ import {
   WORK_DIR,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import { CLASSES } from './defaults-classes.ts'
-import { generate } from './gen-defaults.ts'
+import { generated, withDefaults } from './gen-defaults.ts'
 
-test('Rust defaults match the TypeScript defaults', () => {
-  const rust = readFileSync(
-    join(import.meta.dir, '..', 'crates', 'fyrqo', 'src', 'defaults.rs'),
-    'utf8',
+test('Rust and Duoryn have the TypeScript defaults', () => {
+  const files = [...generated()]
+  expect(files.length).toBeGreaterThan(3)
+  for (const [file, code] of files) expect(readFileSync(file, 'utf8'), file).toBe(code)
+})
+
+test('a number in a Duoryn file is one of the defaults', () => {
+  expect(withDefaults('a.duo', 'private const DUORYN_PIECE = 1\n')).toBe(
+    'private const DUORYN_PIECE = 65536\n',
   )
-  expect(rust).toBe(generate())
+  expect(() => withDefaults('a.duo', 'const MINE = 5\n')).toThrow('a.duo: the constant MINE')
 })
 
 /**
@@ -82,7 +87,7 @@ function rustSources(): string[] {
 test('every default is used: a default nothing reads is a second copy somewhere else', () => {
   const sources = readdirSync(SRC, { recursive: true })
     .map(String)
-    .filter((f) => /\.tsx?$/.test(f) && !DEFAULTS_FILES.includes(f))
+    .filter((f) => /\.(?:tsx?|duo)$/.test(f) && !DEFAULTS_FILES.includes(f))
     .map((f) => readFileSync(join(SRC, f), 'utf8'))
     .concat(rustSources())
     .join('\n')

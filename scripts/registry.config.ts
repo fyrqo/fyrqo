@@ -103,8 +103,12 @@ export const GENERATED: Record<string, { out: string[]; marker?: string; from: s
     ],
     from: ['packages/fyrqo/spec/gen.ts', 'packages/fyrqo/spec/defs/'],
   },
-  'Rust defaults': {
-    out: ['crates/fyrqo/src/defaults.rs'],
+  'Rust and Duoryn defaults': {
+    out: [
+      'crates/fyrqo/src/defaults.rs',
+      'packages/fyrqo/src/compiler/duoryn/server/pass.duo',
+      'packages/fyrqo/src/compiler/duoryn/server/server.duo',
+    ],
     from: ['scripts/gen-defaults.ts'],
   },
   'config docs': { out: ['docs/guide/config.md'], from: ['scripts/gen-config-docs.ts'] },

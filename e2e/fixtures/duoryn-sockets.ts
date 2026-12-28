@@ -5,9 +5,10 @@
 import { expect, test } from 'bun:test'
 import type { ChildProcess } from 'node:child_process'
 import { createConnection, type Socket } from 'node:net'
-import { DUORYN_KEPT, DUORYN_WAITING } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
+import { DUORYN_KEPT } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
 import { s } from '../../packages/fyrqo/src/openapi/index.ts'
 import { channel, connect } from '../../packages/fyrqo/src/realtime/index.ts'
+import { WAITING } from './duoryn-load.ts'
 
 /** Larger than any buffer on the way. */
 const LARGE = 1_000_000
@@ -267,7 +268,7 @@ export function socketTests<S extends Server>(
 
   test('there is a limit, which leaves places for requests', async () => {
     const server = await start()
-    const most = DUORYN_WAITING - DUORYN_WAITING / DUORYN_KEPT
+    const most = WAITING - WAITING / DUORYN_KEPT
     const all: Raw[] = []
     const statuses: string[] = []
     // As many at once as a server may have to open after a restart.
