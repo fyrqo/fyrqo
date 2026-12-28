@@ -40,14 +40,20 @@ export const DUORYN_MARK = '\u0001\n'
 export const DUORYN_MAIN = 'fyrqo-main'
 
 /**
- * `duoryn.workers`: processes of a server in Duoryn that compute at once. As many endless calculations stop the server until
- * their time is over, which is why there are far more than processors: fewer answer a little faster, and stop sooner.
+ * `duoryn.workers`: processes of a server in Duoryn that compute at once, so many for each processor of the machine that it
+ * runs on, up to `DUORYN_MOST_WORKERS`. Another one stands in for a calculation that takes long, but not at once: with
+ * fewer than these, short requests wait beside many long ones. With each one more, the slowest answers under full load
+ * take longer, as all of them share the processors.
  */
-export const DUORYN_WORKERS = 256
+export const DUORYN_WORKERS_EACH = 8
+/** At least so many, also in a container with a part of a processor. */
+export const DUORYN_WORKERS_LEAST = 8
+/** How the server that starts the program tells it their number, where the config has none. */
+export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
 /** Requests that may wait at once for the server behind one in Duoryn, each in a process beside the workers. */
 export const DUORYN_WAITING = 2048
-/** The oldest Duoryn that makes a server: in one of an older release each request that waits holds a worker. */
-export const DUORYN_SERVER_LEAST = '0.14.0'
+/** The oldest Duoryn that makes a server: with these few workers, long calculations stop one of an older release. */
+export const DUORYN_SERVER_LEAST = '0.16.0'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 512
 /** The server's program in `dist/server`. */
@@ -55,7 +61,7 @@ export const DUORYN_PROGRAM = 'app'
 /** The same in front of a Rust server, which has the other name, and with this ending the table of the app's files. */
 export const DUORYN_FRONT = 'fyrqo-front'
 /**
- * One place for so many of `DUORYN_WAITING` comes on top, for requests that wait in an endpoint of the program. As many
+ * One place for so many of `DUORYN_WAITING` comes on top, for requests that wait or compute for long in the program. As many
  * within it are not for WebSockets and event streams, which stay open: other requests still find a place.
  */
 export const DUORYN_KEPT = 8
@@ -65,6 +71,8 @@ export const DUORYN_SERVER_SECONDS = 86_400
 export const DUORYN_PATIENCE = 5000
 /** The largest request body that Duoryn takes. */
 export const DUORYN_BODY_LIMIT = 256 * 1024 * 1024
+/** Bytes of a request body that is read in no time: an endpoint that only computes a little gets no timer for it. */
+export const DUORYN_SHORT_BODY = 16_384
 /** The folder with the sockets of the JavaScript beside a server in Duoryn, and how many there are. */
 export const DUORYN_BEHIND = 'FYRQO_BEHIND'
 export const DUORYN_BEHIND_COUNT = 'FYRQO_BEHIND_COUNT'

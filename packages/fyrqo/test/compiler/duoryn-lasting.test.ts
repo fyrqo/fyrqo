@@ -17,7 +17,7 @@ private fn f_sum(asked: Asked, lines: List<Line>) -> Result<Answer> uses @needs@
     return Ok(f_text(total))
 }
 
-private fn f_text(value: Float) -> Answer { return jsonAnswer(200, shown(value)) }
+private fn f_text(value: Float) -> Answer { return jsonAnswer(200, js_number(value)) }
 
 private fn f_each(lines: List<Line>) -> Int {
     for line in lines { let _ = f_text(line.count) }
@@ -44,15 +44,49 @@ private fn f_other() -> Int { return f_one() }
 private fn f_duo() -> Result<Float> { return d0_primes(2.0) }
 `
 
+const endless = (body: string): boolean =>
+  lastingIn(`private fn f_it(asked: Asked, xs: List<Text>, x: Text) -> Result<Answer> uses @needs@ {
+    ${body}
+}
+
+private fn f_twice(x: Text) -> Text { return x + "for { while" }
+${Array.from({ length: 30 }, (_, i) => `\nprivate fn f_step${i}(x: Text) -> Text { return ${i ? `f_step${i - 1}(f_step${i - 1}(x))` : 'x'} }`).join('\n')}`)(
+    'f_it',
+  )
+
 test('an endpoint that repeats nothing is over soon, whatever it is asked', () => {
   const lasts = lastingIn(CODE)
-  for (const name of ['f_hello', 'f_sum', 'f_text']) expect(lasts(name), name).toBe(false)
+  for (const name of ['f_hello', 'f_text']) expect(lasts(name), name).toBe(false)
+  for (const body of [
+    'return Ok(jsonAnswer(200, "{" + ["\\"a\\":" + toJson(x), js_json(2.0)].join(",") + "}"))',
+    'let y = (match askedQuery("a") { Some(_v) { _v } None { None<Text>().getOr("") } })',
+    'if (1.0 * (2.0 + 3.0)) == 5.0 { return Ok(textAnswer(200, f_twice(f_twice(x)))) }',
+  ])
+    expect(endless(body), body).toBe(false)
 })
 
-test('one that repeats something, also through others, can take long', () => {
+test('whatever is not surely short can take long', () => {
   const lasts = lastingIn(CODE)
-  const all = ['each', 'range', 'while', 'calls', 'reads', 'self', 'one', 'other', 'duo']
-  for (const name of all) expect(lasts(`f_${name}`), name).toBe(true)
+  const all = ['sum', 'each', 'range', 'while', 'calls', 'reads', 'self', 'one', 'other', 'duo']
+  for (const name of [...all.map((of) => `f_${of}`), 'f_unknown'])
+    expect(lasts(name), name).toBe(true)
   // Whichever is asked for first.
   expect(lastingIn(CODE)('f_other')).toBe(true)
+  for (const body of [
+    'var y = x for i in xs { y = y + y }',
+    'return xs.map(i => i)',
+    'return xs.map(f_twice)',
+    'return xs.sorted()',
+    'return x.repeat(1000000).repeat(1000000)',
+    'return x.contains(x)',
+    'return x.replace("a", "b")',
+    'return regex("(a+)+$").matches(x)',
+    'return fetched(x)',
+    'return fetched<Text>(x)',
+    'return fetched (x)',
+    'return (xs[0])(x)',
+    'return js_remainder(5.0, 3.0)',
+    'return f_step29(x)',
+  ])
+    expect(endless(body), body).toBe(true)
 })

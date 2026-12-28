@@ -30,7 +30,7 @@ const written = (type: T): string => {
 }
 
 /** What every program begins with. `Box` holds an `Item`, so patterns and chains have somewhere to go. */
-const HEAD = `import { error, notFound } from 'fyrqo/server'
+export const HEAD = `import { error, notFound } from 'fyrqo/server'
 interface Item { id: number; name: string; note?: string; tags: string[]; ok: boolean }
 interface Box { item: Item; other: Item | null; sizes: number[]; label?: string }
 const LIMIT = 2.5 * 4
@@ -50,7 +50,7 @@ function ask(name: string, items: Item[]): Item {
 `
 
 /** Functions that give a value or nothing. TypeScript knows what a literal is, and finds a test of it a mistake. */
-const MAYBES = (['number', 'string', 'boolean', 'Item'] as const).flatMap((of) =>
+export const MAYBES = (['number', 'string', 'boolean', 'Item'] as const).flatMap((of) =>
   (['null', 'undefined'] as const).map((empty) => {
     const test = { number: 'x > 1', string: "x !== 'a'", boolean: 'x', Item: 'x.ok' }[of]
     return `const ${of}Or${empty} = (x: ${of}): ${of} | ${empty} => (${test} ? x : ${empty})`
@@ -63,7 +63,7 @@ const OPEN = {
   string: ['EMPTY', 'WORD', 'BLANKS'],
   boolean: ['YES', 'NO'],
 } as const
-const OPENED = `const ZERO: number = 0, ONE: number = 1, HALF: number = 0.5, BIG: number = 1e21
+export const OPENED = `const ZERO: number = 0, ONE: number = 1, HALF: number = 0.5, BIG: number = 1e21
 const MINUS: number = -0, LOST: number = 0 / 0, ENDLESS: number = -1 / 0
 const EMPTY: string = '', WORD: string = 'a', BLANKS: string = ' b\\t'
 const YES: boolean = true, NO: boolean = false
@@ -123,8 +123,33 @@ const TEXTS = [
   "'a,b,,c'",
   "'1'",
   "'\\u00a0n\\n'",
+  "'İß ΑΣ'",
+  "'e\\u0301Ǆ\\uffff'",
   "'x-y'",
   `'"q"'`,
+]
+
+/** What is made of a text `#`, where another one is `@` and a number `~`. */
+const TEXT_OF_TEXT = [
+  '#.toUpperCase()',
+  '#.toLowerCase()',
+  '#.slice(~)',
+  '#.slice(0, ~)',
+  '#.padStart(5)',
+  "#.padStart(4, 'ab')",
+  '#.padEnd(6, @)',
+  '(#[~] ?? @)',
+  "(#[0] ?? '')",
+]
+const NUMBER_OF_TEXT = ['#.length', '#.indexOf(@)', '#.indexOf(@, ~)', '(#.length % 3)']
+const TEST_OF_TEXT = [
+  '(# < @)',
+  '(# >= @)',
+  '#.includes(@, ~)',
+  '#.startsWith(@, ~)',
+  '#.endsWith(@, ~)',
+  "(#[~] === 'a')",
+  "(#[0] !== 'é')",
 ]
 
 /** What leaves a loop. */
@@ -320,6 +345,7 @@ class Program {
       string: ["#.split('a').length", "(# === 'a' ? 1 : 0)"],
       Item: ['rank(#.id)', '#.tags.length', '(#.ok ? 0 : 1)', '(#.note ? 1 : -0)'],
     }
+    if (of === 'string' && this.chance(0.5)) return `[...${this.list(of, depth - 1)}].sort()`
     const keys = by[written(of)]
     if (!keys) return `[...${this.list(of, depth - 1)}].reverse()`
     const key = (): string => {
@@ -370,8 +396,19 @@ class Program {
     return `{ ${fields.join(', ')} }`
   }
 
+  /** One of the `ways` to ask something of a text. */
+  private ofText(ways: readonly string[], depth: number): string {
+    // A written text at a written place is nothing that TypeScript lets pass.
+    const text = () => `(${this.open('string', depth - 1)})`
+    return this.pick(ways)
+      .replaceAll('#', text())
+      .replaceAll('@', text())
+      .replaceAll('~', this.of('number', depth - 1))
+  }
+
   private number(depth: number): string {
     if (depth < 1) return this.pick(NUMBERS)
+    if (this.chance(0.12)) return this.ofText(NUMBER_OF_TEXT, depth)
     const one = () => this.of('number', depth - 1)
     switch (this.int(15)) {
       case 0:
@@ -415,6 +452,7 @@ class Program {
 
   private string(depth: number): string {
     if (depth < 1) return this.pick(TEXTS)
+    if (this.chance(0.2)) return this.ofText(TEXT_OF_TEXT, depth)
     const one = () => this.of('string', depth - 1)
     switch (this.int(15)) {
       case 0:
@@ -451,6 +489,7 @@ class Program {
 
   private boolean(depth: number): string {
     if (depth < 1) return this.pick(['true', 'false'])
+    if (this.chance(0.12)) return this.ofText(TEST_OF_TEXT, depth)
     const one = () => this.of('boolean', depth - 1)
     switch (this.int(13)) {
       case 0:
@@ -702,6 +741,9 @@ class Program {
           'a,b,,c',
           '1',
           '\u00a0n\n',
+          'İß ΑΣ',
+          'a🎉🎈',
+          '\ufffde\u0301',
           'base',
           `t${this.int(9)}`,
           'x-y',
@@ -740,44 +782,5 @@ export function randomFile(
   return {
     source: `${HEAD}${OPENED}${MAYBES.join('\n')}\n${cases.map(({ code }) => code).join('\n')}\n`,
     cases,
-  }
-}
-
-/** Every declaration of `code` for other files. */
-const exported = (code: string): string =>
-  code.replace(/^(?=(interface|const|function) )/gm, 'export ')
-
-/** The names of the values in `code` that begin a line. */
-const declared = (code: string): string[] =>
-  [...code.matchAll(/^(?:const|function) (.*)$/gm)].flatMap(([, line = '']) =>
-    [...line.matchAll(/(?:^|, )(\w+)(?=: \w+ =|: \w+\[\] =| = |\()/g)].map(([, name = '']) => name),
-  )
-
-/**
- * The same functions in several files that import each other: half of them in one of their own, what they share in
- * another one, and all of that through a file which has nothing but `export … from`.
- */
-export function inFiles(cases: readonly Case[]): { source: string; more: Record<string, string> } {
-  const limit = 'const LIMIT = 2.5 * 4\n'
-  const shared = `${HEAD.replace(limit, '')}${OPENED}${MAYBES.join('\n')}\n`
-  const names = declared(shared)
-  // `clip` goes by another name on its way, and `LIMIT` comes from the file that imports all others.
-  const taken = names.map((name) => (name === 'clip' ? 'cut as clip' : name)).join(', ')
-  const all = `import { type Box, type Item, ${taken} } from './duo-all.ts'\n`
-  const answers = "import { error, notFound } from 'fyrqo/server'\n"
-  const isOwn = (_: Case, i: number): boolean => i % 2 === 0
-  const away = cases.filter((one, i) => !isOwn(one, i))
-  const others = away.map(({ name }) => `${name} as other_${name}`).join(', ')
-  const own = cases.map((one, i) =>
-    isOwn(one, i) ? one.code : one.passes.replace('other.', 'other_'),
-  )
-  return {
-    source: `${answers}${all}import { ${others} } from './duo-all.ts'\nexport ${limit}${own.join('\n')}\n`,
-    more: {
-      'duo-shared.ts': `import { LIMIT } from './app.ts'\n${exported(shared)}`,
-      'duo-part.ts': `${answers}${all}import { LIMIT } from './app.ts'\n${away.map(({ code }) => code).join('\n')}\n`,
-      'duo-all.ts':
-        "export * from './duo-shared.ts'\nexport { clip as cut } from './duo-shared.ts'\nexport * from './duo-part.ts'\n",
-    },
   }
 }

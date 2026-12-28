@@ -5,10 +5,10 @@
 A server in Duoryn holds no worker for a request that waits. It takes 1,000 open streams at once, where it took 224 before,
 and answers its own endpoints beside them as fast as without them.
 
-Changes (Servers): `fyrqo build --runtime duoryn` needs Duoryn 0.14.0 or newer. With an older compiler the build stops and
+Changes (Servers): `fyrqo build --runtime duoryn` needs Duoryn 0.16.0 or newer. With an older compiler the build stops and
 says so. Functions in `.duo` files on the other runtimes need no newer one.
 
-**What to do:** get the portable edition of 0.14.0 and name it in `duoryn.compiler`, also in your CI.
+**What to do:** get the portable edition of 0.16.0 and name it in `duoryn.compiler`, also in your CI.
 
 Changes (Servers): with `--runtime duoryn`, `duoryn.workers` is how many requests can compute at once. Requests that wait
 for the JavaScript come on top, about 2,048 of them. Before, each of them held one of the workers, and the 225th got a
@@ -20,5 +20,5 @@ Changes (Servers): with `--runtime duoryn`, an endpoint that Duoryn answers and 
 Changes (Servers): with `--runtime duoryn`, the JavaScript or the Rust server behind the program gets all headers of a
 request. Before, it got the common ones and those whose names stood in the code of the app.
 
-Changes (Servers): with `--runtime duoryn`, the 502 for an answer with more than 8 KB of headers has none of them. Before,
-it could have some, cookies included.
+Changes (Servers): with `--runtime duoryn`, the headers of one answer take up to 32 KB, where it was 8 KB. The 502 for an
+answer with more has none of them. Before, it could have some, cookies included.

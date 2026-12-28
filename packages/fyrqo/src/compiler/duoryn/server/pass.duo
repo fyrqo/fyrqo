@@ -34,14 +34,14 @@ private fn headOf(data: Bytes) -> Result<Head> {
         let end = data.indexOf("\r\n", at)
         let colon = data.indexOf(":", at)
         if colon >= end { return Err("a header without a name") }
-        let name = lossyText(data.slice(at, colon)).lower()
+        let name = lossyText(data.slice(at, colon)).asciiLower()
         var from = colon + 1
         while from < end && data[from] == 32 { from += 1 }
         let value = data.slice(from, end)
         match name {
             "content-length" { head.length = parseInt(lossyText(value))? }
             "transfer-encoding" { head.chunked = true }
-            "connection" { if lossyText(value).lower() == "close" { head.keep = false } }
+            "connection" { if lossyText(value).asciiLower() == "close" { head.keep = false } }
             "content-type" { head.kind = lossyText(value) }
             "keep-alive", "date" { }
             else { head.lines.push(data.slice(at, end)) }
@@ -55,7 +55,7 @@ private fn headOf(data: Bytes) -> Result<Head> {
 private const OURS: List<Text> = ["connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "x-fyrqo-peer"]
 
 /// Whether the visitor asks for a WebSocket. No other protocol goes on.
-fn wantsSocket() -> Bool uses net { return requestHeader("upgrade").lower() == "websocket" }
+fn wantsSocket() -> Bool uses net { return requestHeader("upgrade").asciiLower() == "websocket" }
 
 /// The request as it goes on, with all other headers as they came. The two servers are one to a visitor, so also a header
 /// that `connection` names goes on: the app sees what it would see without this server.
@@ -70,7 +70,7 @@ private fn asked(request: Request) -> Bytes uses net {
     if wantsSocket() {
         out += "upgrade: websocket\r\n".asBytes()
         // Only where the visitor has it: what a request without it gets is up to the app.
-        if requestHeader("connection").lower().split(",").map(part => part.trim()).contains("upgrade") { out += "connection: upgrade\r\n".asBytes() }
+        if requestHeader("connection").asciiLower().split(",").map(part => part.trim()).contains("upgrade") { out += "connection: upgrade\r\n".asBytes() }
     }
     if request.body.len > 0 || request.method == "POST" || request.method == "PUT" || request.method == "PATCH" { out += ("content-length: " + intText(request.body.len) + "\r\n").asBytes() }
     out += "\r\n".asBytes()

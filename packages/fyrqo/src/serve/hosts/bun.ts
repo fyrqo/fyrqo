@@ -1,13 +1,13 @@
 import './bun-responses.ts'
 import cluster from 'node:cluster'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, statSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { watchBody } from '../failures.ts'
-import type { Files } from '../files.ts'
+import { type FilePart, partOf } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
@@ -50,21 +50,30 @@ const cannotListen = (address: Address, e: unknown, option = ''): Error =>
 /** The largest body that Bun takes unless it is told otherwise. */
 const BUN_BODY_BYTES = 128 * 1024 * 1024
 
-/** `Bun.file` streams with sendfile where it can. */
-export const bunFiles: Files = {
-  async stat(path) {
-    const file = Bun.file(path)
-    try {
-      const info = await file.stat()
-      return info.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : null
-    } catch {
-      return null
-    }
-  },
-  body(path, start, end) {
-    const file = Bun.file(path)
-    return start === 0 && end === file.size - 1 ? file : file.slice(start, end + 1)
-  },
+/** Where Linux gives an open file once more, whatever has its name by now. */
+const OPEN_FILES = '/proc/self/fd'
+
+/** A name by which Bun opens the very file that is open as `part.fd`. */
+function nameOf({ fd, path }: FilePart): string | undefined {
+  if (existsSync(OPEN_FILES)) return `${OPEN_FILES}/${fd}`
+  // Elsewhere it is still the file's own, or the stream sends it.
+  const now = statSync(path, { throwIfNoEntry: false })
+  const open = fstatSync(fd)
+  return now?.ino === open.ino && now.dev === open.dev ? path : undefined
+}
+
+/**
+ * `response` with `Bun.file` in place of a file's stream: Bun sends that faster, and with its length. It does not close
+ * a file that it gets open, so it opens this one again, as soon as it has the answer and before anything else runs.
+ */
+export function withBunFile(response: Response): Response {
+  const part = partOf(response)
+  const name = part && nameOf(part)
+  if (!name) return response
+  part.take()
+  setImmediate(closeSync, part.fd)
+  const { status, headers } = response
+  return new Response(Bun.file(name).slice(part.start, part.end + 1), { status, headers })
 }
 
 export { bunUpgrader }
@@ -197,7 +206,7 @@ function openAll(
       if (!bodies.has(response) && isEventStream(response)) streams.add(request, srv)
       if (spared) limit.out(request, srv, fileAnswers.has(response))
       else limit.end(request, srv, size, fileAnswers.has(response))
-      return response
+      return withBunFile(response)
     }
     const sentLater = (
       answered: Promise<Response>,
@@ -382,7 +391,6 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
   }
   const others = await joinOthers(app)
   const server = serverWith(app, opts, {
-    files: bunFiles,
     host: 'bun',
     // Older ones take the first of the lines for the address. HTTP/3 comes another way.
     oneHost: Bun.semver.satisfies(Bun.version, '>=1.5.0') && !tls?.http3,

@@ -191,7 +191,7 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     expect(got.match(/\/api\/echo\/(one|two)/g)).toEqual(['/api/echo/one', '/api/echo/two'])
   })
 
-  test('long headers of an answer arrive, and past 8 KB there is an error and no half answer', async () => {
+  test('long headers of an answer arrive, and past 32 KB there is an error and no half answer', async () => {
     const { duo, alone } = servers()
     const ask = async ({ url }: Server, size: number) => {
       const answer = await fetch(`${url}/api/heads?size=${size}`)
@@ -199,10 +199,10 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
       const long = headers.get('content-security-policy')
       return [answer.status, long?.length, headers.getSetCookie(), await answer.text()]
     }
-    expect(await ask(duo, 7500)).toEqual(await ask(alone, 7500))
-    const [status, long, cookies] = await ask(duo, 9000)
+    expect(await ask(duo, 31_000)).toEqual(await ask(alone, 31_000))
+    const [status, long, cookies] = await ask(duo, 33_000)
     expect([status, long, cookies]).toEqual([502, undefined, []])
-    expect(duo.said()).toContain('at most 8192 bytes')
+    expect(duo.said()).toContain('at most 32768 bytes')
     expect((await ask(duo, 10))[0]).toBe(200)
   })
 

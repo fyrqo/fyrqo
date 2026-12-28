@@ -19,7 +19,7 @@ import {
   splitTitle,
   toNodes,
 } from '../../src/cli/og.ts'
-import { bunFiles } from '../../src/serve/hosts/bun.ts'
+import { nodeFiles } from '../../src/serve/files.ts'
 import { serveStatic } from '../../src/serve/static.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -203,10 +203,10 @@ describe('og', () => {
     const options = { site: 'https://acme.dev' }
     await generatePreviews({ root, clientDir: dir, paths, options, log: () => {} })
     for (const path of paths) {
-      const html = await serveStatic(new Request(`https://acme.dev${path}`), { dir }, bunFiles)
+      const html = await serveStatic(new Request(`https://acme.dev${path}`), { dir }, nodeFiles)
       const image = readHead((await html?.text()) ?? '').images[0] ?? ''
       expect(image).toBe(`https://acme.dev/og${path}.png`)
-      const answer = await serveStatic(new Request(image), { dir }, bunFiles)
+      const answer = await serveStatic(new Request(image), { dir }, nodeFiles)
       expect([answer?.status, answer?.headers.get('content-type')]).toEqual([200, 'image/png'])
     }
   }, 60_000)

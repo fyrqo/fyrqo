@@ -13,8 +13,8 @@ import {
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
-import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
-import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { isUpgraded, limitBody, nodeFiles, profileOf, profileResponse, serveStatic } from '#serve'
+import { bunMemory, bunProfiler, bunUpgrader, bunWebSocket, withBunFile } from '#serve/bun'
 import { decodedOr } from '#server'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
@@ -122,7 +122,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const say = options.label ? `${options.label}: ` : ''
   const settings = new DevConfig(root, overrides, options.service)
   let config = await settings.read(options.initial)
-  let assets = publicFiles(config, bunFiles)
+  let assets = publicFiles(config, nodeFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
   // What the app's code sees of the process, as a built server gives it: a service has its own variables only.
   const variables = (): Record<string, string> =>
@@ -442,9 +442,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       }
       const prior = retired
       const file =
-        (clientDir ? await serveStatic(request, { dir: clientDir, ...files }, bunFiles) : null) ??
+        (clientDir ? await serveStatic(request, { dir: clientDir, ...files }, nodeFiles) : null) ??
         (prior && url.pathname.startsWith(config.assetsPrefix)
-          ? await serveStatic(request, { dir: join(prior, 'client'), ...files }, bunFiles)
+          ? await serveStatic(request, { dir: join(prior, 'client'), ...files }, nodeFiles)
           : null) ??
         (await serveStatic(request, { dir: config.publicDir, ...files }, assets))
       if (file) return file
@@ -554,7 +554,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           if (config.backend.crate !== next.backend.crate) rustDirty = true
           translations.cancel()
           config = next
-          assets = publicFiles(config, bunFiles)
+          assets = publicFiles(config, nodeFiles)
           closeSources()
           closeSources = watchSources(config, schedule, markRust)
         } catch (e) {
@@ -717,11 +717,12 @@ export function serveDev(
           if (refusal) return refusal
           srv.timeout(request, 0)
           // The server upgrades and times out the request it was given, whatever the app was handed.
-          return to.app.fetch(to.request, {
+          const answer = await to.app.fetch(to.request, {
             remoteAddress: srv.requestIP(request)?.address,
             upgrade: (_r, o) => srv.upgrade(request, o),
             timeout: (_r, s) => srv.timeout(request, s),
           })
+          return answer && withBunFile(answer)
         },
         websocket: {
           // Those of the app's channels, all of them. They let a page's live updates be.

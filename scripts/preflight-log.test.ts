@@ -36,3 +36,37 @@ test('a short log is shown once, and a very long error by its end', () => {
   expect(shown.slice(0, 2)).toEqual(['line 921', 'line 922'])
   expect(shown.slice(79, 81)).toEqual(['(fail) a page', ''])
 })
+
+test('a failed Rust test is shown with its panic, which stands before the log of the servers', () => {
+  const panics = Array.from({ length: 300 }, () => 'this handler panics')
+  const log = [
+    'test a ... FAILED',
+    '',
+    'failures:',
+    '',
+    '---- a stdout ----',
+    ...panics,
+    'called `Result::unwrap()` on an `Err` value: TimedOut',
+    '---- b stdout ----',
+    'assertion failed',
+    '',
+    'failures:',
+    '    a',
+    '    b',
+    '',
+    'test result: FAILED. 0 passed; 2 failed',
+    ...Array.from({ length: 400 }, () => '[fyrqo] route /of/[name]'),
+    'error: test failed',
+  ]
+  const shown = endOfLog(log.join('\n')).split('\n')
+  expect(shown[0]).toBe('---- a stdout ----')
+  expect(shown.slice(80, 85)).toEqual([
+    'called `Result::unwrap()` on an `Err` value: TimedOut',
+    '---- b stdout ----',
+    'assertion failed',
+    '',
+    '[fyrqo] route /of/[name]',
+  ])
+  expect(shown.at(-1)).toBe('error: test failed')
+  expect(shown).toHaveLength(284)
+})

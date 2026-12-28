@@ -6,7 +6,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import cluster from 'node:cluster'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import {
@@ -23,8 +23,12 @@ import {
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
   DUORYN_LISTENS,
+  DUORYN_MOST_WORKERS,
   DUORYN_PRIORITY,
   DUORYN_SOCKET_ENV,
+  DUORYN_WORKERS_EACH,
+  DUORYN_WORKERS_ENV,
+  DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
@@ -32,6 +36,7 @@ import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
+import { availableCpu } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 
@@ -82,6 +87,13 @@ function endsWithThis(): string[] {
 const tool = (name: string): string | undefined =>
   ['/usr/bin', '/bin'].map((dir) => join(dir, name)).find((file) => existsSync(file))
 
+/** How many requests the program computes at once on `cores`, where the config does not say it. */
+export const frontWorkers = (cores: number): number =>
+  Math.min(
+    DUORYN_MOST_WORKERS,
+    Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores * DUORYN_WORKERS_EACH)),
+  )
+
 /** The program with the public port. */
 class Program implements InFront {
   private child: ChildProcess | undefined
@@ -120,6 +132,7 @@ class Program implements InFront {
         [ENV_HOST]: tcp ? address.host : addressText(address),
         [DUORYN_BEHIND]: this.folder,
         [DUORYN_BEHIND_COUNT]: String(this.count),
+        [DUORYN_WORKERS_ENV]: String(frontWorkers(availableCpu(availableParallelism()))),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
       },

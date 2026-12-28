@@ -76,10 +76,10 @@ export function publicFiles(
   const allowed = config.publicAssets
   if (!allowed) return files
   return {
-    body: files.body,
     async stat(file) {
       return allowedAsset(config.publicDir, file, allowed) ? files.stat(file) : null
     },
+    open: (file) => (allowedAsset(config.publicDir, file, allowed) ? files.open(file) : null),
   }
 }
 

@@ -52,6 +52,9 @@ With the [`etag()` plugin](/docs/plugins#built-in-plugins) (`app.etag: true` bef
 Static files get `Last-Modified` either way, with a 304 for `If-Modified-Since`; `server.static.lastModified: false`
 turns that off.
 
+Fyrqo's own servers read static files from the local disk: keep a folder on a network disk behind your CDN or a cache.
+A file that you replace while the server runs is sent with its own date and length.
+
 ## Compression
 
 Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the config asks, since a reverse proxy or

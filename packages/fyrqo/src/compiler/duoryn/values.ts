@@ -23,6 +23,7 @@ import { json, keysOf, valuesOf } from './json.ts'
 import { method } from './methods.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
+import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import {
   type Code,
   fieldName,
@@ -59,7 +60,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'number':
       return literalNumber(value.value)
     case 'text':
-      return { code: literal(p, value.value), type: TEXT }
+      return { code: literal(p, value.value), type: TEXT, plain: isPlain(value.value) }
     case 'name':
       return name(p, value)
     case 'helper':
@@ -91,7 +92,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'field':
       return field(p, value)
     case 'item':
-      return item(p, value)
+      return item(p, value, false)
     case 'chain':
       return chain(p, value)
     case 'maybe':
@@ -133,7 +134,9 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'setHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
-      return p.refuse(DUORYN.unfinished())
+      return value.waits === undefined
+        ? p.refuse(DUORYN.unfinished())
+        : p.refuse(DUORYN.waits(), value.waits)
   }
 }
 
@@ -146,6 +149,10 @@ function sort(p: Printer, { of, keys, at }: Of<'sort'>): Code {
   if (type.is !== 'list') return p.refuse(DUORYN.method('sort'))
   // `sort` puts what is `undefined` last, without asking the comparison.
   if (!keys || missing(type.of)) return p.refuse(DUORYN.sortOrder())
+  if (keys === 'text') {
+    if (type.of.is !== 'text') return p.refuse(DUORYN.sortOrder())
+    return { code: p.js('js_sorted', list.code), type, own: true }
+  }
   const code = [...keys].reverse().reduce((sorted, { item, takes, value, descending }) => {
     const name = p.fresh(nameIn(takes, item, 'item'))
     const { risks } = p
@@ -261,23 +268,25 @@ export function math(p: Printer, operator: MathOperator, left: Code, right: Code
   if (operator === '**') p.refuse(DUORYN.power())
   const whole = operator === '%' ? wholeRest(p, left, right) : wholeSum(operator, left, right)
   if (whole) return whole
-  if (operator === '%')
-    return { code: p.js('js_remainder', numeric(p, left), numeric(p, right)), type: NUMBER }
   return { code: `(${numeric(p, left)} ${operator} ${numeric(p, right)})`, type: NUMBER }
 }
 
 const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
-  const [a, b] = [p.value(left), p.value(right)]
+  const [a, b] = [side(p, left, right), side(p, right, left)]
   p.here = at
   const whole = wholeCompare(operator, a, b)
   if (whole) return flag(whole)
   if (ORDER.has(operator)) {
-    if (a.type.is === 'text' && b.type.is === 'text') p.refuse(DUORYN.textOrder())
+    if (present(a.type).is === 'text' && present(b.type).is === 'text')
+      return flag(ordered(p, operator, a, b))
     return flag(`(${numeric(p, a)} ${operator} ${numeric(p, b)})`)
   }
-  const equal = equals(p, a, b, operator === '==' || operator === '!=')
+  const equal =
+    isLetter(a, right) ??
+    isLetter(b, left) ??
+    equals(p, a, b, operator === '==' || operator === '!=')
   return flag(operator.startsWith('!') ? `(!${equal})` : equal)
 }
 
@@ -601,7 +610,9 @@ function field(p: Printer, { of, name, at }: Of<'field'>): Code {
     if (name === 'length') return wholeNumber(`${code}.len`)
     if (isIndex(name)) return at0(p, on, literalNumber(Number(name)))
   }
-  if (type.is === 'text') p.refuse(DUORYN.textLength(`.${name}`))
+  if (type.is === 'text' && name === 'length') return lengthOf(p, on)
+  if (type.is === 'text' && isIndex(name))
+    return letterOf(p, on, literalNumber(Number(name)), false)
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
   const has = type.is === 'record' ? type.fields.get(name) : undefined
   if (!has) return p.refuse(DUORYN.method(name))
@@ -623,12 +634,16 @@ function at0(p: Printer, on: Code, index: Code): Code {
   return { code: found, type: maybe(of, 'undefined'), ...originOf(on) }
 }
 
-function item(p: Printer, { of, index, at }: Of<'item'>): Code {
+/** `of[index]`. `compared`: with what is no half of a character (`positions.ts`). */
+export function item(p: Printer, { of, index, at }: Of<'item'>, compared: boolean): Code {
   const on = p.value(of)
   const key = p.value(index)
   p.here = at
   there(p, on)
-  if (on.type.is === 'text') p.refuse(DUORYN.textLength('[]'))
+  if (on.type.is === 'text') {
+    numeric(p, key)
+    return letterOf(p, on, key, compared)
+  }
   if (on.type.is === 'unclear') p.refuse(DUORYN.type(on.type.what))
   if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
   return at0(p, on, key)

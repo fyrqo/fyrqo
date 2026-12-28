@@ -388,7 +388,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
-| `duoryn.workers` | `number` | `256` | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them. |
+| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -751,6 +751,11 @@ These can't be changed, and this is why.
 | `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |
 | `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
 | `HTTP3_SILENCE` | `2000` | QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives. |
+| `STATIC_AT_ONCE_BYTES` | `65536` | Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces. |
+| `DISK_LATE_MS` | `2` | Decides only how a file is read, never what is sent. A local disk takes far less, and a network disk more for each file. |
+| `DISK_LATE_FILES` | `3` | As `DISK_LATE_MS`. On a busy machine a process that waits for its processor looks like a slow disk, but not so often in a row. |
+| `DISK_LATE_WITHIN` | `4` | As `DISK_LATE_FILES`. |
+| `DISK_LATE_PAUSE` | `5000` | As `DISK_LATE_MS`. A slow disk holds up the other requests once in this time, for one file. |
 | `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent. |
 | `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
 | `COMPRESS_COPY_RUNS` | `2` | Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start. |
@@ -907,7 +912,7 @@ These can't be changed, and this is why.
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
-| `DUORYN_SERVER_LEAST` | `"0.14.0"` | What an older release of Duoryn can not do, which no option changes. |
+| `DUORYN_SERVER_LEAST` | `"0.16.0"` | What an older release of Duoryn can not do, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
@@ -925,6 +930,7 @@ These can't be changed, and this is why.
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |
+| `DUORYN_SHORT_BODY` | `16384` | Decides only whether a request has a timer of its own. A body this short is read and checked in no time. |
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
 | `DUORYN_KEPT` | `8` | Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow. |
@@ -934,6 +940,7 @@ These can't be changed, and this is why.
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |
 | `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |
 | `DUORYN_BEHIND_COUNT` | `"FYRQO_BEHIND_COUNT"` | As `DUORYN_BEHIND`. |
+| `DUORYN_WORKERS_ENV` | `"FYRQO_FRONT_WORKERS"` | As `DUORYN_BEHIND`. The config has `duoryn.workers`. |
 | `DUORYN_ALL_BEHIND` | `"FYRQO_BEHIND_ALL"` | As `DUORYN_BEHIND`. |
 | `DUORYN_SOCKET_ENV` | `"FYRQO_BEHIND_SOCKET"` | As `DUORYN_BEHIND`, for the processes with the JavaScript. |
 | `DUORYN_LISTENS` | `"fyrqo listens on "` | As `DUORYN_BEHIND`: the first line of the program. |

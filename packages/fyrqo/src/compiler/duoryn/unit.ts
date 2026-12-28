@@ -199,15 +199,16 @@ export class Unit {
   }
 
   private walk({ name, at, node }: Item): Known {
-    if (node.async === true || node.generator === true)
-      this.refuse(DUORYN.asyncFunction(), node.start)
+    if (node.generator === true) this.refuse(DUORYN.generator(), node.start)
     if (at === node.start) this.refuse(DUORYN.unnamed(), at)
     const signature = this.types.signature(at)
     if (node.typeParameters || signature?.generic) this.refuse(DUORYN.generic(), at)
     this.check(node)
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
-    const fn = this.walked(() => functionOf(ctx, this.scope(), node, name, false, undefined))
+    const fn = this.walked(() =>
+      functionOf(ctx, this.scope(), node, name, node.async === true, undefined),
+    )
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(fn, signature.params)
     return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn) }

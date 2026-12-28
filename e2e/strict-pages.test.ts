@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type Browser, chromium, type Page } from 'playwright-core'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 
@@ -102,7 +102,7 @@ async function serve(
   const server = Bun.serve({
     port: 0,
     fetch: async (request) =>
-      (await serveStatic(request, { dir, headers }, bunFiles)) ?? handler(request),
+      (await serveStatic(request, { dir, headers }, nodeFiles)) ?? handler(request),
   })
   servers.push(server)
   return `http://localhost:${server.port}`

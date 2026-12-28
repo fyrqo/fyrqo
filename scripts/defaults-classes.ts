@@ -142,6 +142,19 @@ export const CLASSES: Record<string, DefaultClass> = {
   COMPRESS_CACHE_ENTRY_BYTES: option(
     '`server.compression.cacheEntries`: more copies may take more memory',
   ),
+  STATIC_AT_ONCE_BYTES: fixed(
+    'Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces.',
+  ),
+  DISK_LATE_MS: fixed(
+    'Decides only how a file is read, never what is sent. A local disk takes far less, and a network disk more for each file.',
+  ),
+  DISK_LATE_FILES: fixed(
+    'As `DISK_LATE_MS`. On a busy machine a process that waits for its processor looks like a slow disk, but not so often in a row.',
+  ),
+  DISK_LATE_WITHIN: fixed('As `DISK_LATE_FILES`.'),
+  DISK_LATE_PAUSE: fixed(
+    'As `DISK_LATE_MS`. A slow disk holds up the other requests once in this time, for one file.',
+  ),
   COMPRESS_COPY_BYTES: fixed(
     'Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent.',
   ),
@@ -589,6 +602,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_BODY_LIMIT: fixed(
     'More than this Duoryn does not take. `server.limits.bodyBytes` sets less.',
   ),
+  DUORYN_SHORT_BODY: fixed(
+    'Decides only whether a request has a timer of its own. A body this short is read and checked in no time.',
+  ),
   DUORYN_SERVER_SECONDS: fixed(
     'More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`.',
   ),
@@ -610,6 +626,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Between the entry of a build and the program it starts, which one build writes.',
   ),
   DUORYN_BEHIND_COUNT: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_WORKERS_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.workers`.'),
   DUORYN_ALL_BEHIND: fixed('As `DUORYN_BEHIND`.'),
   DUORYN_SOCKET_ENV: fixed('As `DUORYN_BEHIND`, for the processes with the JavaScript.'),
   DUORYN_LISTENS: fixed('As `DUORYN_BEHIND`: the first line of the program.'),

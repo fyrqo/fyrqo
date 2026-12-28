@@ -19,10 +19,11 @@ import {
 import type { HelperName } from './helpers.ts'
 import { named } from './names.ts'
 import { made, own } from './origin.ts'
+import { countedOnce } from './positions.ts'
 import { changesAnswers, REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
-import { condition, written } from './values.ts'
+import { condition, item, type Of, written } from './values.ts'
 import { notCounting, wholeNumber } from './whole.ts'
 
 /** An expression in Duoryn and what it always is. */
@@ -40,6 +41,12 @@ export interface Code {
   readonly own?: boolean
   /** What `catch` gave: the text of the error. */
   readonly error?: true
+  /** A text that has only ASCII. */
+  readonly plain?: boolean
+  /** The variable with the units of a text that a loop asks for positions. */
+  readonly units?: string
+  /** The unit of a letter that is only compared, so that it needs no text of its own. */
+  readonly unit?: () => string
 }
 
 /** A function of the module, for those that call it. */
@@ -53,6 +60,8 @@ export interface Called {
   readonly own: boolean
   /** An endpoint, which has the request as its first parameter. */
   readonly endpoint?: boolean
+  /** It does more than give a result, which its first line has to say. */
+  readonly acts?: boolean
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -74,6 +83,10 @@ export interface Around {
   recurses(to: string): boolean
   /** The function gives something that it does not have for itself. */
   shares(): void
+  /** The function may cut through a character, which only JavaScript can do. */
+  cuts(): void
+  /** It is known to do that, so an error in it can be `HALF`. */
+  readonly halves: boolean
   constant(path: string, at: number): Code
 }
 
@@ -150,6 +163,8 @@ export class Printer {
   private readonly unsure = new Set<string>()
   /** The variables that hold more than whole numbers which count. */
   private readonly uneven: ReadonlySet<string>
+  /** The variables whose units are counted where they get their value. */
+  private readonly counted: ReadonlySet<string>
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
@@ -174,6 +189,7 @@ export class Printer {
     this.here = at
     this.changed = changedInside(form)
     this.uneven = notCounting(form)
+    this.counted = countedOnce(form)
   }
 
   refuse(refusal: Refusal, at = this.here): never {
@@ -230,6 +246,15 @@ export class Printer {
     return `${code} = ${whole}`
   }
 
+  /** The units of the text in the variable `name` of the form, where a loop asks for them. */
+  units(name: string): string[] {
+    const held = this.names.get(name)
+    if (!held || held.type.is !== 'text' || held.units || !this.counted.has(name)) return []
+    const units = this.fresh(`${name}_units`)
+    this.hold(name, { ...held, units })
+    return [`let ${units} = ${this.js(held.plain ? 'js_plain' : 'js_units', held.code)}`]
+  }
+
   /** What the variable `name` of the form holds, whichever of its values that is. */
   variable(name: string, code: string, type: Type): Code {
     return { code, type, made: !this.mixed.made.has(name), own: !this.mixed.own.has(name) }
@@ -272,6 +297,12 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     return written(this, value, want)
+  }
+
+  /** `text[index]` that is compared with what is no half of a character. */
+  compared(value: Of<'item'>): Code {
+    this.here = value.at
+    return item(this, value, true)
   }
 
   /** The value as one of the type `want`. */
@@ -410,6 +441,16 @@ export class Printer {
     return `(match ${code} { Ok(${value}) { ${value} } Err(${reason}) { ${other} } })`
   }
 
+  /** What `code` gives, which is the error of a cut through a character in its place (`HALF`). */
+  cut(code: string): string {
+    this.around.cuts()
+    if (this.throws || !this.gives) return this.risky(code)
+    // It is written once more, as one that throws.
+    this.risks++
+    this.leaves++
+    return code
+  }
+
   /** Runs `write` for what stands in `loop`. */
   within<T>(loop: Loop, write: () => T): T {
     this.loops.push(loop)
@@ -532,7 +573,7 @@ function functionOnce(
           : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
       )
   }
-  const uses = called.endpoint ? ` uses ${ENDPOINT_NEEDS}` : ''
+  const uses = called.acts ? ` uses ${ENDPOINT_NEEDS}` : ''
   const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}${uses}`
   return `${head} {\n${lines.map((line) => `${indent(line)}\n`).join('')}}`
 }

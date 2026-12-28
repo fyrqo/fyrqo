@@ -4,9 +4,11 @@ import type { Value } from '../targets/form.ts'
 import { FLAG, listOf, missing, NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
 import { text } from './names.ts'
 import { itemsOf } from './origin.ts'
+import { cutOf, unitsOf } from './positions.ts'
 import type { Code, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { asText, joined, type Of, there } from './values.ts'
+import { wholeNumber } from './whole.ts'
 
 /** What a method is written from. */
 interface Given {
@@ -18,16 +20,63 @@ interface Given {
 
 const argument = ({ p }: Given, what: string): never => p.refuse(DUORYN.argument(what))
 
-/** The only argument, which is a text. */
-function part(given: Given): string {
+/** The first argument, which is a text. */
+function sought(given: Given): string {
   const { p, name, args } = given
-  const [first, second] = args
+  const [first] = args
   if (!first) return argument(given, `\`.${name}()\` takes a text here.`)
-  if (second)
-    return argument(given, `The second argument of \`.${name}()\` has no Duoryn form yet.`)
   const { code, type } = there(p, p.value(first))
   return type.is === 'text' ? code : argument(given, `\`.${name}()\` takes a text here.`)
 }
+
+/** The only argument, which is a text. */
+function part(given: Given): string {
+  if (given.args[1])
+    return argument(given, `The second argument of \`.${given.name}()\` has no Duoryn form yet.`)
+  return sought(given)
+}
+
+/** An argument that is a position, or what stands for one that is left out. */
+function position(given: Given, value: Value | undefined, or: string): string {
+  const { p, name } = given
+  if (!value || value.op === 'undefined') return or
+  const { code, type } = there(p, p.value(value))
+  return type.is === 'number' ? code : argument(given, `\`.${name}()\` takes numbers.`)
+}
+
+const START = '0.0'
+const END = '(1.0 / 0.0)'
+
+/** `includes`, `startsWith` and `endsWith`, from a position or up to one. */
+function holds(given: Given): string {
+  const { p, name, on, args } = given
+  const text = sought(given)
+  const at = args[1]
+  if (!at || at.op === 'undefined')
+    return `${on.code}.${name === 'includes' ? 'contains' : name}(${text})`
+  const units = unitsOf(p, on)
+  if (name === 'endsWith') return p.js('js_ends', units, text, position(given, at, END))
+  const from = position(given, at, START)
+  if (name === 'startsWith') return p.js('js_starts', units, text, from)
+  return `(${p.js('js_seek', units, text, from)} >= 0)`
+}
+
+/** `padStart` and `padEnd`. */
+function padded(given: Given): string {
+  const { p, name, on, args } = given
+  const [size, by] = args
+  if (size?.op !== 'number' || !Number.isInteger(size.value) || Math.abs(size.value) > 1e6)
+    return argument(given, `\`.${name}()\` takes a written whole number here.`)
+  const fill = by && by.op !== 'undefined' ? there(p, p.value(by)) : SPACE
+  if (fill.type.is !== 'text') return argument(given, `\`.${name}()\` fills with a text.`)
+  const kept = p.fresh('text')
+  const all = [kept, String(size.value), unitsOf(p, fill)] as const
+  const adds = fill.plain ? p.js('js_padding', ...all) : p.cut(p.js('js_padding_cut', ...all))
+  const code = name === 'padStart' ? `(${adds} + ${kept})` : `(${kept} + ${adds})`
+  return p.block([`let ${kept} = ${on.code}`], code)
+}
+
+const SPACE: Code = { code: '" "', type: TEXT, plain: true }
 
 const written = (value: Value | undefined): string | undefined =>
   value?.op === 'text' ? value.value : undefined
@@ -60,10 +109,9 @@ function onText(given: Given): Code {
     case 'toString':
       return on
     case 'includes':
-      return { code: `${code}.contains(${part(given)})`, type: FLAG }
     case 'startsWith':
     case 'endsWith':
-      return { code: `${code}.${name}(${part(given)})`, type: FLAG }
+      return { code: holds(given), type: FLAG }
     case 'split':
       if (!written(args[0]))
         argument(given, '`.split()` takes a written text here, which is not empty.')
@@ -78,20 +126,25 @@ function onText(given: Given): Code {
         type: TEXT,
       }
     case 'toUpperCase':
+      return { code: `${code}.upper()`, type: TEXT, plain: on.plain ?? false }
     case 'toLowerCase':
-      return p.refuse(DUORYN.letterCase(name))
-    case 'indexOf':
+      return { code: `${code}.lower()`, type: TEXT, plain: on.plain ?? false }
+    case 'indexOf': {
+      const text = sought(given)
+      return wholeNumber(p.js('js_seek', unitsOf(p, on), text, position(given, args[1], START)))
+    }
     case 'slice':
+      return cutOf(p, on, position(given, args[0], START), position(given, args[1], END))
     case 'padStart':
     case 'padEnd':
-      return p.refuse(DUORYN.textLength(`.${name}()`))
+      return { code: padded(given), type: TEXT }
     default:
       return p.refuse(DUORYN.method(name))
   }
 }
 
 /** The value that a list is searched for. */
-function sought(given: Given, of: Type): string {
+function searched(given: Given, of: Type): string {
   const { p, name, args } = given
   const [value, from] = args
   if (!value || from) return argument(given, `\`.${name}()\` takes one argument here.`)
@@ -116,13 +169,8 @@ function joinedText(given: Given, of: Type): string {
 /** `xs.slice(from, to)`, whose arguments may be left out. */
 function sliced(given: Given): string {
   const { p, on, args } = given
-  const place = (value: Value | undefined, or: string): string => {
-    if (!value || value.op === 'undefined') return or
-    const { code, type } = there(p, p.value(value))
-    return type.is === 'number' ? code : argument(given, '`.slice()` takes numbers.')
-  }
   p.typed(on.type)
-  return p.js('js_slice', on.code, place(args[0], '0.0'), place(args[1], '(1.0 / 0.0)'))
+  return p.js('js_slice', on.code, position(given, args[0], START), position(given, args[1], END))
 }
 
 function onList(given: Given, of: Type): Code {
@@ -130,14 +178,14 @@ function onList(given: Given, of: Type): Code {
   const { code, type } = on
   switch (name) {
     case 'includes': {
-      const value = sought(given, of)
+      const value = searched(given, of)
       return {
         code: of.is === 'number' ? p.js('js_has', code, value) : `${code}.contains(${value})`,
         type: FLAG,
       }
     }
     case 'indexOf':
-      return { code: p.js('js_index', code, sought(given, of)), type: NUMBER }
+      return { code: p.js('js_index', code, searched(given, of)), type: NUMBER }
     case 'join':
       return { code: joinedText(given, of), type: TEXT }
     case 'slice':

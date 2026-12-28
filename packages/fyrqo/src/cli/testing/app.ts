@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import { ownBun } from '#adapters/utils/own-bun'
 import { TEST_KEY_ENV, TEST_START_TIMEOUT } from '#config/defaults'
 import { base64url } from '#config/text'
-import { serveStatic } from '#serve'
-import { bunFiles } from '#serve/bun'
+import { nodeFiles, serveStatic } from '#serve'
 import { sessionConfig } from '#server/session'
 import { build } from '../build.ts'
 import { loadConfig, type ResolvedConfig } from '../config.ts'
@@ -126,7 +125,7 @@ export async function loadApp(
     const files = { dir: result.clientDir, headers: result.headers }
     // Public files first, as every host serves them, then the app.
     const app = async (request: Request): Promise<Response> =>
-      (await serveStatic(request, files, bunFiles)) ?? handler(request)
+      (await serveStatic(request, files, nodeFiles)) ?? handler(request)
     // What the app sends waits for `runJobs`, in place of running in the background of the request.
     const host: unknown = Reflect.get(handler, 'jobs')
     const jobs = isJobsHost(host) ? testRuntime(host.runtime, undefined) : noJobs()

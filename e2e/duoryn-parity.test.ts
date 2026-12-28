@@ -9,6 +9,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { EDGE_NAMES, EDGES } from '../packages/fyrqo/test/compiler/duoryn-edges.ts'
 import { CALLS, EXAMPLES } from '../packages/fyrqo/test/compiler/duoryn-examples.ts'
+import {
+  ARGUMENTS,
+  CUTTING,
+  OTHERS,
+  POSITIONS,
+  WHOLE,
+} from '../packages/fyrqo/test/compiler/duoryn-positions.ts'
 import { randomFile, randomOf } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
 import { COMPILER, compared } from '../packages/fyrqo/test/compiler/duoryn-run.ts'
 
@@ -44,6 +51,25 @@ test.skipIf(!COMPILER)('every operator and method, where languages differ', asyn
   expect(outcomes.length).toBe(cases.length)
 })
 
+test.skipIf(!COMPILER)('positions, lengths, case and order of texts', async () => {
+  const cases = [...CUTTING, ...WHOLE, ...OTHERS].map((name) => ({ name, calls: ARGUMENTS }))
+  const { module, outcomes, differences, halves } = await compare('positions', POSITIONS, cases)
+  expect(differences.slice(0, 5)).toEqual([])
+  expect([...module.stays.values()].map(({ message }) => message)).toEqual([])
+  expect(outcomes.length).toBe(cases.length * ARGUMENTS.length)
+  // The JavaScript is asked just when its result has half of a character, and never by the others.
+  const isHalf = (outcome: object): boolean =>
+    'value' in outcome && /\\ud[89a-f]/.test(String(outcome.value))
+  const calls = cases.flatMap(({ name }) => ARGUMENTS.map((args) => ({ name, args })))
+  const cut = calls.filter(({ name }, i) => CUTTING.includes(name) && isHalf(outcomes[i] ?? {}))
+  const left = halves.filter(({ name }) => CUTTING.includes(name))
+  expect(cut.length).toBeGreaterThan(100)
+  expect(left.map(({ name, args }) => ({ name, args }))).toEqual(cut)
+  expect(halves.filter(({ name }) => WHOLE.includes(name))).toEqual([])
+  for (const { args } of halves)
+    expect(String(args[0]) + args[1]).toMatch(/\p{Extended_Pictographic}|[𐀀-\u{10ffff}]/u)
+})
+
 test.skipIf(!COMPILER)('a sort by what is no number keeps every item', async () => {
   // JavaScript leaves the order to the engine then, so only what is in the list can be compared.
   const source = `const by = (n: number): number => (n / 3 === Math.floor(n / 3) ? 0 / 0 : n)
@@ -62,7 +88,9 @@ export const f = (xs: number[]) => {
 
 test.skipIf(!COMPILER)('random functions with random values', async () => {
   const { source, cases } = randomFile(20261226, 60, 10)
-  const { module, differences } = await compare('random', source, cases)
+  const { module, outcomes, differences, halves } = await compare('random', source, cases)
   expect(differences).toEqual([])
   expect(module.functions.size).toBeGreaterThan(30)
+  // Left to the JavaScript are a few alone.
+  expect(halves.length).toBeLessThan(outcomes.length / 10)
 })

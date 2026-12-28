@@ -13,7 +13,10 @@ import { serveStatic } from './static.ts'
 
 /** Size and date are the program's to look at, for each request. */
 const SAMPLE = { size: 1, mtimeMs: 0 }
-const sample: Files = { stat: () => Promise.resolve(SAMPLE), body: () => '' }
+const sample: Files = {
+  stat: () => Promise.resolve(SAMPLE),
+  open: () => ({ ...SAMPLE, body: () => '', close() {} }),
+}
 const TAG = fileEtag(SAMPLE.size, SAMPLE.mtimeMs)
 const DATE = new Date(SAMPLE.mtimeMs).toUTCString()
 

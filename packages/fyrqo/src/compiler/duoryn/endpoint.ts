@@ -101,4 +101,6 @@ export interface DuoFunction {
   readonly name: string
   readonly params: readonly Type[]
   readonly gives: Type
+  /** It does something besides its result, such as a request, so nothing may call it twice. */
+  readonly effects?: boolean
 }

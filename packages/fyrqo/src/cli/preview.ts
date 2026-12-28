@@ -4,8 +4,8 @@ import { ownBun } from '#adapters/utils/own-bun'
 import { staticFolder } from '#adapters/utils/paths'
 import { PREVIEW_HOST } from '#config/defaults'
 import { pageAt } from '#i18n/resolve'
-import { compressor, createServer, type Files, type ServeOptions } from '#serve'
-import { bunFiles, serveBun } from '#serve/bun'
+import { compressor, createServer, type Files, nodeFiles, type ServeOptions } from '#serve'
+import { serveBun, withBunFile } from '#serve/bun'
 import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor, requiredServerEnv } from './env.ts'
@@ -80,8 +80,8 @@ const exported = (path: string): string =>
 const exportedFiles: Files = {
   // The folder has no `about.html` where `stat` finds one: ask it each time.
   has: () => true,
-  stat: (path) => bunFiles.stat(exported(path)),
-  body: (path, start, end) => bunFiles.body(exported(path), start, end),
+  stat: (path) => nodeFiles.stat(exported(path)),
+  open: (path) => nodeFiles.open(exported(path)),
 }
 
 /** Serves the production build locally, with the same server and options as production. */
@@ -151,7 +151,11 @@ export async function preview(
           },
           { files: exportedFiles, host: 'bun' },
         )
-        return Bun.serve({ port: p, hostname: host, fetch: (r) => s.fetch(r) })
+        return Bun.serve({
+          port: p,
+          hostname: host,
+          fetch: async (r) => withBunFile(await s.fetch(r)),
+        })
       },
       wanted,
       policy,

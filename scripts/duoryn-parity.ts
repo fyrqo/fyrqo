@@ -8,7 +8,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { type Case, inFiles, randomFile } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
+import { type Case, randomFile } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
+import { inFiles } from '../packages/fyrqo/test/compiler/duoryn-random-files.ts'
 import { compared, type Difference } from '../packages/fyrqo/test/compiler/duoryn-run.ts'
 
 const [files = 10, seed = 1, functions = 40] = process.argv.slice(2).map(Number)
@@ -21,6 +22,8 @@ const totals = {
   values: 0,
   errors: 0,
   stopped: 0,
+  /** Left to the JavaScript: a cut went through a character. */
+  halves: 0,
   differ: 0,
   rejected: 0,
 }
@@ -44,7 +47,7 @@ for (let i = 0; i < files; i++) {
   const at = join(folder, String(from))
   mkdirSync(at)
   try {
-    const { module, outcomes, differences } = await compared(root, at, source, cases, more)
+    const { module, outcomes, differences, halves } = await compared(root, at, source, cases, more)
     totals.functions += cases.length
     totals.ran += module.functions.size
     for (const outcome of outcomes) {
@@ -52,6 +55,7 @@ for (let i = 0; i < files; i++) {
       totals['value' in outcome ? 'values' : 'error' in outcome ? 'errors' : 'stopped']++
     }
     totals.differ += differences.length
+    totals.halves += halves.length
     for (const [name, { rule }] of module.stays)
       if (/^f\d+$/.test(name)) why.set(rule.about, (why.get(rule.about) ?? 0) + 1)
     for (const difference of differences.slice(0, 3)) show(difference, cases, from)

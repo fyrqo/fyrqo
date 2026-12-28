@@ -123,6 +123,15 @@ export function message(n: number): string { try { return String(above(n)) } cat
 export function attempts(xs: number[]): string { let t = ''; for (const x of xs) { try { if (x === 1) continue; if (x === 2) break; for (const y of xs) { if (y === 77) throw error(418, \`tea \${x}\`); if (y > 60) break } t += above(x); if (x === 3) return \`\${t}!\` } catch (e) { t += \`[\${(e as Error).message}]\`; if (t !== '' && x === 91) throw e } } return t }
 export function nestedTry(xs: number[]): number { let n = 0; try { n = xs.map((x) => above(x) + 1).reduce((a, b) => a + b, 0); n = xs.filter((x) => above(x) > 2).length + n } catch { n = n - 1 } return n }
 export function tryInTry(n: number): number { try { try { if (n > 2) throw new Error('in'); return above(n) } catch (e) { if (n > 5) throw e; return above(-n) } } catch { return -99 } }
+export function tryOver(xs: number[]): number { let n = 0; for (const x of xs) { try { for (const y of xs.map((z) => above(z - x))) n += y; n += xs.flatMap((z) => (z > 9 ? [above(x), z] : [])).length } catch { n += 0.5 } } return n }
+const waits = async (n: number): Promise<number> => above(n) + 1
+const done = async (xs: number[], n: number): Promise<void> => { if (xs.includes(n)) throw error(409, 'done') }
+export async function awaited(n: number): Promise<number> { const a = await waits(n); return a * (await waits(a)) }
+export const awaitGives = async (n: number) => waits(n)
+export async function awaitLoop(xs: number[]) { let n = 0; for (const x of xs) { if ((await waits(x)) > 50) break; n += await waits(x) } while ((await waits(n)) > 9) n -= 7; return { n, all: [await waits(1), n] } }
+export async function awaitTry(xs: number[], n: number): Promise<string> { try { await done(xs, n); return \`ok \${await waits(n)}\` } catch (e) { return (e as Error).message } }
+export async function awaitEither(n: number) { return n > 5 ? await waits(-n) : (await waits(n)) || (await waits(n + 1)) }
+export async function awaitValue(n: number): Promise<number | null> { const m = await n; await done([], m); return m > 1 ? m : null }
 export function tryWhile(n: number): number { let i = n; try { while (above(i) > 0) { i = i - 7 } } catch (e) { return i } return 1000 }
 export function jsonOf(n: number, t: string, xs: (number | null)[], f: boolean): string { return JSON.stringify({ n, t, xs, f, 'a "b"': [t, 'é🎉\\n'], deep: { t: [{ n }] } }) }
 export function jsonText(t: string): string { return JSON.stringify(t) + JSON.stringify(MIXED) }
@@ -387,6 +396,18 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   attempts: SOME,
   nestedTry: SOME,
   tryInTry: [[0], [1], [-1], [3], [6]],
+  tryOver: [[[]], [[1]], [[1, 2, 3]], [[10, 20]], [[99, 1, 12]], [[-5, 99]]],
+  awaited: [[1], [-1], [89], [91]],
+  awaitGives: [[1], [-1]],
+  awaitLoop: [[[1, 2, 3]], [[60, 1]], [[]], [[-4]]],
+  awaitTry: [
+    [[1], 1],
+    [[1], 2],
+    [[], -2],
+    [[], 99],
+  ],
+  awaitEither: [[1], [-1], [6], [0]],
+  awaitValue: [[1], [2]],
   tryWhile: [[0], [20], [21], [99]],
   jsonOf: [[1, 'a"\\', [1, null, -0, 1e21], true]],
   jsonText: [[ODD], ['\u2028\ufeff\uffff🎉']],

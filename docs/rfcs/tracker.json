@@ -1505,7 +1505,9 @@
       "rfc": "0048",
       "id": "app-forms",
       "feature": "Forms of an app: one name, one source, a build for each, and a constant that tells code its form",
-      "status": "todo"
+      "status": "done",
+      "commit": "cf8f9f2",
+      "date": "2026-12-28"
     }
   ]
 }

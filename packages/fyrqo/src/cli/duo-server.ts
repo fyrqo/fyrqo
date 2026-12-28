@@ -12,6 +12,7 @@ import {
   ENDPOINT_NEEDS,
   type Endpoint,
   FLAG,
+  HALF,
   lastingIn,
   listOf,
   NUMBER,
@@ -38,7 +39,10 @@ import {
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
   DUORYN_SERVER_SECONDS,
+  DUORYN_SHORT_BODY,
   DUORYN_WAITING,
+  DUORYN_WORKERS_ENV,
+  DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
@@ -56,6 +60,8 @@ import type { ServedRoute } from './duo-routes.ts'
 import { duoFile } from './duo-types.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck } from './validator-duoryn.ts'
+import { SureChecks } from './validator-duoryn-sure.ts'
+import type { CheckNode } from './validator-nodes.ts'
 
 type Json = Record<string, unknown>
 
@@ -104,7 +110,8 @@ function callables(files: readonly DuoOutput[]): { all: DuoCallable[]; code: str
           ? `match ${call} { Ok(value) { return Ok(${out('value', result)}) } Err(reason) { return Err(${text(PLAIN)} + reason) } }`
           : `return Ok(${out(call, result)})`
       code.push(`private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${body} }`)
-      all.push({ name, params: known, gives, from: `duo:${file.name}`, exported: fn.name })
+      const effects = fn.needs.length > 0
+      all.push({ name, params: known, gives, effects, from: `duo:${file.name}`, exported: fn.name })
     }
   return { all, code }
 }
@@ -160,16 +167,18 @@ export function queryCall(schema: Json): string {
 }
 
 /**
- * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `limit`: the
- * milliseconds it may take, 0 for one that can't take long. A timer costs more than a short endpoint.
+ * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `lasts`: whether the
+ * endpoint can take long. A timer costs about as much as a third of a short request, so a short body of a simple schema
+ * has none. Other schemas, such as those with a choice between several, keep it.
  */
 function runner(
   name: string,
   { name: fn, inputs }: Endpoint,
   schemas: Json,
   roots: ReadonlyMap<string, string>,
+  sure: SureChecks,
   uses: string,
-  limit: number,
+  { timeout, lasts }: { timeout: number; lasts: boolean },
 ): string {
   const lines: string[] = []
   const of = (part: string): { schema: Json; check: string } | undefined => {
@@ -188,11 +197,16 @@ function runner(
   const [params, query, body] = [of('params'), of('query'), of('body')]
   if (params) checked('params', params.check, 'paramFields(asked)', true)
   if (query) checked('query', query.check, queryCall(query.schema), true)
+  const input = inputs.find(({ part }) => part === 'body')
+  const reader = body && input && sure.reader(body.check, input)
   if (body) {
     const missing = schemas.bodyOptional === true ? '' : 'issues += issue("/body", "Required")'
+    const slowly = `match bodyJson(request.body) { Err(_wrong) { issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`
     lines.push(
       'var body = Checked { value: Json.Missing, issues: emptyList<Issue>() }',
-      `match bodyJson(request.body) { Err(_wrong) { issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`,
+      ...(reader
+        ? [`let read = ${reader}(request.body)`, `if read.isNone() { ${slowly} }`]
+        : [slowly]),
     )
   }
   if (lines.length) {
@@ -205,10 +219,15 @@ function runner(
     'asked',
     ...inputs.map(({ part, taker }) => {
       if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
-      return `${taker}(${part}.value)`
+      const taken = `${taker}(${part}.value)`
+      return part === 'body' && reader
+        ? `(match read { Some(value) { value } None { ${taken} } })`
+        : taken
     }),
   ]
-  if (limit > 0) lines.unshift(`timeLimit(${limit})`)
+  if (timeout > 0 && (lasts || (body && !reader))) lines.unshift(`timeLimit(${timeout})`)
+  else if (timeout > 0 && reader)
+    lines.unshift(`if request.body.len > ${DUORYN_SHORT_BODY} { timeLimit(${timeout}) }`)
   lines.push(`return ${fn}(${given.join(', ')})`)
   return `private fn ${name}(asked: Asked, request: Request) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
 }
@@ -226,7 +245,8 @@ export interface MainParts {
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
-  readonly workers: number
+  /** `duoryn.workers`. Without it, what starts the program knows the processors. */
+  readonly workers: number | undefined
   /** It sends the app's files itself. */
   readonly files: boolean
   /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
@@ -302,7 +322,7 @@ ${set.some(([name]) => name === 'cache-control') ? '' : '    if mine && !answer.
 
 /** The generated main of the server. */
 export function serverMain(
-  { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
+  { code, modules, endpoints }: Pick<ServerText, 'code' | 'modules' | 'endpoints'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files, behind } =
@@ -310,7 +330,12 @@ export function serverMain(
   const uses = [...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', ...duo.needs])]
     .sort()
     .join(', ')
-  const { emitted, roots } = checksOf(operations, duorynCheck)
+  const nodes = new Map<string, CheckNode>()
+  const { emitted, roots } = checksOf(operations, (name, node) => {
+    nodes.set(name, node)
+    return duorynCheck(name, node)
+  })
+  const sure = new SureChecks(nodes)
   const sorted = [...patterns].sort(byPrecedence)
   const matched = sorted.map(partsOf)
   const runners: string[] = []
@@ -324,8 +349,8 @@ export function serverMain(
         const schemas = operations[`${method} ${pattern}`]
         const name = `run_${i}_${method}`
         const all = isRecord(schemas) ? schemas : {}
-        const limit = lasts(endpoint.name) || isRecord(all.body) ? timeout : 0
-        runners.push(runner(name, endpoint, all, roots, uses, limit))
+        const time = { timeout, lasts: lasts(endpoint.name) }
+        runners.push(runner(name, endpoint, all, roots, sure, uses, time))
         return `${text(method)}${method === 'GET' ? ', "HEAD"' : ''} { return Ok(Some(${name}(asked, request)?)) }`
       })
     return methods.length
@@ -343,10 +368,10 @@ use web
 use server
 use pass
 use files
-${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${modules.map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${code.replaceAll(ENDPOINT_NEEDS, uses)}
-${[...duo.code, ...emitted, ...runners].join('\n\n')}
+${[...duo.code, ...emitted, ...sure.code, ...runners].join('\n\n')}
 
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
 private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
@@ -376,7 +401,8 @@ ${helpers(parts, uses)}
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
     match called(route, asked, request) {
         Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
-        Err(reason) { return own(request, thrown(route, reason)) }
+        // A cut may go through a character, and only the JavaScript has halves of one.
+        Err(reason) { return if thrownWith(reason).reason == ${text(HALF)} { beside(request) } else { own(request, thrown(route, reason)) } }
     }
 }
 
@@ -409,8 +435,9 @@ fn main() uses ${uses} {
     let at = listenOn(host, port)?
     print("${DUORYN_LISTENS}" + intText(at))
     // Each worker may be past the look at the limit with a request that does not wait yet.
-    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT) + 2 * workers})
-    serveHttp(answer, ${workers}, ${DUORYN_SERVER_SECONDS})
+    let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
+    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} + 2 * workers)
+    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }
 `
 }
@@ -455,18 +482,17 @@ export async function buildDuoServer(
   const without = unchecked(parts.operations)
   const tried = routes.filter(({ pattern }) => !without.has(pattern))
   const sources = new Map(tried.map(({ file }) => [file, readFileSync(file, 'utf8')] as const))
-  const named = new Set(
-    [...sources.values()].flatMap((code) =>
-      [...code.matchAll(/['"]duo:([^'"]+)['"]/g)].map(([, n = '']) => n),
-    ),
-  )
-  const files = await Promise.all(
-    [...named].sort().map((name) => compileDuo(config, duoFile(config, name))),
-  )
-  const { all, code } = callables(files)
+  let files: readonly DuoOutput[] = []
+  let code: readonly string[] = []
+  const called = async (names: readonly string[]): Promise<readonly DuoCallable[]> => {
+    files = await Promise.all(names.map((name) => compileDuo(config, duoFile(config, name))))
+    const made = callables(files)
+    code = made.code
+    return made.all
+  }
   const { stays, ...compiled } = tried.length
-    ? await duorynServer(root, sources, all)
-    : { code: '', endpoints: [], stays: [] }
+    ? await duorynServer(root, sources, called)
+    : { code: '', modules: [], endpoints: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })

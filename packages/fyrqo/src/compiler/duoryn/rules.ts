@@ -16,10 +16,26 @@ import {
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
 
 export const DUORYN = {
-  asyncFunction: refused(
-    'async functions',
-    inModule('export async function f(n: number) { return n }'),
-    () => 'An async function waits for something, and a function in Duoryn only calculates.',
+  generator: refused(
+    'generator functions',
+    inModule('export function* f(n: number) { yield n }'),
+    () => 'A generator stops between its values, and a function in Duoryn runs to its end.',
+  ),
+  waits: refused(
+    '`await` of something else than a function',
+    inModule(
+      'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
+    ),
+    () =>
+      '`await` has a Duoryn form before a call of a function of the app, and not before `fetch()`, `Promise.all()` or what the server gives.',
+  ),
+  asyncCircle: refused(
+    'async functions that call themselves',
+    inModule(
+      'export async function f(n: number): Promise<number> { return n > 0 ? 1 + (await f(n - 1)) : 0 }',
+    ),
+    () =>
+      'Each `await` frees the stack in JavaScript, so such calls can go deeper there than in Duoryn.',
   ),
   unnamed: refused(
     'a default export without a name',
@@ -104,16 +120,13 @@ export const DUORYN = {
     fn("k: 'a' | 'b'", 'return [{ [k]: 1 }].length'),
     () => 'A field of a Duoryn record has a fixed name.',
   ),
-  textLength: refused(
-    'positions and lengths in a text',
-    fn('t: string', 'return t.length'),
-    (what: string) =>
-      `\`${what}\` counts the UTF-16 units of a text in JavaScript, and bytes in Duoryn: \`'é'\` has 1 and 2.`,
-  ),
-  letterCase: refused(
-    '`toUpperCase()` and `toLowerCase()`',
-    fn('t: string', 'return t.toUpperCase()'),
-    (name: string) => `\`.${name}()\` changes only the letters A to Z in Duoryn.`,
+  cutAgain: refused(
+    'cutting a text in an endpoint that calls a `.duo` function which does something',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
+    ),
+    () =>
+      'A cut through an emoji is for JavaScript, which then runs the endpoint once more, and the `.duo` function would do its work twice.',
   ),
   method: refused(
     'other methods of strings and lists',
@@ -151,11 +164,6 @@ export const DUORYN = {
     'arithmetic with something else than numbers',
     fn('a: boolean', 'return +a'),
     (type: string) => `JavaScript makes a number of this ${type}, and Duoryn does not.`,
-  ),
-  textOrder: refused(
-    '`<` and `>` between texts',
-    fn('a: string, b: string', 'return a < b'),
-    () => 'JavaScript orders texts by UTF-16 units, and Duoryn by characters.',
   ),
   identity: refused(
     '`===` between objects or lists',
@@ -215,10 +223,10 @@ export const DUORYN = {
       'JavaScript gives `catch` an error when a recursion goes too deep, and Duoryn ends the whole call: call it outside of `try`.',
   ),
   sortOrder: refused(
-    'a `sort` without a comparison of numbers',
+    'a `sort` by something else than numbers or texts',
     fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
     () =>
-      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the UTF-16 units of texts, and what it makes of one that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
   ),
   outsideFields: refused(
     'the fields of an object from outside, as JSON or as a list',

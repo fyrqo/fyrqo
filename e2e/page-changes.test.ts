@@ -10,7 +10,7 @@ import { type Browser, chromium, type Page, type Route } from 'playwright-core'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { buildRust } from '../packages/fyrqo/src/cli/rust.ts'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { startLocal } from '../scripts/local-server.ts'
 
@@ -41,7 +41,7 @@ beforeAll(async () => {
       port: 0,
       hostname: '127.0.0.1',
       fetch: async (request) =>
-        (await serveStatic(request, { dir, headers }, bunFiles)) ?? handler(request),
+        (await serveStatic(request, { dir, headers }, nodeFiles)) ?? handler(request),
     })
     stop.push(() => server.stop(true))
     at.ts = `http://127.0.0.1:${server.port}`

@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -21,6 +22,7 @@ import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
+import { BODY_FILES, bodyTests } from './duoryn-bodies.ts'
 import { LOAD_FILES, loadTests } from './duoryn-load.ts'
 import { RAW_FILES, rawTests } from './duoryn-raw.ts'
 import { SOCKET_CONFIG, SOCKET_FILES, socketTests } from './duoryn-sockets.ts'
@@ -47,8 +49,10 @@ export default defineConfig({
   'public/deep/pic.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
   'public/deep/a b.txt': 'a space',
   'public/plain': 'no ending',
+  'public/ancient.txt': 'before 1970',
   'public/old.html': '<h1>Old</h1>',
   'public/large.mp4': 'z'.repeat(3_000_000),
+  ...BODY_FILES,
   ...LOAD_FILES,
   ...RAW_FILES,
   ...SOCKET_FILES,
@@ -135,6 +139,47 @@ export const POST: EndpointHandler = ({ setHeader }) => {
   setHeader('x-a', 'é')
   return json(1)
 }\n`,
+  // Own async functions, one of which calls Duoryn that looks at the clock.
+  'src/lib/shop.duo': `/// Cents with the tax, and whether the clock runs.
+fn taxed(cents: Int) -> Result<Int> uses clock {
+    if cents < 0 { return Err("No amount") }
+    return Ok(if unixMillis() > 0 { cents * 119 / 100 } else { 0 })
+}
+`,
+  'src/lib/bill.ts': `import { taxed } from 'duo:lib/shop'
+export const total = async (cents: number[]): Promise<number> => {
+  let sum = 0
+  for (const one of cents) sum += await taxed(one)
+  return sum
+}
+`,
+  'src/routes/api/bill/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { total } from '../../../lib/bill'
+const said = async (cents: number[]): Promise<string> => \`Total \${await total(cents)}\`
+export const GET: EndpointHandler = async ({ url }) => {
+  const cents = (url.searchParams.get('cents') ?? '').split(',').map((one) => Number(one))
+  try {
+    return json({ said: await said(cents) })
+  } catch (error) {
+    return json({ error: (error as Error).message }, { status: 400 })
+  }
+}\n`,
+  // It cuts through an emoji where the JavaScript has to do it.
+  'src/routes/api/cut/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { type EndpointHandler, json } from 'fyrqo/server'
+const short = async (name: string, size: number): Promise<string> => name.slice(0, size).toUpperCase()
+export const GET: EndpointHandler = async ({ url, setHeader }) => {
+  const name = url.searchParams.get('name') ?? ''
+  setHeader('x-size', String(name.length))
+  try {
+    return json({ first: name[0] ?? null, short: await short(name, 3), sorted: name.split(' ').sort() })
+  } catch {
+    return json('caught')
+  }
+}
+export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) =>
+  json(body.name.padEnd(4, '\u{1f389}')),
+)\n`,
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
@@ -323,6 +368,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         // The same date in both, as it is a part of the answer.
         for (const name of readdirSync(shipped(runtime), { recursive: true, encoding: 'utf8' }))
           utimesSync(join(shipped(runtime), name), 1_790_000_000, 1_790_000_000.123)
+        // `utimesSync` of Bun knows no time before 1970.
+        Bun.spawnSync(['touch', '-d', '1960-01-01', join(shipped(runtime), 'ancient.txt')])
         built = String(run.stdout)
       }
       ;[duo, alone] = await Promise.all([start('duoryn'), start(behind.alone)])
@@ -341,6 +388,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ?.split(', ')
       expect(answers?.sort()).toEqual([
         'DELETE /api/text',
+        'GET /api/bill',
+        'GET /api/cut',
         'GET /api/deep',
         'GET /api/endless',
         'GET /api/head',
@@ -350,6 +399,9 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar/set',
         'GET /api/text',
         'GET /api/users/[id]',
+        'POST /api/cut',
+        'POST /api/forever',
+        'POST /api/goods',
         'POST /api/head',
         'POST /api/jar/late',
         'POST /api/jar/set',
@@ -388,6 +440,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ...server.cases,
       ['/'],
       ['/', { headers: { accept: 'text/html' } }],
+      ['/ancient.txt'],
       ['/api/hello'],
       ['/api/hello', { method: 'HEAD' }],
       ['/api/hello', { method: 'POST' }],
@@ -440,6 +493,14 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ],
       ['/api/order'],
       ['/api/order', post('a'.repeat(10 * 1024 * 1024 + 1))],
+      ...['tea time', 'Stra\u00dfe', '\u{1f389}a', 'ab\u{1f389}', 'abc\u{1f389}', ''].flatMap(
+        (name): [string, RequestInit?][] => [
+          [`/api/cut?name=${encodeURIComponent(name)}`],
+          ['/api/cut', post(JSON.stringify({ name }))],
+        ],
+      ),
+      ['/api/bill?cents=100,250'],
+      ['/api/bill?cents=100,-1'],
       ['/api/guarded'],
       ['/api/guarded', { headers: { 'x-key': 'open' } }],
       ['/api/cookies'],
@@ -580,6 +641,37 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect(seen[0]).toEqual(seen[1])
     })
 
+    test('a file that another replaces is never sent with the date of another one', async () => {
+      const file = join(shipped('duoryn'), 'deep/a b.txt')
+      const before = readFileSync(file)
+      const first = 1_600_000_000
+      /** How many files later the bytes are than the date that they came with. */
+      const later = new Map<number, number>()
+      let ends = false
+      const asks = Array.from({ length: 8 }, async () => {
+        while (!ends) {
+          const answer = await fetch(`${duo.url}/deep/a%20b.txt`)
+          const date = Date.parse(answer.headers.get('last-modified') ?? '') / 1000 - first
+          const { length } = await answer.text()
+          // The first ones are of the file that was there before.
+          if (!answer.ok || date < 0 || date >= 400) continue
+          const by = (length - 1 - date + 400) % 50
+          later.set(by, (later.get(by) ?? 0) + 1)
+        }
+      })
+      for (let i = 0; i < 400; i++) {
+        writeFileSync(`${file}.next`, 'x'.repeat(1 + (i % 50)))
+        utimesSync(`${file}.next`, first + i, first + i)
+        renameSync(`${file}.next`, file)
+        await Bun.sleep(1)
+      }
+      ends = true
+      await Promise.all(asks)
+      writeFileSync(file, before)
+      expect(later.get(0)).toBeGreaterThan(200)
+      expect([...later.keys()]).toEqual([0])
+    }, 20_000)
+
     test('the JavaScript knows who asks, and nobody else can say it', async () => {
       const answer = await fetch(`${duo.url}/api/who`, {
         headers: { 'x-fyrqo-peer': '9.9.9.9', 'x-forwarded-for': '8.8.8.8' },
@@ -702,6 +794,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
 
     loadTests(() => start('duoryn'), programOf, until)
     rawTests(() => ({ duo, alone }))
+    bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
       () => ({ duo, alone }),
       () => start('duoryn'),
@@ -735,8 +828,9 @@ export const duorynSuite = (server: Behind, name: string): void =>
     test('the rest of the machine goes first, without `server.reserve: 0`', () => {
       const program = programOf(duo)
       const [worker] = readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').split(' ')
-      expect(getPriority(program)).toBe(5)
-      expect(getPriority(Number(worker))).toBe(5)
+      // Five steps behind what started it: these tests may run behind others themselves.
+      expect(getPriority(program)).toBe(getPriority() + 5)
+      expect(getPriority(Number(worker))).toBe(getPriority() + 5)
     })
 
     test('port 0 is a free one, which the start names, also after the program stopped', async () => {
