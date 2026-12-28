@@ -1,12 +1,14 @@
 /**
  * JSON bodies at a server in Duoryn (`duoryn-suite.ts`): whatever is strange about one, the answer is the one of the same
- * app without the program. And an endpoint that never ends is stopped, however short its body is.
+ * app without the program. An endpoint that never ends is stopped, however short its body is. And a large body reaches the
+ * JavaScript behind it, which may refuse it before it has read all.
  */
 import { expect, test } from 'bun:test'
+import { createConnection } from 'node:net'
 
 const ROUTE = "import { route, s } from 'fyrqo/openapi'\nimport { json } from 'fyrqo/server'\n"
 
-/** Routes for these tests, all compiled. */
+/** Routes for these tests, all compiled but the two for large bodies. */
 export const BODY_FILES = {
   'src/routes/api/goods/+server.ts': `${ROUTE}const Goods = s.object({
   name: s.string().min(1),
@@ -28,6 +30,23 @@ export const POST = route({ body: Goods }, (_ctx, { body }) =>
   while (n >= 0) n = (n + 1) % 1000
   return json(n)
 })\n`,
+  'src/routes/api/few/+server.ts': `export const rules = { bodyLimit: 1000 }
+export const POST = async ({ request }) => new Response(String((await request.text()).length))\n`,
+  'src/routes/api/through/+server.ts': `export const POST = ({ request, url }) => {
+  if (!url.searchParams.has('count')) return new Response(request.body)
+  return new Response(new ReadableStream({
+    async start(out) {
+      out.enqueue(new TextEncoder().encode('begun '))
+      let count = 0
+      for await (const piece of request.body) {
+        count += piece.length
+        await new Promise((go) => setTimeout(go, 2))
+      }
+      out.enqueue(new TextEncoder().encode(String(count)))
+      out.close()
+    },
+  }))
+}\n`,
 }
 
 const goods = (more = '', name = '"tea"', price = '2.5', parts = '{"id":1}'): string =>
@@ -157,5 +176,62 @@ export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolea
     // `server.limits.requestTimeout` of the suite is 5 seconds.
     expect(performance.now() - from).toBeLessThan(9000)
     expect((await fetch(`${duo.url}/api/hello`)).status).toBe(200)
+  }, 30_000)
+
+  test('a large body that the JavaScript refuses early has its answer at once', async () => {
+    const { duo } = both()
+    const post = async (size: number): Promise<[number, number]> => {
+      const from = performance.now()
+      const answer = await fetch(`${duo.url}/api/few`, { method: 'POST', body: 'x'.repeat(size) })
+      await answer.text()
+      return [answer.status, performance.now() - from]
+    }
+    for (const size of [1000, 1001, 65_000, 200_000, 5_000_000, 10_400_000])
+      for (let i = 0; i < 3; i++) {
+        const [status, ms] = await post(size)
+        expect([size, status]).toEqual([size, size > 1000 ? 413 : 200])
+        expect(ms, `${size} bytes`).toBeLessThan(4000)
+      }
+    // No connection is used again on which a part of a body is missing.
+    expect(
+      await Promise.all(Array.from({ length: 32 }, () => post(1000).then(([s]) => s))),
+    ).toEqual(Array(32).fill(200))
+  }, 60_000)
+
+  test('a large body goes on when the answer begins before all of it is read', async () => {
+    const { duo } = both()
+    for (const size of [1000, 200_000, 5_000_000, 10_000_000]) {
+      const sent = { method: 'POST', body: 'abcdefgh'.repeat(size / 8) }
+      const [same, count] = await Promise.all(
+        ['', '?count'].map((search) =>
+          fetch(`${duo.url}/api/through${search}`, sent).then((answer) => answer.text()),
+        ),
+      )
+      expect([size, same === sent.body, count]).toEqual([size, true, `begun ${size}`])
+    }
+  }, 60_000)
+
+  test('a large body goes on when the JavaScript says 100 first', async () => {
+    const { duo } = both()
+    const size = 8_000_000
+    const socket = createConnection(Number(new URL(duo.url).port), '127.0.0.1')
+    const text = await new Promise<string>((resolve) => {
+      let got = ''
+      const late = setTimeout(() => socket.destroy(), 8000)
+      socket.on('data', (data) => {
+        got += data
+      })
+      socket.on('error', () => {})
+      socket.on('close', () => {
+        clearTimeout(late)
+        resolve(got)
+      })
+      socket.write(
+        `POST /api/large HTTP/1.1\r\nhost: a.test\r\nconnection: close\r\nexpect: 100-continue\r\ncontent-length: ${size}\r\n\r\n`,
+      )
+      socket.write('x'.repeat(size))
+    })
+    expect(text).toMatch(/^HTTP\/1\.1 200 /m)
+    expect(text).toEndWith(String(size))
   }, 30_000)
 }
