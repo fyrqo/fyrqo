@@ -173,6 +173,7 @@ Does the server run on another system than the one that builds? Say it with [`ba
 | What | Program | WebAssembly, or in a Rust server |
 | --- | --- | --- |
 | console, clock, random numbers | yes | yes |
+| numbers that it keeps in memory (`workspace`) | yes, each process its own | yes |
 | files, network, databases, other programs, environment variables | yes | no |
 | the standard input, arguments of the command line | no | no |
 
@@ -201,6 +202,8 @@ export default defineConfig({
 ## A server in Duoryn
 
 `fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+
+A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 

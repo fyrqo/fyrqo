@@ -147,6 +147,15 @@ fn taxed(cents: Int) -> Result<Int> uses clock {
     return Ok(if unixMillis() > 0 { cents * 119 / 100 } else { 0 })
 }
 `,
+  // One that keeps a number in the memory of its process.
+  'src/lib/keep.duo': `fn kept(number: Int) -> Int uses workspace {
+    workSet(1000, number)
+    return workGet(1000)
+}
+`,
+  'src/routes/api/kept/+server.ts': `import { kept } from 'duo:lib/keep'
+import { type EndpointHandler, json } from 'fyrqo/server'
+export const GET: EndpointHandler = async ({ url }) => json(await kept(Number(url.searchParams.get('n'))))\n`,
   'src/lib/bill.ts': `import { taxed } from 'duo:lib/shop'
 export const total = async (cents: number[]): Promise<number> => {
   let sum = 0
@@ -398,6 +407,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar',
         'GET /api/jar/late',
         'GET /api/jar/set',
+        'GET /api/kept',
         'GET /api/new',
         'GET /api/text',
         'GET /api/users/[id]',
@@ -503,6 +513,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ),
       ['/api/bill?cents=100,250'],
       ['/api/bill?cents=100,-1'],
+      ['/api/kept?n=41'],
       ['/api/guarded'],
       ['/api/guarded', { headers: { 'x-key': 'open' } }],
       ['/api/cookies'],
