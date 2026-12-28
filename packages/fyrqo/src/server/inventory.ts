@@ -49,6 +49,9 @@ function attributes(text: string): Map<string, string> {
 const RUNS =
   /^(|module|importmap|speculationrules|(text|application)\/(x-)?(java|ecma)script|text\/javascript1\.[0-5]|text\/(jscript|livescript))$/
 
+/** Whether a browser runs a `<script>` of this `type`. */
+export const runsScript = (type: string): boolean => RUNS.test(type.trim().toLowerCase())
+
 /**
  * The scripts in a page: each `<script>` a browser runs (data blocks such as the state handoff are left out) and each
  * island's module and catalog (`<fyrqo-island data-c data-l>`), which the loader imports.
@@ -77,7 +80,7 @@ export function pageScripts(html: string): PageScript[] {
     if (!end) break
     open.lastIndex = close.lastIndex
     const type = (a.get('type') ?? '').replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
-    if (!RUNS.test(type.toLowerCase())) continue
+    if (!runsScript(type)) continue
     const src = a.get('src')
     const integrity = a.get('integrity')
     if (src === undefined) out.push({ text: html.slice(gt + 1, end.index) })

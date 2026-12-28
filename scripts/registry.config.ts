@@ -28,10 +28,6 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     about: '`bun create fyrqo` and its starter template',
     paths: ['packages/create-fyrqo/'],
   },
-  'extension target': {
-    about: 'the planned browser-extension target (type-checked, not built or tested yet)',
-    paths: ['packages/targets/extension/'],
-  },
   e2e: {
     about: 'the browser, adapter and runtime tests and their fixture apps',
     paths: ['e2e/'],
@@ -198,14 +194,18 @@ export const HOSTS: Record<string, string> = {
 /**
  * Inputs from outside the repository, each part of the hash of the units it can change. The values are read
  * when the preflight runs (`scripts/preflight-cache.ts`). `rust`: the units that reach a `Cargo.toml` or a file that runs a Rust tool (`RUST_TOOLS`); `e2e`: the
- * browser and adapter tests; a list: those units.
+ * browser and adapter tests; `oldest`: the unit tests on the oldest Bun; a list: those units.
  */
-export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]; why: string }> = {
+export const EXTERNAL: Record<
+  string,
+  { units: 'all' | 'oldest' | 'rust' | 'e2e' | string[]; why: string }
+> = {
   lockfile: {
     units: 'all',
     why: 'bun.lock: every installed package, Playwright and Biome included',
   },
   bun: { units: 'all', why: 'the runtime of every step and test' },
+  oldest: { units: 'oldest', why: 'the oldest Bun that `engines` promises, by its version' },
   node: { units: 'all', why: 'the adapter tests run Node; CodeQL extracts with it' },
   os: { units: 'all', why: 'the system and its libraries' },
   scripts: {
@@ -217,6 +217,10 @@ export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]
     why: 'rustc, Cargo, rustfmt and the installed targets (wasm32): the crates, the addon, the Rust builds of apps',
   },
   chrome: { units: 'e2e', why: 'the browser the e2e tests drive (CHROME_PATH) and its version' },
+  firefox: {
+    units: ['e2e:extension'],
+    why: 'the browser that loads the extension besides Chrome (FIREFOX_PATH) and its version',
+  },
   fonts: {
     units: 'e2e',
     why: 'the faces fontconfig gives the generic families: layout checks measure text',

@@ -21,6 +21,7 @@ const ADAPTERS = new Map<string, Host>([
   ['fyrqo/adapters/vercel', 'vercel'],
   ['fyrqo/adapters/static', 'static'],
   ['fyrqo/tauri', 'static'],
+  ['fyrqo/extension', 'static'],
 ])
 
 /** The host that a build is for. */

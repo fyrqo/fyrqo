@@ -9,6 +9,8 @@ order: 5
 
 The Tauri target (`fyrqo/tauri`, part of `fyrqo`) builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
 
+The same project can also be a site, a PWA and a [browser extension](/docs/extension): see [how each form makes its pages](/docs/extension#one-app-every-form).
+
 ## Named applications
 
 Run `fyrqo tauri init --service viewer --identifier com.example.viewer` to select a named

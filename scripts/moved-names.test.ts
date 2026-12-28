@@ -43,6 +43,7 @@ test('an adapter is named by the path an app imports it from, in messages and co
       .filter((d) => d !== 'utils')
       .map((d) => ({ file: join('adapters', d, 'index.ts'), name: `fyrqo/adapters/${d}` })),
     { file: join('targets', 'tauri', 'index.ts'), name: 'fyrqo/tauri' },
+    { file: join('targets', 'extension', 'index.ts'), name: 'fyrqo/extension' },
   ]
   for (const { file, name } of targets) {
     if (!readFileSync(join(SRC, file), 'utf8').includes(`name: '${name}',`))

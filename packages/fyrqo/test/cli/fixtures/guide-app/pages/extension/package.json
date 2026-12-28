@@ -1,0 +1,11 @@
+{
+  "name": "price-notes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate-models": "bun scripts/models.ts",
+    "models": "bun scripts/models.ts"
+  },
+  "version": "1.2.0",
+  "description": "Notes beside prices"
+}

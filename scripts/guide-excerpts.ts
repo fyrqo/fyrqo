@@ -125,7 +125,7 @@ export function readerNames(dirs: string[]): Map<string, Source> {
 
 /** The entry points of `fyrqo` an excerpt takes a name from, by where it stands: the first that has it. */
 const ENTRIES = {
-  config: /^fyrqo\/(?:config|plugins|adapters\/(?:\w|-)+|tauri|openapi)$/,
+  config: /^fyrqo\/(?:config|plugins|adapters\/(?:\w|-)+|extension|tauri|openapi)$/,
   test: /^fyrqo\/test$/,
   app: /^fyrqo(?:\/(?:server|store|openapi|realtime|jobs|i18n|fmt|image|client|navigation|plugins))?$/,
 }

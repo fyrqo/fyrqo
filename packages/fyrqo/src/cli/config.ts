@@ -37,6 +37,7 @@ import { freshModule } from './fresh.ts'
 
 export { fileTranslationStore } from './i18n/file-store.ts'
 
+import type { BrowserFiles } from './browser-files.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { checkSystem } from './languages/hosts.ts'
@@ -45,6 +46,7 @@ import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { withBuildLists } from './options.ts'
 import { CONFIG_FILE, checkOutDir, otherConfigs } from './out-dir.ts'
+import { forPageFiles } from './page-files.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
@@ -105,7 +107,13 @@ export interface AdapterContext {
   /** URL prefix of the files the build wrote (`assetsPrefix`, `/_fyrqo/` by default): their folder in `clientDir`. */
   assetsPrefix?: string
   /** With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. */
-  icons?: { tauri: (tauriDir: string) => Promise<string[]> }
+  icons?: {
+    tauri: (tauriDir: string) => Promise<string[]>
+    /** The PNG icons of a browser extension, into `dir`; returns their file names by size. */
+    extension?: (dir: string) => Promise<Record<string, string>>
+  }
+  /** Compiles files of the host's own for the browser, as the app's islands are (a browser extension's scripts). */
+  browser?: BrowserFiles
   /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
   images?: AdapterImages
   /**
@@ -178,6 +186,13 @@ export interface Adapter {
   runtimes?: DeployedRuntime[]
   /** The system the host runs, when it is always the same one. */
   system?: System
+  /** `assetsPrefix` where the config names none, for a host that has no folder of the default's name. */
+  assetsPrefix?: string
+  /**
+   * The host opens a page by the name of its file (`/about.html`), with no server that knows `/about`: a browser
+   * extension. Pages load as documents there, without the client router and the PWA.
+   */
+  pageFiles?: true
   build: (ctx: AdapterContext) => Promise<void>
   /**
    * Files of the host, relative to `srcDir`, that run only on the server (Cloudflare: the Worker's own module,
@@ -959,6 +974,8 @@ export interface ResolvedConfig {
   plugins: readonly Plugin[]
   /** Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. */
   oldKeys?: readonly OldKeyUse[]
+  /** Options of the config that its host has no use for, and why: said by the build. */
+  leftOut?: readonly string[]
   /** Optional default for a route that declares idempotency. */
   idempotency?: { ttl?: number }
   backend: {
@@ -1756,7 +1773,7 @@ async function resolveConfig(
   written: FyrqoConfig,
   service?: string,
 ): Promise<ResolvedConfig> {
-  const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
+  const { config, left, plugins, ...builtIn } = forPageFiles(resolvePlugins(input, root))
   const target = resolveBackend(config.backend, overrides)
   const { runtime } = target
   const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
@@ -1768,7 +1785,7 @@ async function resolveConfig(
     )
   const workDir = join(root, config.workDir ?? d.WORK_DIR)
   const srcDir = join(root, config.srcDir ?? d.SRC_DIR)
-  const assetsPrefix = resolveAssetsPrefix(config.assetsPrefix)
+  const assetsPrefix = resolveAssetsPrefix(config.assetsPrefix ?? config.adapter?.assetsPrefix)
   const cors = config.backend?.cors ?? false
   const icon = resolveIcon(config.icon, root)
   const pwa = config.pwa
@@ -1787,8 +1804,9 @@ async function resolveConfig(
     stage,
     adapter: config.adapter,
     plugins,
-    ...(idempotency ? { idempotency } : {}),
-    ...(oldKeys.length > 0 ? { oldKeys } : {}),
+    ...(builtIn.idempotency ? { idempotency: builtIn.idempotency } : {}),
+    ...(builtIn.oldKeys.length > 0 ? { oldKeys: builtIn.oldKeys } : {}),
+    ...left,
     backend: {
       ...target,
       routes,

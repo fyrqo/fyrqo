@@ -102,7 +102,7 @@ export function Shop() {
 // `import.meta.env.DEV` is on in tests, with Bun 1.5 and newer. The release test (`scripts/starter-matrix.ts`) looks at
 // a build.
 const dev = Boolean(import.meta.env.DEV)
-test.if(dev)('in development the console names an element that holds something else', async () => {
+const named = async (): Promise<void> => {
   const { server, app } = await load(example('Counter.tsx'), 'Counter')
   const root = await page(server)
   root.prepend(document.createElement('hr'))
@@ -110,4 +110,6 @@ test.if(dev)('in development the console names an element that holds something e
   expect(root.innerHTML).toBe('<button>Count 0</button>')
   expect(warn).toHaveBeenCalledTimes(1)
   expect(warn.mock.calls[0]?.[1] === root).toBe(true)
-})
+}
+// Not a skipped test: a skipped one says that something is missing on the machine.
+if (dev) test('in development the console names an element that holds something else', named)

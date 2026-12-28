@@ -71,6 +71,8 @@
       "fyrqo/adapters/static": ["./packages/fyrqo/src/adapters/static/index.ts"],
       "fyrqo/adapters/utils": ["./packages/fyrqo/src/adapters/utils/index.ts"],
       "fyrqo/adapters/vercel": ["./packages/fyrqo/src/adapters/vercel/index.ts"],
+      "fyrqo/extension": ["./packages/fyrqo/src/targets/extension/index.ts"],
+      "fyrqo/extension/client": ["./packages/fyrqo/src/targets/extension/client.ts"],
       "fyrqo/tauri": ["./packages/fyrqo/src/targets/tauri/index.ts"],
       "fyrqo/tauri/client": ["./packages/fyrqo/src/targets/tauri/client.ts"],
       "fyrqo/router": ["./packages/fyrqo/src/router/index.ts"],
@@ -152,6 +154,8 @@
       "#spec/*": ["./packages/fyrqo/src/spec/*.ts"],
       "#store": ["./packages/fyrqo/src/store/index.ts"],
       "#store/*": ["./packages/fyrqo/src/store/*.ts"],
+      "#targets/extension": ["./packages/fyrqo/src/targets/extension/index.ts"],
+      "#targets/extension/*": ["./packages/fyrqo/src/targets/extension/*.ts"],
       "#targets/tauri": ["./packages/fyrqo/src/targets/tauri/index.ts"],
       "#targets/tauri/*": ["./packages/fyrqo/src/targets/tauri/*.ts"]
     }

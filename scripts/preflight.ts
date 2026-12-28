@@ -3,6 +3,7 @@
  * minutes and a second push; the same failure here costs the step.
  *
  *   bun run preflight            CI's main job: generated files, lint, types, tests with coverage, sizes
+ *   bun run preflight --oldest   and the unit tests on the oldest Bun that `engines` promises (`scripts/oldest-bun.ts`)
  *   bun run preflight --rust     and the Rust job (fmt, clippy, tests, wasm32) with the TS ↔ Rust parity run
  *   bun run preflight --e2e      and the browser and adapter tests (Chrome; CHROME_PATH)
  *   bun run preflight --codeql   and GitHub's code scanning (`scripts/codeql.ts`; needs the CodeQL CLI)
@@ -34,8 +35,9 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { merge } from './coverage-check.ts'
+import { oldestBun } from './oldest-bun.ts'
 import {
   cached,
   environment,
@@ -69,6 +71,7 @@ const MERGED = '.preflight/coverage.lcov'
 
 /** The flags that add a job, and the flags of the cache. */
 export const JOB_FLAGS: Record<string, Job> = {
+  '--oldest': 'oldest',
   '--rust': 'rust',
   '--e2e': 'e2e',
   '--codeql': 'codeql',
@@ -160,6 +163,25 @@ export function behindMain(root: string): string | undefined {
   return `behind origin/main by ${n} commit${n === 1 ? '' : 's'}: CI tests the merge with main. Rebase (git rebase origin/main), run \`bun run gen\` and commit what it changes, then run this again.`
 }
 
+/**
+ * The environment of a unit, also without the desktop of whoever runs it: a headless Chrome still asks the desktop for
+ * some things over the session bus (a colour from the screen), and the desktop then waits for a person's click. The code
+ * scanning alone keeps it: `gh` has its token from there. `bin`: the folder of the `bun` it runs on.
+ */
+export function unitEnv(
+  job: Job | undefined,
+  bin?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const out = withoutGit(env)
+  if (job !== 'codeql') {
+    for (const name of ['DISPLAY', 'WAYLAND_DISPLAY']) delete out[name]
+    out.DBUS_SESSION_BUS_ADDRESS = 'disabled:'
+  }
+  if (bin) out.PATH = [bin, out.PATH].join(delimiter)
+  return out
+}
+
 /** The units of a run, in the registry's order: the main job's, and those of the jobs the flags add. */
 export function plan(reg: Registry, jobs: Set<Job>, from: string | undefined): string[] {
   return Object.entries(reg.units)
@@ -191,7 +213,7 @@ export function command(
 /** `--status`: the store, the tree each result was taken at, and which units pass at the tree as it is now. */
 function status(reg: Registry): void {
   const store = loadStore()
-  const ids = plan(reg, new Set<Job>(['main', 'rust', 'e2e', 'codeql']), base())
+  const ids = plan(reg, new Set<Job>(['main', 'oldest', 'rust', 'e2e', 'codeql']), base())
   const state = treeState()
   const env = environment(state.blobs, { rust: true, e2e: true, base: base(), codeql: true })
   const hasher = new Hasher(reg, state.blobs, env)
@@ -216,7 +238,7 @@ function status(reg: Registry): void {
   console.log(
     not.length
       ? `${current} of ${checked.length} units pass at tree ${state.tree}; not: ${not.slice(0, 20).join(' ')}${not.length > 20 ? ` and ${not.length - 20} more` : ''}`
-      : `Every unit of \`bun run preflight --rust --e2e --codeql\` passed at tree ${state.tree}.`,
+      : `Every unit of \`bun run preflight --oldest --rust --e2e --codeql\` passed at tree ${state.tree}.`,
   )
 }
 
@@ -317,11 +339,14 @@ if (import.meta.main) {
   const where = machine()
   /** Runs one command, its output to the unit's log; its peak memory (the whole process tree) is noted. */
   const execute = (cmd: string[], log: string, id?: string): { code: number; seconds: number } => {
+    const job = id ? reg.units[id]?.job : undefined
+    // Installed the first time.
+    const bin = job === 'oldest' ? oldestBun(ROOT) : undefined
     const started = performance.now()
     // Without `GIT_*` (see `withoutGit`): the pre-push hook's `GIT_DIR` would reach every test's git commands.
     const r = Bun.spawnSync([...wrap, ...cmd], {
       cwd: ROOT,
-      env: withoutGit(),
+      env: unitEnv(job, bin),
       stdout: 'pipe',
       stderr: 'pipe',
     })

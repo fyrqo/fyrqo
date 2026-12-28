@@ -1,6 +1,6 @@
 /**
  * Defaults for the build of an app's crates, static hosting, the workers of one server, the Rust server, Deno,
- * Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
+ * Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel, Tauri and browser extensions.
  * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
 
@@ -110,6 +110,17 @@ export const LAMBDA_ANSWER_MARGIN = 500
 /** Tauri on Android with the Rust runtime: the 501 of a request that sends data, and what a build for Android prints. */
 export const TAURI_ANDROID_BODY =
   "Android's WebView does not pass on the body of a request, so forms, actions and API calls that send data do not work in the Android app."
+
+// Browser extensions (fyrqo/extension; RFC 0047)
+/** Output folder under `outDir`: one folder and one zip for each browser. */
+export const EXTENSION_DIR = 'extension'
+/** `assetsPrefix` of an extension: Chrome keeps names that start with `_` for itself. */
+export const EXTENSION_ASSETS_PREFIX = '/fyrqo/'
+/** The browsers an extension is built for. */
+export const EXTENSION_BROWSERS = ['chrome', 'firefox'] as const
+/** The longest `name` and `description` the browsers and their stores take, in characters. */
+export const EXTENSION_NAME_MAX = 75
+export const EXTENSION_DESCRIPTION_MAX = 132
 
 /** Vercel's Node launcher for opt-in prerender functions. */
 export const VERCEL_ISR_RUNTIME = 'nodejs22.x'

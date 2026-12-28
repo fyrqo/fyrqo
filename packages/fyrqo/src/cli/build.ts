@@ -955,6 +955,7 @@ export async function build(
         ...(script?.classic ? { 'import.meta.url': 'self.location.href' } : {}),
         // The router's code for pages with their own stylesheets ships only when they have them.
         __FYRQO_CSS_SPLIT__: String(!!config.css.split),
+        __FYRQO_PAGE_FILES__: String(!!config.adapter?.pageFiles),
       },
       plugins: [
         ...(elements ? [elements.plugin] : []),

@@ -100,6 +100,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
 | [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
+| [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 0 of 3 |
 
 ### Every feature
 
@@ -378,6 +379,12 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ Compile TypeScript functions to Duoryn ([134f0da](https://github.com/fyrqo/fyrqo/commit/134f0da9), 2026-12-27)
 - Compile the npm packages that pass the check
 
+#### RFC 0047: Browser extensions for Chrome and Firefox
+
+- Browser extension pages for Chrome and Firefox: popup, options, side panel, new tab and developer tools
+- Background and content scripts of an extension, with components on the pages of other sites
+- A manifest and a store-ready zip for each browser
+
 <!-- tracker:end -->
 
 ## Delivery and verification
@@ -397,7 +404,6 @@ support period for each stable major starting with 1.0.
 
 These items stay on the roadmap until the maintainer restarts them.
 
-- Browser extensions, including Manifest V3 popups, options, side panels and content scripts
 - Additional Tauri desktop, Android and iOS build automation. Existing [Tauri apps](/docs/apps) remain supported.
 - VS Code tooling and its signals and stores panel
 - An independent third-party security audit. Automated code scanning and dependency review continue on releases.

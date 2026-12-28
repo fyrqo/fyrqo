@@ -13,6 +13,7 @@ import {
   outcome,
   plan,
   select,
+  unitEnv,
   unknownFlags,
   withoutGit,
 } from './preflight.ts'
@@ -36,16 +37,18 @@ setDefaultTimeout(30_000)
 
 const ROOT = join(import.meta.dir, '..')
 const reg = generate()
-const units = plan(reg, new Set<Job>(['main', 'rust', 'e2e', 'codeql']), 'base')
+const units = plan(reg, new Set<Job>(['main', 'oldest', 'rust', 'e2e', 'codeql']), 'base')
 const { blobs } = treeState()
 const ENV = {
   lockfile: 'lock-1',
-  bun: '1.4.5',
+  bun: '1.5.0',
+  oldest: '1.4.5',
   node: 'v24',
   os: 'linux',
   scripts: 'scripts-1',
   rust: 'rustc 1',
   chrome: 'Chrome 1',
+  firefox: 'Firefox 1',
   fonts: 'fonts-1',
   wrangler: 'wrangler 4',
   deno: 'deno 2',
@@ -369,6 +372,15 @@ test('withoutGit drops the GIT_* variables a git hook exports, and keeps the res
   })
 })
 
+test('a unit has no way to the desktop, and one for the oldest Bun finds that one first', () => {
+  const env = { DISPLAY: ':0', WAYLAND_DISPLAY: 'w', DBUS_SESSION_BUS_ADDRESS: 'b', PATH: '/bin' }
+  const apart = { DBUS_SESSION_BUS_ADDRESS: 'disabled:', PATH: '/bin' }
+  expect(unitEnv('e2e', undefined, env)).toEqual(apart)
+  expect(unitEnv('oldest', '/old', env)).toEqual({ ...apart, PATH: '/old:/bin' })
+  // `gh` asks the desktop's keyring for its token.
+  expect(unitEnv('codeql', undefined, env)).toEqual(env)
+})
+
 describe("one CI job's units (--no-main, --only, --except)", () => {
   test('the Rust job without the parity runs, and the parity runs alone: together, the whole Rust job', () => {
     const rust = plan(reg, new Set<Job>(['main', 'rust']), 'base')
@@ -410,7 +422,7 @@ describe('how a CI run can end', () => {
     expect(unknownFlags(['--allow-incomplete', '--no-mian'])).toEqual(['--no-mian'])
     const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
     const lines = [...ci.matchAll(/run: "?bun run preflight([^"\n]*)/g)].map((m) => m[1] ?? '')
-    expect(lines.length).toBe(6)
+    expect(lines.length).toBe(7)
     for (const line of lines)
       expect(unknownFlags(line.trim().split(/\s+/).filter(Boolean)), line).toEqual([])
   })
