@@ -190,6 +190,39 @@ function bodyCases(http: string): Record<string, () => Args> {
   }
 }
 
+/** The calls most code makes: a method, headers and text, which go out without a `Request` made first. */
+function ordinaryCases(http: string, path: string): Record<string, () => Args> {
+  const url = http + path
+  const cases: Record<string, () => Args> = {
+    'no options': () => [url],
+    'a URL': () => [new URL(url)],
+    'options without a value': () => [url, given({ method: undefined, body: undefined })],
+    'headers as pairs': () => [
+      url,
+      {
+        headers: [
+          ['x-a', '1'],
+          ['x-a', '2'],
+        ],
+      },
+    ],
+    'a method in small letters': () => [url, { ...text, method: 'post' }],
+    'a method that is no word': () => [url, { method: 'A B' }],
+    'a header that is no word': () => [url, { headers: { 'a b': '1' } }],
+    'a signal that never ends it': () => [url, { signal: new AbortController().signal }],
+  }
+  // Bun's `fetch` leaves out the type of a text, which the wrapper adds (`outbound.test.ts`).
+  if (!BUN)
+    for (const body of ['b', ''])
+      cases[`the text "${body}" without a type`] = () => [url, { method: 'POST', body }]
+  for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+    cases[`${method} with headers`] = () => [
+      url,
+      { method, headers: { 'x-a': '1', cookie: 'c=1' } },
+    ]
+  return cases
+}
+
 /** What Bun adds: a proxy, a Unix socket, TLS settings. */
 function bunCases(at: Hosts, setup: Setup, path: string): Record<string, () => Args> {
   const [url, proxy] = [at.http + path, at.proxy]
@@ -251,7 +284,11 @@ export async function compare(setup: Setup): Promise<Row[]> {
   const paths = { '': '/end', ', after a redirect': '/to?302&/end' }
   for (const [when, path] of Object.entries(paths)) {
     const own = BUN ? bunCases(at, setup, path) : nodeCases(at.http, path)
-    for (const [name, args] of Object.entries({ ...standardCases(at.http, path), ...own }))
+    for (const [name, args] of Object.entries({
+      ...ordinaryCases(at.http, path),
+      ...standardCases(at.http, path),
+      ...own,
+    }))
       cases[name + when] = args
   }
   if (BUN)

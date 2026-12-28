@@ -15,5 +15,7 @@ export const BODY_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.body')
 export const MADE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.made')
 /** On a request of the host's: gives the same for another address (`readdressed`). */
 export const READDRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.readdress')
+/** On `globalThis`: makes a storage as `AsyncLocalStorage` is, on a host that has a quicker one. */
+export const ASYNC_CONTEXT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.asyncContext')
 /** On a server's own platform object: makes the plain one that an app gets as `ctx.platform`. */
 export const PLAIN_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.plain')

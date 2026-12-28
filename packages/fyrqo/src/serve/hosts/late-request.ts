@@ -8,7 +8,7 @@
  */
 import { READDRESS_KEY } from '#config/keys-server'
 import type { RequestBody } from './request-body.ts'
-import { standIn } from './stand-in.ts'
+import { standIn, takePlace } from './stand-in.ts'
 import { visitorRequest } from './visitor-request.ts'
 
 const Native = globalThis.Request
@@ -139,23 +139,17 @@ export function lateRequest(url: string, source: Source): Request {
  */
 export function takeLate(): void {
   const { fetch: send } = globalThis
-  // A function and no `Proxy`, as for `Response` (`#config/made`).
-  function Request(...given: unknown[]): unknown {
-    if (new.target === undefined) throw new TypeError("Request is a class: call it with 'new'")
-    const args = given.map((value, at) => (at === 0 ? LateRequest.native(value) : value))
-    return Reflect.construct(Native, args, new.target === Request ? Native : new.target)
-  }
-  Object.setPrototypeOf(Request, Native)
-  Object.defineProperties(Request, {
-    prototype: { value: Native.prototype },
-    name: { value: 'Request', configurable: true },
-  })
-  const own = { writable: true, configurable: true }
-  Object.defineProperty(Native.prototype, 'constructor', { ...own, value: Request })
-  Object.defineProperty(globalThis, 'Request', { ...own, value: Request })
+  const taken = (args: unknown[]): unknown[] =>
+    args.map((value, at) => (at === 0 ? LateRequest.native(value) : value))
+  takePlace('Request', Native, (args) => Reflect.construct(Native, taken(args)), taken)
   const late = (input: unknown, init: RequestInit | undefined = undefined): unknown =>
     Reflect.apply(send, undefined, [LateRequest.native(input), init])
   // A build may write another name for a function.
   Object.defineProperty(late, 'name', { value: 'fetch', configurable: true })
-  Object.defineProperty(globalThis, 'fetch', { ...own, enumerable: true, value: late })
+  Object.defineProperty(globalThis, 'fetch', {
+    writable: true,
+    configurable: true,
+    enumerable: true,
+    value: late,
+  })
 }

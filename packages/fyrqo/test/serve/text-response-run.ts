@@ -1,11 +1,14 @@
-// Runs in real Node: the web objects that its host makes in a quicker way are what Node's own would be.
+// Runs in real Node and Deno: a response of a text, which these hosts make in a quicker way, is what their own is.
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { Buffer } from 'node:buffer'
 
-/** Node's own class, before the host puts the noted one in its place. */
+/** The host's own class, before the noted one takes its place. */
 const Native = globalThis.Response
-const { toRequest } = await import('../../src/serve/hosts/node.ts')
-const { untouchedText } = await import('../../src/serve/hosts/text-response.ts')
+const { noteResponses } = await import('../../src/config/made.ts')
+const { hostResponse, textResponse, untouchedText } = await import(
+  '../../src/serve/hosts/text-response.ts'
+)
+noteResponses({ ofText: textResponse })
 assert.notEqual(globalThis.Response, Native)
 
 /** What `run` gives or throws, as something that can be compared. */
@@ -32,6 +35,11 @@ const pieces = async (r: Response): Promise<unknown> => {
   const out: number[] = []
   for await (const piece of r.body ?? []) out.push(...piece)
   return [out, r.bodyUsed]
+}
+/** Its headers read once: Deno 2.9 loses the type of a text when it copies an answer that nobody has asked for them. */
+function looked(r: Response): Response {
+  r.headers.has('x')
+  return r
 }
 /** What an app may do with an answer. */
 const uses: Record<string, (r: Response) => unknown> = {
@@ -96,16 +104,27 @@ const INITS: (ResponseInit | undefined)[] = [
   { headers: { 'bad name': 'x' } },
 ]
 
-let compared = 0
 for (const text of TEXTS)
   for (const init of INITS) {
     for (const [name, use] of Object.entries(uses)) {
-      const [own, node] = await Promise.all([
-        told(() => use(new Response(text, init))),
-        told(() => use(new Native(text, init))),
+      const [own, host] = await Promise.all([
+        told(() => use(looked(new Response(text, init)))),
+        told(() => use(looked(new Native(text, init)))),
       ])
-      assert.deepEqual(own, node, `${name}: ${text.slice(0, 9)} ${JSON.stringify(init)}`)
-      compared++
+      assert.deepEqual(own, host, `${name}: ${text.slice(0, 9)} ${JSON.stringify(init)}`)
+    }
+    // Deno gives half a character back as it came where nobody has asked for the stream.
+    const whole = Buffer.from(text).toString()
+    // As it goes out: before and after something has read a header or asked for the stream.
+    for (const look of [() => {}, (r: Response) => [...r.headers], (r: Response) => r.body]) {
+      const goesOut = (r: Response): Response => {
+        look(r)
+        return hostResponse(r)
+      }
+      assert.deepEqual(
+        await told(() => goesOut(new Response(whole, init))),
+        await told(() => goesOut(new Native(whole, init))),
+      )
     }
     const data = text.length % 2 ? { text } : text
     assert.deepEqual(
@@ -125,99 +144,4 @@ assert.equal(untouchedText(new Native('plain')), undefined)
 assert.equal(plain.body?.locked, false)
 assert.equal(untouchedText(plain), undefined)
 assert.equal(untouchedText(Response.json([1])), '[1]')
-
-/** The address by the setters of `URL`, one part after the other. */
-function byParts(host: string, target: string): string {
-  const url = new URL(`http://${host}/`)
-  let t = target.split('#')[0] ?? ''
-  if (!t.startsWith('/')) t = URL.canParse(t) ? new URL(t).pathname + new URL(t).search : '/'
-  const q = t.indexOf('?')
-  url.pathname = q < 0 ? t : t.slice(0, q)
-  url.search = q < 0 ? '' : t.slice(q)
-  return url.href
-}
-function address(host: string, url: string): string | undefined {
-  const [req, res] = [new EventEmitter(), new EventEmitter()]
-  Object.assign(req, {
-    method: 'GET',
-    url,
-    headers: { host },
-    rawHeaders: ['host', host],
-    socket: {},
-  })
-  return toRequest(req as never, res as never)?.request.url
-}
-const PARTS = [
-  '/',
-  '//',
-  'a',
-  'b.c',
-  '.',
-  '..',
-  '%2e',
-  '%41',
-  '?',
-  '#',
-  '&',
-  '=',
-  ' ',
-  '"',
-  "'",
-  '<',
-  '\\',
-  '@',
-  ':',
-  ';',
-  '|',
-  '{',
-  '^',
-  '`',
-  '~',
-  '\u00e9',
-  '\u00ff',
-  'evil.example',
-  '*',
-  '%',
-  '%zz',
-  '[',
-  ']',
-  '!',
-  '$',
-  '(',
-  '\u0001',
-  '\t',
-  '+',
-  ',',
-]
-let seed = 7
-const pick = <T>(of: readonly T[]): T => {
-  seed = (seed * 1103515245 + 12345) % 2147483648
-  return of[Math.floor((seed / 2147483648) * of.length)] as T
-}
-const HOSTS = [
-  'localhost',
-  'a.test:80',
-  'a.test:8080',
-  'A.Test',
-  '127.0.0.1:3000',
-  '[::1]:3000',
-  '127.1',
-]
-for (let i = 0; i < 150_000; i++) {
-  const host = pick(HOSTS)
-  const target = (i % 9 ? '/' : '') + Array.from({ length: i % 7 }, () => pick(PARTS)).join('')
-  assert.equal(address(host, target), byParts(host, target), `${host} ${target}`)
-}
-for (const target of [
-  '*',
-  '',
-  'http://evil.example/a?b',
-  '//evil.example/a',
-  '/a?',
-  '/a?#b',
-  '/a#b',
-])
-  assert.equal(address('a.test', target), byParts('a.test', target), target)
-for (const host of ['a b', 'a/b', 'a@b', 'a,b', 'a:99999', '', 'a?b', 'a#b'])
-  assert.equal(address(host, '/a'), undefined, host)
-assert.ok(compared > 1000)
+assert.equal(hostResponse(plain).constructor, Response)

@@ -41,6 +41,7 @@ import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { type ConnectionLimit, connectionLimit, startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { plainPairs } from './late-headers.ts'
 import { lateRequest, takeLate } from './late-request.ts'
 import {
   adminFront,
@@ -253,10 +254,14 @@ export async function writeResponse(
 ): Promise<void> {
   const { stream: http2 } = res
   const out: Record<string, string | string[]> = {}
-  response.headers.forEach((v, k) => {
+  const { headers } = response
+  const add = (v: string, k: string): void => {
     if (k !== 'set-cookie' && !(http2 && HTTP1_ONLY.has(k))) out[k] = v
-  })
-  const cookies = response.headers.getSetCookie()
+  }
+  const pairs = plainPairs(headers)
+  if (pairs) for (const [k, v] of pairs) add(v, k)
+  else headers.forEach(add)
+  const cookies = pairs ? [] : headers.getSetCookie()
   if (cookies.length) out['set-cookie'] = cookies
   // gRPC terminates a body with status trailers. Errors with no DATA are trailers-only HEADERS.
   const trailers: OutgoingHttpHeaders = {}

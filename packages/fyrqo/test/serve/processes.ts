@@ -206,3 +206,17 @@ globalThis.running = await ${start}(Object.assign(served, app), { ...${JSON.stri
     },
   }
 }
+
+/** Runs a file of this folder as a script of `runtime`, bundled for it. It ends well when all that it asserts holds. */
+export async function runIn(runtime: 'node' | 'deno', file: string): Promise<void> {
+  const built = await Bun.build({ target: 'node', entrypoints: [join(import.meta.dir, file)] })
+  const [bundle] = built.outputs
+  if (!bundle || !built.success) throw new Error(built.logs.join('\n'))
+  const command = {
+    node: [Bun.which('node') ?? 'node', '--expose-gc', '--input-type=module'],
+    deno: ['deno', 'run', '-A', '--v8-flags=--expose-gc', '-'],
+  }[runtime]
+  const run = Bun.spawn(command, { stdin: bundle, stdout: 'pipe', stderr: 'pipe', timeout: 50_000 })
+  const said = await new Response(run.stderr).text()
+  if ((await run.exited) !== 0) throw new Error(`${file} in ${runtime}: ${said}`)
+}

@@ -204,6 +204,39 @@ describe('admission (RFC 0026)', () => {
     expect([c.running, c.waiting]).toEqual([1, 0])
   })
 
+  test('the signal of a request is asked for only when it has waited for a turn', async () => {
+    const c = new Capacity(0.1, 100)
+    c.setLimit(1)
+    expect(c.admit()).toBe(true)
+    let asked = 0
+    const visitor = () => {
+      const leaving = new AbortController()
+      return {
+        leave: () => leaving.abort(),
+        get signal() {
+          asked++
+          return leaving.signal
+        },
+      }
+    }
+    // Most have their turn soon.
+    for (let i = 0; i < 20; i++) {
+      const soon = c.admit(visitor())
+      c.release()
+      expect(await soon).toBe(true)
+    }
+    expect(asked).toBe(0)
+    // One who left before anybody listened, as Deno tells it, and one who leaves later.
+    const [early, late] = [visitor(), visitor()]
+    const waits = [c.admit(early), c.admit(late)]
+    early.leave()
+    expect(await waits[0]).toBe(false)
+    expect(c.waiting).toBe(1)
+    late.leave()
+    expect(await waits[1]).toBe(false)
+    expect([c.running, c.waiting, asked]).toEqual([1, 0, 2])
+  })
+
   test('few rests of some milliseconds, not many short ones', async () => {
     const c = new Capacity(0.1, 1000)
     c.adjust(1)

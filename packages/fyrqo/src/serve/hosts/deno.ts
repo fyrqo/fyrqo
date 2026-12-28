@@ -1,6 +1,7 @@
 import { DENO_DRAIN_INTERVAL, LISTEN_BACKLOG } from '#config/defaults-hosts'
 import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
+import { noteResponses } from '#config/made'
 import { withDeployArgs } from '../args.ts'
 import { hearFailures } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -25,8 +26,16 @@ import { type Machine, perProcessWarning, restartDelay, workerCount } from '../w
 import { availableCpu, cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { startNotes } from './connections.ts'
+import { useDenoContext } from './deno-context.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { plainPairs, takeHeaders } from './late-headers.ts'
 import { clearSocketFiles } from './listeners.ts'
+import { hostResponse, textResponse } from './text-response.ts'
+
+// Before the app's modules load: a class of theirs may extend `Response`, and they make their storages.
+noteResponses({ ofText: textResponse })
+takeHeaders()
+useDenoContext()
 
 interface DenoServer {
   addr: { hostname?: string; port?: number; path?: string }
@@ -220,10 +229,11 @@ function threads(
 
 /**
  * `response` as `Deno.serve` may have it. Over HTTP/2 it sends the body of an answer to `HEAD`, which ends the client's
- * whole session. The app's answers have none, but the server's own do (a health check, a handler that threw).
+ * whole session. The app's answers have none, but the server's own do (a health check, a handler that threw). And it
+ * looks inside of an answer, so it gets one of its own.
  */
 function forDeno(request: Request, response: Response): Response {
-  if (request.method !== 'HEAD' || !response.body) return response
+  if (request.method !== 'HEAD' || !response.body) return hostResponse(response)
   void response.body.cancel().catch(() => {})
   return new Response(null, response)
 }
@@ -239,6 +249,8 @@ const UNSENDABLE = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/
  * `response`, or a 500 for one with a header value that no HTTP message can hold, as on Node and the Rust server.
  */
 function sendable(response: Response, log: (error: unknown, what: string) => void): Response {
+  // These were looked at when they were set.
+  if (plainPairs(response.headers)) return response
   for (const [name, value] of response.headers) {
     if (!UNSENDABLE.test(value)) continue
     log(new TypeError(`Invalid character in header content ["${name}"]`), 'a request failed')
@@ -420,7 +432,7 @@ export async function serveDeno(
           // The app's own errors are answers before they come here: this is a body, whose status has gone out.
           onError: (e) => {
             if (!server.failed(e, 'stream', BROKEN_ANSWER)) server.log(e, BROKEN_ANSWER)
-            return new Response('Internal Server Error', { status: 500 })
+            return hostResponse(new Response('Internal Server Error', { status: 500 }))
           },
           ...(shared ? { reusePort: true } : {}),
           // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the certificate at start.
