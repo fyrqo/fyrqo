@@ -94,10 +94,11 @@ fn micros(time: Duration) -> u32 {
     u32::try_from(time.as_micros()).unwrap_or(WAITS).min(WAITS - 1)
 }
 
-/// Whether a route computes for long as a rule: then so many run at once as there are places.
+/// Whether a route computes for long as a rule: then so many run at once as there are places. A new one may, until its
+/// first piece is done.
 pub(crate) fn computes(usual: &AtomicU32) -> bool {
     let time = usual.load(Relaxed);
-    time > micros(SLOW) && time != WAITS
+    time == 0 || time > micros(SLOW) && time != WAITS
 }
 
 /// Runs a piece of a route's work. `usual`: the microseconds that it takes as a rule, 0 for a new one. Another thread takes
@@ -108,11 +109,11 @@ pub(crate) fn compute(usual: &AtomicU32, clocks: &Clocks, call: &mut dyn FnMut()
     let before = usual.load(Relaxed);
     let over = (before == 0 || before > micros(SLOW)) && has_others();
     let started = Instant::now();
-    let used = if over { tokio::task::block_in_place(|| clocks.count(call)) } else { call_and(call) };
+    let awake = if over { tokio::task::block_in_place(|| clocks.count(call)) } else { call_and(call) };
     let took = started.elapsed();
-    let time = micros(used.unwrap_or(took));
+    let time = micros(awake.unwrap_or(took));
     let next = match before {
-        _ if took > SLOW && used.is_some_and(|used| used < took / 8) => WAITS,
+        _ if took > SLOW && awake.is_some_and(|awake| awake < took / 8) => WAITS,
         // One that waited may only have been interrupted: a quick piece says so.
         0 | WAITS => time.max(1),
         _ if time > before => before + before / 8 + 1,
@@ -197,6 +198,22 @@ mod tests {
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(WAITS));
         compute(&usual, &clocks, &mut || ());
         assert!(usual.load(Relaxed) < micros(SLOW), "{}", usual.load(Relaxed));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn who_waits_for_a_processor_does_not_sleep() {
+        // More threads than any machine has processors: each has a small part of one.
+        let threads = std::thread::available_parallelism().map_or(1, usize::from) * 12;
+        let clocks = Clocks::default();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    let (start, awake) = (Instant::now(), clocks.count(|| spin(200)).unwrap());
+                    assert!(awake > start.elapsed() / 2, "{awake:?}");
+                });
+            }
+        });
     }
 
     #[cfg(target_os = "linux")]

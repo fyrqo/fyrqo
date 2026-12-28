@@ -1445,7 +1445,7 @@ const ServeOptions = s
     queue: u64()
       .optional()
       .describe(
-        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.',
+        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024, and as many as have their turn within `queueTime`.',
       ),
     queueTime: u64()
       .min(1)

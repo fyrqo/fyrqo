@@ -79,6 +79,11 @@ impl Places {
         Err(given)
     }
 
+    /// Those that wait for this route go on without a place.
+    pub fn let_go(&self, route: Route) {
+        self.state().waiting.retain(|(waits, _)| *waits != route);
+    }
+
     /// Gives what is free to those that wait. Who has left hands theirs back.
     fn give(self: &Arc<Self>) {
         loop {

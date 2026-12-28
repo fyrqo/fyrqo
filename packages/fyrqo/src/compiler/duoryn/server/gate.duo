@@ -232,10 +232,9 @@ private fn roomFor(room: Int, running: Int, full: Bool, over: Bool, quick: Int, 
 private fn fullness(used: Int, other: Int, target: Int) -> Int { return beside(other, used, target) }
 
 /// The time that a route usually takes after one more answer. Each moves it by an eighth, so one that waited for a
-/// processor makes no quick route slow.
+/// processor makes no quick route slow. One that waited begins anew.
 private fn usual(before: Int, micros: Int) -> Int {
-    if before < 0 { return before }
-    if before == 0 { return max(1, micros) }
+    if before <= 0 { return max(1, micros) }
     return if micros > before { before + before / 8 + 1 } else { max(1, before - before / 8) }
 }
 
@@ -371,41 +370,54 @@ private fn begins() uses files, workspace {
     if place >= 0 { workSet(place + 1, used) }
 }
 
-/// Lets a calculation begin once it is the next one and there is room. False when it would wait for longer than `patience`
-/// milliseconds, or as one of more than `most`.
-fn mayCalculate(route: Int, patience: Int, most: Int) -> Bool uses clock, files, net, workspace {
+/// Lets a calculation begin once it is the next one and there is room: `Some(true)`. `None` when it has waited for longer
+/// than `patience` milliseconds, or as one of more than `most`. `Some(false)`: the route has answered meanwhile, and is
+/// none that takes long. Its first requests are then no calculations, and need not wait behind those that are.
+fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock, files, net, workspace {
     let number = workAdd(CAME, 1)
     if workAdd(RUNS + route % PLACES, 1) == 1 {
         begins()
-        return true
+        return Some(true)
     }
     workAdd(RUNS + route % PLACES, -1)
     let begun = monotonicNanos()
+    let nap = if workGet(TIMES + route % ROUTES) == 0 { CAPACITY_TURN } else { DUORYN_NAP }
     while true {
         let free = workGet(ROOM) - workGet(LONG)
         let ahead = number - workGet(WENT) - max(0, free)
         if free > 0 && ahead <= 0 {
             workAdd(RUNS + route % PLACES, 1)
             begins()
-            return true
+            return Some(true)
+        }
+        if !isSlow(route) {
+            workAdd(WENT, 1)
+            return Some(false)
         }
         if (monotonicNanos() - begun) / 1000000 >= patience || waitingRequests() > most {
             workAdd(WENT, 1)
-            return false
+            return None
         }
-        sleepMillis(min(DUORYN_NAP, max(1, ahead) * CAPACITY_TURN))
+        sleepMillis(min(nap, max(1, ahead) * CAPACITY_TURN))
     }
 }
 
-/// The nanoseconds that this process has used of a processor. 0 where the system does not say.
-fn usedNanos() -> Int uses files {
+/// The nanoseconds that this process has used of a processor or waited for one: all but what it slept. 0 where the system
+/// does not say.
+private fn awakeNanos() -> Int uses files {
     let line = numbers(textOf("/proc/self/schedstat"))
-    return if line.len > 0 { line[0] } else { 0 }
+    return if line.len > 1 { line[0] + line[1] } else { 0 }
 }
 
-/// A route has answered, after what began then (`monotonicNanos`, and `usedNanos` for a slow one). `ran`: this program made
+/// The same before an answer of this route, or 0 for one that is quick as a rule: that costs more than its answer.
+fn awakeBefore(route: Int) -> Int uses files, workspace {
+    let time = workGet(TIMES + route % ROUTES)
+    return if time > 0 && time <= DUORYN_QUICK { 0 } else { awakeNanos() }
+}
+
+/// A route has answered, after what began then (`monotonicNanos` and `awakeBefore`). `ran`: this program made
 /// the answer.
-fn hasTaken(route: Int, slow: Bool, begun: Int, used: Int, ran: Bool) uses clock, files, workspace {
+fn hasTaken(route: Int, slow: Bool, begun: Int, awake: Int, ran: Bool) uses clock, files, workspace {
     var micros = (monotonicNanos() - begun) / 1000
     if slow {
         let id = processId()
@@ -420,9 +432,9 @@ fn hasTaken(route: Int, slow: Bool, begun: Int, used: Int, ran: Bool) uses clock
     if !ran { return }
     let place = TIMES + route % ROUTES
     let before = workGet(place)
-    if slow && micros > DUORYN_QUICK && used > 0 && (usedNanos() - used) / 1000 < micros / 8 { micros = -1 }
+    if micros > DUORYN_QUICK && awake > 0 && (awakeNanos() - awake) / 1000 < micros / 8 { micros = -1 }
     // Nothing is written for a quick answer of a quick route: all processes read these numbers.
-    if before == 0 || max(before, micros) > DUORYN_QUICK / 4 { workSet(place, if micros < 0 { -1 } else { usual(before, micros) }) }
+    if micros < 0 { workSet(place, -1) } else if before <= 0 || max(before, micros) > DUORYN_QUICK / 4 { workSet(place, usual(before, micros)) }
 }
 
 /// Whether this request may start, once it has had its turn. False when it would wait for longer than `patience`

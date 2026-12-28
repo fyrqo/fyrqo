@@ -135,7 +135,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
 | `server.reserve` | `number` | `0.1` | The part of the CPU and of the memory that stays free for what already runs, of the machine or the container: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off, and `--usage` sets it at the start. |
-| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
+| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime`. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
 | `server.queueTime` | `number` | `5000` | Milliseconds that a request waits in `queue` at most. Then it gets the same `503`. |
 | `server.reserveInterval` | `number` | `1000` | Milliseconds between two looks at the CPU and the memory, for `reserve`: shorter follows a peak sooner, and measures more often. Near the limit it looks four times as often. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |

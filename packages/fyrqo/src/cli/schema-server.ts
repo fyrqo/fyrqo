@@ -123,7 +123,7 @@ export const serverSpec: Spec = {
       d.SERVER_RESERVE,
     ),
     queue: num(
-      'Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics.',
+      'Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime`. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics.',
       d.SERVER_QUEUE,
     ),
     queueTime: whole(

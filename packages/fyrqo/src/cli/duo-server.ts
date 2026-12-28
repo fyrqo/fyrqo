@@ -465,13 +465,14 @@ ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
-    let slow = TARGET > 0 && isSlow(route)
-    if !(if slow { mayCalculate(route, PATIENCE, MOST) } else { hasTurn(false) }) { return full() }
+    var slow = TARGET > 0 && isSlow(route)
+    if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
+    if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
-    let used = if slow { usedNanos() } else { 0 }
+    let awake = if TARGET > 0 { awakeBefore(route) } else { 0 }
     let made = called(route, asked, request)
     let ran = match made { Ok(one) { one.isSome() } Err(_reason) { true } }
-    if TARGET > 0 { hasTaken(route, slow, begun, used, ran) }
+    if TARGET > 0 { hasTaken(route, slow, begun, awake, ran) }
     match made {
         Ok(one) { match one { Some(response) { return own(request, response) } None { return inTurn(request) } } }
         // A cut may go through a character, and only the JavaScript has halves of one.

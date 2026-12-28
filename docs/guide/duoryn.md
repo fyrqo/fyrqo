@@ -236,13 +236,14 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 `duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. Long calculations do not hold them all: a route that usually needs a processor for more than a millisecond is slow, and on a full machine quick and slow requests get at least half of the processors each. So many calculations run at once as there is room for, one of each route always, and the others wait in turn for [`server.queueTime`](/docs/deployment#capacity) at most. A calculation that never ends is stopped when its time is over. With `reserve: 0` all of them run at the same time.
 
-Requests a second for small JSON with 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time:
+Small JSON on 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time (the median of three runs):
 
-| Workers | Nothing beside it | 16 long calculations | 32 long calculations | Slowest of 1,000, nothing beside it |
-| --- | --- | --- | --- | --- |
-| 16 | 209,000 | 114,000 | 77,000 | 12 ms |
-| 32, the default there | 213,000 | 147,000 | 109,000 | 24 ms |
-| 64 | 213,000 | 171,000 | 136,000 | 50 ms |
+| Connections with calculations | Small answers a second | Slowest 1% of them | Calculations a second |
+| --- | --- | --- | --- |
+| none | 178,000 | 10 ms | |
+| 4 | 115,000 | 10 ms | 17 |
+| 16 | 114,000 | 11 ms | 17 |
+| 64 | 108,000 | 11 ms | 17 |
 
 The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program keeps [`server.reserve`](/docs/deployment#capacity) as the other servers do: while the machine is full, new requests wait and those that run go on. A request that waits holds no worker. All that wait start together every 10 milliseconds, so under full load the slowest 1% of small answers took about 10 milliseconds, measured with 64 connections on four processors. There were 23% fewer of them than with `reserve: 0`.
 

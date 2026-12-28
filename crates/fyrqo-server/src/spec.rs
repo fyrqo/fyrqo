@@ -165,7 +165,7 @@ pub struct ServeOptions {
     /// The part of the CPU and of the memory that stays free for what already runs: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserve: Option<f64>,
-    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.
+    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024, and as many as have their turn within `queueTime`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<u64>,
     /// Milliseconds that a request waits in the queue at most; then the same `503`. Default 5000.

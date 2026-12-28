@@ -2,6 +2,7 @@
 //! own, so that the ones of the requests go on, and only as much at once as the server has processors for.
 
 use crate::clocks::Clocks;
+use crate::lookout;
 use crate::places::Places;
 use fyrqo::defaults as d;
 use fyrqo::{BoxFuture, platform::Place};
@@ -24,6 +25,11 @@ pub(crate) struct Apart {
     patience: Duration,
 }
 
+/// A route, by the address of what is known of it.
+fn route_of(route: &AtomicU32) -> usize {
+    std::ptr::from_ref(route) as usize
+}
+
 impl Apart {
     pub fn new(options: &crate::options::ServeOptions) -> Apart {
         let patience = Duration::from_millis(options.queue_time.unwrap_or(d::SERVER_QUEUE_TIME));
@@ -44,10 +50,23 @@ impl Apart {
         self.routes().resize(most);
     }
 
+    /// Runs a piece of a route's work. Who waits because nobody knew the route goes on when it is quick.
+    pub fn compute(&self, route: &AtomicU32, call: &mut dyn FnMut()) {
+        let slow = lookout::computes(route);
+        lookout::compute(route, &self.clocks, call);
+        if slow && !lookout::computes(route) {
+            self.routes().let_go(route_of(route));
+        }
+    }
+
     /// A place for a route that computes. After `server.queueTime` it goes on without one: those that have them may never
     /// end.
     pub fn place(&self, route: &AtomicU32) -> BoxFuture<'static, Place> {
-        let asked = self.routes().ask(std::ptr::from_ref(route) as usize);
+        let asked = self.routes().ask(route_of(route));
+        // It was quick in this very moment: nobody lets it go any more.
+        if asked.is_err() && !lookout::computes(route) {
+            self.routes().let_go(route_of(route));
+        }
         let patience = self.patience;
         Box::pin(async move {
             match asked {
@@ -77,6 +96,21 @@ impl Apart {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_first_requests_of_a_quick_route_wait_behind_no_long_ones() {
+        let apart = Apart { patience: Duration::from_secs(60), ..Apart::default() };
+        apart.room(1);
+        let (long, new) = (AtomicU32::new(1_000_000), AtomicU32::new(0));
+        let _runs = apart.place(&long).await;
+        let first = apart.place(&new).await;
+        let waits = apart.place(&new);
+        tokio::pin!(waits);
+        assert!(futures_util::poll!(&mut waits).is_pending());
+        apart.compute(&new, &mut || ());
+        assert!(futures_util::poll!(&mut waits).is_ready() && !lookout::computes(&new));
+        drop(first);
+    }
 
     #[tokio::test]
     async fn only_so_much_runs_at_once_and_the_rest_waits() {

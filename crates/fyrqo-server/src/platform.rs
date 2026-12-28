@@ -117,7 +117,7 @@ impl Platform for ServerPlatform {
         crate::lookout::block(quick, call);
     }
     fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        crate::lookout::compute(usual, &self.host.apart.clocks, call);
+        self.host.apart.compute(usual, call);
     }
     fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
         crate::lookout::computes(usual).then(|| {

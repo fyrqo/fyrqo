@@ -344,7 +344,8 @@ For requests that take longer there is a limit on how many run at once, which fo
 
 *Long calculations* hold up nobody on a Rust server and on one in Duoryn. A route that usually keeps a processor for more
 than a millisecond leaves the threads of the short requests, and only as many run at once as there are processors for, one
-of each route always. A JavaScript process has one thread for all of its requests: put such work into a function in
+of each route always. On four processors a Rust server gave 76,000 small answers a second beside 4, 16 or 64 connections
+that asked for a calculation of 100 ms all the time, the slowest 1% of them after 2.5 ms. A JavaScript process has one thread for all of its requests: put such work into a function in
 [Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
 
 *Other programs.* What they use leaves less for the server, down to half of its part: with a reserve of 0.1 it keeps 45%

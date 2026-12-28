@@ -15,7 +15,7 @@ export const WAITING = 1600
 /** How many requests the program computes at once on this machine. */
 const WORKERS = frontWorkers(availableCpu(availableParallelism()))
 
-/** Routes for these tests. The first two are compiled. */
+/** Routes for these tests. All but the last are compiled. */
 export const LOAD_FILES = {
   'src/routes/api/endless/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
 export const GET: EndpointHandler = () => {
@@ -26,6 +26,8 @@ export const GET: EndpointHandler = () => {
   'src/routes/api/deep/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
 const deeper = (n: number): number => (n < 0 ? 0 : deeper(n + 1) + 1)
 export const GET: EndpointHandler = () => json(deeper(1))\n`,
+  'src/routes/api/new/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+export const GET: EndpointHandler = () => json('new')\n`,
   'src/routes/api/open/+server.ts': `export const GET = () => new Response(
   new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('data: open\\n\\n')) }),
   { headers: { 'content-type': 'text/event-stream' } },
@@ -159,6 +161,12 @@ export function loadTests<S extends Started>(
     const endless = visits(server.url, 2 * WORKERS, '/api/endless')
     await Bun.sleep(1000)
     expect(await small(server.url)).toBeLessThan(1000)
+    // The first requests of a route: only its first answer says that it is quick.
+    const first = await Promise.all(visits(server.url, 20, '/api/new').map(({ whole }) => whole))
+    for (const { text, ms } of first) {
+      expect(text).toStartWith('HTTP/1.1 200')
+      expect(ms).toBeLessThan(1000)
+    }
     expect((await fetch(`${server.url}/api/deep`)).status).toBe(500)
     expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
     const ends = await Promise.all(endless.map(({ whole }) => whole))

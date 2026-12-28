@@ -9,6 +9,7 @@ use std::time::Duration;
 mod thread {
     use crate::capacity::clock_seconds;
     use std::ffi::{c_int, c_ulong};
+    use std::time::Duration;
 
     unsafe extern "C" {
         fn pthread_self() -> c_ulong;
@@ -20,6 +21,12 @@ mod thread {
         // SAFETY: this thread lives, and the call fills in the number it is given room for.
         let read = unsafe { pthread_getcpuclockid(pthread_self(), &raw mut clock) } == 0;
         read.then_some(clock)
+    }
+
+    /// How long this thread has waited for a processor. `None` where the system does not count that.
+    pub fn waited() -> Option<Duration> {
+        let line = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        Some(Duration::from_nanos(line.split_whitespace().nth(1)?.parse().ok()?))
     }
 
     /// `None` when the thread has ended.
@@ -34,6 +41,9 @@ mod thread {
         None
     }
     pub fn seconds(_: i32) -> Option<f64> {
+        None
+    }
+    pub fn waited() -> Option<std::time::Duration> {
         None
     }
 }
@@ -55,17 +65,20 @@ impl Clocks {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `call` on this thread, and counts what it uses. `None` where the system does not say it.
+    /// Runs `call` on this thread, and counts what it uses. Gives that and the time it waited for a processor: all but
+    /// what it slept. `None` where the system does not say it.
     pub fn count(&self, call: impl FnOnce()) -> Option<Duration> {
         let Some((clock, begun)) = thread::this().and_then(|clock| Some((clock, thread::seconds(clock)?))) else {
             call();
             return None;
         };
+        let waited = thread::waited();
         self.times().at_work.push((clock, begun));
         let ends = Ends(self, clock);
         call();
         drop(ends);
-        thread::seconds(clock).map(|now| Duration::from_secs_f64((now - begun).max(0.0)))
+        let used = Duration::from_secs_f64((thread::seconds(clock)? - begun).max(0.0));
+        Some(used + thread::waited().zip(waited).map_or(Duration::ZERO, |(now, before)| now.saturating_sub(before)))
     }
 
     /// The seconds that all of them have used until now.
