@@ -6,7 +6,7 @@
 private const DUORYN_SHARED = 8387584
 private const DUORYN_SHARES = 512
 /// The longest sleep in milliseconds before a request looks again whether its turn has come: the rate may have changed.
-private const DUORYN_NAP = 50
+private const DUORYN_NAP = 250
 /// Requests start in turns of so many milliseconds: those of one turn in a row, and then all that wait have one pause.
 /// To let another process stand in for a worker costs more than a short request.
 private const CAPACITY_TURN = 10
