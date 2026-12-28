@@ -1,6 +1,6 @@
 import type { Expression, JSXAttributeItem, JSXChild, JSXElement, Program } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
-import { booleanText, delegated } from '#config/text'
+import { booleanText, delegated, escapeHtml } from '#config/text'
 import {
   type AnyNode,
   isJsx,
@@ -585,7 +585,11 @@ class Transformer {
         // Always a text, so its name is markup, and only what it says is left for the page to write.
         if (expr.type === 'TemplateLiteral') {
           push(` ${name}="`)
-          value(`${this.helper('escapeHtml')}(${this.code(expr)})`)
+          expr.quasis.forEach((words, i) => {
+            push(escapeHtml(words.value.cooked ?? ''))
+            const inserted = expr.expressions[i]
+            if (inserted) value(`${this.helper('part')}(${this.code(inserted)})`)
+          })
           push('"')
           continue
         }

@@ -72,6 +72,7 @@ export class SSRNode {
   }
 }
 
+export { part } from './attributes.ts'
 export { escapeHtml }
 
 function read(v: unknown): unknown {
