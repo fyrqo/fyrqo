@@ -3693,7 +3693,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
-| `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 512. A request that waits, such as for the JavaScript beside it, holds none of them. Without it: 16 for each processor of the machine that it runs on, at least 32 and at most 256. |
+| `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 512. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Without it: 8 for each processor of the machine that it runs on, at least 8. |
 | `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
 | `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 

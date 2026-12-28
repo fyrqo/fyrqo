@@ -388,7 +388,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
-| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them. Default: 16 for each processor of the machine that it runs on, at least 32 and at most 256. |
+| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -908,7 +908,7 @@ These can't be changed, and this is why.
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
-| `DUORYN_SERVER_LEAST` | `"0.15.0"` | What an older release of Duoryn can not do, which no option changes. |
+| `DUORYN_SERVER_LEAST` | `"0.16.0"` | What an older release of Duoryn can not do, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |

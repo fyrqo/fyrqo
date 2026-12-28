@@ -125,8 +125,9 @@ export function loadTests<S extends Started>(
 
   test('endpoints that never end or crash stop no other request', async () => {
     const server = await start()
-    const endless = visits(server.url, 8, '/api/endless')
-    await Bun.sleep(200)
+    // More than compute at once: others stand in for them.
+    const endless = visits(server.url, 2 * WORKERS, '/api/endless')
+    await Bun.sleep(1000)
     expect(await small(server.url)).toBeLessThan(1000)
     expect((await fetch(`${server.url}/api/deep`)).status).toBe(500)
     expect((await fetch(`${server.url}/api/who`)).status).toBe(200)

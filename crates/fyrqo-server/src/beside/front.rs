@@ -20,7 +20,7 @@ use tokio_util::task::TaskTracker;
 /// How many requests the program computes at once on `cores`, where the config does not say it.
 fn workers(cores: usize) -> u64 {
     let cores = u64::try_from(cores).unwrap_or(u64::MAX);
-    cores.saturating_mul(d::DUORYN_WORKERS_EACH).clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_WORKERS_LARGEST)
+    cores.saturating_mul(d::DUORYN_WORKERS_EACH).clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_MOST_WORKERS)
 }
 
 /// The program with the public address.
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn the_processors_say_how_many_requests_compute_at_once() {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
-        let all = [(1, 32), (2, 32), (3, 48), (4, 64), (16, 256), (128, 256), (usize::MAX, 256)];
+        let all = [(1, 8), (2, 16), (3, 24), (4, 32), (16, 128), (128, 512), (usize::MAX, 512)];
         assert_eq!(all.map(|(cores, _)| (cores, workers(cores))), all);
     }
 

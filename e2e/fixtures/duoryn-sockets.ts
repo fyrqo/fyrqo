@@ -258,9 +258,8 @@ export function socketTests<S extends Server>(
     const from = performance.now()
     const exit = new Promise((done) => server.child.once('exit', done))
     server.child.kill('SIGTERM')
-    // Duoryn ends a joined connection as soon as it stops, often before the goodbye of the app. 1001 alone once
-    // Duoryn lets such a connection end by itself.
-    expect([1001, 1006]).toContain(await code)
+    // The goodbye of the app behind it.
+    expect(await code).toBe(1001)
     expect(await stream.text()).toContain('"hello"')
     expect(performance.now() - from).toBeLessThan(900)
     expect(await exit).toBe(0)

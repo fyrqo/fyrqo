@@ -23,11 +23,11 @@ import {
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
   DUORYN_LISTENS,
+  DUORYN_MOST_WORKERS,
   DUORYN_PRIORITY,
   DUORYN_SOCKET_ENV,
   DUORYN_WORKERS_EACH,
   DUORYN_WORKERS_ENV,
-  DUORYN_WORKERS_LARGEST,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
@@ -90,7 +90,7 @@ const tool = (name: string): string | undefined =>
 /** How many requests the program computes at once on `cores`, where the config does not say it. */
 export const frontWorkers = (cores: number): number =>
   Math.min(
-    DUORYN_WORKERS_LARGEST,
+    DUORYN_MOST_WORKERS,
     Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores * DUORYN_WORKERS_EACH)),
   )
 
