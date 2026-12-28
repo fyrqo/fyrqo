@@ -28,6 +28,7 @@ import {
   READY_PATH,
   REQUEST_ID_HEADER,
   SERVER_QUEUE,
+  SERVER_QUEUE_TIME,
   SERVER_RESERVE,
   SHUTDOWN_TIMEOUT,
   START_RETRY_AFTER,
@@ -46,7 +47,7 @@ import { startTimer } from '#config/timer'
 import type { TlsPeer } from '#spec'
 import { Arrival } from './arrival.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
+import { busy, Capacity, clientLeft } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
@@ -55,6 +56,7 @@ import { type Files, listed, nodeFiles } from './files.ts'
 import { notFound, spanOf, withHeaders } from './finishing.ts'
 import { Init } from './init.ts'
 import { JobMetrics } from './job-metrics.ts'
+import { type CpuClocks, watchLoad } from './load.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
@@ -289,11 +291,20 @@ export function serverWith(
   const capacity =
     internals.capacity ??
     (requests > 0 || (reserve > 0 && internals.cpu)
-      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined)
+      ? new Capacity(
+          reserve,
+          options.queue ?? SERVER_QUEUE,
+          requests || undefined,
+          options.queueTime ?? SERVER_QUEUE_TIME,
+        )
       : null)
   const unwatch =
     capacity && internals.cpu && reserve > 0
-      ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
+      ? watchLoad(
+          capacity,
+          internals.cpu,
+          Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL),
+        )
       : null
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 

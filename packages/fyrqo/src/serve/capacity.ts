@@ -1,21 +1,12 @@
 import { setImmediate } from 'node:timers'
-import { CAPACITY_LATE, CAPACITY_SLEEP, LOOP_TURN } from '#config/defaults'
+import { CAPACITY_LATE, CAPACITY_TURN, LOOP_TURN } from '#config/defaults'
 import { errorJson } from '#config/http'
-
-/** Puts the thread that calls it to sleep for some milliseconds. */
-export type Sleep = (ms: number) => void
-
-/** Nothing ever wakes this cell. */
-const cell = new Int32Array(new SharedArrayBuffer(4))
-
-/** The one that every host has. It takes parts of a millisecond. */
-const sleepFor: Sleep = (ms) => {
-  Atomics.wait(cell, 0, 0, ms)
-}
 
 /** A request in the queue. */
 interface Waiting {
   request: Pick<Request, 'signal'> | undefined
+  /** When it came. */
+  since: number
   /** Hears whether it runs. */
   answer: (runs: boolean) => void
   /** Hears no more of its visitor, once somebody listens for one who leaves. */
@@ -23,15 +14,16 @@ interface Waiting {
 }
 
 /**
- * Admission (RFC 0026): while the server's CPU share is above `1 - reserve`, a new request waits in a bounded
- * queue instead of starting; running ones go on. Below it nothing waits: `admit` is one comparison. The limit on
- * requests running follows the measured share, so it adapts to what each request costs.
+ * Admission (RFC 0026): while the machine is busier than `1 - reserve`, a new request waits in a bounded queue instead
+ * of starting, `patience` milliseconds at most; running ones go on. Below it nothing waits: `admit` is a comparison or
+ * two. The limit on requests running follows the measured share, so it adapts to what each request costs.
  *
  * One thread answers, on one core, however many the machine has. When it is busy and its event loop is late, nobody has
  * an answer meanwhile, a health check neither. Then requests start one after the other, with a pause every few
  * milliseconds for the loop to see what else has come. A count can't do that: a page that only computes is done before
  * the next request is read, so one is running however many come. For the same reason a limit of one does not keep the
- * reserve with them: the server then rests for a moment every few milliseconds, as long as the measured share asks for.
+ * reserve with them: new ones then wait for a moment every few milliseconds, as long as the measured share asks for.
+ * The thread goes on meanwhile with what runs.
  *
  * `server.limits.requests` is a limit on those running that always holds, beside the measured one (RFC 0045).
  */
@@ -47,30 +39,45 @@ export class Capacity {
   #starting = false
   /** When the loop has its next pause, while `#slow`. */
   #pause = 0
-  /** The part of the time in which requests start: below 1, the server rests in between. */
+  /** The part of the time in which requests start: below 1, new ones wait in between. */
   #work = 1
+  /** Since when they start. */
+  #open = 0
+  /** Whether new ones wait until a moment is over. */
+  #shut = false
+  /** Requests that may run at once by the memory in use, and how much that was. */
+  #fits = Number.POSITIVE_INFINITY
+  #used = 0
   /** Whether a look at those who still wait is on its way. */
   #watching = false
-  /** When its last rest was over. */
-  #rested = 0
   /** The server has stopped: nobody waits any more. */
   #closed = false
   readonly target: number
   readonly queue: number
   /** `server.limits.requests`; `Infinity` without. */
   readonly most: number
-  readonly #sleep: Sleep
+  /** How long (ms) one waits at most. */
+  readonly patience: number
 
-  constructor(reserve: number, queue: number, most = Number.POSITIVE_INFINITY, sleep = sleepFor) {
+  constructor(
+    reserve: number,
+    queue: number,
+    most = Number.POSITIVE_INFINITY,
+    patience = Number.POSITIVE_INFINITY,
+  ) {
     this.target = 1 - reserve
     this.queue = queue
     this.most = most
     this.#limit = most
-    this.#sleep = sleep
+    this.patience = patience
   }
 
   get limit(): number {
-    return this.#limit
+    return Math.min(this.#limit, this.#fits)
+  }
+  /** Whether new requests may have to wait. */
+  get holds(): boolean {
+    return this.#work < 1 || this.#slow || this.limit < this.most
   }
   get running(): number {
     return this.#running
@@ -84,8 +91,7 @@ export class Capacity {
    * while the request waits gives its place in the queue to another one.
    */
   admit(request?: Pick<Request, 'signal'>): boolean | Promise<boolean> {
-    if (this.#work < 1) this.#restInTime()
-    const free = this.#running < this.#limit
+    const free = !(this.#work < 1 && this.#pauses()) && this.#running < this.limit
     if (free && !this.#slow) {
       this.#running++
       return true
@@ -94,7 +100,7 @@ export class Capacity {
     const next = this.#slow && free ? 1 : 0
     if (this.#closed || this.#waiting.size >= Math.max(this.queue, next)) return false
     return new Promise<boolean>((answer) => {
-      const waiting: Waiting = { request, answer }
+      const waiting: Waiting = { request, since: performance.now(), answer }
       this.#waiting.add(waiting)
       this.#watchLater()
       if (next) this.#wake()
@@ -102,7 +108,7 @@ export class Capacity {
   }
 
   /**
-   * Listens for those who still wait after a turn. Most have had theirs by then, and on some hosts to ask for the signal
+   * Listens for those who still wait after a turn, and refuses who has waited for too long. Most have had theirs by then, and on some hosts to ask for the signal
    * makes it, which takes longer than all else that the queue does for a request.
    */
   #watchLater(): void {
@@ -110,7 +116,10 @@ export class Capacity {
     this.#watching = true
     setTimeout(() => {
       this.#watching = false
-      for (const waiting of this.#waiting) this.#watch(waiting)
+      const first = performance.now() - this.patience
+      for (const waiting of this.#waiting)
+        if (waiting.since < first) this.#tell(waiting, false)
+        else this.#watch(waiting)
       if (this.#waiting.size > 0) this.#watchLater()
     }, LOOP_TURN)
   }
@@ -163,7 +172,7 @@ export class Capacity {
     // Late says it by itself: beside other programs a thread that never rests has less than its core.
     const slow = late > CAPACITY_LATE
     const busy = slow || thread > this.target
-    // One at a time is still too much, or was: what is left to change is how long the server rests.
+    // One at a time is still too much, or was: what is left to change is how long new ones wait.
     if (share > this.target ? Math.min(this.#limit, this.#running) <= 1 : this.#work < 1)
       this.#work = Math.min(1, (this.#work * this.target) / Math.max(share, 0.01))
     if (share > this.target || (slow && this.#slow)) {
@@ -189,21 +198,38 @@ export class Capacity {
   }
 
   /**
-   * The thread sleeps for a moment, when requests have run for long enough: as long as the time since the last rest
-   * asks for. Its event loop then has no moment without work, in which the runtime would tidy up its memory and the
-   * next requests would pay for that. So the rests can be short, and nobody waits in the queue for the end of one. What
-   * it owes is counted by what the system made of the last sleep.
+   * One look at the memory: `used` is the part of it in use. Above the target fewer may run than do, the fewer the less
+   * is left. While it does not rise, they are not what fills it, and more may run again, until half of the reserve is gone.
    */
-  #restInTime(): void {
-    const from = performance.now()
-    const part = (1 - this.#work) / this.#work
-    const due = (from - this.#rested) * part
-    if (due < CAPACITY_SLEEP) return
-    // It may have run nothing for most of that time.
-    const ms = Math.min(due, 2 * CAPACITY_SLEEP)
-    this.#sleep(ms)
+  memory(used: number): void {
+    const { target } = this
+    if (used < target) this.#fits = Number.POSITIVE_INFINITY
+    else if (used > this.#used || this.#fits === Number.POSITIVE_INFINITY) {
+      const left = Math.max(0, 1 - used) / (1 - target)
+      this.#fits = Math.max(1, Math.round(Math.min(this.#fits, this.#running) * left))
+    } else if (used < (1 + target) / 2) this.#fits += 1 + Math.floor(this.#fits / 10)
+    this.#used = used
+    this.#wake()
+  }
+
+  /**
+   * Whether new ones wait now: after `CAPACITY_TURN` milliseconds with its part of work, for as long as the share asks
+   * for. Requests that computed for longer than that are followed by a longer pause.
+   */
+  #pauses(): boolean {
+    if (this.#shut) return true
     const now = performance.now()
-    this.#rested = now + Math.max(0, now - from - ms) / part
+    const open = now - this.#open
+    if (open < CAPACITY_TURN * this.#work) return false
+    this.#shut = true
+    // It may have run nothing for most of that time.
+    const pause = Math.min((open * (1 - this.#work)) / this.#work, CAPACITY_TURN)
+    setTimeout(() => {
+      this.#shut = false
+      this.#open = performance.now()
+      this.#wake()
+    }, pause)
+    return true
   }
 
   #wake(): void {
@@ -213,7 +239,7 @@ export class Capacity {
 
   /** Lets the oldest one in, if one waits and there is a slot. */
   #start(): boolean {
-    if (this.#running >= this.#limit) return false
+    if (this.#shut || this.#running >= this.limit) return false
     const [next] = this.#waiting
     if (!next) return false
     this.#running++
@@ -252,59 +278,3 @@ export function busy(retryAfter: number): Response {
 
 /** The answer to a request whose client has left before anything ran for it: nobody reads it (499, as `server/disconnect.ts`). */
 export const clientLeft = (): Response => new Response(null, { status: 499 })
-
-/** How a host reads the CPU time its process or a thread of it has used, in microseconds. */
-export type CpuClock = () => number
-
-/** What a host measures its server with. */
-export interface CpuClocks {
-  /** The time of the whole process, with its helper threads (`process.cpuUsage`). */
-  process: CpuClock
-  /** The cores this process may use: the machine's, over the number of workers. */
-  cores: number
-  /** The time of the one thread that answers. */
-  thread: CpuClock
-  /** Where each worker is a process of its own: how many they are, and what all of them use. */
-  workers?: { count: number; used: ShareSum } | undefined
-}
-
-/** Tells the other workers this one's share of its cores, and gives the sum of all; `undefined` when nobody answers. */
-export type ShareSum = (share: number) => Promise<number | undefined>
-
-/**
- * Measures the CPU share of the process and of its thread every `interval` milliseconds (`server.reserveInterval`) and
- * feeds them to `capacity`. The reserve is the machine's: a worker that has more to do than the others may use what they
- * leave, so the share is that of all of them. Returns a stop function; the timer never keeps the process alive on its own.
- */
-export function watchCpu(capacity: Capacity, clocks: CpuClocks, interval: number): () => void {
-  const read = () => ({
-    wall: performance.now() * 1000,
-    process: clocks.process(),
-    thread: clocks.thread(),
-  })
-  let last = read()
-  const timer = setInterval(() => {
-    const now = read()
-    const wall = now.wall - last.wall
-    if (wall > 0) {
-      const share = (now.process - last.process) / (wall * Math.max(clocks.cores, 0.01))
-      const thread = (now.thread - last.thread) / wall
-      const late = wall / 1000 - interval
-      const { workers } = clocks
-      const sum = workers?.used(share)
-      // A thread that is late waits for no answer.
-      if (!workers || !sum || late > CAPACITY_LATE) capacity.adjust(share, thread, late)
-      else
-        void sum.then((all) =>
-          capacity.adjust(all === undefined ? share : all / workers.count, thread, late),
-        )
-    }
-    last = now
-  }, interval)
-  // Node and Bun return an object with `unref`; Deno a number.
-  const handle: unknown = timer
-  const unref: unknown =
-    typeof handle === 'object' && handle !== null ? Reflect.get(handle, 'unref') : undefined
-  if (typeof unref === 'function') Reflect.apply(unref, handle, [])
-  return () => clearInterval(timer)
-}

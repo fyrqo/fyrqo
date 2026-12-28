@@ -3,8 +3,9 @@ import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { cgroupPaths, cpuAllowance, memoryAllowance, processAllowance } from '#config'
 import { SERVER_RESERVE } from '#config/defaults'
-import type { CpuClock, CpuClocks } from '../capacity.ts'
+import type { CpuClock, CpuClocks } from '../load.ts'
 import type { ServeOptions } from '../types.ts'
+import { machine } from './machine.ts'
 
 function read(path: string) {
   try {
@@ -55,7 +56,8 @@ export function cpuClocks(
 ): CpuClocks | undefined {
   if ((options.reserve ?? SERVER_RESERVE) <= 0) return undefined
   const all = clock('cpuUsage')
-  if (all) return { process: all, cores, thread: clock('threadCpuUsage') ?? loopClock, workers }
+  const thread = clock('threadCpuUsage') ?? loopClock
+  if (all) return { process: all, cores, thread, workers, machine: machine(read) }
   console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
   return undefined
 }

@@ -191,8 +191,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   CAPACITY_LATE: fixed(
     'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
   ),
-  CAPACITY_SLEEP: fixed(
-    'How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput.',
+  CAPACITY_NEAR: fixed(
+    'Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon.',
+  ),
+  CAPACITY_TURN: fixed(
+    'How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput.',
   ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',

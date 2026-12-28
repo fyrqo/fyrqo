@@ -134,9 +134,10 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
-| `server.reserve` | `number` | `0.1` | The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off. |
+| `server.reserve` | `number` | `0.1` | The part of the CPU and of the memory that stays free for what already runs, of the machine or the container: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off, and `--usage` sets it at the start. |
 | `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
-| `server.reserveInterval` | `number` | `1000` | Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often. |
+| `server.queueTime` | `number` | `5000` | Milliseconds that a request waits in `queue` at most. Then it gets the same `503`. |
+| `server.reserveInterval` | `number` | `1000` | Milliseconds between two looks at the CPU and the memory, for `reserve`: shorter follows a peak sooner, and measures more often. Near the limit it looks four times as often. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
 | `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
@@ -773,7 +774,8 @@ These can't be changed, and this is why.
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
-| `CAPACITY_SLEEP` | `0.5` | How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput. |
+| `CAPACITY_NEAR` | `4` | Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon. |
+| `CAPACITY_TURN` | `10` | How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput. |
 | `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |

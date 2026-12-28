@@ -1,11 +1,12 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cgroupPaths, cpuAllowance } from '#config'
-import { CAPACITY_SLEEP } from '../../src/config/defaults.ts'
+import { CAPACITY_TURN } from '../../src/config/defaults.ts'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
-import { Capacity, type CpuClocks, watchCpu } from '../../src/serve/capacity.ts'
+import { Capacity } from '../../src/serve/capacity.ts'
+import { type CpuClocks, shareBeside, watchLoad } from '../../src/serve/load.ts'
 import { createServer } from '../../src/serve/server.ts'
 import {
   parseWorkers,
@@ -137,27 +138,103 @@ describe('admission (RFC 0026)', () => {
     expect([c.limit, c.admit()]).toEqual([Number.POSITIVE_INFINITY, true])
   })
 
-  test('the part of the time in which requests start follows the share, and keeps to the target', () => {
-    const c = new Capacity(0.5, 0)
+  test('quick requests wait for a part of the time, and what runs goes on meanwhile', async () => {
+    const c = new Capacity(0.5, 1000)
     c.adjust(1)
+    let [ran, ticks, longest, last] = [0, 0, 0, performance.now()]
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+      ticks++
+    }, 1)
     const cpu = process.cpuUsage()
     const from = performance.now()
-    while (performance.now() - from < 300) {
-      // A rest refuses nobody, also without a place in the queue.
+    while (performance.now() - from < 400) {
+      const admitted = c.admit()
+      if (admitted instanceof Promise) expect(await admitted).toBe(true)
+      const busy = performance.now()
+      while (performance.now() - busy < 0.2);
+      c.release()
+      // The next request is read.
+      if (++ran % 10 === 0) await Bun.sleep(0)
+    }
+    clearInterval(timer)
+    const { user, system } = process.cpuUsage(cpu)
+    // Half of the time. A machine that is busy with others makes the waits longer, and the time after.
+    expect((user + system) / 1000 / (performance.now() - from)).toBeLessThan(0.75)
+    // The thread never slept: its timers ran while new requests waited.
+    expect(ticks).toBeGreaterThan(40)
+    // Half as much to do: nobody waits any more.
+    c.adjust(0.25)
+    await Bun.sleep(2 * CAPACITY_TURN)
+    for (let i = 0; i < 1000; i++) {
       expect(c.admit()).toBe(true)
       c.release()
     }
-    // Half of the time, asleep. A machine that is busy with others makes the rests longer, and the time after.
-    const { user, system } = process.cpuUsage(cpu)
-    expect((user + system) / 1000 / (performance.now() - from)).toBeLessThan(0.75)
-    // Half as much to do: it rests no more.
-    c.adjust(0.25)
-    const busy = performance.now()
-    for (let i = 0; i < 1000; i++) {
-      c.admit()
-      c.release()
-    }
-    expect(performance.now() - busy).toBeLessThan(50)
+  })
+
+  test('a request that runs is never stopped or counted out, whatever the load says', () => {
+    const c = new Capacity(0.1, 100)
+    for (let i = 0; i < 20; i++) expect(c.admit()).toBe(true)
+    c.adjust(1)
+    c.memory(1)
+    expect([c.running, c.limit]).toEqual([20, 1])
+    expect(c.admit()).toBeInstanceOf(Promise)
+    for (let i = 0; i < 19; i++) c.release()
+    // Its own turn comes when the last of them has ended.
+    expect([c.running, c.waiting]).toEqual([1, 1])
+    c.release()
+    expect([c.running, c.waiting]).toEqual([1, 0])
+  })
+
+  test('one waits in the queue for `queueTime` at most', async () => {
+    const c = new Capacity(0.1, 100, 1, 40)
+    expect(c.admit()).toBe(true)
+    const from = performance.now()
+    const early = c.admit()
+    await Bun.sleep(25)
+    const late = c.admit()
+    expect(await early).toBe(false)
+    expect(performance.now() - from).toBeGreaterThanOrEqual(39)
+    expect(c.waiting).toBe(1)
+    c.release()
+    expect(await late).toBe(true)
+  })
+
+  test('memory: above the limit fewer run the fuller it is, and nobody waits when it has room again', async () => {
+    const c = new Capacity(0.1, 100)
+    for (let i = 0; i < 40; i++) c.admit()
+    c.memory(0.89)
+    expect([c.limit, c.holds]).toEqual([Number.POSITIVE_INFINITY, false])
+    c.memory(0.925)
+    expect(c.limit).toBe(30)
+    c.memory(0.95)
+    expect(c.limit).toBe(15)
+    const waits = c.admit()
+    expect(waits).toBeInstanceOf(Promise)
+    // Others fill it: it is as full as before, whatever this server does.
+    c.memory(0.93)
+    expect(c.limit).toBe(17)
+    // Half of the reserve is gone: no more than now.
+    c.memory(0.96)
+    const least = c.limit
+    c.memory(0.96)
+    expect(c.limit).toBe(least)
+    c.memory(1)
+    expect(c.limit).toBe(1)
+    c.memory(0.5)
+    expect(await waits).toBe(true)
+    expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('what other programs use leaves less for the server, down to half of its part', () => {
+    expect(shareBeside(0, 0.8, 0.9)).toBeCloseTo(0.8)
+    // Others have a quarter: 65% is all that is left of the 90%.
+    expect(shareBeside(0.25, 0.65, 0.9)).toBeCloseTo(0.9)
+    expect(shareBeside(0.25, 0.7, 0.9)).toBeGreaterThan(0.9)
+    // However much they want.
+    expect(shareBeside(1, 0.45, 0.9)).toBeCloseTo(0.9)
+    expect(shareBeside(1, 0.05, 0.9)).toBeLessThan(0.2)
   })
 
   test('who leaves the queue gives the place to another one', async () => {
@@ -209,35 +286,7 @@ describe('admission (RFC 0026)', () => {
     expect([c.running, c.waiting, asked]).toEqual([1, 0, 2])
   })
 
-  test('the rests are short, nobody waits for their end, and the share is kept', () => {
-    const slept: number[] = []
-    // A system that wakes the thread later than it was asked to.
-    const c = new Capacity(0.2, 0, undefined, (ms) => {
-      const until = performance.now() + ms + 0.5
-      while (performance.now() < until);
-      slept.push(ms + 0.5)
-    })
-    expect(c.admit()).toBe(true)
-    c.release()
-    expect(slept).toEqual([])
-    c.adjust(1)
-    const from = performance.now()
-    while (performance.now() - from < 300) {
-      expect(c.admit()).toBe(true)
-      c.release()
-    }
-    const part = slept.reduce((all, ms) => all + ms, 0) / (performance.now() - from)
-    expect(Math.max(...slept)).toBeLessThanOrEqual(2 * CAPACITY_SLEEP + 0.5)
-    expect(part).toBeGreaterThan(0.15)
-    expect(part).toBeLessThan(0.25)
-    // Its share is small enough again.
-    c.adjust(0.5)
-    slept.length = 0
-    c.admit()
-    expect(slept).toEqual([])
-  })
-
-  test('requests that take turns are held back by the limit, without rests', () => {
+  test('requests that take turns are held back by the limit alone', () => {
     const c = new Capacity(0.1, 100)
     for (let i = 0; i < 10; i++) c.admit()
     c.adjust(1)
@@ -247,38 +296,53 @@ describe('admission (RFC 0026)', () => {
     expect(c.admit()).toBe(true)
   })
 
-  test('the share is that of all workers, or its own when no answer comes', async () => {
-    /** What a worker that uses all of its cores does when the others say `sum`. */
-    const rests = async (sum: number | undefined): Promise<boolean> => {
-      let used = 0
-      const cpu = (): number => {
-        used += 1_000_000
+  /** Whether a server holds back quick requests after some looks, with these clocks. */
+  const holds = async (clocks: Partial<CpuClocks>): Promise<boolean> => {
+    let used = 0
+    let looks = 0
+    const all: CpuClocks = {
+      // All of its core, whenever somebody asks.
+      process: () => {
+        looks++
+        used = performance.now() * 1000
         return used
-      }
-      let slept = 0
-      const c = new Capacity(0.1, 10, undefined, (ms) => {
-        slept += ms
-      })
-      const told: number[] = []
-      const workers: CpuClocks['workers'] = {
-        count: 4,
-        used: async (share) => {
-          told.push(share)
-          return sum
-        },
-      }
-      const stop = watchCpu(c, { process: cpu, cores: 1, thread: () => 0, workers }, 5)
-      await until(() => told.length > 0)
-      stop()
-      await Bun.sleep(0)
-      expect(told[0]).toBeGreaterThan(1)
-      expect(c.admit()).toBe(true)
-      return slept > 0
+      },
+      cores: 1,
+      thread: () => 0,
+      ...clocks,
     }
+    const c = new Capacity(0.1, 10)
+    const stop = watchLoad(c, all, 20)
+    await until(() => looks > 4)
+    stop()
+    await Bun.sleep(0)
+    return c.holds
+  }
+
+  test('the share is that of all workers, or its own when no answer comes', async () => {
+    const beside = (sum: number | undefined) =>
+      holds({ workers: { count: 4, used: async () => sum } })
     // Four workers: the others leave more than the reserve, then as good as nothing.
-    expect(await rests(2.5)).toBe(false)
-    expect(await rests(3.9)).toBe(true)
-    expect(await rests(undefined)).toBe(true)
+    expect(await beside(2.5)).toBe(false)
+    expect(await beside(3.9)).toBe(true)
+    expect(await beside(undefined)).toBe(true)
+  })
+
+  test('it goes by the whole machine: a busy program beside it counts, and so does the memory', async () => {
+    // Half of two processors is its own.
+    const one = { cores: 2 }
+    const beside = (share: number, memory?: number) => () => ({ cpu: { share, cores: 2 }, memory })
+    expect(await holds({ ...one, machine: beside(0.5) })).toBe(false)
+    expect(await holds({ ...one, machine: beside(1) })).toBe(true)
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await holds({ ...one, machine: beside(0.5, 0.95) })).toBe(true)
+      expect(warn.mock.calls).toEqual([
+        ['[fyrqo] 95% of the memory is in use: new requests wait (server.reserve)'],
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('the server: a full queue answers 503 with Retry-After, counted; health and metrics at once', async () => {
