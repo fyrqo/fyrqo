@@ -22,7 +22,7 @@ updates:
         update-types: [version-update:semver-major]
 
   - package-ecosystem: cargo
-    directory: /
+    directories: [/, /benchmarks/runtimes/rust]
     schedule:
       interval: daily
     cooldown:

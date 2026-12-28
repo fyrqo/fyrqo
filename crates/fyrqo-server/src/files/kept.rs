@@ -12,8 +12,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// How much memory all of them take.
-const MOST: usize = 32 * 1024 * 1024;
+/// All of them take up to this part of the memory that the server may use: 32 MiB of 2 GiB.
+const PART: u64 = 64;
+/// How much where the system does not say what that is.
+const UNKNOWN: u64 = 32 * 1024 * 1024;
 /// About what one takes besides its bytes.
 const BESIDE: usize = 1024;
 /// A file that has just changed may change again without another time on it: the clocks of some disks count in seconds.
@@ -95,6 +97,8 @@ impl Files {
 /// Each thread has its own (`fyrqo::near`), so none waits for another.
 pub(crate) struct Kept {
     near: Box<[Mutex<Files>]>,
+    /// The bytes that each thread may keep.
+    most: usize,
     late: AtomicU32,
     /// Until when nothing is taken from here, in milliseconds after `began`.
     rests: AtomicU64,
@@ -103,8 +107,7 @@ pub(crate) struct Kept {
 
 impl Default for Kept {
     fn default() -> Kept {
-        let near = (0..fyrqo::near::copies()).map(|_| Mutex::default()).collect();
-        Kept { near, late: AtomicU32::new(0), rests: AtomicU64::new(0), began: Instant::now() }
+        Kept::within(crate::capacity::memory())
     }
 }
 
@@ -113,6 +116,14 @@ fn millis(time: Duration) -> u64 {
 }
 
 impl Kept {
+    /// For a server that may use so much memory; 0: nobody knows.
+    fn within(memory: u64) -> Kept {
+        let near: Box<[_]> = (0..fyrqo::near::copies()).map(|_| Mutex::default()).collect();
+        let all = if memory == 0 { UNKNOWN } else { memory / PART };
+        let most = usize::try_from(all).unwrap_or(usize::MAX) / near.len();
+        Kept { near, most, late: AtomicU32::new(0), rests: AtomicU64::new(0), began: Instant::now() }
+    }
+
     fn here(&self) -> MutexGuard<'_, Files> {
         self.near[fyrqo::near::place() % self.near.len()].lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -167,7 +178,7 @@ impl Kept {
     pub fn keep(&self, path: &str, answer: &mut Response) {
         let Some(Keep(version)) = answer.extensions_mut().remove::<Keep>() else { return };
         let (Some(file), Body::Full(bytes)) = (answer.extensions().get::<WholeFile>(), answer.body()) else { return };
-        let (size, most) = (size_of(path, bytes), MOST / self.near.len());
+        let (size, most) = (size_of(path, bytes), self.most);
         if self.is_resting() || size > most / 4 || !version.is_older_than(SETTLED) {
             return;
         }
@@ -273,8 +284,13 @@ mod tests {
 
     #[tokio::test]
     async fn they_take_no_more_than_their_share_of_memory() {
-        let folder = Folder::new("share");
-        let most = MOST / folder.2.near.len();
+        assert_eq!((Kept::within(0).most, Kept::within(64 << 30).most), {
+            let threads = fyrqo::near::copies();
+            ((32 << 20) / threads, (1 << 30) / threads)
+        });
+        let mut folder = Folder::new("share");
+        folder.2 = Kept::within(PART * 1_000_000 * fyrqo::near::copies() as u64);
+        let most = 1_000_000;
         let large = "x".repeat(60_000);
         for i in 0..40 {
             folder.write(&format!("{i}.txt"), &large);

@@ -88,6 +88,17 @@ export function notJson(value: unknown, how: Crossing, level = 0): string | unde
 }
 
 /**
+ * Whether a value came from JSON that JavaScript reads and Rust does not: half of a character of two units (`"\ud83c"`),
+ * or a number beyond all numbers (`1e400`).
+ */
+export function onlyJavaScriptReads(value: unknown): boolean {
+  if (typeof value === 'string') return /\p{Surrogate}/u.test(value)
+  if (typeof value === 'number') return !Number.isFinite(value)
+  if (Array.isArray(value)) return value.some(onlyJavaScriptReads)
+  return isRecord(value) && Object.entries(value).flat().some(onlyJavaScriptReads)
+}
+
+/**
  * The arguments of a call of the Rust function `name`, which takes `count`. JavaScript gives a callback more than that
  * (`list.map(slug)`): those are not looked at, as Rust doesn't read them.
  * `to`: the language, for the message.

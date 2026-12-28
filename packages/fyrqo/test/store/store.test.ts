@@ -869,6 +869,48 @@ describe('helpers', () => {
     expect(runInScope({ data: new Map() }, () => searchParam('x', 'srv')).value).toBe('srv')
   })
 
+  test('searchParam keeps to the number of changes that browsers take, and ends at the last value', async () => {
+    history.replaceState(null, '', '/page')
+    const native = history.replaceState
+    const [level, dispose] = createRoot((d) => [searchParam('level'), d] as const)
+    let [changes, refused] = [0, 0]
+    history.replaceState = (...args) => {
+      changes++
+      // What other code of the page changed counts as well: the browser may refuse any.
+      if (changes === 10) {
+        refused++
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      }
+      native.apply(history, args)
+    }
+    try {
+      for (let i = 1; i <= 9; i++) level.value = `${i}`
+      expect(location.search).toBe('?level=9')
+      // Refused, and no error for the code that set the value.
+      level.value = '10'
+      expect([refused, location.search]).toEqual([1, '?level=9'])
+      for (let i = 11; i <= 500; i++) level.value = `${i}`
+      await tick(1000)
+      expect(location.search).toBe('?level=500')
+      // A slider that is dragged, a value with every frame.
+      for (let i = 1; i <= 100; i++) {
+        level.value = `drag-${i}`
+        await tick(5)
+      }
+      for (let i = 0; i < 40 && location.search !== '?level=drag-100'; i++) await tick(50)
+      expect(location.search).toBe('?level=drag-100')
+      expect(changes).toBeLessThan(75)
+      // Gone with its page: nothing is written later.
+      for (let i = 0; i < 100; i++) level.value = `last-${i}`
+      dispose()
+      history.pushState(null, '', '/other')
+      await tick(300)
+      expect(location.search).toBe('')
+    } finally {
+      history.replaceState = native
+    }
+  })
+
   test('searchParam follows a client navigation once it commits, and stops listening when disposed', () => {
     history.replaceState(null, '', '/invoices?filter=due')
     const [filter, dispose] = createRoot((d) => [searchParam('filter', 'all'), d] as const)

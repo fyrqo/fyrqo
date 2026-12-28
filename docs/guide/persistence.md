@@ -375,6 +375,8 @@ const filter = searchParam('filter', 'all') // ?filter=done
 
 It updates with `history.replaceState`, and follows back/forward navigation and [client navigation](/docs/navigation): an island that stays mounted while a link changes the query (from `?filter=due` to `?filter=paid`) shows the new value once the navigation has ended. A navigation that is refused or overtaken changes nothing, and after a redirect it reads the URL the navigation ended at. Its listeners go when the island is disposed.
 
+Browsers allow a page some hundred changes of its address in ten seconds. `searchParam` keeps to that: bound to a slider, the address follows at once at first, then five times a second, and ends at the last value. The signal itself always has the value you set.
+
 ## Async data: `resource`
 
 ```ts

@@ -46,7 +46,7 @@ import { startTimer } from '#config/timer'
 import type { TlsPeer } from '#spec'
 import { Arrival } from './arrival.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClocks, clientLeft, type Sleep, watchCpu } from './capacity.ts'
+import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
@@ -147,8 +147,6 @@ export interface ServerInternals {
   slow?: (entry: SlowEntry) => void
   /** How the host learns of an answer that breaks half-way. */
   watchBody?: Platform['watchBody']
-  /** How the host puts its thread to sleep, for the rests of the reserve. Without it they are timers. */
-  sleep?: Sleep | undefined
   /** The host answers a request with several `Host` lines itself, so a plain address has the one there is. */
   oneHost?: boolean
   /** This server is one of several workers: its number, and its line to the others. */
@@ -291,7 +289,7 @@ export function serverWith(
   const capacity =
     internals.capacity ??
     (requests > 0 || (reserve > 0 && internals.cpu)
-      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined, internals.sleep)
+      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined)
       : null)
   const unwatch =
     capacity && internals.cpu && reserve > 0

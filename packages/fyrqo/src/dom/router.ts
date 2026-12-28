@@ -661,9 +661,19 @@ function scroll(
   return anchor
 }
 
+/**
+ * Notes `state` with the entry on screen. A browser refuses that after some hundred changes in a few seconds, which the
+ * app may have made: the entry is without the note then, and the page goes on.
+ */
+function noteEntry(state: HistoryState): void {
+  try {
+    history.replaceState(state, '')
+  } catch {}
+}
+
 function saveScroll(): void {
   if (owed && reached(owed)) owe(undefined)
-  history.replaceState({ ...entry(), fyrqoScroll: owed ?? [scrollX, scrollY] }, '')
+  noteEntry({ ...entry(), fyrqoScroll: owed ?? [scrollX, scrollY] })
 }
 
 /* ---------------------------------------------------------------- navigate */
@@ -1126,7 +1136,7 @@ addEventListener('popstate', (e: PopStateEvent) => {
 addEventListener('hashchange', () => {
   if (history.state) return
   current = pageUrl()
-  history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
+  noteEntry({ fyrqo: 1, fyrqoIndex: ++at })
 })
 
 // Popovers and dialogs get a history entry while open, so the back button (Android back,
@@ -1228,7 +1238,7 @@ if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
 // What the server sent, before the visitor changes anything: its nodes, forms, disclosures and dialogs.
 begin()
 history.scrollRestoration = 'manual'
-history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')
+noteEntry({ ...entry(), fyrqo: 1, fyrqoIndex: at })
 // Loaded again (a reload, or Back from another site): the entry says where the visitor was, and the browser
 // does not restore it, having been told not to.
 scroll(current, entry().fyrqoScroll, true)

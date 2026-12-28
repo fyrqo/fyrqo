@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import process from 'node:process'
-import { cgroupPaths, cpuAllowance, memoryAllowance } from '#config'
+import { cgroupPaths, cpuAllowance, memoryAllowance, processAllowance } from '#config'
 import { SERVER_RESERVE } from '#config/defaults'
 import type { CpuClock, CpuClocks } from '../capacity.ts'
 import type { ServeOptions } from '../types.ts'
@@ -22,6 +22,10 @@ export function availableCpu(cores: number) {
 /** Bytes of memory that this process may use, of the `total` of the machine. */
 export const availableMemory = (total: number): number =>
   memoryAllowance(total, cgroupPaths(read('/proc/self/cgroup')), read)
+
+/** How many processes, threads included, this one and its children may be. */
+export const availableProcesses = (): number =>
+  processAllowance(cgroupPaths(read('/proc/self/cgroup')), read)
 
 /** What this runtime's `process` counts under `name`: user and system time together, in microseconds. */
 function clock(name: 'cpuUsage' | 'threadCpuUsage'): CpuClock | undefined {

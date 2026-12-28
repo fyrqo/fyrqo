@@ -204,9 +204,11 @@ for (const { name, start, startEvery, sidePanel, run } of BROWSERS) {
       await shows(tab, 'location.pathname + document.title', '/options.htmlOptions')
       // The island may still be waiting for its code: its own state is what the click has to change.
       await tab.click(element('input'))
-      await until('the store to be saved', async () =>
-        (await tab.read('JSON.stringify(localStorage)')).includes('true') ? true : undefined,
-      )
+      await until('the store to be saved', async () => {
+        const saved = await tab.read('JSON.stringify(localStorage)')
+        if (saved.includes('true')) return true
+        throw new Error(`${saved}, ${await tab.read(`${element('main')}.innerHTML`)}`)
+      })
       await picture(tab, 'options')
       const popup = await browser.open('popup.html')
       await until('the address of the page', async () =>

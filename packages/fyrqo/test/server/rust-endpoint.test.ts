@@ -7,7 +7,7 @@ import type { PageModule, RequestContext } from '../../src/router/index.ts'
 import { createHandler } from '../../src/server/handler.ts'
 import { json } from '../../src/server/index.ts'
 import { definePlugin, pluginHost, serverLifecycle } from '../../src/server/plugins.ts'
-import { callRustEndpoint, type RustReply } from '../../src/server/rust-endpoint.ts'
+import { callRustEndpoint, type RustReply, visitorArgs } from '../../src/server/rust-endpoint.ts'
 
 type Given = Record<string, unknown> & { lost: Record<string, string> }
 /** The calls the crate got: the name, and the arguments. */
@@ -23,14 +23,21 @@ const host = { clientAddress: '203.0.113.7', env: { FYRQO_TEST_ENDPOINT: 'k'.rep
 
 /** An app whose `/item` is an endpoint of a crate that answers with `reply`. */
 function app(
-  reply: RustReply,
-  { locals, page, takes = true }: { locals?: object; page?: PageModule; takes?: boolean } = {},
+  reply: RustReply | Error,
+  {
+    locals,
+    page,
+    takes = true,
+    args = [7],
+  }: { locals?: object; page?: PageModule; takes?: boolean; args?: unknown[] } = {},
 ) {
   const run = async (name: string, args: unknown[]) => {
     calls.push([name, args])
+    if (reply instanceof Error) throw reply
     return reply
   }
-  const ask = (ctx: RequestContext) => callRustEndpoint(run, 'crate.item$request', takes, ctx, [7])
+  const ask = async (ctx: RequestContext) =>
+    callRustEndpoint(run, 'crate.item$request', takes, ctx, visitorArgs('item', args, 1))
   const routes = [
     {
       id: '/item/[id]',
@@ -215,4 +222,19 @@ describe('what comes back', () => {
     const none = await get(app({ thrown: { response: { ...response, status: 303, body: null } } }))
     expect([none.status, await none.text()]).toEqual([303, ''])
   })
+})
+
+test('a body that only JavaScript reads is a mistake of the visitor, any other failure is one of the server', async () => {
+  const message = 'lone leading surrogate'
+  for (const reply of [new Error(message), { thrown: { message } }]) {
+    for (const body of [{ name: 'a\ud83c' }, [['\udc00']], { '\ud83c': 1 }, { n: [Infinity] }]) {
+      const answer = await get(app(reply, { args: [body] }))
+      expect([answer.status, (await answer.json()).errors]).toEqual([
+        400,
+        [{ path: '/body', message: 'Invalid JSON' }],
+      ])
+    }
+    for (const body of [{ name: '🎉' }, { big: new Map([[1, 2]]) }])
+      expect((await get(app(reply, { args: [body] }))).status).toBe(500)
+  }
 })

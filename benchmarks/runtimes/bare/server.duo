@@ -1,0 +1,72 @@
+// The bare server in Duoryn, with the same answers as the others.
+use http
+use web
+use client
+
+record Line { sku: Text, count: Int, price: Float }
+record Order { customer: Text, lines: List<Line> }
+record Done { customer: Text, total: Float }
+record Hello { hello: Text }
+record Items { items: List<Int> }
+
+/// The start of the page, read once.
+const HEAD: Result<Text> uses files, env = readText(environment("ROWS_HEAD")?)
+const NOTES: Result<Text> uses env = environment("NOTES")
+const UPSTREAM: Result<Text> uses env = environment("UPSTREAM_URL")
+
+const json = "application/json; charset=utf-8"
+
+fn order(body: Bytes) -> Result<Text> {
+    let order = fromJson<Order>(tryText(body)?)?
+    if order.customer.len == 0 { return Err("no customer") }
+    var total = 0.0
+    for line in order.lines {
+        if line.count < 1 { return Err("no count") }
+        total += line.count.toFloat() * line.price
+    }
+    return Ok(toJson(Done { customer: order.customer, total: total }))
+}
+
+/// The page with 50 rows, whose texts are escaped as a page has to.
+fn rows(head: Text) -> Text {
+    var html = head + "<main><h1>Rows</h1><ul>"
+    for i in 0..50 {
+        let id = intText(i)
+        html += "<li id=\"" + escapeHtml("r" + id) + "\"><b>" + escapeHtml("row " + id) + "</b> <span>" + toJson(i.toFloat() * 0.5) + "</span></li>"
+    }
+    return html + "</ul></main></body></html>"
+}
+
+fn upstream() -> Result<Text> uses connect, files, clock, random, env {
+    let answer = fetch(FetchRequest { url: UPSTREAM? })?
+    return Ok(toJson(fromJson<Items>(tryText(answer.body)?)?))
+}
+
+fn answered(result: Result<Text>, status: Int) -> Response {
+    match result {
+        Ok(text) { return Response { contentType: json, body: text } }
+        Err(_) { return Response { status: status, contentType: json, body: "\"failed\"" } }
+    }
+}
+
+fn handle(req: Request) -> Response uses net, connect, files, clock, random, env {
+    if req.path == "/hello" { return Response { contentType: json, body: toJson(Hello { hello: "world" }) } }
+    if req.path == "/orders" { return answered(order(req.body), 400) }
+    if req.path == "/rows" { return Response { contentType: "text/html; charset=utf-8", body: rows(HEAD.getOr("")) } }
+    if req.path == "/notes.txt" {
+        match fileBytes(NOTES.getOr("")) {
+            Ok(bytes) { return Response { contentType: "text/plain; charset=utf-8", body: bytes } }
+            Err(_) { return Response { status: 500, contentType: json, body: "\"failed\"" } }
+        }
+    }
+    if req.path == "/upstream" { return answered(upstream(), 502) }
+    if req.path == "/script" { return Response { contentType: json, body: toJson(Hello { hello: "script" }) } }
+    return Response { status: 404, contentType: json, body: "{}" }
+}
+
+fn main() uses net, console, env, connect, files, clock, random {
+    // Eight for each processor, as Fyrqo starts them.
+    let workers = parseInt(environment("WORKERS").getOr("4")).getOr(4) * 8
+    listen(parseInt(environment("PORT")?)?)?
+    serveHttp(handle, workers)
+}

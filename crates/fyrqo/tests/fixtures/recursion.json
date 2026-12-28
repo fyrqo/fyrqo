@@ -207,6 +207,33 @@
           "issues": [{ "path": "", "message": "Schema depth exceeded" }]
         }
       ]
+    },
+    {
+      "name": "a default that does not fit its own schema is seen by the next branch",
+      "schema": {
+        "allOf": [{ "$ref": "#/$defs/A" }, { "$ref": "#/$defs/A" }],
+        "$defs": { "A": { "properties": { "x": { "type": "object", "default": [] } } } }
+      },
+      "values": [
+        { "leaf": { "a": 1 }, "around": "$", "times": 0, "issues": [{ "path": "/x", "message": "Expected object" }] },
+        { "leaf": { "a": [] }, "around": "$", "times": 0, "issues": [{ "path": "/x", "message": "Expected object" }] }
+      ]
+    },
+    {
+      "name": "defaults on each level below two branches",
+      "schema": {
+        "$ref": "#/$defs/T",
+        "$defs": {
+          "T": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "default": "node" },
+              "next": { "allOf": [{ "$ref": "#/$defs/T" }, { "$ref": "#/$defs/T" }] }
+            }
+          }
+        }
+      },
+      "values": [{ "leaf": {}, "around": { "next": "$" }, "times": 50, "issues": [] }]
     }
   ]
 }

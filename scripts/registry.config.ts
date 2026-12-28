@@ -37,6 +37,11 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     paths: ['recipes/'],
   },
   scripts: { about: 'code generation, checks, release and parity scripts', paths: ['scripts/'] },
+  benchmarks: {
+    about:
+      'what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`',
+    paths: ['benchmarks/'],
+  },
   docs: {
     about:
       'the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides',
@@ -72,7 +77,6 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
  */
 export const NOT_TESTED: Record<string, string> = {
   'brand/': 'the logo and its PNGs: `bun run brand:export` copies them, nothing checks them',
-  'benchmarks/': 'how to run the benchmarks (`bun run bench`), which are measured, not tested',
   '.github/ISSUE_TEMPLATE/': "GitHub's issue forms",
   '.github/PULL_REQUEST_TEMPLATE.md': "GitHub's pull request form",
   '.github/CODEOWNERS': "GitHub's review routing",
@@ -112,6 +116,10 @@ export const GENERATED: Record<string, { out: string[]; marker?: string; from: s
     from: ['scripts/gen-defaults.ts'],
   },
   'config docs': { out: ['docs/guide/config.md'], from: ['scripts/gen-config-docs.ts'] },
+  'performance page': {
+    out: ['docs/guide/performance.md'],
+    from: ['scripts/gen-performance.ts', 'benchmarks/runtimes.json'],
+  },
   'API reference': {
     out: ['docs/guide/*.md'],
     marker: '<!-- api:start ',

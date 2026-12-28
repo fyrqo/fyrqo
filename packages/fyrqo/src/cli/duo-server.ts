@@ -276,18 +276,28 @@ private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHI
 private const WAITING: Int uses env = ${waiting ?? `parseInt(environment("${DUORYN_WAITING_ENV}").getOr("")).getOr(${DUORYN_WAITING_LEAST})`}
 private const BESIDE: Int uses env = (WAITING + ${DUORYN_KEPT - 1}) / ${DUORYN_KEPT}
 
+/// Whether another WebSocket fits. It waits in no process, but takes two connections, and some stay free for requests.
+/// This looks at every open connection, so only who opens one asks.
+private fn roomForSocket() -> Bool uses net {
+    let now = serverState()
+    return 2 * now.joined + now.webSockets + 2 <= now.socketPlaces
+}
+
+private fn full() -> Response uses net {
+    responseHeader("retry-after", "1")
+    return refused(503, title(503))
+}
+
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
 private fn beside(request: Request) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
-    let most = if wantsSocket() || requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
-    if poolState()[15] >= most {
-        responseHeader("retry-after", "1")
-        return refused(503, title(503))
-    }
+    let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
+    if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
     match passed(request, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) { return response }
         Err(reason) {
+            if isFull(reason) { return full() }
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
             return refused(502, title(502))
         }

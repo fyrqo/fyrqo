@@ -329,10 +329,8 @@ metrics and profile endpoints answer at once, so an orchestrator still sees a li
 waits: the check is one comparison.
 
 A TypeScript worker finishes quick requests one after the other, so there is never a second one to hold back. To keep the
-reserve with them, it rests. On Bun its thread sleeps for one or two milliseconds at a time, and what comes meanwhile
-starts right after. On Node and Deno it rests for some five milliseconds after every fifty or so, and what comes meanwhile
-waits in the queue. Under full load this costs about a tenth of the requests, on Node and Deno with a
-thousand connections or large answers up to a sixth. What another program gains depends on it: measured beside Bun, one that wants a third of a
+reserve with them, it rests: its thread sleeps for half a millisecond to a whole one at a time, and what comes meanwhile
+starts right after. Under full load this costs about a tenth of the requests. What another program gains depends on it: measured beside Bun, one that wants a third of a
 processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
 not at all.
 

@@ -56,21 +56,23 @@ export const DUORYN_WAITING_PART = 4
 /** Bytes that one of them takes: each waits in a process beside the workers. */
 export const DUORYN_WAITING_BYTES = 135_000
 export const DUORYN_WAITING_LEAST = 256
-/** The most: Duoryn lets 8,192 wait, and some of these are for `DUORYN_KEPT` and for two times `DUORYN_MOST_WORKERS`. */
-export const DUORYN_WAITING_MOST = 6371
+/** Each is a process. Without the option they take no more than one part of so many of those that the system allows. */
+export const DUORYN_WAITING_PROCESSES = 2
+/** The most: Duoryn lets a million wait, and some are for `DUORYN_KEPT` and for two times `DUORYN_MOST_WORKERS`. */
+export const DUORYN_WAITING_MOST = 772_000
 /** How the server that starts the program tells it their number, where the config has none. */
 export const DUORYN_WAITING_ENV = 'FYRQO_FRONT_WAITING'
-/** The oldest Duoryn that makes a server: with these few workers, long calculations stop one of an older release. */
-export const DUORYN_SERVER_LEAST = '0.16.0'
+/** The oldest Duoryn that makes a server: one of an older release can alter an answer in parts for a slow visitor. */
+export const DUORYN_SERVER_LEAST = '0.17.0'
 /** The most that Duoryn starts. */
-export const DUORYN_MOST_WORKERS = 512
+export const DUORYN_MOST_WORKERS = 65_536
 /** The server's program in `dist/server`. */
 export const DUORYN_PROGRAM = 'app'
 /** The same in front of a Rust server, which has the other name, and with this ending the table of the app's files. */
 export const DUORYN_FRONT = 'fyrqo-front'
 /**
  * One place for so many of `duoryn.waiting` comes on top, for requests that wait or compute for long in the program. As many
- * within it are not for WebSockets and event streams, which stay open: other requests still find a place.
+ * within it are not for event streams, which stay open: other requests still find a place.
  */
 export const DUORYN_KEPT = 8
 /** Seconds a request may take at most, which is the longest that Duoryn knows: also a stream ends then. */
@@ -78,7 +80,7 @@ export const DUORYN_SERVER_SECONDS = 86_400
 /** Milliseconds more than the JavaScript has for its answer: its own error comes first. */
 export const DUORYN_PATIENCE = 5000
 /** The largest request body that Duoryn takes. */
-export const DUORYN_BODY_LIMIT = 256 * 1024 * 1024
+export const DUORYN_BODY_LIMIT = 1024 * 1024 * 1024
 /** Bytes of a request body that is read in no time: an endpoint that only computes a little gets no timer for it. */
 export const DUORYN_SHORT_BODY = 16_384
 /** Bytes of an answer that the program holds in memory at most. It passes on a longer one while it comes. */

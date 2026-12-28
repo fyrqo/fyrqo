@@ -175,7 +175,9 @@ export const BUDGETS = {
   // step out of a menu's history entry, not in the middle of it: 14,844 B. 14.5 KB until a boundary took the error of any
   // child (`#core`, which this leaves out): the same code (40.63 KB) with other names, +10 B. 14.53 KB until all
   // `linked` and `reactive` values shared their getter, which leaves a server's memory with its page: +5 B.
-  'store-full': 14.54 * 1024,
+  // 14.54 KB until `searchParam` kept to the number of changes of the address that browsers take: +0.12 KB, for apps that
+  // import it.
+  'store-full': 14.67 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -255,7 +257,8 @@ export const BUDGETS = {
   // timers were said in fewer words: -145 B, 9,632 → 9,487 B.
   // 9.28 KB until a page kept its one address however an overlay closes, and a menu that closes stopped no link to
   // another site and no download chosen in it: +107 B, 9,487 → 9,594 B.
-  router: 9.38 * 1024,
+  // 9.38 KB until the router started and went on where a browser takes no more changes of the history: +0.01 KB.
+  router: 9.4 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -271,7 +274,8 @@ export const BUDGETS = {
   // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 9,659 → 9,863 B.
   // 9.64 KB until the build wrote the regexes of `+loading` pages (see `router`): -140 B, 9,863 → 9,723 B.
   // 9.51 KB until a page kept its one address however an overlay closes (see `router`): +93 B, 9,723 → 9,816 B.
-  'router-split': 9.6 * 1024,
+  // 9.6 KB until the same change.
+  'router-split': 9.62 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

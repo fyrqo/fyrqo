@@ -1,0 +1,5 @@
+{
+  "name": "benchmark-runtimes",
+  "private": true,
+  "type": "module"
+}

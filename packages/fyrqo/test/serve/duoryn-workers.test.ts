@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { processAllowance } from '../../src/config/index.ts'
 import { frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
 
 test('the processors say how many requests a server in Duoryn computes at once', () => {
@@ -11,21 +12,40 @@ test('the processors say how many requests a server in Duoryn computes at once',
     [3, 24],
     [4, 32],
     [16, 128],
-    [128, 512],
+    [128, 1024],
+    [16_384, 65_536],
   ] as const)
     expect(frontWorkers(cores), `${cores}`).toBe(workers)
 })
 
-test('the memory says how many requests may wait in a server in Duoryn', () => {
+test('the memory and the processes say how many requests may wait in a server in Duoryn', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same.
   const gb = 2 ** 30
-  for (const [memory, waiting] of [
-    [0, 256],
-    [gb / 8, 256],
-    [gb / 2, 994],
-    [gb, 1988],
-    [2 * gb, 3976],
-    [8 * gb, 6371],
+  const any = Number.POSITIVE_INFINITY
+  for (const [memory, processes, waiting] of [
+    [0, any, 256],
+    [gb / 8, any, 256],
+    [gb / 2, any, 994],
+    [gb, any, 1988],
+    [64 * gb, any, 127_258],
+    [4096 * gb, any, 772_000],
+    [64 * gb, 4096, 2048],
+    [64 * gb, 100, 256],
   ] as const)
-    expect(frontWaiting(memory), `${memory}`).toBe(waiting)
+    expect(frontWaiting(memory, processes), `${memory} ${processes}`).toBe(waiting)
+})
+
+test('the processes are the least of what the user, the machine and a container allow', () => {
+  const limits = (user: string) =>
+    `Limit                     Soft Limit           Hard Limit           Units     \nMax processes             ${user}               191841               processes \n`
+  const files = (all: Record<string, string>) => (file: string) => all[file]
+  const machine = { '/proc/sys/kernel/pid_max': '4194304\n' }
+  const some = { ...machine, '/proc/self/limits': limits('191840') }
+  expect(processAllowance([], files({}))).toBe(Number.POSITIVE_INFINITY)
+  expect(processAllowance([], files(some))).toBe(191_840)
+  expect(
+    processAllowance([], files({ ...machine, '/proc/self/limits': limits('unlimited') })),
+  ).toBe(4_194_304)
+  const groups = { '/a/pids.max': 'max\n', '/a/b/pids.max': '2048\n' }
+  expect(processAllowance(['/a', '/a/b'], files({ ...some, ...groups }))).toBe(2048)
 })

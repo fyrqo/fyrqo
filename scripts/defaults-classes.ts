@@ -192,7 +192,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
   ),
   CAPACITY_SLEEP: fixed(
-    'How long a server on Bun sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput.',
+    'How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput.',
   ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
@@ -616,6 +616,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow.',
   ),
   DUORYN_WAITING_PART: option('`duoryn.waiting`'),
+  DUORYN_WAITING_PROCESSES: option('`duoryn.waiting`'),
+  DUORYN_WAITING_MOST: fixed('More than these Duoryn does not let wait.'),
   DUORYN_WAITING_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.waiting`.'),
   DUORYN_WHOLE: fixed('Bounds memory only. A longer answer is passed on while it comes.'),
   DUORYN_PIECE: fixed('What a buffer of a local socket holds: more at once is no faster.'),

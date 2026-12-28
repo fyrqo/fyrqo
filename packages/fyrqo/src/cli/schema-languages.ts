@@ -39,13 +39,13 @@ export const duorynSpec: Spec = {
       type: 'number',
       integer: true,
       min: 1,
-      doc: `Processes of a server in Duoryn (\`runtime: "duoryn"\`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: ${d.DUORYN_WORKERS_EACH} for each processor of the machine that it runs on, at least ${d.DUORYN_WORKERS_LEAST}.`,
+      doc: `Processes of a server in Duoryn (\`runtime: "duoryn"\`) that compute at once. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: ${d.DUORYN_WORKERS_EACH} for each processor of the machine that it runs on, at least ${d.DUORYN_WORKERS_LEAST}.`,
     },
     waiting: {
       type: 'number',
       integer: true,
       min: 1,
-      doc: `Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, ${d.DUORYN_WAITING_MOST} at most. Further ones get a 503 at once. Each takes about ${d.DUORYN_WAITING_BYTES / 1000} KB of memory. Default: as many as fit into a quarter of the memory that the server may use, at least ${d.DUORYN_WAITING_LEAST}.`,
+      doc: `Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it. Further ones get a 503 at once. Each takes a process and about ${d.DUORYN_WAITING_BYTES / 1000} KB of memory. Default: as many as fit into a quarter of the memory that the server may use, and into half of the processes that the system allows, at least ${d.DUORYN_WAITING_LEAST}.`,
     },
     processes: {
       type: 'number',

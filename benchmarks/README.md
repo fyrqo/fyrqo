@@ -15,7 +15,60 @@ The tables in each pull request's checks identify the baseline and machine-speci
 | 200 visitors, 50 at a time, on both servers, with one process and with three | `bun test e2e/many-visitors.test.ts` | CI's visitors job: every answer is for its own visitor; afterwards nothing is open and memory is back within 2 MB |
 | Server throughput, latency, memory and start-up, TS and Rust, on examples/basic | `bun run bench` or `bun run bench:compare --suite server` against `main` | CI's `bench-server` job on affected TypeScript or Rust PRs compares against the base. Throughput or peak memory more than 10% worse fails. It reports p99 and start-up separately. |
 | Throughput and overload on a static file, a rendered page and a JSON endpoint | `bun run bench:capacity` on Linux | `bench-server` runs `bun run bench:compare --suite capacity --base <release-tag>`. See [capacity](#capacity). |
+| Fyrqo's runtimes beside each other and beside the bare server of each language | `bun run bench:runtimes` on Linux | Measured by hand before or after a minor release. A test fails when the results are too old. See [runtimes](#runtimes). |
 | Lighthouse on `examples/basic` | CI only (`lighthouserc.json`) | At least 98 for performance and 100 for accessibility, best practices and SEO |
+
+## Runtimes
+
+`bun run bench:runtimes` builds one app for Bun, Node, Deno, Rust and Duoryn, and a bare server in each of these
+languages with the same answers. It measures all of them on this machine and writes `benchmarks/runtimes.json`.
+`bun run gen` makes the tables of [the Performance page](../docs/guide/performance.md) from that file, and
+`bun run gen:check` fails when they differ. Nobody writes a number by hand.
+
+| Folder or file | What it is |
+| --- | --- |
+| `runtimes/app` | The Fyrqo app, one form for each runtime. No other option is set |
+| `runtimes/bare` | The bare servers for Bun, Node, Deno and Duoryn. `rows-head.txt` is the start of the page, as Fyrqo writes it |
+| `runtimes/rust` | The bare server in Rust, the load tool (`load`), and the server that `/upstream` asks (`upstream`) |
+| `runtimes.json` | The results: every round of every server at every route, the machine and the versions |
+| `../scripts/bench-runtimes.ts` | The options and the order of the measurements. `runtimes-servers.ts` builds, starts and compares the servers, `runtimes-data.ts` has the shape of the results |
+
+What it needs: Linux, `taskset`, Bun, Node, Deno, Rust, and Duoryn (`FYRQO_DUORYN` or `duoryn` on the `PATH`). Leave
+one out with `--runtimes`. Let nothing else run on the machine.
+
+| Option | Default | |
+| --- | --- | --- |
+| `--quick` | | One round of half a second each, about two minutes after the builds |
+| `--runtimes bun,rust`, `--routes hello,rows` | all | Only a part |
+| `--rounds`, `--seconds`, `--warm-up` | 5, 4, 5 | How often and how long. Node and Bun need about five seconds until they are at their speed |
+| `--connections` | 64 | Eight times as many for the route that asks another server: with fewer, the time of that server is the limit |
+| `--server-cpus 0-3`, `--upstream-cpus 4,5`, `--load-cpus 6-11` | a third, a sixth, the rest | Which processors each part gets. Two that share a core disturb each other: name others where the machine has such pairs (`lscpu -e`) |
+| `--open 1000,10000` | 1000,10000 | How many further connections are open beside the load, at the servers that pass `/script` on. `--open ""` leaves that part out |
+| `--machine "my server"` | as in the last results | What the page calls the machine. On another kind of machine it is `a computer` |
+| `--no-build` | | Takes what is built |
+| `--out <file>` | | Where the results go. A quick run or a part writes nothing without it |
+
+- **It stops when the servers differ** in the status, the body or the content type of an answer. After a change of the
+  head that Fyrqo writes, copy it to `runtimes/bare/rows-head.txt`. It also stops when a build leaves other code to
+  JavaScript than `/script`, because then the numbers for Rust and Duoryn would be those of Bun.
+- **Order.** Each measurement starts a server of its own. Every other round goes through the servers backwards.
+- **Processor time** is that of the server's processors from `/proc/stat`, so another program on them would count too.
+- **Memory** is the proportional share (`Pss`) of the server and its child processes at the end of the load.
+- **Further open connections** ask for `/hello` every four seconds, as the servers close a silent one after five. One that
+  breaks counts as a failed request.
+- **Failed requests** end the run with an error, and the results are not written.
+
+**When to measure again: right after each release.** On the machine that `runtimes.json` names, in a clean checkout of
+the released `main`:
+
+```sh
+bun install --frozen-lockfile && bun run bench:runtimes && bun run gen
+```
+
+Then commit `benchmarks/runtimes.json` and what `gen` wrote. `scripts/runtimes-data.test.ts` fails when that was
+forgotten: from the first changeset for the next minor version on, the results must be of the last one that was released.
+Until then those of the minor version before it are allowed. The version pull request asks for no more than `main` did
+before it, so it never fails by itself.
 
 ## CI reports
 

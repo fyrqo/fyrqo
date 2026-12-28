@@ -798,7 +798,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
     bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
       () => ({ duo, alone }),
-      () => start('duoryn'),
+      (files) => {
+        const command = behind.start(join(work, 'duoryn'))
+        const few = ['bash', '-c', `ulimit -n ${files}; exec "$@"`, 'bash', ...command]
+        return start('duoryn', {}, () => (files ? few : command))
+      },
       until,
       server.alone === 'ts',
     )

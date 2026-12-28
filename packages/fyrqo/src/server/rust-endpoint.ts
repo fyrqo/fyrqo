@@ -4,6 +4,7 @@
  * done here to the real one. `crates/fyrqo/src/endpoint.rs` is the other side.
  */
 
+import { invalidJson } from '#config/http'
 import type { RequestContext, Session } from '#router'
 import { buffered } from '#router/codecs'
 import { revalidatePath, revalidateTag } from './cache.ts'
@@ -11,7 +12,7 @@ import { platformOf } from './context-parts.ts'
 import { field } from './platform.ts'
 import { clientAddress, traceIdOf } from './request-context.ts'
 import { error } from './responses.ts'
-import { notJson } from './rust-args.ts'
+import { notJson, onlyJavaScriptReads, rustArgs } from './rust-args.ts'
 import { type Inner, innerOf, useInner } from './rust-request.ts'
 import { nobodysSession, type SessionGiven } from './session.ts'
 import { endSessions } from './session-owner.ts'
@@ -209,6 +210,19 @@ function thrownBy(thrown: Thrown): unknown {
     : new Response(body, { status, headers })
 }
 
+/** Why a call failed: for a body that Rust cannot read the answer of the Rust server to it, else what was thrown. */
+const unread = (args: unknown[], thrown: unknown): unknown =>
+  onlyJavaScriptReads(args) ? invalidJson([{ path: '/body', message: 'Invalid JSON' }]) : thrown
+
+/** `rustArgs` for an endpoint, whose arguments are what a visitor sent. */
+export function visitorArgs(name: string, args: unknown[], count: number): unknown[] {
+  try {
+    return rustArgs(name, args, count)
+  } catch (e) {
+    throw unread(args, e)
+  }
+}
+
 /**
  * Calls the endpoint `name` of a crate for the request of `ctx`. `call` reaches the crate. `takes`: the function takes
  * the request (`ctx: &fyrqo::Ctx`); else nothing of it is sent. An answer it gave as its `Err` is thrown, as
@@ -221,9 +235,13 @@ export async function callRustEndpoint(
   ctx: RequestContext,
   args: unknown[],
 ): Promise<unknown> {
-  const { calls, value, thrown } = await call(name, [takes ? given(ctx) : null, ...args])
+  const reply = await call(name, [takes ? given(ctx) : null, ...args]).catch((e: unknown) => {
+    throw unread(args, e)
+  })
+  const { calls, value, thrown } = reply
   // Also before an error: the Rust server keeps what a function did before it failed.
   if (calls) await perform(ctx, calls)
-  if (thrown) throw thrownBy(thrown)
+  if (thrown)
+    throw 'response' in thrown || thrown.status ? thrownBy(thrown) : unread(args, thrownBy(thrown))
   return value
 }

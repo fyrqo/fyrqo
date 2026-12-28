@@ -55,7 +55,7 @@ export async function until<T>(what: string, check: () => Promise<T | undefined>
 
 /**
  * The middle of an element, once a click there reaches it. A view transition between two pages lies over them for a
- * moment and takes the click.
+ * moment and takes the click. And what the browser has not painted yet gets none: nobody can see it to click it.
  */
 export async function middle(
   read: Tab['read'],
@@ -64,7 +64,8 @@ export async function middle(
   const at = `((e) => {
     const { x, y, width, height } = e.getBoundingClientRect()
     const at = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) }
-    return JSON.stringify(e.contains(e.getRootNode().elementFromPoint(at.x, at.y)) ? at : null)
+    const seen = performance.getEntriesByName('first-contentful-paint').length > 0
+    return JSON.stringify(seen && e.contains(e.getRootNode().elementFromPoint(at.x, at.y)) ? at : null)
   })(${element})`
   return until(`${element} to take a click`, async () => {
     const found: unknown = JSON.parse(await read(at))

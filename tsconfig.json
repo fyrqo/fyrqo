@@ -4,6 +4,8 @@
     "packages/**/*.ts",
     "packages/**/*.tsx",
     "scripts/**/*.ts",
+    "benchmarks/*.ts",
+    "benchmarks/runtimes/bare/*.ts",
     "examples/**/*.ts",
     "examples/**/*.tsx",
     "e2e/**/*.ts",

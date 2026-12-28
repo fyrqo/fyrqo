@@ -623,30 +623,26 @@ desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run be
 
 One Bun process runs all of it at first. When it computes the whole time while calls wait for each other, the server
 starts another, and so on, up to the processors that it uses itself. A call goes to the process with the fewest at work.
-Calls that only wait, for a database or another server, need no second one. With 4 processors, an endpoint that makes
-41 KB of JSON in JavaScript answered 5,100 requests a second with one process, 9,100 with two and 10,800 with four. Each
-further one took 13 to 17 MB of memory.
+Calls that only wait, for a database or another server, need no second one. In our tests each
+further process took 13 to 40 MB of memory, by what it did.
 
-Each process loads the app's modules for itself. If a module that stays JavaScript keeps something that all visitors
-share, set `backend: { processes: 1 }` in `fyrqo.config.ts`. Any other number starts that many at once. With a
-limit for a program that both the server and this JavaScript call (`duoryn.processes`), there is one unless you set a
-number.
+`backend: { processes: 4 }` in `fyrqo.config.ts` starts that many at once, and no more. With a limit for a program that
+both the server and this JavaScript call (`duoryn.processes`), there is one unless you set a number. What more of them
+bring depends on what the function does. Measured on a machine with 12 cores, 64 requests at once:
 
-One is the default: a server with little to do gains nothing from a second, and each takes memory of its own. This is
-`examples/rust-app` on a machine with 12 cores, which it shared with the clients that asked, 64 at once:
+| Processes | Requests a second: a short function | One that computes for 1 ms |
+| --- | --- | --- |
+| 1 | 1 | 1 |
+| 2 | 1.4 times as many | 2 times as many |
+| 4 | 1.5 times as many | 3.9 times as many |
 
-| Processes | A short function | One that computes for 1 ms | Memory of the Bun processes after that |
-| --- | --- | --- | --- |
-| 1 | 19,400 requests/s | 1,060 requests/s | 43 MB |
-| 2 | 28,000 requests/s | 2,100 requests/s | 83 MB |
-| 4 | 30,000 requests/s | 4,100 requests/s | 166 MB |
-
-A call goes to the process that has the fewest at work. One that ends takes only its own calls with it, and the others
+A process that ends takes only its own calls with it, and the others
 go on, so the 503 below comes only when none runs.
 
 Each process loads the modules of the app for itself. What they keep in a variable (a cache, a counter, a pool of
 connections) is there once for each process, as with several [workers](/docs/deployment#capacity) of the TypeScript
-server. Keep what all of them need in `ctx.kv` or `ctx.db`.
+server. Keep what all of them need in `ctx.kv` or `ctx.db`, or set
+`backend: { processes: 1 }`.
 
 Until Bun answers again after it ended, what needs it is answered with a 503, and `/_fyrqo/ready` says no. A request that
 was at work then ends with a 500. It is never sent a second time.

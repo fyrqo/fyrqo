@@ -286,14 +286,21 @@ async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
     );
     let auth = [("authorization", "Bearer t")];
     let busy = std::thread::spawn(|| {
-        // Something to sample, in this code and in the system's library.
+        // Something to sample: half of the time in this code and half in the system's library, however fast either is.
+        let part = std::time::Duration::from_millis(5);
         let end = std::time::Instant::now() + std::time::Duration::from_millis(400);
-        let (mut x, from, mut to) = (0f64, vec![1u8; 1 << 16], vec![0u8; 1 << 16]);
+        let (mut x, from, mut to) = (0f64, vec![1u8; 1 << 20], vec![0u8; 1 << 20]);
         while std::time::Instant::now() < end {
-            for _ in 0..10_000 {
-                x = std::hint::black_box((x + 1.0).sqrt());
+            let began = std::time::Instant::now();
+            while began.elapsed() < part {
+                for _ in 0..10_000 {
+                    x = std::hint::black_box((x + 1.0).sqrt());
+                }
             }
-            std::hint::black_box(&mut to).copy_from_slice(std::hint::black_box(&from));
+            let began = std::time::Instant::now();
+            while began.elapsed() < part {
+                std::hint::black_box(&mut to).copy_from_slice(std::hint::black_box(&from));
+            }
         }
         x
     });

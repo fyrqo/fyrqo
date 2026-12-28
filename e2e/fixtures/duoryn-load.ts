@@ -138,7 +138,7 @@ export function loadTests<S extends Started>(
     expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
     for (const { text } of await Promise.all(endless.map(({ whole }) => whole)))
       expect(text).toStartWith('HTTP/1.1 504')
-    expect(server.said()).toContain('time limit over')
+    expect(server.said()).toContain('GET /api/endless took longer than its timeLimit')
     expect(await small(server.url)).toBeLessThan(500)
   }, 60_000)
 }

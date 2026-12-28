@@ -137,70 +137,42 @@ describe('admission (RFC 0026)', () => {
     expect([c.limit, c.admit()]).toEqual([Number.POSITIVE_INFINITY, true])
   })
 
-  test('quick requests, over the target one at a time: the server rests as long as the share asks for', async () => {
-    const c = new Capacity(0.1, 100)
-    expect(c.admit()).toBe(true)
-    c.release()
-    // All of its time at a target of 90%: a rest comes first, and who waited runs after it, in turn.
+  test('the part of the time in which requests start follows the share, and keeps to the target', () => {
+    const c = new Capacity(0.5, 0)
     c.adjust(1)
-    const [first, second] = [c.admit(), c.admit()]
-    expect([first, second].every((admitted) => admitted instanceof Promise)).toBe(true)
-    expect(await first).toBe(true)
-    c.release()
-    expect(await second).toBe(true)
-    c.release()
-    // The next rest comes after nine milliseconds of work: until then nobody waits.
-    expect(c.admit()).toBe(true)
-    c.release()
-    // Half as much to do: it rests no more.
-    c.adjust(0.45)
-    await Bun.sleep(20)
-    expect(c.admit()).toBe(true)
-  })
-
-  test('the part of the time in which requests start follows the share, and keeps to the target', async () => {
-    const c = new Capacity(0.5, 100)
-    c.adjust(1)
-    let [rested, waits] = [0, 0]
+    const cpu = process.cpuUsage()
     const from = performance.now()
-    while (performance.now() - from < 200) {
-      const admitted = c.admit()
-      if (admitted !== true) {
-        const t = performance.now()
-        expect(await admitted).toBe(true)
-        rested += performance.now() - t
-        waits++
-      }
+    while (performance.now() - from < 300) {
+      // A rest refuses nobody, also without a place in the queue.
+      expect(c.admit()).toBe(true)
       c.release()
     }
-    // Half of the time, in many short rests. A machine that is busy with others makes them longer, and the time after.
-    expect(waits).toBeGreaterThan(3)
-    expect(rested / (performance.now() - from)).toBeGreaterThan(0.3)
-    expect(rested / (performance.now() - from)).toBeLessThan(0.7)
+    // Half of the time, asleep. A machine that is busy with others makes the rests longer, and the time after.
+    const { user, system } = process.cpuUsage(cpu)
+    expect((user + system) / 1000 / (performance.now() - from)).toBeLessThan(0.75)
+    // Half as much to do: it rests no more.
+    c.adjust(0.25)
+    const busy = performance.now()
+    for (let i = 0; i < 1000; i++) {
+      c.admit()
+      c.release()
+    }
+    expect(performance.now() - busy).toBeLessThan(50)
   })
 
-  test('a rest refuses nobody: without a place in the queue a request runs at once', () => {
-    const c = new Capacity(0.1, 1)
-    c.adjust(1)
-    expect(c.admit()).toBeInstanceOf(Promise)
-    expect(c.admit()).toBe(true)
-    // The limit still refuses.
-    c.setLimit(1)
-    expect(c.admit()).toBe(false)
-  })
-
-  test('who leaves in a rest and has no turn at its end gives the place to another one', async () => {
+  test('who leaves the queue gives the place to another one', async () => {
     const c = new Capacity(0.1, 2)
     c.setLimit(1)
-    c.adjust(1)
+    expect(c.admit()).toBe(true)
     const leaving = new AbortController()
     const first = c.admit()
     const second = c.admit({ signal: leaving.signal })
-    // It rests: both wait, and the queue is full.
-    expect([c.running, c.waiting]).toEqual([0, 2])
+    // Both wait, and the queue is full.
+    expect([c.running, c.waiting, c.admit()]).toEqual([1, 2, false])
     leaving.abort()
-    expect(await first).toBe(true)
     expect(await second).toBe(false)
+    c.release()
+    expect(await first).toBe(true)
     expect([c.running, c.waiting]).toEqual([1, 0])
   })
 
@@ -237,26 +209,7 @@ describe('admission (RFC 0026)', () => {
     expect([c.running, c.waiting, asked]).toEqual([1, 0, 2])
   })
 
-  test('few rests of some milliseconds, not many short ones', async () => {
-    const c = new Capacity(0.1, 1000)
-    c.adjust(1)
-    await c.admit()
-    c.release()
-    let rests = 0
-    const from = performance.now()
-    while (performance.now() - from < 300) {
-      const turn = c.admit()
-      if (turn !== true) rests++
-      await turn
-      c.release()
-      await Bun.sleep(0)
-    }
-    // A tenth of the time, five milliseconds each: one in 50 ms.
-    expect(rests).toBeGreaterThan(0)
-    expect(rests).toBeLessThanOrEqual(7)
-  })
-
-  test('where the host can sleep, the rests are short, nobody waits for their end, and the share is kept', () => {
+  test('the rests are short, nobody waits for their end, and the share is kept', () => {
     const slept: number[] = []
     // A system that wakes the thread later than it was asked to.
     const c = new Capacity(0.2, 0, undefined, (ms) => {
@@ -302,7 +255,10 @@ describe('admission (RFC 0026)', () => {
         used += 1_000_000
         return used
       }
-      const c = new Capacity(0.1, 10)
+      let slept = 0
+      const c = new Capacity(0.1, 10, undefined, (ms) => {
+        slept += ms
+      })
       const told: number[] = []
       const workers: CpuClocks['workers'] = {
         count: 4,
@@ -316,7 +272,8 @@ describe('admission (RFC 0026)', () => {
       stop()
       await Bun.sleep(0)
       expect(told[0]).toBeGreaterThan(1)
-      return c.admit() !== true
+      expect(c.admit()).toBe(true)
+      return slept > 0
     }
     // Four workers: the others leave more than the reserve, then as good as nothing.
     expect(await rests(2.5)).toBe(false)

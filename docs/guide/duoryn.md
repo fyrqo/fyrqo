@@ -42,7 +42,7 @@ An app without a `duo:` import needs no compiler, and its build is the same as b
 
 ## The compiler
 
-Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. A [server in Duoryn](#a-server-in-duoryn) needs 0.16.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
+Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. A [server in Duoryn](#a-server-in-duoryn) needs 0.17.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
 
 1. `duoryn.compiler` in the config, a path from the project's folder
 2. the environment variable `FYRQO_DUORYN`
@@ -226,27 +226,15 @@ An answer is `json()`, `new Response()` with a text or without a body, `redirect
 
 **Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
-**How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
-
-| Endpoint | Duoryn | Bun alone |
-| --- | --- | --- |
-| Small JSON, compiled | 598,000 (0.2 ms) | 261,000 (1.0 ms) |
-| `POST` with a checked body, compiled | 358,000 (0.3 ms) | 193,000 (1.2 ms) |
-| Small JSON, passed on | 103,000 (2.7 ms) | 240,000 (1.2 ms) |
-| 41 KB of JSON, passed on | 22,000 (11 ms) | 34,000 (3.9 ms) |
-| Waits 50 ms, passed on | 1,279 (52 ms) | 1,279 (52 ms) |
-
-A route that is passed on takes about 0.02 ms more of a processor. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile. Measured on a laptop with an AMD Ryzen AI 7 350, four of its threads for the server and 64 connections, with Bun 1.5.0 and Duoryn 0.10.0.
-
-Files, on a virtual machine with four processors for the server and 64 connections: a small text file 88,000 times a second (Bun alone 19,000), a stylesheet of 40 KB 81,000 times (18,000), a file of 3 MB 5,700 times (4,900).
+**How fast it is.** [Performance](/docs/performance) has the program beside Bun alone and beside the other runtimes, measured again for each minor version. A compiled route takes less time of the processor than on Bun, and so does a file. A route that is passed on takes more, as it goes through both. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile.
 
 JavaScript has one kind of number, and Duoryn is fast with whole ones. The compiler finds what is always a whole number: a variable that only counts (`i++`, `i -= 2`), the position in `map((item, i) => …)` and the length of a list. Counting the primes below 20,000 takes 0.65 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.46 ms in Bun, each with the request.
 
 **When something fails.** A compiled endpoint that crashes stops one process of the program, and the others go on. The visitor gets a 500. One that never ends is stopped after `server.limits.requestTimeout`, with a 504. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
-**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the memory that the server may use: a quarter of it, which is about 1,990 requests for each GB, at least 256 and at most 6,371. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. WebSockets and event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes about 90 to 115 KB beside what the app needs for it. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
+**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the machine or the container: as many as fit into a quarter of the memory, which is about 1,990 requests for each GB, and into half of the processes that the system allows (`ulimit -u`, the `pids` limit of a container), and at least 256. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes none of these places, only two of the files that the system lets the server open (`ulimit -n`). An eighth of those stays free for requests, and the next WebSocket gets a 503. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set, up to 512. When long calculations hold all of these places, other processes stand in for them, a few more each time. With 32 workers and 64 calculations that never end, other requests waited half a second once. With 256 of them at the same moment some waited 13 seconds. Each such calculation ends when its time is over. More workers answer more short requests beside many long calculations. Fewer answer more evenly when all processors are busy, as they share them.
+`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. When long calculations hold all of these places, other processes stand in for them, a few more each time. With 32 workers and 64 calculations that never end, other requests waited half a second once. With 256 of them at the same moment some waited 13 seconds. Each such calculation ends when its time is over. More workers answer more short requests beside many long calculations. Fewer answer more evenly when all processors are busy, as they share them.
 
 Requests a second for small JSON with 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time:
 
@@ -264,7 +252,7 @@ The [workers](/docs/deployment#capacity) of the server are the processes with th
 
 - An event stream ends after a day at the latest.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
-- The headers of one answer take up to 32 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
+- The headers of one answer take up to 32 KB, its cookies included, and a request body up to 1 GB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
 - `server.limits.connections` counts nothing here.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.

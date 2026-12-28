@@ -5,7 +5,6 @@
 import { expect, test } from 'bun:test'
 import type { ChildProcess } from 'node:child_process'
 import { createConnection, type Socket } from 'node:net'
-import { DUORYN_KEPT } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
 import { s } from '../../packages/fyrqo/src/openapi/index.ts'
 import { channel, connect } from '../../packages/fyrqo/src/realtime/index.ts'
 import { WAITING } from './duoryn-load.ts'
@@ -114,12 +113,12 @@ const refused: Record<string, [string, string?]> = {
 }
 
 /**
- * `servers`: the program, and the server behind it alone. `start`: a program of its own. `dies`: whether the app can end
- * without the program.
+ * `servers`: the program, and the server behind it alone. `start`: a program of its own, which can open so many files.
+ * `dies`: whether the app can end without the program.
  */
 export function socketTests<S extends Server>(
   servers: () => { duo: S; alone: S },
-  start: () => Promise<S>,
+  start: (files?: number) => Promise<S>,
   until: Until,
   dies: boolean,
 ): void {
@@ -266,20 +265,35 @@ export function socketTests<S extends Server>(
     expect(await exit).toBe(0)
   }, 20_000)
 
-  test('there is a limit, which leaves places for requests', async () => {
+  test('more can be open than requests may wait', async () => {
     const server = await start()
-    const most = WAITING - WAITING / DUORYN_KEPT
+    const all: Raw[] = []
+    while (all.length < WAITING + 200) {
+      const some = Array.from({ length: 200 }, () => raw(server, CHAT))
+      for (const one of some) expect((await headOf(one, until))[0]).toBe('HTTP/1.1 101')
+      all.push(...some)
+    }
+    expect((await fetch(`${server.url}/api/hello`)).status).toBe(200)
+    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
+    for (const { socket } of all) socket.destroy()
+  }, 60_000)
+
+  test('the files that the system allows are the limit, which leaves places for requests', async () => {
+    // Each takes two of them: one for the visitor and one for the app.
+    const files = 2048
+    const server = await start(files)
+    const most = (files / 2) * 0.75
     const all: Raw[] = []
     const statuses: string[] = []
     // As many at once as a server may have to open after a restart.
-    while (all.length < most + 200) {
+    while (all.length < files / 2) {
       const some = Array.from({ length: 200 }, () => raw(server, CHAT))
       for (const one of some) statuses.push((await headOf(one, until))[0] ?? '')
       all.push(...some)
     }
     const open = statuses.filter((status) => status === 'HTTP/1.1 101').length
     expect(open).toBeGreaterThanOrEqual(most)
-    expect(open).toBeLessThan(most + 200)
+    expect(open).toBeLessThan(files / 2)
     const over = all[statuses.indexOf('HTTP/1.1 503')]
     expect(over?.got()).toMatch(/retry-after: 1/i)
     // Others are answered as before, and the ones that are open work.

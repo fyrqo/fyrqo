@@ -5,6 +5,14 @@ import { errorJson } from '#config/http'
 /** Puts the thread that calls it to sleep for some milliseconds. */
 export type Sleep = (ms: number) => void
 
+/** Nothing ever wakes this cell. */
+const cell = new Int32Array(new SharedArrayBuffer(4))
+
+/** The one that every host has. It takes parts of a millisecond. */
+const sleepFor: Sleep = (ms) => {
+  Atomics.wait(cell, 0, 0, ms)
+}
+
 /** A request in the queue. */
 interface Waiting {
   request: Pick<Request, 'signal'> | undefined
@@ -41,8 +49,6 @@ export class Capacity {
   #pause = 0
   /** The part of the time in which requests start: below 1, the server rests in between. */
   #work = 1
-  /** It rests: who comes now waits until it goes on. */
-  #resting = false
   /** Whether a look at those who still wait is on its way. */
   #watching = false
   /** When its last rest was over. */
@@ -53,15 +59,9 @@ export class Capacity {
   readonly queue: number
   /** `server.limits.requests`; `Infinity` without. */
   readonly most: number
-  readonly #sleep: Sleep | undefined
+  readonly #sleep: Sleep
 
-  /** `sleep`: how the host puts this thread to sleep, where that is better than a rest with a timer. */
-  constructor(
-    reserve: number,
-    queue: number,
-    most = Number.POSITIVE_INFINITY,
-    sleep?: Sleep | undefined,
-  ) {
+  constructor(reserve: number, queue: number, most = Number.POSITIVE_INFINITY, sleep = sleepFor) {
     this.target = 1 - reserve
     this.queue = queue
     this.most = most
@@ -84,13 +84,9 @@ export class Capacity {
    * while the request waits gives its place in the queue to another one.
    */
   admit(request?: Pick<Request, 'signal'>): boolean | Promise<boolean> {
-    if (this.#work < 1 && !this.#resting) {
-      if (this.#sleep) this.#sleepInTime(this.#sleep)
-      else this.#restInTime()
-    }
+    if (this.#work < 1) this.#restInTime()
     const free = this.#running < this.#limit
-    // A rest is over in a moment, and refuses nobody: without a place in the queue it runs now.
-    if (free && !this.#slow && (!this.#resting || this.#waiting.size >= this.queue)) {
+    if (free && !this.#slow) {
       this.#running++
       return true
     }
@@ -193,38 +189,19 @@ export class Capacity {
   }
 
   /**
-   * Nobody starts for a moment, when requests have run for long enough: as long as the time since the last rest asks
-   * for, because all who waited for its end run in a row. It begins once the loop has read what is there: with many
-   * connections that takes longer than the rest itself. Few rests of half a `LOOP_TURN`, not many short ones: a runtime
-   * that has nothing to do for a moment tidies up its memory, and the requests after it pay for that.
+   * The thread sleeps for a moment, when requests have run for long enough: as long as the time since the last rest
+   * asks for. Its event loop then has no moment without work, in which the runtime would tidy up its memory and the
+   * next requests would pay for that. So the rests can be short, and nobody waits in the queue for the end of one. What
+   * it owes is counted by what the system made of the last sleep.
    */
   #restInTime(): void {
-    const ran = performance.now() - this.#rested
-    const part = (1 - this.#work) / this.#work
-    if (ran * part < LOOP_TURN * Math.max(0.5, 1 - this.#work)) return
-    this.#resting = true
-    const over = (): void => {
-      this.#resting = false
-      this.#rested = performance.now()
-      this.#wake()
-    }
-    // It may have run nothing for most of that time: never longer than a turn.
-    setImmediate(() => setTimeout(over, Math.min(LOOP_TURN, ran * part)))
-  }
-
-  /**
-   * The same with the whole thread asleep: its event loop has no moment without work in which the runtime would tidy up,
-   * so the rests can be short, and nobody waits in the queue for the end of one. What it owes is counted by what the
-   * system made of the last sleep.
-   */
-  #sleepInTime(sleep: Sleep): void {
     const from = performance.now()
     const part = (1 - this.#work) / this.#work
     const due = (from - this.#rested) * part
     if (due < CAPACITY_SLEEP) return
     // It may have run nothing for most of that time.
     const ms = Math.min(due, 2 * CAPACITY_SLEEP)
-    sleep(ms)
+    this.#sleep(ms)
     const now = performance.now()
     this.#rested = now + Math.max(0, now - from - ms) / part
   }
@@ -236,7 +213,7 @@ export class Capacity {
 
   /** Lets the oldest one in, if one waits and there is a slot. */
   #start(): boolean {
-    if (this.#resting || this.#running >= this.#limit) return false
+    if (this.#running >= this.#limit) return false
     const [next] = this.#waiting
     if (!next) return false
     this.#running++
