@@ -469,8 +469,7 @@ mod tests {
 
     #[test]
     fn an_object_that_is_written_out_is_changed_as_any_other() {
-        static NAMES: [Key; 5] =
-            [Key::fixed("a"), Key::fixed("b"), Key::fixed("c"), Key::fixed("d"), Key::fixed("e")];
+        static NAMES: [Key; 5] = [Key::fixed("a"), Key::fixed("b"), Key::fixed("c"), Key::fixed("d"), Key::fixed("e")];
         let made = || Fields::written(&NAMES, [1, 2, 3, 4, 5].map(Value::from));
         let other = || (1..6).zip(&NAMES).map(|(n, key)| (key.clone(), Value::from(n))).collect::<Fields>();
         let changes: [fn(&mut Fields) -> Option<f64>; 9] = [

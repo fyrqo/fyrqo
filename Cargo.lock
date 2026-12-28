@@ -854,9 +854,11 @@ dependencies = [
 name = "fyrqo-server"
 version = "0.32.0"
 dependencies = [
+ "backtrace",
  "brotli",
  "bytes",
  "dhat",
+ "findshlibs",
  "flate2",
  "futures-util",
  "fyrqo",
@@ -868,6 +870,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "libc",
  "pprof",
  "quinn",
  "rcgen",

@@ -171,7 +171,15 @@ mod tests {
 
     #[test]
     fn a_text_is_the_same_however_it_is_kept() {
-        for text in ["", "a", "é", "0123456789012345678901", "01234567890123456789é", "01234567890123456789012", "日本語日本語日本語"] {
+        for text in [
+            "",
+            "a",
+            "é",
+            "0123456789012345678901",
+            "01234567890123456789é",
+            "01234567890123456789012",
+            "日本語日本語日本語",
+        ] {
             let whole: std::sync::Arc<str> = text.into();
             let kept = [Str::from(text), Str::from(text.to_string()), Str::fixed(text), Str::from(whole)];
             for one in &kept {

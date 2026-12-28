@@ -42,6 +42,9 @@ rcgen = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 dhat = { workspace = true, optional = true }
 pprof = { workspace = true, optional = true }
+backtrace = { workspace = true, optional = true }
+findshlibs = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 wtransport = { version = "0.7.2", default-features = false, features = ["aws-lc-rs", "quinn"], optional = true }
@@ -72,7 +75,7 @@ sqlite = ["dep:rusqlite"]
 memory-profile = ["profile", "dep:dhat"]
 ## The CPU profiler (`server.profile: { cpu: true }`): pprof profiles at the profile endpoint (`?cpu=<seconds>`). It
 ## samples only while a profile is asked for, so the binary pays nothing until then.
-cpu-profile = ["profile", "dep:pprof", "dep:flate2"]
+cpu-profile = ["profile", "dep:pprof", "dep:backtrace", "dep:findshlibs", "dep:libc", "dep:flate2"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3, and rcgen for a self-signed certificate (`tls: true`).
 ## `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn", "dep:rcgen"]

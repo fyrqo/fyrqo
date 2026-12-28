@@ -52,6 +52,10 @@ dhat = "0.3"
 # backtrace per sample, on Linux and macOS), with pprof's protobuf from its pre-generated code (no protoc). No default
 # features: they add C++ demangling, which a Rust binary does not need.
 pprof = { version = "0.15", default-features = false, features = ["prost-codec"] }
+# In the tree through pprof already. With them the samples that pprof leaves out are counted (`profile/system.rs`).
+backtrace = "0.3"
+findshlibs = "0.10"
+libc = "0.2"
 # zlib-rs: the faster, maintained pure-Rust backend (the default is miniz_oxide).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
