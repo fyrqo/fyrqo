@@ -3,6 +3,7 @@ import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
 import { noteResponses } from '#config/made'
 import { withDeployArgs } from '../args.ts'
+import { sleepFor } from '../capacity.ts'
 import { hearFailures } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
@@ -402,6 +403,7 @@ export async function serveDeno(
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
+    sleep: sleepFor,
     cpu: cpuClocks(opts, cores),
     worker: line && { ...line, id: inThread?.id ?? 1 },
   })

@@ -2,8 +2,17 @@ import { setImmediate } from 'node:timers'
 import { CAPACITY_LATE, CAPACITY_SLEEP, LOOP_TURN } from '#config/defaults'
 import { errorJson } from '#config/http'
 
+const NAP = Number(process.env.NAP ?? CAPACITY_SLEEP)
 /** Puts the thread that calls it to sleep for some milliseconds. */
 export type Sleep = (ms: number) => void
+
+/** Nothing ever wakes this cell. */
+const cell = new Int32Array(new SharedArrayBuffer(4))
+
+/** Every host has this one, and it takes parts of a millisecond. */
+export const sleepFor: Sleep = (ms) => {
+  Atomics.wait(cell, 0, 0, ms)
+}
 
 /** A request in the queue. */
 interface Waiting {
@@ -85,7 +94,7 @@ export class Capacity {
    */
   admit(request?: Pick<Request, 'signal'>): boolean | Promise<boolean> {
     if (this.#work < 1 && !this.#resting) {
-      if (this.#sleep) this.#sleepInTime(this.#sleep)
+      if (this.#sleep && NAP > 0) this.#sleepInTime(this.#sleep)
       else this.#restInTime()
     }
     const free = this.#running < this.#limit
@@ -221,9 +230,9 @@ export class Capacity {
     const from = performance.now()
     const part = (1 - this.#work) / this.#work
     const due = (from - this.#rested) * part
-    if (due < CAPACITY_SLEEP) return
+    if (due < NAP) return
     // It may have run nothing for most of that time.
-    const ms = Math.min(due, 2 * CAPACITY_SLEEP)
+    const ms = Math.min(due, 2 * NAP)
     sleep(ms)
     const now = performance.now()
     this.#rested = now + Math.max(0, now - from - ms) / part

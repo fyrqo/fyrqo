@@ -6,6 +6,7 @@ import { PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import { sleepFor } from '../capacity.ts'
 import { watchBody } from '../failures.ts'
 import { type FilePart, partOf } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -258,12 +259,6 @@ function openAll(
     }
   }
   return opened
-}
-
-/** Bun's own `sleepSync` takes whole milliseconds. Nothing ever wakes this cell. */
-const cell = new Int32Array(new SharedArrayBuffer(4))
-const sleepFor = (ms: number): void => {
-  Atomics.wait(cell, 0, 0, ms)
 }
 
 /** The admin listener (`server.admin`): plain HTTP, the internal endpoints only. */
