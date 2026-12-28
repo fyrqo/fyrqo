@@ -43,6 +43,8 @@ export class Capacity {
   #work = 1
   /** It rests: who comes now waits until it goes on. */
   #resting = false
+  /** Whether a look at those who still wait is on its way. */
+  #watching = false
   /** When its last rest was over. */
   #rested = 0
   /** The server has stopped: nobody waits any more. */
@@ -98,11 +100,23 @@ export class Capacity {
     return new Promise<boolean>((answer) => {
       const waiting: Waiting = { request, answer }
       this.#waiting.add(waiting)
-      // On some hosts asking for the signal makes it, for more than the rest of the queue costs: not for a rest, which
-      // is over in a moment.
-      if (!this.#resting) this.#watch(waiting)
+      this.#watchLater()
       if (next) this.#wake()
     })
+  }
+
+  /**
+   * Listens for those who still wait after a turn. Most have had theirs by then, and on some hosts to ask for the signal
+   * makes it, which takes longer than all else that the queue does for a request.
+   */
+  #watchLater(): void {
+    if (this.#watching) return
+    this.#watching = true
+    setTimeout(() => {
+      this.#watching = false
+      for (const waiting of this.#waiting) this.#watch(waiting)
+      if (this.#waiting.size > 0) this.#watchLater()
+    }, LOOP_TURN)
   }
 
   /** Gives the place of a visitor who leaves to another one. */
@@ -193,7 +207,6 @@ export class Capacity {
       this.#resting = false
       this.#rested = performance.now()
       this.#wake()
-      for (const waiting of this.#waiting) this.#watch(waiting)
     }
     // It may have run nothing for most of that time: never longer than a turn.
     setImmediate(() => setTimeout(over, Math.min(LOOP_TURN, ran * part)))
