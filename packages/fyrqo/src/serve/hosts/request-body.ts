@@ -25,6 +25,35 @@ type Reader = Pick<ReadableStreamDefaultController<Uint8Array>, 'enqueue' | 'clo
 const dropped = (): Error =>
   new Error("The request's body was dropped after the answer: read it before you answer")
 
+/** The app's side of a body. */
+interface Side {
+  /** `to` gets the pieces from here on. */
+  take(to: Reader): void
+  /** `to` is ready for the next one. */
+  pull(to: Reader): void
+  /** The app wants no more. */
+  leave(): void
+}
+
+/** Nothing is read ahead: a body the app never asks for stays where it is. */
+const streamOf = ({ take, pull, leave }: Side): ReadableStream<Uint8Array> =>
+  new ReadableStream({ start: take, pull, cancel: leave }, { highWaterMark: 0 })
+
+const wholeOf = ({ take, pull }: Side): Promise<Uint8Array<ArrayBuffer>> =>
+  new Promise((resolve, reject) => {
+    const pieces: Uint8Array[] = []
+    const to: Reader = {
+      enqueue(piece) {
+        if (piece) pieces.push(piece)
+        pull(to)
+      },
+      close: () => resolve(joined(pieces)),
+      error: reject,
+    }
+    take(to)
+    pull(to)
+  })
+
 function joined(pieces: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
   const all = new Uint8Array(pieces.reduce((size, piece) => size + piece.byteLength, 0))
   let at = 0
@@ -100,47 +129,28 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
     listen()
     req.resume()
   }
-  /** The app is ready for the next piece. */
-  const pull = (to: Reader): void => {
-    if (!app) to.error(dropped())
-    else if (!listening && (req.destroyed || req.aborted)) gone()
-    else {
-      clearTimeout(pause)
-      waiting = true
-      listen()
-      req.resume()
-    }
+  const side: Side = {
+    take(to) {
+      if (!over) app = to
+    },
+    pull(to) {
+      if (!app) to.error(dropped())
+      else if (!listening && (req.destroyed || req.aborted)) gone()
+      else {
+        clearTimeout(pause)
+        waiting = true
+        listen()
+        req.resume()
+      }
+    },
+    leave() {
+      app = undefined
+      drop()
+    },
   }
   return {
-    // Nothing is read ahead: a body the app never asks for stays where it is.
-    stream: () =>
-      new ReadableStream<Uint8Array>(
-        {
-          start(controller) {
-            if (!over) app = controller
-          },
-          pull,
-          cancel() {
-            app = undefined
-            drop()
-          },
-        },
-        { highWaterMark: 0 },
-      ),
-    whole: () =>
-      new Promise((resolve, reject) => {
-        const pieces: Uint8Array[] = []
-        const to: Reader = {
-          enqueue(piece) {
-            if (piece) pieces.push(piece)
-            pull(to)
-          },
-          close: () => resolve(joined(pieces)),
-          error: reject,
-        }
-        if (!over) app = to
-        pull(to)
-      }),
+    stream: () => streamOf(side),
+    whole: () => wholeOf(side),
     tooLong: () =>
       !req.stream && !req.complete && Number(req.headers['content-length']) > BODY_LIMIT,
     answered(status) {
