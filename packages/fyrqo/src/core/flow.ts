@@ -88,6 +88,9 @@ export function mapArray<T, U>(
 
 function noop(): void {}
 
+/** What a row shows. In the browser it keeps that while others come and go. */
+const row = <U>(out: U): U => (server && SSR_HOOKS.suspend ? out : parts(out))
+
 export interface ForProps<T, U extends JSX.Element> {
   each: readonly T[] | null | undefined
   fallback?: JSX.Element
@@ -125,9 +128,11 @@ export function For<T, U extends JSX.Element>(
       const current = new Signal(item)
       const index = new Signal(i)
       return [
-        keyed.children(
-          () => current.value,
-          () => index.value,
+        row(
+          keyed.children(
+            () => current.value,
+            () => index.value,
+          ),
         ),
         (next, at) => {
           current.value = next
@@ -138,7 +143,7 @@ export function For<T, U extends JSX.Element>(
     })
   } else {
     const plain = props
-    mapped = mapArray(each, (item, i) => plain.children(item, i))
+    mapped = mapArray(each, (item, i) => row(plain.children(item, i)))
   }
   return (): JSX.Element => {
     const out = mapped()
@@ -177,27 +182,41 @@ export interface ErrorBoundaryProps {
   children: JSX.Element
 }
 
-/** Calls zero-argument functions (lazy children) until a value comes out. */
+/** Server only: calls zero-argument functions (lazy children) until a value comes out. */
 const resolveLazy = (out: unknown): unknown => {
   while (typeof out === 'function' && !out.length) out = out()
   return out
 }
 
+/** The functions that `parts` has made. */
+const made = new WeakSet<object>()
+
+/** Whether something in a drawn value can change by itself. */
+export const changes = (value: unknown): boolean =>
+  Array.isArray(value) ? value.some(changes) : typeof value === 'function' || isSignal(value)
+
 /**
- * Several children of a boundary, whose functions and signals the place around it reads, one after the other: `fail`
- * gets their errors. Each is a computed of its own, since what a place writes while it is drawn does not draw it again.
+ * A drawn value whose functions and signals are each a computed of their own, down to the last one. The place that
+ * shows them reads them one after the other: when one changes, the others keep what they made, and the components in
+ * them their state. What a place writes while it is drawn does not draw it again either. `fail`: a boundary, which gets
+ * their errors.
  */
-const guard = (value: unknown, fail: (error: unknown) => void): unknown => {
-  if (Array.isArray(value)) return value.map((v) => guard(v, fail))
+export function parts<T>(value: T, fail?: (error: unknown) => void): T
+export function parts(value: unknown, fail?: (error: unknown) => void): unknown {
+  if (Array.isArray(value)) return value.map((v) => parts(v, fail))
   const read = isSignal(value) ? () => value.value : value
-  if (typeof read !== 'function') return value
-  return new Computation(() => {
+  if (typeof read !== 'function' || made.has(read)) return value
+  const c = new Computation<unknown>(() => {
     try {
-      return guard(read(), fail)
+      return parts(read(), fail)
     } catch (e) {
+      if (!fail) throw e
       return fail(e)
     }
   }, false)
+  const part = (): unknown => c.value
+  made.add(part)
+  return part
 }
 
 /**
@@ -233,9 +252,10 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
     if (server && SSR_HOOKS.attempt)
       return SSR_HOOKS.attempt(() => props.children, fallback) as JSX.Element
     try {
-      // Resolve lazy children here, so their errors are caught by this boundary.
-      const children = resolveLazy(props.children)
-      return guard(children, fail) as JSX.Element
+      // Lazy children begin here, so an error in them shows the fallback at once. What they return is a part of its own.
+      const children: unknown = props.children
+      const lazy = typeof children === 'function' && !children.length
+      return parts(lazy ? children() : children, fail) as JSX.Element
     } catch (err) {
       return fallback(err)
     }
@@ -308,7 +328,7 @@ export interface SuspenseProps {
  * In the browser, each `<Await>` shows its own fallback while it waits.
  */
 export function Suspense(props: SuspenseProps): JSX.Element {
-  const children = (): unknown => resolveLazy(props.children)
+  const children = (): unknown => (server ? resolveLazy(props.children) : props.children)
   return ((server && SSR_HOOKS.boundary?.(children, () => props.fallback)) ||
     children) as JSX.Element
 }

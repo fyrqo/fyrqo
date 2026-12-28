@@ -44,7 +44,7 @@ beforeAll(async () => {
       )
     },
   })
-  origin = `http://localhost:${server.port}`
+  origin = `http://127.0.0.1:${server.port}`
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   })

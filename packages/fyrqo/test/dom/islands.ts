@@ -17,6 +17,8 @@ export interface Island {
   el: HTMLElement
   /** The browser module's island export. */
   Comp: Component
+  /** What that module exports: its signals. */
+  browser: Record<string, unknown>
   data: string
   html: string
 }
@@ -74,6 +76,7 @@ export function islands(name: string) {
       el,
       data: first.getAttribute('data-p') ?? '{}',
       Comp: browser[`__fi_${island}`] as Component,
+      browser,
       html: el.innerHTML,
     }
   }
