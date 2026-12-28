@@ -71,6 +71,9 @@ test('an alert is new when main has fewer of that rule in that file', () => {
   ])
   expect(newAlerts(found, known).map((a) => a.line)).toEqual([40])
   expect(newAlerts(found, new Map())).toHaveLength(3)
+  // On a changed line it is new for GitHub, whatever main has.
+  const all = new Map(known).set('js/polynomial-redos\tsrc/a.ts', 2)
+  expect(newAlerts(found, all, (a) => a.line === 7).map((a) => a.line)).toEqual([7])
   // Not a SARIF file: no alerts, no throw.
   expect(alertsOf('nothing')).toEqual([])
 })

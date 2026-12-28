@@ -362,6 +362,7 @@ pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker:
     if let Some(a) = APP.with(|a| a.borrow().clone()) {
         return Ok(a);
     }
+    events::log_panics();
     let a = Rc::new(build(app(), build_data, env)?);
     // For code outside every request (`init`, `onStart`, a task the app spawns): the Worker's bindings, no visitor.
     fyrqo::platform::set_current(Arc::new(WorkerPlatform::new(env.clone(), Waiter::Isolate)));

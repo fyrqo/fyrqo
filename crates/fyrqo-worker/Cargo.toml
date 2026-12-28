@@ -9,7 +9,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-rust-version = "1.91" # worker 0.9
+rust-version = "1.91" # worker 0.10
 
 # Workers only (the crate is empty on other targets).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -19,4 +19,4 @@ http.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-worker = { version = "0.9", features = ["http", "d1", "queue"] }
+worker = { version = "0.10", features = ["http", "d1", "queue"] }

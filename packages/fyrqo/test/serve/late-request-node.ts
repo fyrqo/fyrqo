@@ -8,6 +8,8 @@ import { Readable } from 'node:stream'
 const Native = globalThis.Request
 const { toRequest } = await import('../../src/serve/hosts/node.ts')
 const { readdressed } = await import('../../src/serve/proxy.ts')
+const { sentHeader } = await import('../../src/config/http.ts')
+const { bodyInput } = await import('../../src/server/rules.ts')
 
 interface Case {
   method: string
@@ -75,7 +77,7 @@ async function told(run: () => unknown): Promise<unknown> {
     if (value instanceof Request) return [...seen(value), await told(() => value.text())]
     return value
   } catch (e) {
-    return e instanceof Error ? ['throws', e.name, e.message] : e
+    return e instanceof Error ? ['throws', e.name, e.message, Reflect.get(e, 'status')] : e
   }
 }
 /** Every field that Node's own has, except those that are objects. */
@@ -172,6 +174,29 @@ const uses: Record<string, (made: Made) => unknown> = {
     headers.delete('accept')
     return [first, headers === request.headers, seen(request.clone()), seen(new Request(request))]
   },
+  'one header, before and after a change': ({ request }) => {
+    const names = ['host', 'accept', 'x-two', 'cookie', 'content-type', 'x-new', 'missing']
+    const look = () => names.map((name) => sentHeader(request, name))
+    const first = look()
+    request.headers.set('accept', 'changed')
+    request.headers.append('x-new', '1')
+    request.headers.delete('cookie')
+    return [first, look()]
+  },
+  ...Object.fromEntries(
+    (['json', 'formData'] as const).map((read) => [
+      `${read} as a visitor's mistake`,
+      async ({ request }: Made) => {
+        bodyInput(request)
+        const copy = request.clone()
+        return [
+          await told(() => request[read]()),
+          await told(() => request[read]()),
+          await told(() => copy[read]()),
+        ]
+      },
+    ]),
+  ),
   sent: async ({ request }) => (await fetch(new Request(`${there}/x?y`, request))).json(),
   'sent as it is': async ({ request }) =>
     // The host's own address is nowhere: what fails, fails alike.

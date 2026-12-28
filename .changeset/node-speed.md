@@ -8,4 +8,6 @@ Node answers up to twice as many requests a second, and its slowest answers come
 - The signal of a request on Node is the one that aborts when the visitor leaves, not a copy that follows it.
 - An answer whose body is all there goes out in one piece with its headers, and with a `content-length`.
 
+Changes (Servers): on Node, an answer whose body is all there says how long it is, and has no `transfer-encoding: chunked` any more.
+
 <!-- docs: none, nothing changes for the code of an app -->

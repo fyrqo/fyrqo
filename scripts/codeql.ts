@@ -7,7 +7,8 @@
  *
  * It scans what git tracks (CI scans a fresh checkout, never build output), with the workflow's own `paths-ignore`
  * list, and fails on an alert the main branch does not already have. What main has is asked of GitHub (`gh`): an
- * open or dismissed alert of the same rule in the same file. Without `gh`, every alert counts.
+ * open or dismissed alert of the same rule in the same file, on a line that main has too: GitHub takes an alert on a
+ * changed line for a new one, also where it was dismissed. Without `gh`, every alert counts.
  *
  * Needs the CodeQL CLI (`CODEQL=<path>`, or `codeql` on PATH, or `~/.local/share/codeql-bundle/codeql/codeql`) and
  * Node.js on PATH (its JavaScript extractor runs on it). Only the languages the installed CLI can read are scanned;
@@ -87,10 +88,15 @@ export function alertsOf(sarif: unknown): Alert[] {
   )
 }
 
-/** The alerts that main does not have: per rule and file, those beyond the number main has there. */
-export function newAlerts(found: Alert[], known: Map<string, number>): Alert[] {
+/** The alerts that main does not have: on a changed line, and per rule and file those beyond the number main has. */
+export function newAlerts(
+  found: Alert[],
+  known: Map<string, number>,
+  changed: (alert: Alert) => boolean = () => false,
+): Alert[] {
   const left = new Map(known)
   return found.filter((a) => {
+    if (changed(a)) return true
     const key = `${a.rule}\t${a.file}`
     const n = left.get(key) ?? 0
     if (n > 0) left.set(key, n - 1)
@@ -121,6 +127,17 @@ export function knownOnMain(): Map<string, number> | undefined {
       known.set(key, (known.get(key) ?? 0) + 1)
   }
   return known
+}
+
+/** Whether main's version of the file lacks the line of an alert. */
+function onChangedLine({ file, line }: Alert): boolean {
+  const there = run(['git', 'show', `origin/main:${file}`])
+  if (there.exitCode !== 0 || line === 0) return false
+  const here = readFileSync(join(ROOT, file), 'utf8').split('\n')[line - 1]?.trim()
+  return !there.stdout
+    .toString()
+    .split('\n')
+    .some((other) => other.trim() === here)
 }
 
 if (import.meta.main) {
@@ -197,7 +214,7 @@ if (import.meta.main) {
   }
 
   const known = knownOnMain()
-  const fresh = known ? newAlerts(found, known) : found
+  const fresh = known ? newAlerts(found, known, onChangedLine) : found
   for (const a of fresh) console.log(`${a.rule}  ${a.file}:${a.line}  ${a.message}`)
   if (!known) console.log('GitHub could not be asked what main already has: every alert is listed.')
   if (skipped.length > 0)

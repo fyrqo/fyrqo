@@ -54,23 +54,23 @@ impl Bindings<'_> {
     pub fn assets(&self) -> ::fyrqo_worker::worker::Result<::fyrqo_worker::worker::Fetcher> {
         self.0.assets("ASSETS")
     }
-    /// \`IMAGES\` (images): no typed accessor in workers-rs 0.9.
+    /// \`IMAGES\` (images): no typed accessor in workers-rs 0.10.
     pub fn images<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {
         self.0.get_binding("IMAGES")
     }
-    /// \`BROWSER\` (browser): no typed accessor in workers-rs 0.9.
+    /// \`BROWSER\` (browser): no typed accessor in workers-rs 0.10.
     pub fn browser<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {
         self.0.get_binding("BROWSER")
     }
-    /// \`VERSION\` (version_metadata): no typed accessor in workers-rs 0.9.
+    /// \`VERSION\` (version_metadata): no typed accessor in workers-rs 0.10.
     pub fn version<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {
         self.0.get_binding("VERSION")
     }
-    /// \`IMPORT\` (workflows: import): no typed accessor in workers-rs 0.9.
+    /// \`IMPORT\` (workflows: import): no typed accessor in workers-rs 0.10.
     pub fn import<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {
         self.0.get_binding("IMPORT")
     }
-    /// \`VECTORS\` (vectorize): no typed accessor in workers-rs 0.9.
+    /// \`VECTORS\` (vectorize): no typed accessor in workers-rs 0.10.
     pub fn vectors<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {
         self.0.get_binding("VECTORS")
     }

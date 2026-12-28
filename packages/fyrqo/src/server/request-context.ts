@@ -2,7 +2,7 @@
 
 import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
-import { isRequestId } from '#config/http'
+import { isRequestId, sentHeader } from '#config/http'
 import { logError, logLine } from '#config/log'
 import type { Maybe } from '#config/maybe'
 import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
@@ -71,7 +71,7 @@ export function requestIdOf(request: Request, platform: unknown): string {
 export function isForm(request: Request): boolean {
   if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
     return false
-  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
+  const type = (sentHeader(request, 'content-type') ?? '').split(';')[0]?.trim().toLowerCase()
   return (
     !type ||
     type === 'application/x-www-form-urlencoded' ||

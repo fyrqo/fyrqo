@@ -4,6 +4,8 @@
  * merged once per route and target; the config's path rules go under them per request, as on the Rust runtime
  * (crates/fyrqo/src/rules.rs).
  */
+import { sentHeader } from '#config/http'
+import { BODY_ERRORS_KEY } from '#config/keys-server'
 import type { Maybe } from '#config/maybe'
 import { pathCovers } from '#config/paths'
 import type { RouteDef } from '#router'
@@ -108,7 +110,7 @@ export function rulesOf(options: {
  * whole, up to the limit), or `undefined` for one whose body is larger.
  */
 export function limitBody(request: Request, limit: number): Maybe<Request | undefined> {
-  const length = request.headers.get('content-length')
+  const length = sentHeader(request, 'content-length')
   // Most say how long they are. A host may have to make the stream that `body` is.
   if (length !== null && Number(length) <= limit) return request
   if (!request.body) return request
@@ -180,9 +182,16 @@ export function routeHeaderRules(
 
 /** What a visitor sent that is no form, whatever its type says. */
 const noForm = (request: Request): string =>
-  /^multipart\/form-data\s*(?:;|$)/i.test(request.headers.get('content-type') ?? '')
+  /^multipart\/form-data\s*(?:;|$)/i.test(sentHeader(request, 'content-type') ?? '')
     ? 'Invalid multipart form'
     : 'Expected a form'
+
+/** A body that cannot be read is the visitor's mistake. An error of another kind stays what it is. */
+const bodyErrors = {
+  json: (e: unknown): unknown => (e instanceof SyntaxError ? error(400, 'Invalid JSON') : e),
+  formData: (e: unknown, request: Request, read: boolean): unknown =>
+    e instanceof TypeError && !read && !request.signal.aborted ? error(400, noForm(request)) : e,
+}
 
 /**
  * A body that `request.json()` or `request.formData()` can't read is the visitor's mistake, a 400, and not one of the
@@ -190,6 +199,11 @@ const noForm = (request: Request): string =>
  */
 export function bodyInput(request: Request): void {
   if (request.method === 'GET' || request.method === 'HEAD' || !Object.isExtensible(request)) return
+  const own: unknown = Reflect.get(request, BODY_ERRORS_KEY)
+  if (typeof own === 'function') {
+    Reflect.apply(own, request, [bodyErrors])
+    return
+  }
   const { json, formData } = request
   if (readers?.json !== json || readers.formData !== formData)
     readers = { json, formData, own: readersOf(json, formData) }
@@ -212,8 +226,7 @@ function readersOf(json: Reads['json'], formData: Reads['formData']): PropertyDe
       try {
         return await json.call(this)
       } catch (e) {
-        if (e instanceof SyntaxError) throw error(400, 'Invalid JSON')
-        throw e
+        throw bodyErrors.json(e)
       }
     }),
     formData: own(async function () {
@@ -221,8 +234,7 @@ function readersOf(json: Reads['json'], formData: Reads['formData']): PropertyDe
       try {
         return await formData.call(this)
       } catch (e) {
-        if (e instanceof TypeError && !read && !this.signal.aborted) throw error(400, noForm(this))
-        throw e
+        throw bodyErrors.formData(e, this, read)
       }
     }),
   }

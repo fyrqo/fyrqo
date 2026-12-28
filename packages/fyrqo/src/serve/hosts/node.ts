@@ -181,7 +181,13 @@ export function toRequest(
   })
   const method = req.method ?? 'GET'
   const body = method !== 'GET' && method !== 'HEAD' ? requestBody(req, visitor) : undefined
-  const request = lateRequest(url, { method, headers: () => headersOf(req), body, visitor })
+  const request = lateRequest(url, {
+    method,
+    headers: () => headersOf(req),
+    header: (name) => headerOf(req, name),
+    body,
+    visitor,
+  })
   return { request, body }
 }
 
@@ -193,6 +199,18 @@ function headersOf(req: NodeRequest): Headers {
     if (!name.startsWith(':')) headers.append(name, req.rawHeaders[i + 1] as string)
   }
   return headers
+}
+
+/** The one line of a header, `null` without one. Several are put together by `Headers`: `undefined`. */
+function headerOf({ rawHeaders }: NodeRequest, name: string): string | null | undefined {
+  let value: string | null = null
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    const line = rawHeaders[i]
+    if (line?.length !== name.length || (line !== name && line.toLowerCase() !== name)) continue
+    if (value !== null) return undefined
+    value = rawHeaders[i + 1] ?? null
+  }
+  return value
 }
 
 /** Whether nothing goes out any more. Over HTTP/2 only the stream tells. */

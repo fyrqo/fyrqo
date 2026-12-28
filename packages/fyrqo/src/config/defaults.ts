@@ -54,7 +54,7 @@ export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
  */
 export const RUST_DOCKER_USER = '65532:65532'
 /** The `worker` crate (workers-rs) the Cloudflare Rust Worker is built with, and its features. */
-export const RUST_WORKER_CRATE = '0.9'
+export const RUST_WORKER_CRATE = '0.10'
 export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
 
 /** Queue, cron, email and tail handlers and Durable Object classes, under `srcDir`. */
