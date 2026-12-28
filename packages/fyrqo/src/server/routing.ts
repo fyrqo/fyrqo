@@ -3,11 +3,13 @@
  * (`api.version`, RFC 0019 §5), or the route of its path, when this deployment serves it. The Rust runtime finds the
  * same (crates/fyrqo/src/app/routing.rs).
  */
+
 import { versionedPath } from '#config/api'
 import { CHANNEL_PREFIX } from '#config/defaults'
 import { createMatcher, type Params, type RouteDef, type RouteInfo } from '#router'
 import type { App, HookContext } from './app-types.ts'
 import { NO_ROUTE } from './context.ts'
+import { platformOf } from './context-parts.ts'
 import type { I18nRuntime } from './i18n.ts'
 import { channelInfo, decodedOr, routeInfo } from './route-handler.ts'
 
@@ -79,7 +81,8 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
     return elsewhere ? null : found
   }
   const infoOf = (ctx: HookContext, loc: Resolution | undefined): RouteInfo => {
-    const { request, url, platform } = ctx
+    const { request, url } = ctx
+    const platform = platformOf(ctx)
     const live = channel(url.pathname, platform)
     if (live) return channelInfo(live.name)
     if (builtin(request, url.pathname)) return NO_ROUTE

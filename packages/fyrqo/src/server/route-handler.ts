@@ -1,4 +1,5 @@
 /** Route metadata and execution of layout guards, hooks and endpoint handlers. */
+
 import {
   CHANNEL_PREFIX,
   INVALID_SEARCH,
@@ -32,6 +33,7 @@ import type { App, HookContext, SearchParser } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { waitUntil } from './cache.ts'
 import { NO_ROUTE } from './context.ts'
+import { platformOf } from './context-parts.ts'
 import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { isTimed, timed } from './observe.ts'
@@ -112,7 +114,7 @@ export function limitsOf(
 
 /** Whom a limit counts: the visitor's session when it goes by that and they have one, else their address. */
 const limitedBy = (key: 'ip' | 'session', ctx: RequestContext): string | undefined =>
-  (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, ctx.platform)
+  (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, platformOf(ctx))
 
 /** Counts a request against its limits, before its body is parsed: the error for one that is over them. */
 export async function applyLimits(
@@ -329,7 +331,7 @@ export async function channelResponse(
     locals: ctx.locals,
     visitor,
     platform: ctx.platform,
-    waitUntil: (task) => waitUntil(ctx.platform, task),
+    waitUntil: (task) => waitUntil(platformOf(ctx), task),
     report: (error, fn) => pages.report(error, ctx, 'channel', 500, `channel ${name} ${fn}`),
     check: app.checkResponse !== undefined,
     upgrade,

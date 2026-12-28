@@ -1,5 +1,7 @@
 /** `ctx.platform` on Fyrqo's own server: the server finds its parts when they are read, an app has a plain object. */
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
+import { PLAIN_KEY } from '../../src/config/keys-server.ts'
+import { RequestPlatform } from '../../src/serve/platform.ts'
 import { createServer } from '../../src/serve/server.ts'
 import type { App } from '../../src/server/app-types.ts'
 import { createHandler, json } from '../../src/server/index.ts'
@@ -67,4 +69,46 @@ test('what `handle` puts in its place is what the route gets', async () => {
       resolve({ ...ctx, platform: { ...ctx.platform, clientAddress: '10.0.0.3' } }),
   })
   expect(await ask(handler)).toEqual({ names: NAMES, ip: '10.0.0.3', same: true })
+})
+
+test('nobody makes it for a page, an endpoint or an error that does not ask for it', async () => {
+  const handler = createHandler({
+    routes: [
+      { id: 'page', pattern: '/', layouts: [], page: { default: () => 'page' } },
+      {
+        id: 'a',
+        pattern: '/a',
+        layouts: [],
+        endpoint: { GET: () => json(1), POST: () => json(2) },
+      },
+      {
+        id: 'broken',
+        pattern: '/broken',
+        layouts: [],
+        endpoint: {
+          GET: () => {
+            throw new Error('broken')
+          },
+        },
+      },
+    ],
+    manifest: { islands: {}, loader: '' },
+  })
+  const made = spyOn(RequestPlatform.prototype, PLAIN_KEY)
+  const quiet = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const server = createServer(handler, { reserve: 0 })
+    const status = async (path: string, method = 'GET') => {
+      const request = new Request(`http://localhost${path}`, { method })
+      return (await server.fetch(request, { remoteAddress: '10.0.0.1' })).status
+    }
+    expect([await status('/'), await status('/a'), await status('/a', 'POST')]).toEqual([
+      200, 200, 200,
+    ])
+    expect([await status('/broken'), await status('/none')]).toEqual([500, 404])
+    expect(made).toHaveBeenCalledTimes(0)
+  } finally {
+    made.mockRestore()
+    quiet.mockRestore()
+  }
 })

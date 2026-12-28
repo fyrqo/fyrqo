@@ -1,4 +1,5 @@
 /** Request identity, origin checks, deployment visibility and reporting hooks. */
+
 import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
 import { isRequestId } from '#config/http'
@@ -9,6 +10,7 @@ import type { AuditEvent, RequestContext } from '#router'
 import type { App, HookContext } from './app-types.ts'
 import { inBackground } from './background.ts'
 import { missingBuiltin } from './builtins.ts'
+import { platformOf } from './context-parts.ts'
 import { clientGone } from './disconnect.ts'
 import type { idempotencyCode } from './idempotency.ts'
 import { isTelling, telling } from './in-request.ts'
@@ -46,7 +48,7 @@ export function runOnce(
 ): Maybe<Response> {
   if (!setting) return run()
   if (!retry) throw missingBuiltin('idempotency', 'idempotent')
-  const visitor = sessionId(ctx) ?? clientAddress(ctx.request, ctx.platform) ?? ''
+  const visitor = sessionId(ctx) ?? clientAddress(ctx.request, platformOf(ctx)) ?? ''
   return retry(ctx, `${routeId}:${visitor}`, setting, async () => run())
 }
 
@@ -174,7 +176,8 @@ export function requestObservers(app: App) {
     // A stream, or work beside the answer, that ends with its client: not the app's error (a request's is answered in
     // `fromThrown`).
     if ((where === 'stream' || where === 'background') && clientGone(error, ctx.request)) return
-    const { platform, requestId } = ctx
+    const { requestId } = ctx
+    const platform = platformOf(ctx)
     if (app.options?.dev) console.error(`[fyrqo] ${label} (request ${requestId}):`, error)
     else
       logError(platform, label, error, {

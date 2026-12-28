@@ -21,6 +21,7 @@ import type { App, Handle, Handler, HookContext } from './app-types.ts'
 import { cdnCode, withCdnTags } from './cdn.ts'
 import { checkCodecs, requestCodecs } from './codecs.ts'
 import { requestContext, withRoute } from './context.ts'
+import { platformOf } from './context-parts.ts'
 import { cookieNamed } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
@@ -400,7 +401,7 @@ export function createAppHandler(app: App): Handler {
   /** Answers with what is at `pathname`, the path of the address: a channel, a built-in page or a route. */
   function dispatch(base: HookContext, visit: Visit, pathname: string): Maybe<Response> {
     const { request } = base
-    const platform = visit.platformOf(base)
+    const platform = platformOf(base)
     const { headers, loc } = visit
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     const channel = routes.channel(pathname, platform)

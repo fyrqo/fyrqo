@@ -30,6 +30,7 @@ import {
   VOID_ELEMENTS,
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
+import { textParts } from './i18n-nodes.ts'
 import { findIslands, type Islands, nameDefault } from './islands.ts'
 import { checkNesting } from './nesting.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
@@ -585,11 +586,9 @@ class Transformer {
         // Always a text, so its name is markup, and only what it says is left for the page to write.
         if (expr.type === 'TemplateLiteral') {
           push(` ${name}="`)
-          expr.quasis.forEach((words, i) => {
-            push(escapeHtml(words.value.cooked ?? ''))
-            const inserted = expr.expressions[i]
-            if (inserted) value(`${this.helper('part')}(${this.code(inserted)})`)
-          })
+          for (const piece of textParts(expr) ?? [])
+            if (typeof piece === 'string') push(escapeHtml(piece))
+            else value(`${this.helper('part')}(${this.code(piece)})`)
           push('"')
           continue
         }
