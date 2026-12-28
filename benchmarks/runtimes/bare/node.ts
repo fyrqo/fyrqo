@@ -41,20 +41,25 @@ const failed = (res: ServerResponse) => (): void => send(res, 502, JSON_TYPE, '"
 function answer(req: IncomingMessage, res: ServerResponse): void {
   switch (req.url) {
     case '/hello':
-      return send(res, 200, JSON_TYPE, hello('world'))
+      send(res, 200, JSON_TYPE, hello('world'))
+      break
     case '/orders':
-      return posted(req, res)
+      posted(req, res)
+      break
     case '/rows':
-      return send(res, 200, HTML_TYPE, rows())
+      send(res, 200, HTML_TYPE, rows())
+      break
     case '/notes.txt':
-      return send(res, 200, TEXT_TYPE, notes())
+      send(res, 200, TEXT_TYPE, notes())
+      break
     case '/upstream':
       upstream(res).catch(failed(res))
-      return
+      break
     case '/script':
-      return send(res, 200, JSON_TYPE, hello('script'))
+      send(res, 200, JSON_TYPE, hello('script'))
+      break
     default:
-      return send(res, 404, JSON_TYPE, '{}')
+      send(res, 404, JSON_TYPE, '{}')
   }
 }
 

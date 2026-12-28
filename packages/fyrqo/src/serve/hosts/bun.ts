@@ -6,7 +6,6 @@ import { PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
-import { sleepFor } from '../capacity.ts'
 import { watchBody } from '../failures.ts'
 import { type FilePart, partOf } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -390,7 +389,6 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
     // Older ones take the first of the lines for the address. HTTP/3 comes another way.
     oneHost: Bun.semver.satisfies(Bun.version, '>=1.5.0') && !tls?.http3,
     memory: bunMemory,
-    sleep: sleepFor,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),

@@ -16,7 +16,6 @@ import { isForbiddenMethod } from '#config/http'
 import { logError } from '#config/log'
 import { madeOf, noteResponses } from '#config/made'
 import { type Deployed, withDeployArgs } from '../args.ts'
-import { sleepFor } from '../capacity.ts'
 import { endSocket } from '../end-socket.ts'
 import { watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -639,7 +638,6 @@ export async function serveNode(
     memory: nodeMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    sleep: sleepFor,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),
     worker: others,
   })
