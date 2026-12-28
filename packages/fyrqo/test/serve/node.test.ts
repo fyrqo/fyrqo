@@ -33,6 +33,12 @@ test(
 )
 
 test(
+  'a response of a text and the address of a request are what those of Node are',
+  () => inNode('web-objects-node.ts'),
+  60_000,
+)
+
+test(
   'an HTTP/2 upload has as much on its way as the config says',
   () => inNode('uploads-node.ts'),
   30_000,

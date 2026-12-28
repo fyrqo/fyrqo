@@ -4,6 +4,7 @@ import { constants } from 'node:http2'
 import type { Server as NetServer, Socket } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
+import { plainPath } from '#config/address'
 import {
   HEADERS_TIMEOUT,
   KEEP_ALIVE_TIMEOUT,
@@ -58,6 +59,7 @@ import {
 } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { type RequestBody, requestBody } from './request-body.ts'
+import { textResponse, untouchedText } from './text-response.ts'
 import { visitorRequest } from './visitor-request.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
@@ -113,7 +115,7 @@ export type NodeResponse = Writable & {
 const PIECE = 64 * 1024
 
 // Before the app's modules load: one of their classes may extend `Response`.
-noteResponses()
+noteResponses({ ofText: textResponse })
 
 /** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
 const HTTP1_ONLY = new Set([
@@ -128,24 +130,32 @@ const isSecure = (req: NodeRequest): boolean =>
   (req.socket as { encrypted?: boolean }).encrypted === true
 
 /**
- * The request's URL: the scheme and `Host`, then the path and query of the request target, set
+ * The request's address: the scheme and `Host`, then the path and query of the request target, set
  * one by one so the target can never name another host (`//evil.example/a` is a path). `null`
  * when `Host` is not a host.
  */
-export function requestUrl(req: NodeRequest): URL | null {
+function requestHref(req: NodeRequest): string | null {
   // HTTP/2 names the host in `:authority`; HTTP/1.1 in `Host`.
   const authority = req.headers[':authority']
   const host = req.headers.host ?? (typeof authority === 'string' ? authority : 'localhost')
   if (!validHost(host)) return null
-  const url = new URL(`${isSecure(req) ? 'https' : 'http'}://${host}/`)
+  const origin = `${isSecure(req) ? 'https' : 'http'}://${host}`
   // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
   // `*` (OPTIONS) is `/`.
   let target = (req.url ?? '/').split('#')[0] as string
+  // A plain one stands behind its origin as it is, and the request reads it once. (`URL` drops blanks and controls at the end.)
+  if (
+    target.startsWith('/') &&
+    target.charCodeAt(target.length - 1) > 0x20 &&
+    plainPath(origin + target) !== undefined
+  )
+    return origin + target
+  const url = new URL(`${origin}/`)
   if (!target.startsWith('/')) target = URL.canParse(target) ? pathOf(new URL(target)) : '/'
   const q = target.indexOf('?')
   url.pathname = q < 0 ? target : target.slice(0, q)
   url.search = q < 0 ? '' : target.slice(q)
-  return url
+  return url.href
 }
 
 const pathOf = (u: URL): string => u.pathname + u.search
@@ -155,8 +165,8 @@ export function toRequest(
   req: NodeRequest,
   res: NodeResponse,
 ): { request: Request; body: RequestBody | undefined } | null {
-  const url = requestUrl(req)
-  if (!url) return null
+  const url = requestHref(req)
+  if (url === null) return null
   const headers = headersOf(req)
   const controller = new AbortController()
   const left = (): void => controller.abort()
@@ -227,6 +237,8 @@ async function writePiece(res: NodeResponse, value: Uint8Array, limit: number): 
 
 /** The body of an answer that was made of a text or of bytes, which goes out without a stream. */
 function wholeOf(response: Response): string | undefined | Promise<Uint8Array> {
+  const text = untouchedText(response)
+  if (text !== undefined) return text
   const of = madeOf(response)
   // A file goes in pieces: it may be large. A body that was read or taken has to fail as any other.
   if (!of || of instanceof Blob || !response.body || response.bodyUsed || response.body.locked)
@@ -253,9 +265,9 @@ export async function writeResponse(
   if (
     http2 &&
     !head &&
-    response.body &&
     res.addTrailers &&
-    out['content-type'] === 'application/grpc'
+    out['content-type'] === 'application/grpc' &&
+    response.body
   ) {
     for (const key of ['grpc-status', 'grpc-message', 'grpc-status-details-bin']) {
       const value = out[key]
@@ -265,34 +277,40 @@ export async function writeResponse(
       }
     }
   }
-  if (http2 && !response.body) {
+  const whole = wholeOf(response)
+  if (http2 && whole === undefined && !response.body) {
     // The headers end the answer themselves: gRPC reads the status of a failed call from such headers only.
     if (!http2.closed && !http2.destroyed)
       http2.respond({ ...out, ':status': response.status }, { endStream: true })
     return
   }
-  const whole = await wholeOf(response)
-  if (whole !== undefined) out['content-length'] ??= String(Buffer.byteLength(whole))
+  const sent = whole instanceof Promise ? await whole : whole
+  if (sent !== undefined) out['content-length'] ??= String(Buffer.byteLength(sent))
   res.writeHead(response.status, response.statusText || undefined, out)
   if (trailers['grpc-status'] !== undefined) res.addTrailers?.(trailers)
-  if (!response.body || head) {
+  if (head) {
     res.end()
-    await response.body?.cancel().catch(() => {})
+    if (untouchedText(response) === undefined) await response.body?.cancel().catch(() => {})
     return
   }
-  if (whole !== undefined) {
+  if (sent !== undefined) {
     // A small one goes out with its headers, in one piece.
-    if (whole.length <= PIECE) res.end(whole)
+    if (sent.length <= PIECE) res.end(sent)
     else {
-      await writePiece(res, typeof whole === 'string' ? Buffer.from(whole) : whole, limit)
+      await writePiece(res, typeof sent === 'string' ? Buffer.from(sent) : sent, limit)
       if (!over(res)) res.end()
     }
     if (res.writableLength > 0) void taken(res, limit)
     return
   }
+  const { body } = response
+  if (!body) {
+    res.end()
+    return
+  }
   // Each chunk goes out as soon as it exists (streamed pages, SSE).
   if ('flushHeaders' in res && typeof res.flushHeaders === 'function') res.flushHeaders()
-  const reader = response.body.getReader()
+  const reader = body.getReader()
   // A client that leaves while the loop waits for the next chunk cancels the body there and then, so the render
   // and its compressor (native memory, outside the heap) end now, not when a chunk that has nowhere to go arrives.
   const gone = (): void => void reader.cancel().catch(() => {})
@@ -418,7 +436,7 @@ export function nodeUpgradeListener(
       endSocket(socket)
     }
     void (async () => {
-      const url = requestUrl(req)
+      const url = requestHref(req)
       const headers = headersOf(req)
       const key = headers.get('sec-websocket-key')
       if (

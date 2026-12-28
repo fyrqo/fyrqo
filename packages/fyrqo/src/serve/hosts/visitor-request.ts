@@ -7,7 +7,7 @@
  * again. Here the request gets the visitor's own controller in place of the one it would make.
  */
 
-type Make = (url: URL, init: RequestInit, visitor: AbortController) => Request
+type Make = (url: string, init: RequestInit, visitor: AbortController) => Request
 
 let given: AbortController | undefined
 /**
@@ -53,7 +53,7 @@ const usual: Make = (url, init, { signal }) => new Request(url, { ...init, signa
 function works(): boolean {
   try {
     const visitor = new AbortController()
-    const request = own(new URL('http://localhost/'), {}, visitor)
+    const request = own('http://localhost/', {}, visitor)
     const copy = request.clone()
     const followed = [request, copy, copy.clone(), new Request(request)]
     if (request.signal !== visitor.signal || followed.some(({ signal }) => signal.aborted))

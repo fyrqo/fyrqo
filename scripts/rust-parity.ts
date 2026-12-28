@@ -55,7 +55,7 @@ if (crates.some((c) => c.exports.length > 0)) {
 process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
 // Bun leaves the type of a text out of a response's headers, which the standard and the native server have.
 const { noteResponses, standardText } = await import('../packages/fyrqo/src/config/made.ts')
-noteResponses(standardText)
+noteResponses({ typeOf: standardText })
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
   handler: (r: Request, platform?: unknown) => Promise<Response>
 }
