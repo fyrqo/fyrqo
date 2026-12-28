@@ -38,21 +38,24 @@ async function upstream(res: ServerResponse): Promise<void> {
 
 const failed = (res: ServerResponse) => (): void => send(res, 502, JSON_TYPE, '"failed"')
 
-const routes = new Map<string, (req: IncomingMessage, res: ServerResponse) => unknown>(
-  Object.entries({
-    '/hello': (_, res) => send(res, 200, JSON_TYPE, hello('world')),
-    '/orders': posted,
-    '/rows': (_, res) => send(res, 200, HTML_TYPE, rows()),
-    '/notes.txt': (_, res) => send(res, 200, TEXT_TYPE, notes()),
-    '/upstream': (_, res) => upstream(res).catch(failed(res)),
-    '/script': (_, res) => send(res, 200, JSON_TYPE, hello('script')),
-  }),
-)
-
 function answer(req: IncomingMessage, res: ServerResponse): void {
-  const route = routes.get(req.url ?? '')
-  if (route) route(req, res)
-  else send(res, 404, JSON_TYPE, '{}')
+  switch (req.url) {
+    case '/hello':
+      return send(res, 200, JSON_TYPE, hello('world'))
+    case '/orders':
+      return posted(req, res)
+    case '/rows':
+      return send(res, 200, HTML_TYPE, rows())
+    case '/notes.txt':
+      return send(res, 200, TEXT_TYPE, notes())
+    case '/upstream':
+      upstream(res).catch(failed(res))
+      return
+    case '/script':
+      return send(res, 200, JSON_TYPE, hello('script'))
+    default:
+      return send(res, 404, JSON_TYPE, '{}')
+  }
 }
 
 if (cluster.isPrimary) {
