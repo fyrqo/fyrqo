@@ -398,6 +398,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar',
         'GET /api/jar/late',
         'GET /api/jar/set',
+        'GET /api/new',
         'GET /api/text',
         'GET /api/users/[id]',
         'POST /api/cut',

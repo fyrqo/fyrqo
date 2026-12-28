@@ -383,6 +383,33 @@ const start = (
     serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`
 
+/** For each route, the methods that this program answers and the function for each. */
+type OwnRoutes = readonly (readonly { method: string; name: string }[])[]
+
+const asks = (method: string): string => (method === 'GET' ? '"GET", "HEAD"' : text(method))
+
+function isMine(own: OwnRoutes): string {
+  const routes = own.map(
+    (all, i) => `${i} { [${all.map((e) => asks(e.method)).join(', ')}].contains(method) }`,
+  )
+  const known = routes.filter((_, i) => own[i]?.length).join(' ')
+  return `private fn isMine(route: Int, method: Text) -> Bool { return match route { ${known} else { false } } }`
+}
+
+function callsOf(own: OwnRoutes): string {
+  return own
+    .flatMap((all, i) => {
+      const calls = all.map(
+        (e) => `${asks(e.method)} { return Ok(Some(${e.name}(asked, request)?)) }`,
+      )
+      const other = 'else { return Ok(None<Answer>()) }'
+      return calls.length
+        ? [`        ${i} { match request.method { ${calls.join(' ')} ${other} } }`]
+        : []
+    })
+    .join('\n')
+}
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints }: Pick<ServerText, 'code' | 'modules' | 'endpoints'>,
@@ -405,10 +432,9 @@ export function serverMain(
   const matched = sorted.map(partsOf)
   const runners: string[] = []
   const lasts = lastingIn(code)
-  const mine: string[] = []
-  const cases = sorted.flatMap((pattern, i) => {
+  const own = sorted.map((pattern, i) => {
     const file = routes.find((route) => route.pattern === pattern)?.file
-    const methods = endpoints
+    return endpoints
       .filter((e) => e.file === file)
       .map((endpoint) => {
         const { method } = endpoint
@@ -417,13 +443,8 @@ export function serverMain(
         const all = isRecord(schemas) ? schemas : {}
         const time = { timeout, lasts: lasts(endpoint.name) }
         runners.push(runner(name, endpoint, all, roots, sure, uses, time))
-        const asks = method === 'GET' ? '"GET", "HEAD"' : text(method)
-        return { asks, call: `${asks} { return Ok(Some(${name}(asked, request)?)) }` }
+        return { method, name }
       })
-    if (!methods.length) return []
-    mine.push(`${i} { [${methods.map(({ asks }) => asks).join(', ')}].contains(method) }`)
-    const calls = methods.map(({ call }) => call).join(' ')
-    return [`        ${i} { match request.method { ${calls} else { return Ok(None<Answer>()) } } }`]
   })
   const titles = Object.entries(STATUS_TITLES).map(
     ([status, title]) => `${status} { ${text(title)} }`,
@@ -455,12 +476,12 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 }
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
-private fn isMine(route: Int, method: Text) -> Bool { return match route { ${mine.join(' ')} else { false } } }
+${isMine(own)}
 
 /// The answer of an endpoint in this program, or none where the JavaScript has it.
 private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
     match route {
-${cases.join('\n')}
+${callsOf(own)}
         else { return Ok(None<Answer>()) }
     }
 }
