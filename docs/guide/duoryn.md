@@ -234,16 +234,16 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the machine or the container: as many as fit into a quarter of the memory, which is about 1,990 requests for each GB, and into half of the processes that the system allows (`ulimit -u`, the `pids` limit of a container), and at least 256. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes none of these places, only two of the files that the system lets the server open (`ulimit -n`). An eighth of those stays free for requests, and the next WebSocket gets a 503. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. Long calculations do not hold them all: a route that usually needs a processor for more than a millisecond is slow, and on a full machine quick and slow requests get at least half of the processors each. So many calculations run at once as there is room for, one of each route always, and the others wait in turn for [`server.queueTime`](/docs/deployment#capacity) at most. A calculation that never ends is stopped when its time is over. With `reserve: 0` all of them run at the same time.
+`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. Long calculations do not hold them all: a route that usually needs a processor for more than a millisecond is slow, and on a full machine the quick ones keep at least half of the processors. What the JavaScript answers and the calculations share the rest. So many calculations run at once as there is room for, one of each route always, and the others wait in turn for [`server.queueTime`](/docs/deployment#capacity) at most. A calculation that never ends is stopped when its time is over. With `reserve: 0` all of them run at the same time.
 
 Small JSON on 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time (the median of three runs):
 
 | Connections with calculations | Small answers a second | Slowest 1% of them | Calculations a second |
 | --- | --- | --- | --- |
-| none | 178,000 | 10 ms | |
-| 4 | 115,000 | 10 ms | 17 |
-| 16 | 114,000 | 11 ms | 17 |
-| 64 | 108,000 | 11 ms | 17 |
+| none | 173,000 | 10 ms | |
+| 4 | 120,000 | 10 ms | 17 |
+| 16 | 120,000 | 10 ms | 16 |
+| 64 | 109,000 | 11 ms | 17 |
 
 The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program keeps [`server.reserve`](/docs/deployment#capacity) as the other servers do: while the machine is full, new requests wait and those that run go on. A request that waits holds no worker. All that wait start together every 10 milliseconds, so under full load the slowest 1% of small answers took about 10 milliseconds, measured with 64 connections on four processors. There were 23% fewer of them than with `reserve: 0`.
 
