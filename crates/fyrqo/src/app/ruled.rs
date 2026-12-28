@@ -30,7 +30,7 @@ impl AnsweredBy {
 impl Ctx {
     /// What answers this request, once routed.
     pub(super) fn answered_by(&self) -> Option<&AnsweredBy> {
-        self.answered_as.as_deref().or_else(|| self.shared.answered_by.get())
+        self.answered_as.as_deref().or_else(|| self.shared.made()?.answered_by.get())
     }
 
     /// The paths that the config's rules match this request by.

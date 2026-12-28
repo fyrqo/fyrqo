@@ -3,18 +3,17 @@
 use crate::args::{parse_args, with_deploy_args};
 use crate::beside::front::{Front, public_address};
 use crate::connections::{Connections, Flushed, Held, Leaving, to_close, to_cut, unless_closed};
-use crate::http2::{Sent, Streams};
+use crate::http2::Streams;
 use crate::idle::OpenStreams;
+use crate::line::Line;
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
 use crate::signals::{self, stop_or_signal};
-use futures_util::{FutureExt, StreamExt};
+use futures_util::FutureExt;
+use fyrqo::BoxFuture;
 use fyrqo::defaults as d;
-use fyrqo::{Body, BoxFuture};
-use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
-use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,37 +107,6 @@ impl Running {
         }
         Ok(true)
     }
-}
-
-/// Why a body ended early: its visitor left, or sent bytes that are no body.
-fn broken(e: hyper::Error) -> fyrqo::body::BoxError {
-    let io = std::error::Error::source(&e).and_then(|e| e.downcast_ref::<std::io::Error>());
-    match io.map(std::io::Error::kind) {
-        Some(std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData) => fyrqo::body::MALFORMED.into(),
-        _ => Box::new(e),
-    }
-}
-
-fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
-    // Most requests have none.
-    if hyper::body::Body::is_end_stream(&body) {
-        return Body::Empty;
-    }
-    let deadline = tokio::time::Instant::now() + request_timeout;
-    let stream = http_body_util::BodyStream::new(body).filter_map(|frame| async move {
-        match frame {
-            Ok(f) => f.into_data().ok().map(Ok),
-            Err(e) => Some(Err(broken(e))),
-        }
-    });
-    let timed = futures_util::stream::unfold((Box::pin(stream), deadline), |(mut s, deadline)| async move {
-        match tokio::time::timeout_at(deadline, s.next()).await {
-            Ok(Some(item)) => Some((item, (s, deadline))),
-            Ok(None) => None,
-            Err(_) => Some((Err(fyrqo::body::TOO_SLOW.into()), (s, deadline))),
-        }
-    });
-    Body::stream(timed)
 }
 
 /// Starts `app` with `options`, applying flags from `argv`.
@@ -694,7 +662,7 @@ async fn connection(
 }
 
 /// Answers the requests of a connection until it closes. It ends once its answers are out when the server stops, and when
-/// it has been idle over HTTP/2 for too long, or `held` says so. `h2`: the handshake chose HTTP/2. `secure`: as for [`service`].
+/// it has been idle over HTTP/2 for too long, or `held` says so. `h2`: the handshake chose HTTP/2. `secure`: as for [`Line`].
 async fn requests(
     stream: impl crate::listeners::Io,
     conn: Conn,
@@ -712,7 +680,9 @@ async fn requests(
     let leaving = held.as_ref().map(|_| Leaving::default());
     let stream = Flushed { stream, leaving: leaving.clone() };
     let limit = held.clone().zip(leaving);
-    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), limit));
+    let line = Line::new(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), limit));
+    let line = Arc::new(line);
+    let service = hyper::service::service_fn(move |request| line.clone().answer(request));
     let builder = builder(limits);
     let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
     let to_end = async {
@@ -735,64 +705,4 @@ async fn requests(
         _ = served => {}
         () = to_cut(held.as_ref()) => {}
     }
-}
-
-/// One connection's service. Over TLS, an HTTP/1.1 request's URL is `https` (its request line has no scheme), and
-/// with HTTP/3 on, each answer says where to find it (`Alt-Svc`).
-fn service(
-    srv: Arc<Server>,
-    conn: Conn,
-    request_timeout: Duration,
-    secure: Option<Option<http::HeaderValue>>,
-    (streams, limit): (OpenStreams, Option<(Arc<Held>, Leaving)>),
-) -> impl hyper::service::Service<
-    hyper::Request<Incoming>,
-    Response = http::Response<Sent>,
-    Error = Infallible,
-    Future = impl std::future::Future<Output = Result<http::Response<Sent>, Infallible>> + Send,
-> + Clone {
-    // The connection's own, so that a request writes to no counter that other processors write to (`fyrqo::near`).
-    let own = Arc::new((srv, secure, crate::visitor::runs()));
-    hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
-        let own = own.clone();
-        let (_, secure, _) = &*own;
-        let mut busy = limit.as_ref().map(|(held, _)| held.begin());
-        let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
-        let mut conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
-        let stream = streams.open(req.version());
-        // hyper puts there what a request to upgrade needs, and nothing for another.
-        let on_upgrade = (!req.extensions().is_empty()).then(|| hyper::upgrade::on(&mut req));
-        let socket = crate::ws::Asked::of(req.headers());
-        let (mut parts, body) = req.into_parts();
-        if secure.is_some() && parts.uri.scheme().is_none() {
-            parts.uri = https_uri(&parts);
-        }
-        if conn.behind {
-            let peer = parts.headers.remove(d::PEER_HEADER);
-            conn.remote = peer.and_then(|peer| Some(peer.to_str().ok()?.to_string())).filter(|peer| !peer.is_empty());
-        }
-        let version = parts.version;
-        let mut request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-        async move {
-            let (srv, secure, runs) = &*own;
-            let mut response = srv.answer(&mut request, &mut conn, runs).await;
-            if let Some(Some(alt)) = secure {
-                response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
-            }
-            let response = crate::ws::finish_upgrade(response, socket, on_upgrade, &srv.sockets, &mut busy);
-            let busy = match leaving.filter(|_| version != http::Version::HTTP_2) {
-                Some(leaving) => leaving.after(busy),
-                None => busy.into(),
-            };
-            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream, busy)))
-        }
-    })
-}
-
-/// An origin-form URI (`/path`) as `https://<Host>/path`; the URI as it was when `Host` is missing or not valid.
-fn https_uri(parts: &http::request::Parts) -> http::Uri {
-    let host = parts.headers.get(http::header::HOST).and_then(|h| h.to_str().ok());
-    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
-    host.and_then(|h| http::Uri::builder().scheme("https").authority(h).path_and_query(path).build().ok())
-        .unwrap_or_else(|| parts.uri.clone())
 }

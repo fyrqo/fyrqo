@@ -162,7 +162,14 @@ impl Body {
 /// "UTF-8 decode", as Fetch reads a body into a string (`request.text()`, `Blob.text()`): one leading
 /// byte-order mark is dropped, and bytes that are not UTF-8 become U+FFFD.
 pub fn utf8(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(without_bom(bytes)).into_owned()
+    text(bytes).into_owned()
+}
+
+/// The same without a copy, where the bytes are UTF-8.
+pub(crate) fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    let bytes = without_bom(bytes);
+    // Quicker than the other for a text of ASCII letters.
+    std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Into::into)
 }
 
 /// `bytes` without the UTF-8 byte-order mark they may start with.

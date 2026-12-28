@@ -135,7 +135,7 @@ fn offers(codecs: &[Arc<dyn Codec>]) -> Offers<'_> {
 pub fn response_type(codecs: &[Arc<dyn Codec>], accept: Option<&str>) -> Option<String> {
     let (types, _) = offers(codecs);
     let at = crate::http_rules::negotiate(accept, &types)?;
-    types.get(at).map(|t| crate::http_rules::media_type(Some(t)))
+    types.get(at).map(|t| crate::http_rules::media_type(Some(t)).into_owned())
 }
 
 /// `data` written as `accept` asks: JSON (as `json()` writes it) or a codec's type; a 406 for none, a 204 for

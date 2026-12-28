@@ -8,7 +8,7 @@ mod fields;
 mod issues;
 mod uploads;
 mod validation;
-use crate::js::{Object, Value};
+use crate::js::{Key, Object, Value};
 use compiled::{Program, run};
 use regex_lite::Regex;
 use serde_json::Value as Json;
@@ -140,7 +140,7 @@ fn same(a: &Json, b: &Value) -> bool {
 
 fn coerce(s: &Json, v: &Value) -> Value {
     let Some(t) = types(s) else { return v.clone() };
-    compiled::coerce(&t.iter().map(String::as_str).collect::<Vec<_>>(), v)
+    compiled::coerce(&t.iter().map(String::as_str).collect::<Vec<_>>(), v.clone())
 }
 
 /// Validates `value`; returns it with defaults filled in, plus any issues. `strings` coerces
@@ -163,14 +163,14 @@ pub(crate) fn search_with(
 ) -> std::result::Result<Value, Vec<Issue>> {
     let Some(schema) = &op.query else { return Ok(Value::object(Vec::<(String, Value)>::new())) };
     let mut raw = fields::query(schema, ctx);
-    let (mut value, mut issues) = run(query, schema, &Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
+    let (mut value, mut issues) = run(query, schema, Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
     if !issues.is_empty() && !strict {
         for i in &issues {
             if let Some(key) = i.path.split('/').nth(2) {
                 raw.shift_remove(&key.replace("~1", "/").replace("~0", "~"));
             }
         }
-        (value, issues) = run(query, schema, &Value::Object(std::sync::Arc::new(raw)), "/search", true);
+        (value, issues) = run(query, schema, Value::Object(std::sync::Arc::new(raw)), "/search", true);
     }
     if issues.is_empty() { Ok(value) } else { Err(issues) }
 }
@@ -191,9 +191,7 @@ pub async fn read_input_with(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
 ) -> std::result::Result<(Value, Vec<Issue>), crate::Response> {
-    let read = read_input_coded(op, ctx, codecs, &Program::default()).await;
-    let (input, issues, _) = read.map_err(unread_answer)?;
-    Ok((input, issues))
+    read_input_coded(op, ctx, codecs, &Program::default(), None).await.map_err(unread_answer)
 }
 
 /// [`read_input`], with the body as it was sent (form fields as text), before validation: a form's values. A body
@@ -218,7 +216,10 @@ pub async fn read_form_input(
     ctx: &crate::Ctx,
 ) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
     // Without codecs every body type is read: there is no 415 to answer.
-    read_input_coded(op, ctx, None, &Program::default()).await.map_err(unread_answer)
+    let mut raw = Value::Undefined;
+    let read = read_input_coded(op, ctx, None, &Program::default(), Some(&mut raw)).await;
+    let (input, issues) = read.map_err(unread_answer)?;
+    Ok((input, issues, raw))
 }
 
 /// The error of a request whose body could not be read to its end. The handler does not run: part of a body is not
@@ -269,17 +270,23 @@ async fn coded_body(
     }
 }
 
+/// The input, checked, and its issues. `raw`: takes the body as it was sent.
 pub(crate) async fn read_input_coded(
     op: &Operation,
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
     program: &Program,
-) -> crate::Result<(Value, Vec<Issue>, Value)> {
+    raw: Option<&mut Value>,
+) -> crate::Result<(Value, Vec<Issue>)> {
+    let input = |params, query, body| {
+        let fields = [("params", params), ("query", query), ("body", body)];
+        Value::fields(fields.map(|(name, value)| (Key::fixed(name), value)).into())
+    };
     let mut issues = Vec::new();
     let params = Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))));
     let params = match &op.params {
         Some(s) => {
-            let (v, i) = run(program.params, s, &params, "/params", true);
+            let (v, i) = run(program.params, s, params, "/params", true);
             issues.extend(i);
             v
         }
@@ -288,12 +295,11 @@ pub(crate) async fn read_input_coded(
     let mut query = Value::object(Vec::<(String, Value)>::new());
     if let Some(s) = &op.query {
         let raw = fields::query(s, ctx);
-        let (v, i) = run(program.query, s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
+        let (v, i) = run(program.query, s, Value::Object(std::sync::Arc::new(raw)), "/query", true);
         issues.extend(i);
         query = v;
     }
     let mut body = Value::Undefined;
-    let mut raw = Value::Undefined;
     if let Some(s) = &op.body {
         let before = issues.len();
         let (value, strings, bad) = match coded_body(ctx, codecs).await? {
@@ -301,15 +307,15 @@ pub(crate) async fn read_input_coded(
             Some(Err(message)) => (Value::Undefined, false, Some(message)),
             None if uploads::typed(s, ctx) => match uploads::read(s, ctx, &mut issues).await? {
                 Some(v) => (v, true, None),
-                None => {
-                    return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
-                }
+                None => return Ok((input(params, query, body), issues)),
             },
             None => built_in_body(s, ctx, &mut issues).await?,
         };
-        raw = value.clone();
+        if let Some(raw) = raw {
+            *raw = value.clone();
+        }
         if issues.len() > before {
-            return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
+            return Ok((input(params, query, body), issues));
         }
         if let Some(message) = bad {
             issue(&mut issues, "/body", message);
@@ -318,12 +324,12 @@ pub(crate) async fn read_input_coded(
                 issue(&mut issues, "/body", "Required");
             }
         } else {
-            let (v, i) = run(program.body, s, &value, "/body", strings);
+            let (v, i) = run(program.body, s, value, "/body", strings);
             issues.extend(i);
             body = v;
         }
     }
-    Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw))
+    Ok((input(params, query, body), issues))
 }
 
 /// A body of a built-in type, as `readBody` in `@fyrqo/openapi` reads it: form fields as text, anything else as
@@ -335,7 +341,7 @@ async fn built_in_body(
     issues: &mut Vec<Issue>,
 ) -> crate::Result<(Value, bool, Option<String>)> {
     let ty = crate::http_rules::media_type(ctx.header("content-type"));
-    if matches!(ty.as_str(), "application/x-www-form-urlencoded" | "multipart/form-data") {
+    if matches!(&*ty, "application/x-www-form-urlencoded" | "multipart/form-data") {
         return match ctx.form().await {
             Ok(pairs) => {
                 let value = fields::form(s, pairs.into_iter().map(|(k, v)| (k, Value::str(v))), issues);
@@ -345,13 +351,14 @@ async fn built_in_body(
             Err(e) => Err(unread(e)),
         };
     }
-    Ok(match ctx.text().await {
-        Ok(t) if t.is_empty() => (Value::Undefined, false, None),
-        Ok(t) => match ctx.read_json(t.as_bytes()) {
-            Ok(value) => (value, false, None),
-            Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
-        },
-        Err(e) => return Err(unread(e)),
+    let bytes = ctx.bytes().await.map_err(unread)?;
+    let text = crate::body::text(&bytes);
+    if text.is_empty() {
+        return Ok((Value::Undefined, false, None));
+    }
+    Ok(match ctx.read_json(text.as_bytes()) {
+        Ok(value) => (value, false, None),
+        Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
     })
 }
 
@@ -410,24 +417,30 @@ pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[
 /// An error as a server writes it for a request that does not take HTML: an RFC 9457 problem. `message` repeats
 /// `detail`, where clients of earlier versions read it.
 pub fn error_json(status: u16, detail: &str) -> crate::Response {
-    problem_answer(
-        status,
-        vec![
-            ("type", Value::str("about:blank")),
-            ("title", Value::str(crate::http_rules::status_title(status))),
-            ("status", Value::from(status)),
-            ("detail", Value::str(detail)),
-            ("message", Value::str(detail)),
-        ],
-    )
+    let title = crate::http_rules::status_title(status);
+    let mut json = String::with_capacity(2 * detail.len() + title.len() + 96);
+    json.push_str(r#"{"type":"about:blank","title":"#);
+    crate::js::write_json_string(&mut json, title);
+    json.push_str(r#","status":"#);
+    crate::js::write_number(&mut json, f64::from(status));
+    for name in [r#","detail":"#, r#","message":"#] {
+        json.push_str(name);
+        crate::js::write_json_string(&mut json, detail);
+    }
+    json.push('}');
+    problem_with(status, json)
 }
 
 fn problem_answer(status: u16, fields: Vec<(&str, Value)>) -> crate::Response {
+    problem_with(status, Value::object(fields).to_json().unwrap_or_default())
+}
+
+fn problem_with(status: u16, json: String) -> crate::Response {
     let status = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
     if crate::response::null_body_status(status) {
         return crate::response::empty(status.as_u16());
     }
-    let mut r = http::Response::new(crate::Body::from(Value::object(fields).to_json().unwrap_or_default()));
+    let mut r = http::Response::new(crate::Body::from(json));
     *r.status_mut() = status;
     r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
     r
@@ -537,7 +550,7 @@ pub(crate) async fn response_with(
             let code = status.to_string();
             let key =
                 if op.responses.as_ref().is_some_and(|r| r.contains_key(&code)) { code.as_str() } else { "default" };
-            run(program.responses.get(key).copied(), schema, &Value::from(json), "", false).1
+            run(program.responses.get(key).copied(), schema, Value::from(json), "", false).1
         }
         None => vec![Issue { path: String::new(), message: "Invalid JSON".into() }],
     };
@@ -597,6 +610,25 @@ mod tests {
             false,
         );
         assert_eq!(v.to_json().unwrap(), r#"{"r":["user"],"x":1}"#);
+    }
+
+    #[test]
+    fn an_error_is_written_as_the_problem_of_its_fields() {
+        for status in [400, 404, 418, 500, 599] {
+            for detail in ["", "Not Found", "a \"b\" \\ \n \u{1} \u{2028} é"] {
+                let title = crate::http_rules::status_title(status);
+                let (kind, detail_value) = (Value::str("about:blank"), || Value::str(detail));
+                let of = [("type", kind), ("title", Value::str(title)), ("status", Value::from(status))];
+                let fields = of.into_iter().chain([("detail", detail_value()), ("message", detail_value())]);
+                let (own, other) = (error_json(status, detail), problem_answer(status, fields.collect()));
+                assert_eq!((own.status(), own.headers()), (other.status(), other.headers()));
+                let (crate::Body::Full(own), crate::Body::Full(other)) = (own.into_body(), other.into_body()) else {
+                    panic!("two texts");
+                };
+                assert_eq!(own, other);
+            }
+        }
+        assert!(error_json(204, "x").body().is_empty());
     }
 
     #[test]

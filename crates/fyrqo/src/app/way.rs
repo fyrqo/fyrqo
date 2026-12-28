@@ -179,6 +179,10 @@ mod tests {
     const I18N: &str = r#"{"i18n":{"source":"en","routing":"query","queryParam":"lang","cookie":false,
         "detect":["url"],"catalogs":{"en":[]},"locales":[{"code":"en","name":"English","dir":"ltr","plural":{"categories":["other"],"expr":"0"}}]}}"#;
 
+    #[cfg(feature = "security-headers")]
+    const WATCHED: &str = r#"{"securityReport":{"inventory":{"version":1,"build":"b","reasons":{},"routes":{},"headers":[],
+        "unlisted":[]}}}"#;
+
     /// The steps with work, in one word each.
     fn steps(way: Way) -> String {
         let Way { search, asks, checks, ends, .. } = way;
@@ -229,6 +233,8 @@ mod tests {
             ("deprecation", of_operation("GET", r#"{"deprecation":"@1"}"#), "checks ends"),
             ("sunset", of_operation("GET", r#"{"sunset":"Sat, 01 Jan 2028 00:00:00 GMT"}"#), "checks ends"),
             ("api.version", of_options(r#"{"api":{"version":{"header":"Api-Version"}}}"#), "ends"),
+            #[cfg(feature = "security-headers")]
+            ("security.report", of_options(WATCHED), "ends"),
             (
                 "a page in more languages",
                 way(true, |r| r.page = Some(page()), |app| app.options(serde_json::from_str(I18N).expect("options"))),

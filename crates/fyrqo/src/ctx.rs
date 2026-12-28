@@ -9,9 +9,11 @@ use http::{HeaderMap, Method};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
+mod common;
 mod services;
 mod stores;
 
+pub(crate) use common::Commons;
 pub use services::Services;
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -48,7 +50,7 @@ pub struct Ctx {
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
     /// What the copies made past routing have in common.
-    pub(crate) shared: Arc<Common>,
+    pub(crate) shared: Commons,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -73,23 +75,6 @@ pub struct Ctx {
     pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
     /// The request is the TypeScript server's, and this is what crossed of it for a Rust endpoint.
     pub(crate) crossing: Option<Box<crate::endpoint::Crossing>>,
-}
-
-/// What a request's context and the copies made of it past routing have in common.
-#[derive(Default)]
-pub(crate) struct Common {
-    /// What answers this request, once routed: its rules (RFC 0019 §7).
-    pub(crate) answered_by: std::sync::OnceLock<crate::app::AnsweredBy>,
-    /// The request's store instances (`useStore`, RFC 0016), which its render has as well: made when first asked for.
-    pub(crate) stores: std::sync::OnceLock<Arc<crate::store::Stores>>,
-    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`): when `handle` fails
-    /// after `resolve`, its error page has what the route set too.
-    pub(crate) out_headers: Mutex<HeaderMap>,
-    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
-    /// them decides.
-    pub(crate) own: std::sync::atomic::AtomicBool,
-    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported.
-    pub(crate) request_id: std::sync::OnceLock<Box<str>>,
 }
 
 impl std::ops::Deref for Ctx {
@@ -119,7 +104,7 @@ impl Ctx {
     }
 
     pub fn new(parts: http::request::Parts, url: Url, body: Body, platform: Arc<dyn Platform>) -> Ctx {
-        Ctx::in_locale(parts, url, body, platform, crate::defaults::LANG.to_string())
+        Ctx::in_locale(parts, url, body, platform, crate::defaults::LANG.to_string(), services::none())
     }
 
     /// A request in `locale`: the app's language, before the request's own is known.
@@ -129,13 +114,14 @@ impl Ctx {
         body: Body,
         platform: Arc<dyn Platform>,
         locale: String,
+        services: Arc<Services>,
     ) -> Ctx {
         Ctx {
             method: parts.method,
             url,
             asked: None,
             sent: None,
-            services: services::none(),
+            services,
             headers: parts.headers,
             params: Params::new(),
             route_id: None,
@@ -148,7 +134,7 @@ impl Ctx {
             plugins_entered: Mutex::new(Vec::new()),
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
-            shared: Arc::default(),
+            shared: Commons::default(),
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
@@ -680,7 +666,7 @@ impl Ctx {
     pub async fn form_data(&self) -> Result<Value> {
         let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) else {
             // As the TypeScript server: a form says that it is one. `form()` above also takes one that does not.
-            return match crate::http_rules::media_type(self.header("content-type")).as_str() {
+            return match crate::http_rules::media_type(self.header("content-type")).as_ref() {
                 "application/x-www-form-urlencoded" | "multipart/form-data" => {
                     Ok(crate::js::form_value(self.form().await?))
                 }
@@ -696,13 +682,15 @@ impl Ctx {
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
         const OWN: [&str; 9] = ["params", "url", "path", "locals", "route", "search", "locale", "job", "tls"];
+        let mut all = crate::js::Fields::with_capacity(OWN.len());
         // What the plugins derived first: a key of the context's own is never one of theirs (`derive` refuses it).
-        let derived: Vec<(String, Value)> = self
-            .derived
-            .lock()
-            .map(|d| d.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
-            .unwrap_or_default();
-        Value::object(derived.into_iter().chain(OWN.map(|name| (name.to_string(), self.member(name)))))
+        if let Ok(derived) = self.derived.lock() {
+            all.extend(derived.iter().map(|(name, value)| (name.to_string(), value.clone())));
+        }
+        for name in OWN {
+            all.set(crate::js::Key::fixed(name), self.member(name));
+        }
+        Value::Object(Arc::new(all.into()))
     }
 
     /// One member of [`Ctx::to_value`], for compiled TS that reads or takes it alone.

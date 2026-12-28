@@ -230,7 +230,7 @@ fn checked(asked: &Json) -> Json {
     };
     let (_, check) = validators::RULES.iter().find(|(key, _)| *key == schema).unwrap();
     let mut issues = h::Issues::List(Vec::new());
-    let value = check(&value, &h::Path::Root(""), &mut issues, strings);
+    let value = check(value, &h::Path::Root(""), &mut issues, strings);
     let h::Issues::List(issues) = issues else { unreachable!() };
     told(&value, &issues)
 }

@@ -5,10 +5,13 @@ mod access;
 mod answer;
 mod cache_io;
 mod cached;
+#[cfg(feature = "renderer")]
+mod document;
 mod routing;
 mod ruled;
 mod serve;
 mod starting;
+mod straight;
 mod way;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
@@ -18,6 +21,8 @@ pub(crate) use cached::Regenerating;
 pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
+#[doc(hidden)]
+pub use straight::{Direct, Goal, Nothing, Straight};
 
 use crate::Render;
 #[cfg(feature = "renderer")]
@@ -29,7 +34,7 @@ use crate::error::unless_panic;
 #[cfg(feature = "renderer")]
 use crate::html::escape;
 #[cfg(feature = "renderer")]
-use crate::html::{SWAP_SCRIPT, tag, with_nonce};
+use crate::html::with_nonce;
 use crate::http_rules::none_match;
 use crate::jobs::JobFn;
 use crate::js::Value;
@@ -46,6 +51,8 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
+#[cfg(feature = "renderer")]
+use document::{PageExtras, loader_script};
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -368,7 +375,10 @@ struct Inner {
     max_entries: usize,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
     #[cfg(feature = "renderer")]
-    image_options: Arc<Value>,
+    look: crate::near::Near<crate::render::Look>,
+    /// What the documents of all pages have in common.
+    #[cfg(feature = "renderer")]
+    document: document::Ready,
     /// `i18n`: catalogs and locale rules, read once.
     i18n: Option<Arc<crate::i18n::I18n>>,
     /// `security.report`: the script inventory pages are compared with, and where reports go.
@@ -1017,6 +1027,7 @@ impl AppBuilder {
         self.check_builtins()?;
         // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
         crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
+        let manifest = Arc::new(self.manifest);
         let mut trusted = self.options.trusted_origins.clone();
         if let Some(c) = self.options.cors_options() {
             trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
@@ -1024,7 +1035,7 @@ impl AppBuilder {
         let channel_rules = Arc::new(channel_rules(&trusted));
         let realtime = self.options.realtime.clone();
         let max = max_entries(&self.options);
-        let build = self.manifest.cache_id.as_ref().map_or_else(String::new, |id| format!("{id}:"));
+        let build = manifest.cache_id.as_ref().map_or_else(String::new, |id| format!("{id}:"));
         let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
         let kv_sessions =
             self.options.session.as_ref().and_then(|s| s.store.as_ref()).map(|s| s.as_str()) == Some("kv");
@@ -1087,13 +1098,13 @@ impl AppBuilder {
                 #[cfg(feature = "renderer")]
                 not_found: self.not_found,
                 #[cfg(feature = "renderer")]
-                loaders: [loader_script(&self.manifest, false).into(), loader_script(&self.manifest, true).into()],
+                loaders: [loader_script(&manifest, false).into(), loader_script(&manifest, true).into()],
                 #[cfg(feature = "renderer")]
-                manifest: Arc::new(self.manifest),
+                look: crate::near::Near::new(crate::render::Look::of(manifest.clone(), &self.options)),
                 #[cfg(feature = "renderer")]
-                image_options: Arc::new(
-                    self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
-                ),
+                document: document::Ready::default(),
+                #[cfg(feature = "renderer")]
+                manifest,
                 i18n: i18n.clone(),
                 // `app.cdn`, off in dev: nothing there is on the CDN.
                 cdn: self.options.cdn.clone().filter(|_| !self.options.dev && cfg!(feature = "cache")).map(Arc::new),
@@ -1247,6 +1258,12 @@ fn vary_on(mut r: Response, field: &str) -> Response {
     r
 }
 
+/// An error as JSON, where a browser gets a page: a cache that keeps a 404 must not give it this.
+#[cfg(feature = "renderer")]
+fn beside_page(answer: Response) -> Response {
+    vary_on(answer, "Accept")
+}
+
 /// A built-in page: the OpenAPI document, the page that shows it.
 fn builtin(b: &crate::spec::Builtin) -> Response {
     let mut r = Response::new(Body::from(b.body.clone()));
@@ -1288,227 +1305,6 @@ fn plain_error(status: u16, message: &str, headers: HeaderMap) -> Response {
         status,
         headers,
     )
-}
-
-#[cfg(feature = "renderer")]
-fn loader_script(m: &ClientManifest, is_async: bool) -> String {
-    format!(
-        "<script type=\"module\"{}>{}</script>",
-        if is_async { " async" } else { "" },
-        replace_ci(&m.loader, "</script", "<\\/script")
-    )
-}
-
-#[cfg(feature = "renderer")]
-fn replace_ci(s: &str, needle: &str, with: &str) -> String {
-    let lower = s.to_ascii_lowercase();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while let Some(at) = lower[i..].find(needle) {
-        out.push_str(&s[i..i + at]);
-        out.push_str(with);
-        i += at + needle.len();
-    }
-    out.push_str(&s[i..]);
-    out
-}
-
-/// What a page adds to the document for its locale and the reader's preferences.
-#[derive(Clone, Debug, Default)]
-#[cfg(feature = "renderer")]
-struct PageExtras {
-    /// Attributes of `<html>`, with their leading space.
-    html: String,
-    /// Inline scripts at the top of `<head>` (prerendered pages).
-    scripts: String,
-    /// Alternate, canonical and `og:locale` tags, after the page's links.
-    seo: String,
-}
-
-/// Keep the same document order and raw-byte accounting as server/document.ts.
-#[cfg(feature = "renderer")]
-fn append_shared<'a>(
-    preload: &mut Vec<&'a str>,
-    router: Option<&'a str>,
-    shared: &'a IndexMap<String, IndexMap<String, u64>>,
-    mut remaining: u64,
-) {
-    let mut seen = std::collections::HashSet::new();
-    let mut roots = preload.clone();
-    if let Some(file) = router.filter(|file| !preload.contains(file)) {
-        roots.push(file);
-    }
-    for root in roots {
-        let Some(imports) = shared.get(root) else { continue };
-        for (file, &bytes) in imports {
-            let href = file.as_str();
-            if Some(href) == router || preload.contains(&href) || bytes > remaining || seen.insert(href) {
-                continue;
-            }
-            preload.push(href);
-            remaining -= bytes;
-            if remaining == 0 {
-                return;
-            }
-        }
-    }
-}
-
-/// Everything up to and including `<body>`. `streaming`: regions will follow the shell. `own`: the route's own
-/// stylesheet (`css.split`), after the shared one.
-#[allow(clippy::too_many_arguments)]
-#[cfg(feature = "renderer")]
-fn document_start(
-    o: &AppOptions,
-    m: &ClientManifest,
-    head: &HeadData,
-    islands: &[IslandUse],
-    streaming: bool,
-    extras: Option<&PageExtras>,
-    path: &str,
-    nonce: Option<&str>,
-    own: Option<&RouteCss>,
-) -> String {
-    let nav = o.client_navigation();
-    let mut h = String::from("<meta charset=\"utf-8\">");
-    // `app.viewport`: its content, or no tag when it is off.
-    let viewport = match &o.viewport {
-        Some(crate::spec::Toggle::Off) => None,
-        Some(crate::spec::Toggle::On(v)) => Some(v.as_str()),
-        None => Some(d::VIEWPORT),
-    };
-    if let Some(content) = viewport {
-        h.push_str(&tag("meta", &[("name", "viewport"), ("content", content)]));
-    }
-    // `security.sri`: the import map goes before any module loads, so `import()` of an island is checked too.
-    let modules = !islands.is_empty() || (nav.is_some() && m.router.is_some());
-    if let Some(map) = m.import_map.as_ref().filter(|_| modules) {
-        h.push_str(&with_nonce(&format!("<script type=\"importmap\">{map}</script>"), nonce));
-    }
-    if let Some(x) = extras {
-        h.push_str(&with_nonce(&x.scripts, nonce));
-    }
-    // `app.beforePaint`, after Fyrqo's own (a module can read the attributes they set), before any stylesheet.
-    // The nonce on the tag only: the script's own text is the module's.
-    for script in &m.before_paint {
-        match nonce {
-            Some(n) => h.push_str(&format!("<script nonce=\"{n}\">{script}</script>")),
-            None => h.push_str(&format!("<script>{script}</script>")),
-        }
-    }
-    h.push_str(&format!("<title>{}</title>", escape(head.title.as_deref().unwrap_or(""))));
-    if let Some(desc) = head.description.as_deref().filter(|s| !s.is_empty()) {
-        h.push_str(&tag("meta", &[("name", "description"), ("content", desc)]));
-    }
-    fn attrs(a: &[(String, String)]) -> Vec<(&str, &str)> {
-        a.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
-    }
-    for m in &head.meta {
-        h.push_str(&tag("meta", &attrs(m)));
-    }
-    for l in &head.links {
-        h.push_str(&tag("link", &attrs(l)));
-    }
-    if let Some(x) = extras {
-        h.push_str(&x.seo);
-    }
-    let mut style =
-        if o.view_transitions == Some(false) { String::new() } else { "@view-transition{navigation:auto}".into() };
-    if !islands.is_empty() || nav.is_some() || streaming {
-        style.push_str("fyrqo-island{display:contents}");
-    }
-    if nav.is_some() {
-        style.push_str("fyrqo-outlet{display:contents}");
-    }
-    if streaming {
-        style.push_str("fyrqo-suspense{display:contents}");
-    }
-    if let Some(Css::Inline { inline }) = &m.css {
-        style.push_str(inline);
-    }
-    if !style.is_empty() {
-        h.push_str(&format!("<style>{}</style>", replace_ci(&style, "</style", "<\\/style")));
-    }
-    for href in m.fonts.iter().chain(own.map_or(&[][..], |c| &c.fonts[..])) {
-        h.push_str(&tag(
-            "link",
-            &[("rel", "preload"), ("href", href), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "")],
-        ));
-    }
-    let stylesheet = |href: &str| {
-        let mut a = vec![("rel", "stylesheet"), ("href", href)];
-        a.extend(m.integrity.get(href).map(|i| ("integrity", i.as_str())));
-        tag("link", &a)
-    };
-    if let Some(Css::Href { href }) = &m.css {
-        h.push_str(&stylesheet(href));
-    }
-    if let Some(route) = own {
-        for sheet in route.layouts.iter().chain(std::iter::once(&route.css)) {
-            match sheet {
-                Css::Inline { inline } => {
-                    h.push_str(&format!("<style>{}</style>", replace_ci(inline, "</style", "<\\/style")));
-                }
-                Css::Href { href } => h.push_str(&stylesheet(href)),
-            }
-        }
-    }
-    let mut preload: Vec<&str> = Vec::new();
-    let preloads = o.islands.as_ref().and_then(|i| i.preload).unwrap_or(d::ISLAND_PRELOAD);
-    for i in islands.iter().filter(|i| preloads && i.strategy == "load") {
-        // The island's catalog chunk loads with it (`fyrqo/i18n`).
-        for href in std::iter::once(&i.url).chain(i.catalog.as_ref()) {
-            if !preload.contains(&href.as_str()) {
-                preload.push(href);
-            }
-        }
-    }
-    let budget = o.islands.as_ref().and_then(|i| i.shared_preload_bytes).unwrap_or(d::ISLAND_SHARED_PRELOAD_BYTES);
-    if let Some(shared) = m.shared_imports.as_ref().filter(|_| !preload.is_empty() && budget > 0) {
-        append_shared(&mut preload, m.router.as_deref().filter(|_| nav.is_some()), shared, budget);
-    }
-    for href in preload {
-        let mut a = vec![("rel", "modulepreload"), ("href", href)];
-        a.extend(m.integrity.get(href).map(|i| ("integrity", i.as_str())));
-        h.push_str(&tag("link", &a));
-    }
-    if let (Some(nav), Some(router)) = (&nav, &m.router) {
-        let mut settings: Vec<(String, Value)> = nav.entries().into_iter().filter(|(k, _)| k != "mode").collect();
-        settings.retain(|(k, _)| k != "build" && k != "loading");
-        // A page under other path rules for its policies (CSP...) has its own marker: the router
-        // loads it as a document, so the browser applies them.
-        let build = m.build.clone().unwrap_or_default();
-        let key = o.headers.as_deref().map(|r| crate::headers::policy_key(r, path)).unwrap_or_default();
-        settings.push(("build".into(), Value::str(if key.is_empty() { build } else { format!("{build}#{key}") })));
-        if let Some(l) = &m.loading {
-            settings.push(("loading".into(), Value::str(l.as_str())));
-        }
-        let content = Value::object(settings).to_json().unwrap_or_default();
-        h.push_str(&tag("meta", &[("name", "fyrqo-nav"), ("content", &content)]));
-        let integrity = m.integrity.get(router).map(|i| format!(" integrity=\"{i}\"")).unwrap_or_default();
-        h.push_str(&with_nonce(
-            &format!("<script type=\"module\" src=\"{}\"{integrity}></script>", escape(router)),
-            nonce,
-        ));
-    }
-    if o.pages_ahead() {
-        let eagerness =
-            o.prerender.as_ref().and_then(crate::spec::Toggle::on).map_or(d::SPECULATION_EAGERNESS, |p| p.as_str());
-        h.push_str(&with_nonce(&format!(
-            "<script type=\"speculationrules\">{{\"prerender\":[{{\"where\":{{\"and\":[{{\"href_matches\":\"/*\"}},{{\"not\":{{\"selector_matches\":\"[data-no-prerender]\"}}}}]}},\"eagerness\":{}}}]}}</script>",
-            Value::str(eagerness).to_json().unwrap_or_default()
-        ), nonce));
-    }
-    // The app's own head, from its config: trusted, so its scripts get the nonce too.
-    if let Some(extra) = &o.head {
-        h.push_str(&with_nonce(extra, nonce));
-    }
-    let html = match extras {
-        Some(x) => x.html.clone(),
-        None => format!(" lang=\"{}\"", escape(o.lang.as_deref().unwrap_or(d::LANG))),
-    };
-    let swap = if streaming { with_nonce(SWAP_SCRIPT, nonce) } else { std::borrow::Cow::Borrowed("") };
-    format!("<!doctype html><html{html}><head>{h}</head><body>{swap}")
 }
 
 /// `GET /_fyrqo/jobs/cron` with `Authorization: Bearer $CRON_SECRET`: an outside scheduler's tick of the schedules.
@@ -1719,7 +1515,11 @@ impl Inner {
         self.options.dev
     }
 
-    /// What each request has of the app.
+    /// What each request has of the app, near the thread that asks.
+    fn services_here(&self) -> &Arc<crate::ctx::Services> {
+        self.services.get_or_init(|| crate::near::Near::new(self.services())).get()
+    }
+
     fn services(&self) -> crate::ctx::Services {
         let none = crate::ctx::Services::default();
         crate::ctx::Services {
@@ -1936,7 +1736,7 @@ impl Inner {
                     && (loc.path != ctx.url.pathname || !i.options.routing.as_str().starts_with("prefix"))
             })
         {
-            return Some(self.answer_elsewhere(crate::not_found(), ctx).await);
+            return Some(self.answer_elsewhere(crate::not_found(), ctx.clone()).await);
         }
         loc.redirect.as_ref().map(|to| {
             let mut response = crate::response::redirect(to, loc.status.unwrap_or(302));
@@ -1950,7 +1750,8 @@ impl Inner {
 
     /// `response` with what the app set for the answer (`ctx.setHeader`, `ctx.cookies`).
     fn with_set(response: Response, ctx: &Ctx) -> Response {
-        match ctx.shared.out_headers.lock() {
+        let Some(shared) = ctx.shared.made() else { return response };
+        match shared.out_headers.lock() {
             Ok(set) if !set.is_empty() => with_headers(response, &set),
             _ => response,
         }
@@ -1983,7 +1784,9 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get("ACTION", route) {
                 Some(op) => {
-                    let (input, issues, raw) = crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await?;
+                    let mut raw = Value::Undefined;
+                    let read = crate::schema::read_input_coded(&op.op, ctx, None, &op.program, Some(&mut raw));
+                    let (input, issues) = read.await?;
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         settled_data(action(ctx.clone()).await?).await?
@@ -2129,12 +1932,7 @@ impl Inner {
         }
         let prerender = ctx.prerenders();
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
-        let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
-            .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
-            .with_image_options(self.image_options.clone())
-            .with_page(page, prefs)
-            .with_lang(self.options.lang.as_deref())
-            .with_stores(ctx.stores());
+        let render = Render::of(self.look.get().clone(), !prerender).with_page(page, prefs).with_stores(ctx.stores());
         let outlet = self.options.client_navigation().is_some();
         let params = cv.get("params");
         let url = cv.get("url");
@@ -2151,12 +1949,14 @@ impl Inner {
             ]);
             node = (layout.render)(render.clone(), props).await?;
         }
-        let mut shell = crate::html::esc(&node);
-        let id = format!(":elements:{}", ctx.route_id().unwrap_or(ANY_ROUTE));
-        if self.manifest.islands.contains_key(&id) {
-            let props = Value::object([("client:load", Value::Bool(true))]);
-            let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
-            shell.push_str(&crate::html::esc(&marker));
+        let mut shell = crate::html::markup(&node);
+        if !self.manifest.islands.is_empty() {
+            let id = format!(":elements:{}", ctx.route_id().unwrap_or(ANY_ROUTE));
+            if self.manifest.islands.contains_key(&id) {
+                let props = Value::object([("client:load", Value::Bool(true))]);
+                let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
+                crate::html::esc_into(shell.to_mut(), &marker);
+            }
         }
         let islands = render.islands();
         let pending = render.take_deferred();
@@ -2173,25 +1973,25 @@ impl Inner {
                 let loader = &self.loaders[usize::from(early)];
                 std::borrow::Cow::Owned(format!("{state}{}", with_nonce(loader, nonce)))
             };
-            let doc = format!(
-                "{}{shell}{tail}</body></html>",
-                document_start(
-                    &self.options,
-                    &self.manifest,
-                    &head,
-                    &islands,
-                    false,
-                    extras.as_ref(),
-                    &ctx.url.pathname,
-                    nonce,
-                    self.route_css(ctx),
-                )
-            );
+            let mut doc = String::with_capacity(shell.len() + tail.len() + document::ROOM);
+            let page = document::Start {
+                head: &head,
+                islands: &islands,
+                streaming: false,
+                extras: extras.as_ref(),
+                path: &ctx.url.pathname,
+                nonce,
+                own: self.route_css(ctx),
+            };
+            self.document.start(&mut doc, &self.options, &self.manifest, &page);
+            for part in [&*shell, &*tail, "</body></html>"] {
+                doc.push_str(part);
+            }
             return Ok(html_response(doc, status, headers));
         }
         Ok(self.stream_response(
             &head,
-            shell,
+            shell.into_owned(),
             &islands,
             pending,
             render,
@@ -2340,12 +2140,12 @@ impl Inner {
                 String::new()
             })
         }
-        let first = format!(
-            "{}{shell}{}{}",
-            document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce, own),
-            state_chunk(&render, true, &on_error),
-            if islands.is_empty() { None } else { loader.take() }.as_deref().unwrap_or("")
-        );
+        let mut first = String::new();
+        let page = document::Start { head, islands, streaming: true, extras, path, nonce, own };
+        self.document.start(&mut first, &self.options, &self.manifest, &page);
+        first.push_str(&shell);
+        first.push_str(&state_chunk(&render, true, &on_error));
+        first.push_str(if islands.is_empty() { None } else { loader.take() }.as_deref().unwrap_or(""));
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
         let wrap = move |platform: Arc<dyn Platform>,
                          region: Region,
@@ -2556,9 +2356,7 @@ impl Inner {
             #[cfg(feature = "renderer")]
             if route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform) {
                 if !wants_html(&ctx.headers) {
-                    let answer = Self::with_set(crate::schema::error_json(status, &message), ctx);
-                    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
-                    return vary_on(answer, "Accept");
+                    return beside_page(Self::with_set(crate::schema::error_json(status, &message), ctx));
                 }
                 let mut page = if StatusCode::from_u16(status).is_ok_and(crate::response::null_body_status) {
                     Self::with_set(crate::response::empty(status), ctx)
@@ -2593,9 +2391,10 @@ fn to_value<T: serde::Serialize + 'static>(t: &T) -> Value {
 
 #[cfg(feature = "renderer")]
 fn with_data(ctx: &Value, data: &Value) -> Value {
-    let mut entries = ctx.entries();
-    entries.push(("data".into(), data.clone()));
-    Value::object(entries)
+    let mut fields =
+        if let Value::Object(own) = ctx { crate::js::Object::clone(own) } else { crate::js::Object::new() };
+    fields.set(crate::js::Key::fixed("data"), data.clone());
+    Value::Object(Arc::new(fields))
 }
 
 /// The first of two futures to finish: `Some(a)` or `None` if `b` (a timer) won.
@@ -2790,55 +2589,4 @@ impl<'a> Leaf<'a> {
             (None, None) => Leaf { guard: None, idempotent: None, before: &[], after: &[] },
         }
     }
-}
-
-#[cfg(all(test, feature = "renderer"))]
-#[test]
-fn shared_module_preloads_require_distinct_active_roots_and_keep_integrity() {
-    let manifest = ClientManifest::from_json(
-        r#"{
-        "islands": {}, "loader": "", "router": "/router.js",
-        "integrity": {"/shared.js": "sha384-ABC"},
-        "sharedImports": {
-            "/first.js": {"/big.js": 24, "/shared.js": 16, "/tail.js": 4, "/deferred.js": 1},
-            "/router.js": {"/big.js": 24, "/shared.js": 16, "/tail.js": 4},
-            "/later.js": {"/deferred.js": 1}
-        }
-    }"#,
-    )
-    .unwrap();
-    let render = |budget: u64, preload: bool, navigation: &str| {
-        let options: AppOptions = serde_json::from_value(serde_json::json!({
-            "navigation": navigation, "islands": {"sharedPreloadBytes": budget, "preload": preload}
-        }))
-        .unwrap();
-        let first = || IslandUse {
-            id: "first".into(),
-            strategy: "load".into(),
-            url: "/first.js".into(),
-            catalog: Some("/en.js".into()),
-        };
-        let later = IslandUse { id: "lazy".into(), strategy: "visible".into(), url: "/later.js".into(), catalog: None };
-        document_start(
-            &options,
-            &manifest,
-            &HeadData::default(),
-            &[first(), first(), later],
-            false,
-            None,
-            "/",
-            None,
-            None,
-        )
-    };
-    let shared = r#"<link rel="modulepreload" href="/shared.js" integrity="sha384-ABC">"#;
-    let initial = r#"<link rel="modulepreload" href="/first.js"><link rel="modulepreload" href="/en.js">"#;
-    let html = render(16, true, "client");
-    assert!(html.contains(&format!("{initial}{shared}")));
-    assert_eq!(html.matches("modulepreload").count(), 3);
-    assert!(render(4, true, "client").contains(r#"href="/tail.js""#));
-    assert!(!render(100, true, "client").contains(r#"href="/deferred.js""#));
-    assert!(!render(0, true, "client").contains(shared));
-    assert!(!render(16, false, "client").contains("modulepreload"));
-    assert!(!render(16, true, "document").contains(shared));
 }

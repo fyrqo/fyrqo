@@ -292,6 +292,11 @@ impl<T> Matcher<T> {
         self.routes.iter().map(|(_, t)| t)
     }
 
+    /// The addresses of the routes without a param, each with its value.
+    pub(crate) fn addresses(&self) -> impl Iterator<Item = (&str, &T)> {
+        self.exact.iter().map(|(address, at)| (address.as_str(), &self.routes[*at].1))
+    }
+
     pub fn new(routes: impl IntoIterator<Item = (String, T)>) -> Self {
         let mut addresses = Vec::new();
         let compiled = |(pattern, value): (String, T)| {

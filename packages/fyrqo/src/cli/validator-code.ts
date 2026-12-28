@@ -125,10 +125,10 @@ function js(name: string, n: CheckNode): string {
 /** The same as `jsOthers`. */
 function rustOthers(n: CheckNode): string[] {
   const wrong = (message: string): string => `h::error(e,p,${rustStr(message)});return v;`
-  const out = n.all.map((sub, i) => `${i ? 'if !e.full()' : ''}{v=${sub}(&v,p,e,t);}`)
+  const out = n.all.map((sub, i) => `${i ? 'if !e.full()' : ''}{v=${sub}(v,p,e,t);}`)
   if (n.all.length) out.push('if e.full(){return v;}')
   const tries = (sub: string, then: string): string =>
-    `{let mut err=h::Issues::probe();let a=${sub}(&v,p,&mut err,t);if err.is_empty(){${then}}}`
+    `{let mut err=h::Issues::probe();let a=${sub}(v.clone(),p,&mut err,t);if err.is_empty(){${then}}}`
   if (n.any)
     out.push(`v='a:{${n.any.map((sub) => tries(sub, "break 'a a;")).join('')}${wrong(NONE)}};`)
   if (n.one) {
@@ -141,8 +141,8 @@ function rustOthers(n: CheckNode): string[] {
 }
 
 function rust(name: string, n: CheckNode): string {
-  const out = [`fn ${name}(x:&Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
-  if (n.nothing) return `${out[0]}h::error(e,p,${rustStr(NOTHING)});x.clone()}`
+  const out = [`fn ${name}(x:Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
+  if (n.nothing) return `${out[0]}h::error(e,p,${rustStr(NOTHING)});x}`
   if (n.file) {
     const max = n.file.maxBytes
     const types = list(n.file.types).map(rustStr)
@@ -153,9 +153,7 @@ function rust(name: string, n: CheckNode): string {
     out.push(`if ${test}{h::error(e,p,${rustStr(message)});return v;}`)
   const variable = n.all.length || n.any || n.one ? 'mut v' : 'v'
   out.push(
-    n.types.length
-      ? `let ${variable}=if t{h::coerce(${types},x)}else{x.clone()};`
-      : `let ${variable}=x.clone();`,
+    n.types.length ? `let ${variable}=if t{h::coerce(${types},x)}else{x};` : `let ${variable}=x;`,
     ...rustOthers(n),
   )
   if (n.types.length) fail(`!h::accepts(${types},&v)`, `Expected ${n.types.join(' or ')}`)
@@ -194,12 +192,10 @@ function rust(name: string, n: CheckNode): string {
     bounds(n.sizes, '(a.len() as f64)')
     for (const l of n.sizes)
       if (l.op === '>') out.push(`if (a.len() as f64)>${l.value}_f64{return v;}`)
-    if (n.item)
-      out.push(
-        `let mut out=Vec::new();for(i,a)in a.iter().enumerate(){if e.full(){break;}out.push(${n.item}(a,&h::Path::Item(p,i),e,t));}return Value::array(out);`,
-      )
     out.push('}')
   }
+  // Of a list or an object, what is in it is checked last, and moved.
+  const inside = n.item ? [`Value::Array(a)=>h::items(a,p,e,t,${n.item}),`] : []
   if (n.object && (!n.types.length || n.types.includes('object'))) {
     const others =
       n.extra === undefined
@@ -209,13 +205,13 @@ function rust(name: string, n: CheckNode): string {
           : 'h::Others::Refused'
     const fields = n.fields.map(
       (f) =>
-        `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.list ? `|x,p,e,t|${f.check}(&h::listed(x,t),p,e,t)` : f.check})`,
+        `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.list ? `|x,p,e,t|${f.check}(h::listed(x,t),p,e,t)` : f.check})`,
     )
-    out.push(
-      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],&[${n.needs.map(rustStr).join(',')}],${others});}`,
+    inside.push(
+      `Value::Object(obj)=>h::object(obj,p,e,t,&[${fields.join(',')}],&[${n.needs.map(rustStr).join(',')}],${others}),`,
     )
   }
-  return `${out.join('')}v}`
+  return `${out.join('')}${inside.length ? `match v{${inside.join('')}v=>v}` : 'v'}}`
 }
 
 /** Writes a check for each of the distinct schemas in `operations`, but those to `skip`. `roots`: the name by schema. */

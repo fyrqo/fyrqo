@@ -1,6 +1,10 @@
 //! Static files, with the same rules as `@fyrqo/serve`: pretty URLs, hashed assets cached
 //! forever, ETag / Last-Modified with 304, ranges with 206/416, no traversal or dotfiles.
 
+mod kept;
+
+pub(crate) use kept::Kept;
+
 use crate::options::StaticOptions;
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -48,9 +52,15 @@ fn media_type(ext: &str) -> &'static str {
     }
 }
 
+/// The ending of a file's name, with its dot, in lower case: `.txt`.
 fn extension(path: &str) -> String {
-    let slash = path.rfind('/').map_or(0, |i| i + 1);
-    path[slash..].rfind('.').map(|i| path[slash + i..].to_ascii_lowercase()).unwrap_or_default()
+    ending(path).to_ascii_lowercase()
+}
+
+/// The same as it is written, or nothing.
+fn ending(path: &str) -> &str {
+    let name = path.rfind('/').map_or(path, |i| &path[i + 1..]);
+    name.rfind('.').map_or("", |i| &name[i..])
 }
 
 use fyrqo::download::parse_http_date;
@@ -122,7 +132,12 @@ struct Name {
 }
 
 impl Names {
-    pub fn read(dir: &Path) -> Names {
+    /// What the folder of these options holds now.
+    pub(crate) fn of(options: Option<&StaticOptions>) -> Names {
+        options.and_then(|options| options.dir.as_ref()).map(|dir| Names::read(dir.as_ref())).unwrap_or_default()
+    }
+
+    fn read(dir: &Path) -> Names {
         let mut all = Names { open: vec!["/.well-known/".into()], ..Names::default() };
         all.walk(dir, "/");
         all
@@ -179,6 +194,8 @@ struct Found {
     mtime: u64,
     /// All of it, when that was asked for and it is small.
     bytes: Option<Bytes>,
+    /// Which one these bytes are of.
+    version: Option<kept::Version>,
 }
 
 /// Files up to this size are read at once; larger ones stream.
@@ -193,7 +210,8 @@ async fn find(path: PathBuf, read: bool) -> Option<Found> {
             meta = now;
             bytes
         });
-        Some(Found { path, size: meta.len(), mtime: mtime(&meta), bytes })
+        let version = bytes.as_ref().and_then(|_| kept::Version::of(&meta));
+        Some(Found { path, size: meta.len(), mtime: mtime(&meta), bytes, version })
     };
     tokio::task::spawn_blocking(look).await.ok()?
 }
@@ -205,6 +223,12 @@ fn whole(path: &Path) -> Option<(std::fs::Metadata, Bytes)> {
     let mut bytes = vec![0; usize::try_from(meta.len()).ok()?];
     std::io::Read::read_exact(&mut file, &mut bytes).ok()?;
     Some((meta, bytes.into()))
+}
+
+/// Whether a request is for all of a file. Who has a copy, or asks for a part, seldom gets the whole.
+pub(crate) fn wants_whole(method: &Method, headers: &HeaderMap) -> bool {
+    use http::header::{IF_MODIFIED_SINCE, IF_NONE_MATCH, RANGE};
+    method == Method::GET && ![RANGE, IF_NONE_MATCH, IF_MODIFIED_SINCE].iter().any(|name| headers.contains_key(name))
 }
 
 /// Serves a file for this request, or `None` for the app to handle. `path` is the request's, still encoded; `search`
@@ -280,7 +304,7 @@ fn candidates<'a>(
         return None;
     }
     // A name with an ending is a file's: the disk says whether it is there now.
-    let ending = !extension(&pathname).is_empty();
+    let ending = !self::ending(&pathname).is_empty();
     let held = held.filter(|_| !ending);
     // Most requests are none of the folder's: they end here, with nothing made for them.
     if pathname != "/" && !path.contains('%') && held.is_some_and(|names| !names.answers(&pathname)) {
@@ -309,6 +333,12 @@ fn candidates<'a>(
     Some(Candidates { names, address, index, pretty, add_slash, held })
 }
 
+/// Whether a file may be the answer at `path`.
+pub(crate) fn may_answer(path: &str, options: &StaticOptions, names: &Names) -> bool {
+    let found = candidates(&Method::GET, path, options, Some(names));
+    found.is_some_and(|found| found.held.is_none() || found.names.iter().any(|name| names.has(name)))
+}
+
 /// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
 /// names of the folder: without them, the disk is asked for each.
 pub(crate) async fn serve_file(
@@ -335,10 +365,8 @@ async fn first_of(
 ) -> Option<Response> {
     let asked = address.as_deref().map(|address| page_path(address, index.as_deref()));
     let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
-    // Who has a copy, or asks for a part, seldom gets the whole file.
-    let read = method == Method::GET
-        && !["range", "if-none-match", "if-modified-since"].iter().any(|k| headers.contains_key(*k));
-    for candidate in candidates {
+    let read = wants_whole(method, headers);
+    for (at, candidate) in candidates.into_iter().enumerate() {
         if held.is_some_and(|names| !names.has(&candidate)) {
             continue;
         }
@@ -382,7 +410,12 @@ async fn first_of(
         let mut names = vec![name.as_str()];
         names.extend(own.as_deref().filter(|own| *own != name));
         names.extend(known.as_ref().map(|page| page.path.as_str()).filter(|path| *path != name));
+        // A plain file, before which no other could come: the same for everybody who asks for it.
+        let keep = file.version.filter(|_| at == 0 && known.is_none()).map(kept::Keep);
         let mut response = respond(method, file, Said { locale, endpoint }, &names, headers, options).await;
+        if let Some(keep) = keep {
+            response.extensions_mut().insert(keep);
+        }
         for field in vary {
             response.headers_mut().append(http::header::VARY, HeaderValue::from_static(field));
         }
@@ -421,7 +454,7 @@ async fn respond(
     req: &HeaderMap,
     o: &StaticOptions,
 ) -> Response {
-    let Found { path, size, mtime, bytes } = file;
+    let Found { path, size, mtime, bytes, .. } = file;
     let ext = extension(&path.to_string_lossy());
     let prefix = o.immutable_prefix.as_deref().unwrap_or(d::ASSETS_PREFIX);
     // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its

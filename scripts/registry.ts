@@ -873,7 +873,7 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
     out['tls-test'] = {
       kind: 'step',
       job: 'rust',
-      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'tls', '--test', 'tls'],
+      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'tls', '--lib', '--test', 'tls'],
       roots: ['crate:fyrqo-server'],
     }
   // The HTTP client behind `fetch` (RFC 0025), tested over HTTPS and HTTP/2 too: `tls` makes the certificates.

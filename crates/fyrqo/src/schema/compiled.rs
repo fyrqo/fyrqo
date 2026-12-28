@@ -5,11 +5,13 @@ pub use super::{
     issues::{Issues, Path},
     uploads::file,
 };
-use crate::js::{Object, Value};
+use crate::js::{Fields, Key, List, Object, Value};
 use std::collections::HashMap;
+use std::mem::take;
 use std::sync::Arc;
 
-pub type Check = fn(&Value, &Path, &mut Issues, bool) -> Value;
+/// Checks a value, and gives it back with its defaults, or as another type where it was a text.
+pub type Check = fn(Value, &Path, &mut Issues, bool) -> Value;
 pub type Rules = &'static [(&'static str, Check)];
 /// What becomes of the fields that a schema does not name.
 pub enum Others {
@@ -42,10 +44,10 @@ pub fn choice(values: &[&str], v: &Value) -> bool {
     v.to_json().is_some_and(|s| values.contains(&s.as_str()))
 }
 
-pub fn coerce(types: &[&str], v: &Value) -> Value {
-    let Value::String(s) = v else { return v.clone() };
+pub fn coerce(types: &[&str], v: Value) -> Value {
+    let Value::String(s) = &v else { return v };
     if types.contains(&"string") {
-        return v.clone();
+        return v;
     }
     if (types.contains(&"number") || types.contains(&"integer")) && numeric(s) {
         return Value::Number(s.parse::<f64>().unwrap_or(f64::NAN));
@@ -56,16 +58,31 @@ pub fn coerce(types: &[&str], v: &Value) -> Value {
     if types.contains(&"null") && s.is_empty() {
         return Value::Null;
     }
-    v.clone()
+    v
 }
 
 /// The value of a field that holds a list: a single text of a URL or a form is a list of one.
-pub fn listed(v: &Value, strings: bool) -> Value {
-    if strings && matches!(v, Value::String(_)) { Value::array(vec![v.clone()]) } else { v.clone() }
+pub fn listed(v: Value, strings: bool) -> Value {
+    if strings && matches!(v, Value::String(_)) { Value::array(vec![v]) } else { v }
+}
+
+/// Each item as `check` gives it back. No longer than up to where the issues are full.
+pub fn items(mut list: Arc<List>, path: &Path, issues: &mut Issues, strings: bool, check: Check) -> Value {
+    let all = Arc::make_mut(&mut list);
+    let mut checked = 0;
+    for item in all.iter_mut() {
+        if issues.full() {
+            break;
+        }
+        *item = check(take(item), &Path::Item(path, checked), issues, strings);
+        checked += 1;
+    }
+    all.truncate(checked);
+    Value::Array(list)
 }
 
 pub fn object(
-    obj: &Object,
+    mut obj: Arc<Object>,
     path: &Path,
     issues: &mut Issues,
     strings: bool,
@@ -73,37 +90,40 @@ pub fn object(
     needs: &[&str],
     others: Others,
 ) -> Value {
-    let mut out = Object::new();
+    let given = Arc::make_mut(&mut obj);
+    let mut out = Object::from(Fields::with_capacity(fields.len()));
     for &(key, required, default, check) in fields {
         if issues.full() {
             break;
         }
-        if let Some(value) = obj.get(key).filter(|v| !matches!(v, Value::Undefined)) {
-            out.insert(key.to_owned(), check(value, &Path::Key(path, key), issues, strings));
+        // What is taken out leaves `undefined`, as if it had not been given.
+        let value = given.get_mut(key).map(take).unwrap_or_default();
+        if !matches!(value, Value::Undefined) {
+            out.set(Key::Fixed(key), check(value, &Path::Key(path, key), issues, strings));
         } else if let Some(json) = default {
             if let Ok(v) = serde_json::from_str::<Json>(json) {
-                out.insert(key.to_owned(), Value::from(v));
+                out.set(Key::Fixed(key), Value::from(v));
             }
         } else if required {
             error(issues, &Path::Key(path, key), "Required");
         }
     }
     for &key in needs {
-        if !issues.full() && !obj.contains_key(key) {
+        if !issues.full() && !given.contains_key(key) {
             error(issues, &Path::Key(path, key), "Required");
         }
     }
-    for (key, value) in crate::js::own_properties(obj) {
+    for (key, value) in crate::js::own_properties(given) {
         if issues.full() {
             break;
         }
-        if out.contains_key(key) || matches!(value, Value::Undefined) {
+        if matches!(value, Value::Undefined) {
             continue;
         }
         match others {
             Others::Refused => error(issues, &Path::Key(path, key), "Unknown property"),
             Others::Checked(check) => {
-                out.set(key.clone(), check(value, &Path::Key(path, key), issues, strings));
+                out.set(key.clone(), check(value.clone(), &Path::Key(path, key), issues, strings));
             }
             Others::Kept => {
                 out.set(key.clone(), value.clone());
@@ -153,14 +173,8 @@ pub(crate) fn link(ops: HashMap<String, Operation>, rules: Rules) -> HashMap<Str
         .collect()
 }
 
-pub(super) fn run(
-    check: Option<Check>,
-    schema: &Json,
-    value: &Value,
-    path: &str,
-    strings: bool,
-) -> (Value, Vec<Issue>) {
-    let Some(check) = check else { return validate(schema, value, path, strings) };
+pub(super) fn run(check: Option<Check>, schema: &Json, value: Value, path: &str, strings: bool) -> (Value, Vec<Issue>) {
+    let Some(check) = check else { return validate(schema, &value, path, strings) };
     let mut issues = Issues::List(Vec::new());
     let v = check(value, &Path::Root(path), &mut issues, strings);
     (v, issues.into_list())
@@ -168,7 +182,7 @@ pub(super) fn run(
 
 #[test]
 fn only_exact_schemas_link() {
-    fn marker(_: &Value, _: &Path, _: &mut Issues, _: bool) -> Value {
+    fn marker(_: Value, _: &Path, _: &mut Issues, _: bool) -> Value {
         Value::Bool(true)
     }
     let ops = serde_json::from_str(
@@ -179,6 +193,6 @@ fn only_exact_schemas_link() {
     let item = &linked["post"];
     assert!(item.program.body.is_some());
     assert!(item.program.query.is_none());
-    let (_, issues) = run(item.program.query, item.op.query.as_ref().unwrap(), &Value::Number(1.), "/query", false);
+    let (_, issues) = run(item.program.query, item.op.query.as_ref().unwrap(), Value::Number(1.), "/query", false);
     assert_eq!(issues.len(), 1);
 }
