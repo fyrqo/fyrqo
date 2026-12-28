@@ -3513,7 +3513,7 @@
     "scripts/preflight-history.test.ts": {"module":"scripts","rust":true,"imports":["scripts/preflight-history.ts"]},
     "scripts/preflight-history.ts": {"module":"scripts"},
     "scripts/preflight-log.test.ts": {"module":"scripts","imports":["scripts/preflight-log.ts"]},
-    "scripts/preflight-log.ts": {"module":"scripts"},
+    "scripts/preflight-log.ts": {"module":"scripts","rust":true},
     "scripts/preflight-records.ts": {"module":"scripts"},
     "scripts/preflight-results.test.ts": {"module":"scripts","imports":["scripts/preflight-cache.ts","scripts/preflight-records.ts","scripts/preflight-results.ts"]},
     "scripts/preflight-results.ts": {"module":"scripts","imports":["scripts/preflight-records.ts"]},
