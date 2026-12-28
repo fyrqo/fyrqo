@@ -47,7 +47,7 @@ function read(href: string): string | undefined {
 }
 
 /** What `URL` leaves as it is in a query: it writes blanks, controls, quotes, `#`, `<`, `>` and all past ASCII anew. */
-const PLAIN_QUERY = /^[!$-&(-;=?-~]*$/
+const PLAIN_QUERY = /^[\w!$%&()*+,\-./:;=?@[\\\]^`{|}~]*$/
 
 /** Whether `URL` would write `href` as it is. */
 export function isPlain(href: string): boolean {

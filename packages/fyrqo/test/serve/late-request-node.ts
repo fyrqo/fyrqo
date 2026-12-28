@@ -103,6 +103,7 @@ const behind = createServer((req, res) => {
   })
   req.on('end', () => {
     const { accept, 'x-two': two, 'x-new': fresh, 'content-type': type } = req.headers
+    res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify([req.method, req.url, accept, two, fresh, type, body]))
   })
 }).listen(0, '127.0.0.1')
