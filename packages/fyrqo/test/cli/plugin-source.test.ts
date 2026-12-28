@@ -282,7 +282,9 @@ export default defineConfig({
 })
 `)
   const generated = join(root, '.fyrqo', 'generated')
-  expect(writePluginsModule(root, generated, { service: 'own' })).toBe('./plugins.ts')
+  expect(writePluginsModule(root, generated, { own: [['services', 'own', 'plugins']] })).toBe(
+    './plugins.ts',
+  )
   expect((await import(join(generated, 'plugins.ts'))).plugins).toEqual([
     { name: 'guard', options: { mode: 'report!' } },
     { name: 'other', options: { mode: 'report!' } },

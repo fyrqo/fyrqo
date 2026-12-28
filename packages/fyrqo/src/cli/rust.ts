@@ -279,7 +279,7 @@ function sourceTransform(
   dev: boolean
   transform: (file: string, source: string) => string
 } {
-  const env = { ...publicEnv(config.env, buildEnv), dev }
+  const env = { ...publicEnv(config.env, buildEnv), dev, form: config.service?.form?.name }
   const i18n = config.i18n
   const options = i18n ? localizeOptions(config, i18n, extract(config, i18n)) : undefined
   const browserOnly = browserElements(config.root)

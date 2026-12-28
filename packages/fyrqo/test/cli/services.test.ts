@@ -752,7 +752,7 @@ describe('inline named apps', () => {
       expect(types).toContain(`["${name}"]['plugins']`)
       expect(types).not.toContain(`["${sibling}"]`)
       const gen = join(target.workDir, 'gen')
-      writePluginsModule(root, gen, { service: name })
+      writePluginsModule(root, gen, { own: [['services', name, 'plugins']] })
       const module = readFileSync(join(gen, 'plugins-0.ts'), 'utf8')
       expect(module).toContain(name + '-only')
       expect(module).not.toContain(sibling + '-only')

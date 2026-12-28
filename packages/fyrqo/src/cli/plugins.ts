@@ -15,6 +15,7 @@ import { isRecord } from '#config/guards'
 import { importPath } from '#router/scan'
 import { isBuiltinName, type Plugin, type PluginBuildInfo } from '#server'
 import type { CrateInfo } from './crates.ts'
+import type { PluginPaths } from './forms.ts'
 import { mayExport } from './module-exports.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import {
@@ -36,10 +37,10 @@ export const hasLifecycle = (hooksFile: string): boolean =>
 
 /** The lists an app's plugins come from, and what the evaluated config says about them. */
 export interface PluginLists {
-  /** A named app's start file, and its name in `services`. */
+  /** A named app's start file, and where the config lists its own plugins and its form's. */
   entry?: string | undefined
-  service?: string | undefined
-  /** What a named app takes of the project's list, its start file's and its own. */
+  own?: PluginPaths | undefined
+  /** What a named app takes of each: the project's list, its start file's, its own and its form's. */
   selection?: readonly PluginSelection[] | undefined
   /** Whether the config gives plugins that aren't built in. Default true. */
   custom?: boolean
@@ -80,19 +81,20 @@ function readLists(
 export function writePluginsModule(
   root: string,
   genDir: string,
-  { entry, service, selection, custom = true, dev = false }: PluginLists = {},
+  { entry, own = [], selection, custom = true, dev = false }: PluginLists = {},
 ): string | undefined {
   /** The list at `place` of `selection`, unless the app takes nothing of it. */
-  const listAt = (place: number, name?: string): PluginList[] => {
+  const listAt = (place: number, path?: readonly string[]): PluginList[] => {
     const taken = selection?.[place]
     const needed = taken ? taken.custom : custom
     const none = taken && (taken.off || (taken.total > 0 && taken.indices.length === 0))
-    return none || (dev && !needed) ? [] : [{ service: name, selection: taken, custom: needed }]
+    return none || (dev && !needed) ? [] : [{ path, selection: taken, custom: needed }]
   }
   const config = join(root, CONFIG_FILE)
-  const [project, start, own] = [listAt(0), listAt(1), service ? listAt(2, service) : []]
+  const [project, start] = [listAt(0), listAt(1)]
+  const named = own.flatMap((path, i) => (path ? listAt(2 + i, path) : []))
   const files = [
-    { file: config, lists: [...project, ...own] },
+    { file: config, lists: [...project, ...named] },
     { file: entry, lists: start },
   ]
   const modules = files.flatMap(({ file, lists }) =>
@@ -113,7 +115,7 @@ export function writePluginsModule(
     lines.push(`import { ${names.join(', ')} } from './plugins-${i}.ts'`)
     return lists.map(({ list, name }) => ({ list, name: `${name}${i}` }))
   })
-  const spread = [...project, ...start, ...own].flatMap((asked) =>
+  const spread = [...project, ...start, ...named].flatMap((asked) =>
     joined.filter(({ list }) => list === asked).map(({ name }) => `...${name}`),
   )
   lines.push(`export const plugins = [${spread.join(', ')}]`)
@@ -231,20 +233,24 @@ export function writePluginTypes(
   root: string,
   plugins: readonly Plugin[],
   serviceEntries: readonly string[] = [],
-  names: readonly string[] = [],
+  own: PluginPaths = [],
   selection?: readonly PluginSelection[],
 ): void {
   const outDir = join(workDir, 'types')
   const configFile = join(root, CONFIG_FILE)
   const more = serviceEntries.filter((f) => listsPlugins(f))
-  const targets = `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, configFile))}))['default']['services']>`
+  // Every other key is a name the app gave; the rest are options, which may be missing.
+  const source = (file: string, path: readonly string[] = ['plugins']): string =>
+    path.reduce(
+      (type, key, i) =>
+        i % 2 ? `${type}[${JSON.stringify(key)}]` : `NonNullable<${type}['${key}']>`,
+      `(typeof import(${JSON.stringify(importPath(outDir, file))}))['default']`,
+    )
   if (selection?.some(leavesOut)) {
-    const source = (file: string) =>
-      `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, file))}))['default']['plugins']>`
     const types = [
       source(configFile),
       serviceEntries[0] ? source(serviceEntries[0]) : '',
-      `NonNullable<${targets}[${JSON.stringify(names[0])}]['plugins']>`,
+      ...own.map((path) => (path ? source(configFile, path) : '')),
     ]
     const tuple = selection.flatMap((selected, i) =>
       selected.indices.map((index) => `${types[i]}[${index}]`),
@@ -255,9 +261,9 @@ export function writePluginTypes(
     )
     return
   }
-  const named = names
-    .filter((name) => listsPlugins(configFile, name))
-    .map((name) => `NonNullable<${targets}[${JSON.stringify(name)}]['plugins']>`)
+  const named = own.flatMap((path) =>
+    path && listsPlugins(configFile, path) ? [source(configFile, path)] : [],
+  )
   writeIfChanged(
     join(outDir, 'plugins.d.ts'),
     !named.length && more.length === 0

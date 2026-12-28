@@ -76,6 +76,7 @@ import {
   serverEnvMessage,
   writeEnvTypes,
 } from './env.ts'
+import { formNames, pluginPaths } from './forms.ts'
 import { beforePaintScripts, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules, ruleCacheRules } from './headers.ts'
 import { serverHost } from './host-modules.ts'
@@ -455,7 +456,7 @@ function pluginImports(
 ): { plugins: string | undefined; lifecycle: boolean } {
   const plugins = writePluginsModule(config.root, genDir, {
     entry: config.service?.entry,
-    service: config.service?.name,
+    own: config.service && pluginPaths(config.service),
     selection: config.service?.pluginSelection,
     custom: config.plugins.length > 0,
     dev,
@@ -626,12 +627,12 @@ export async function build(
     config.root,
     config.plugins,
     config.service?.entry ? [config.service.entry] : [],
-    config.service ? [config.service.name] : [],
+    config.service && pluginPaths(config.service),
     config.service?.pluginSelection,
   )
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
-  writeEnvTypes(config.workDir, config.env)
+  writeEnvTypes(config.workDir, config.env, formNames(config))
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
   const target = options.dev || options.inProcess ? 'host' : rustTarget(config)
@@ -790,7 +791,7 @@ export async function build(
     // The files it read (what the dev server watches), and which islands each route reaches (the script inventory).
     metafile: true,
     define: {
-      ...builtInEnv(dev),
+      ...builtInEnv(dev, config.service?.form?.name),
       ...imageDefine,
       ...i18nDefine,
     },
@@ -948,7 +949,7 @@ export async function build(
         asset: `${assetDir}/a-[hash].[ext]`,
       },
       define: {
-        ...builtInEnv(dev),
+        ...builtInEnv(dev, config.service?.form?.name),
         ...BROWSER_DEFINE,
         ...imageDefine,
         ...i18nDefine,
@@ -1123,7 +1124,7 @@ export async function build(
     ...(reflection ? { generated: [{ name: 'persist.reflect', source: reflection }] } : {}),
     root: config.root,
     dir: join(config.workDir, 'cache', 'before-paint'),
-    define: { ...builtInEnv(dev), ...BROWSER_DEFINE },
+    define: { ...builtInEnv(dev, config.service?.form?.name), ...BROWSER_DEFINE },
     plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })

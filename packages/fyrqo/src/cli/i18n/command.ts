@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { ConfigEdit } from '../config-edit.ts'
+import { writtenName } from '../forms.ts'
 import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
 import { extractProject, forRoutes, needs, pages, syncCatalogs } from './index.ts'
 import { pluralRule } from './plural.ts'
@@ -86,12 +87,10 @@ export async function i18nCommand(
       `+ ${rel(file)} (${pluralRule(i18n.metadata[code]?.pluralLocale ?? code).categories.length} plural forms)`,
     )
     if (!configured) {
-      const path = (config.service ? `services.${config.service.name}.` : '') + 'i18n.locales'
+      const name = writtenName(config.service)
+      const path = `${name ? `services.${name}.` : ''}i18n.locales`
       const cfg = join(config.root, 'fyrqo.config.ts')
-      const edit = new ConfigEdit(
-        existsSync(cfg) ? readFileSync(cfg, 'utf8') : '',
-        config.service?.name,
-      )
+      const edit = new ConfigEdit(existsSync(cfg) ? readFileSync(cfg, 'utf8') : '', name)
       let changed = false
       try {
         changed = edit.locale(code, i18n.locales)

@@ -33,6 +33,7 @@ import { withAddresses } from './config-paths.ts'
 import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
+import { expandForms, namedBy } from './forms.ts'
 import { freshModule } from './fresh.ts'
 
 export { fileTranslationStore } from './i18n/file-store.ts'
@@ -58,6 +59,7 @@ import {
 } from './resource-options.ts'
 import { isNative, RUNTIMES } from './runtimes.ts'
 import { configSpec } from './schema.ts'
+import type { FormConfig } from './service-types.ts'
 import {
   type Isolation,
   type ResolvedService,
@@ -70,7 +72,7 @@ import {
 import type { TypeScriptOptions } from './sources.ts'
 
 export type { System } from './languages/systems.ts'
-export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
+export type { FormConfig, Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
 export type Runtime = 'ts' | 'rust' | 'duoryn'
 /** The runtimes that adapters deploy and plugins see: a trial builds without either. */
@@ -567,6 +569,12 @@ export interface FyrqoConfig {
    * `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service).
    */
   services?: Record<string, ServiceConfig>
+  /**
+   * The forms this app is built in, by name: a site, a desktop app, an extension. Each has the options of this config
+   * with its own over them, and is a named app: `fyrqo build` writes `dist/<form>/` for each. With `services`, write
+   * `forms` in the app that has them. Default: none.
+   */
+  forms?: Record<string, FormConfig>
   /** Named app to select for dev, preview and build when no name is given. Use --all for the workspace. */
   defaultService?: string
   /**
@@ -1072,13 +1080,15 @@ export interface ConfigOverrides {
 export function defineConfig<
   const P extends readonly Plugin[] = readonly [],
   const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>,
+  const F extends Record<string, FormConfig> = Record<string, FormConfig>,
 >(
   config: Omit<FyrqoConfig, 'rules'> & {
     plugins?: P
     services?: S
+    forms?: F
     rules?: Record<string, BuiltinRules & PluginRules<P[number]>>
   },
-): FyrqoConfig & { plugins?: P; services?: S } {
+): FyrqoConfig & { plugins?: P; services?: S; forms?: F } {
   return config
 }
 
@@ -1605,7 +1615,7 @@ async function readConfigFile(root: string, prepare: typeof freshModule): Promis
     if (inputs?.some((file) => !file.trim() || file.includes('\0')))
       throw new Error('[fyrqo] types.inputs needs file names')
   }
-  return config
+  return expandForms(config)
 }
 
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
@@ -1618,7 +1628,8 @@ export async function loadConfig(
 ): Promise<ResolvedConfig> {
   const written = await readConfigFile(root, prepare)
   const names = serviceNames(root, written.services)
-  if (written.defaultService !== undefined && !names.includes(written.defaultService))
+  const preferred = written.defaultService
+  if (preferred !== undefined && !namedBy(written.services ?? {}, preferred).length)
     throw new Error(
       `[fyrqo] defaultService must name one of: ${names.join(', ') || '(no services configured)'}.`,
     )
@@ -1644,7 +1655,8 @@ export async function loadConfig(
     appChecks(own, `services.${service}`)
     const config = await resolveConfig(root, stage, overrides, own, written, service)
     if (config.i18n && names.length > 1)
-      config.i18n.shared = config.i18n.dir === resolve(root, written.i18n?.dir ?? d.I18N_DIR)
+      config.i18n.shared =
+        !!resolved.form || config.i18n.dir === resolve(root, written.i18n?.dir ?? d.I18N_DIR)
     return { ...config, service: resolved }
   } catch (cause) {
     throw new Error(

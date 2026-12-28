@@ -772,5 +772,19 @@ if (configSpec.type === 'object') {
       named[key] =
         key === 'i18n' ? { type: 'union', of: [spec, { type: 'enum', values: [false] }] } : spec
     }
+    // A form takes what a named app takes, but the source: that is what the forms of an app share.
+    const form: Record<string, Spec> = { ...named }
+    for (const key of ['entry', 'srcDir']) delete form[key]
+    const forms = (doc: string): Spec => ({
+      type: 'record',
+      doc,
+      of: { type: 'object', keys: form },
+    })
+    named.forms = forms(
+      'The forms this app is built in, as `forms`: each is built as `<name>-<form>`.',
+    )
+    configSpec.keys.forms = forms(
+      "The forms the app is built in, by name: `{ web: {}, desktop: { adapter: tauri() } }`. Each takes the options of a named app over the app's own, and is one: `fyrqo build` writes `dist/<form>/` for each. In a project with `services`, write it in the app that has these forms.",
+    )
   }
 }

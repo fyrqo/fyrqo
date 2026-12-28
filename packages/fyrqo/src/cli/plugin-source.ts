@@ -40,8 +40,8 @@ export class UnreadablePlugins extends Error {}
 
 /** One of the lists of a file. */
 export interface PluginList {
-  /** A named app: its own list, in `services`. Default: the file's `plugins`. */
-  service?: string | undefined
+  /** The keys that lead to it in the file's default export. Default: `plugins`. */
+  path?: readonly string[] | undefined
   /** What the app takes of the list. Default: all of it. */
   selection?: PluginSelection | undefined
   /** Whether it gives plugins that aren't built in, as far as the build knows. Default true. */
@@ -513,11 +513,20 @@ function readModule(file: string, root: string): Module {
 }
 
 /** Looks for a list in a module, and the constants its config is in. */
-function locate(module: Module, service?: string): { holders: Holder[]; value?: AnyNode } {
-  const inside = service ? `services: { ${service}: { …, plugins: [ … ] } }` : 'plugins: [ … ]'
+function locate(
+  module: Module,
+  path: readonly string[] = ['plugins'],
+): { holders: Holder[]; value?: AnyNode } {
+  const outer = path.slice(0, -1).reverse()
+  const inside = outer.reduce(
+    (inner, key, i) =>
+      i % 2
+        ? `${key}: { ${inner} }`
+        : `${/^\w+$/.test(key) ? key : JSON.stringify(key)}: { …, ${inner} }`,
+    'plugins: [ … ]',
+  )
   module.form = `Write the final list in the object that is exported, after any spread: \`{ …, ${inside} }\`.`
   const holders: Holder[] = []
-  const path = service ? ['services', service, 'plugins'] : ['plugins']
   const value = find(module, defaultExport(module), path, holders)
   return value && nameOf(value) !== 'undefined' ? { holders, value } : { holders }
 }
@@ -525,7 +534,7 @@ function locate(module: Module, service?: string): { holders: Holder[]; value?: 
 /** The module of a file's lists. */
 export interface PluginModule {
   code: string
-  /** The lists it has, of those asked for, and the name each is exported by: `plugins` for the first. */
+  /** The lists it has, of those asked for, and the name each is exported by: `plugins`, `own`, `own2`. */
   lists: { list: PluginList; name: string }[]
 }
 
@@ -550,7 +559,7 @@ export function readPlugins(
   const module = readModule(file, root)
   const holders: Holder[] = []
   const written = lists.flatMap((list): Written[] => {
-    const found = locate(module, list.service)
+    const found = locate(module, list.path)
     assertUnchanged(module, found.holders)
     holders.push(...found.holders)
     const { value } = found
@@ -589,7 +598,7 @@ function moduleOf(
   }
   const names = new Set(parts.flatMap((p) => p.names))
   const exports = written.map(({ list }, i) => {
-    const name = i === 0 ? 'plugins' : 'own'
+    const name = i === 0 ? 'plugins' : `own${i === 1 ? '' : i}`
     let local = name
     while (names.has(local)) local = `_${local}`
     return { list, name, local }
@@ -628,9 +637,9 @@ function moduleOf(
 }
 
 /** Whether a file lists plugins, for its types: what can't be read counts as none. */
-export function listsPlugins(file: string, service?: string): boolean {
+export function listsPlugins(file: string, path?: readonly string[]): boolean {
   try {
-    return locate(readModule(file, dirname(file)), service).value !== undefined
+    return locate(readModule(file, dirname(file)), path).value !== undefined
   } catch (e) {
     if (e instanceof UnreadablePlugins) return false
     throw e

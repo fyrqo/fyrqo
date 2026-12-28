@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isRecord } from '#config/guards'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from '../config.ts'
+import { appNames } from '../forms.ts'
 import { resourceFlags } from '../resource-options.ts'
 import { chooseApps, runApps } from '../services.ts'
 import { onEachSignal } from '../signals.ts'
@@ -298,6 +299,7 @@ export async function deployCommand(
     } else if (all && mutating && !explicitAll)
       throw new Error('Use --all to deploy every service in parallel')
   }
+  selected = appNames(app.services, selected)
   const plans: Plan[] = []
   for (const name of selected.length ? selected : Object.keys(app.services)) {
     const config = await loadConfig(root, 'production', overrides, name)

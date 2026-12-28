@@ -65,10 +65,12 @@ const whole = process.env, dynamic = import.meta.env[a], other = config.env.E, t
     expect(at(false).serverOnly).toEqual(['process.env.STRIPE_KEY'])
     expect(builtInEnv(false)).toEqual({
       'import.meta.env.DEV': 'false',
+      'import.meta.env.FORM': 'undefined',
       'process.env.NODE_ENV': '"production"',
     })
     expect(builtInEnv(true)).toEqual({
       'import.meta.env.DEV': 'true',
+      'import.meta.env.FORM': 'undefined',
       'process.env.NODE_ENV': '"development"',
     })
   })

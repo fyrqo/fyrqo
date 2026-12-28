@@ -11,6 +11,7 @@ import { assertValid, type Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { isRecord } from '#config/guards'
 import type { AdapterContext, FyrqoConfig } from './config.ts'
+import { type AppForm, formOf, noService } from './forms.ts'
 import { freshModule } from './fresh.ts'
 import { configSpec } from './schema.ts'
 import {
@@ -31,6 +32,7 @@ export {
 /** The keys of `AppOnly`, for the start file's check. */
 const APP_ONLY = new Set<string>([
   'services',
+  'forms',
   'defaultService',
   'isolation',
   'dev',
@@ -77,7 +79,9 @@ export interface ResolvedService {
   entry?: string
   /** The start file's folder (absolute): the service's `srcDir`. */
   dir: string
-  /** What it takes of the project's plugins, its start file's and its own. */
+  /** The form it is, of an app with `forms`. */
+  form?: AppForm
+  /** What it takes of the project's plugins, its start file's, its own and its form's. */
   pluginSelection?: PluginSelection[]
   hosts: string[]
   isolation: Isolation
@@ -135,20 +139,17 @@ export function serviceEntry(config: FyrqoConfig, name: string): ServiceConfig {
   const entry =
     config.services && Object.hasOwn(config.services, name) ? config.services[name] : undefined
   if (entry) return entry
-  const names = Object.keys(config.services ?? {})
-  throw new Error(
-    names.length > 0
-      ? `[fyrqo] No service "${name}": the config has ${names.join(', ')}.`
-      : `[fyrqo] No service "${name}": the config has no \`services\`.`,
-  )
+  throw noService(config.services, name)
 }
 
 /** `services.<name>` and the start file, resolved. */
 export function resolveService(root: string, config: FyrqoConfig, name: string): ResolvedService {
   const entry = serviceEntry(config, name)
   const file = entry.entry ? resolve(root, entry.entry) : undefined
+  const form = formOf(entry)
   return {
     name,
+    ...(form ? { form } : {}),
     ...(file ? { entry: file } : {}),
     dir: file ? dirname(file) : resolve(root, entry.srcDir ?? config.srcDir ?? d.SRC_DIR),
     hosts: [...(entry.hosts ?? [])],
@@ -193,9 +194,10 @@ function applyLocale(config: FyrqoConfig, service: ResolvedService, i18n: Servic
     ).i18n ?? { source, locales }
   }
   // Two named apps sharing a source tree can publish different languages and routes.
-  // Never let a parallel merge obsolete a sibling's translations.
-  if (config.i18n && !service.entry && (!i18n || i18n.dir === undefined)) {
-    config.i18n = { ...config.i18n, dir: join(config.i18n.dir ?? d.I18N_DIR, service.name) }
+  // Never let a parallel merge obsolete a sibling's translations. The forms of one app have one set.
+  const folder = service.form ? service.form.app : service.name
+  if (config.i18n && folder && !service.entry && (!i18n || i18n.dir === undefined)) {
+    config.i18n = { ...config.i18n, dir: join(config.i18n.dir ?? d.I18N_DIR, folder) }
   }
 }
 
@@ -260,10 +262,12 @@ export function serviceConfig(
   }
   trace?.('project', base)
   trace?.('start file', file)
-  trace?.(`services.${service.name}`, {
+  const { form } = service
+  const own = [...(form?.app ? ['services', form.app] : []), 'forms', form?.name]
+  trace?.(form ? own.join('.') : `services.${service.name}`, {
     ...local,
     ...(i18n !== undefined ? { i18n } : {}),
-    plugins: named.plugins,
+    plugins: form?.plugins.length ? [...(named.plugins ?? []), ...form.plugins] : named.plugins,
   })
   const { plugins, selection } = selectPlugins(
     entry.inherit !== false && entry.inherit?.plugins !== false,
@@ -271,12 +275,16 @@ export function serviceConfig(
     file.plugins,
     named.plugins,
     excludePlugins,
+    form?.plugins,
   )
   // A plugin it leaves out takes its key in the inherited rules along.
   const taken = new Set(plugins.map((p) => p.name))
   for (const { name } of [...(app.plugins ?? []), ...(file.plugins ?? [])])
     if (!taken.has(name)) for (const rules of Object.values(first.rules ?? {})) delete rules[name]
   const config = overlay(first, local)
+  // A form can leave out one that its app lists, whose rules are the app's own.
+  for (const { name } of named.plugins ?? [])
+    if (!taken.has(name)) for (const rules of Object.values(config.rules ?? {})) delete rules[name]
   service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   config.plugins = plugins
   service.pluginSelection = selection

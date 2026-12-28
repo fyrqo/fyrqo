@@ -27,6 +27,7 @@ import { doctor, info, projectInfo } from './doctor.ts'
 import { syncDuo } from './duo-types.ts'
 import { writeElementTypes } from './element-types.ts'
 import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
+import { appNames } from './forms.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
@@ -204,13 +205,9 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
       command === 'build' ? undefined : single,
     )
     if (command !== 'dev') enter(root)
-    const names = given.length || all ? given : chooseApps(config.services, config.defaultService)
-    if (!names) return
-    for (const name of names)
-      if (!Object.hasOwn(config.services, name))
-        throw new Error(
-          `[fyrqo] No service "${name}": the config has ${Object.keys(config.services).join(', ') || 'no services'}.`,
-        )
+    const chosen = given.length || all ? given : chooseApps(config.services, config.defaultService)
+    if (!chosen) return
+    const names = appNames(config.services, chosen)
     if (command === 'build') {
       await refreshPackages(root)
       const options = {
@@ -502,7 +499,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
   if (command === 'routes') {
     const app = await loadConfig(root, 'production', overrides)
     const { names: named } = appArguments(args.slice(1))
-    const names = named.length > 0 ? named : Object.keys(app.services)
+    const names = named.length > 0 ? appNames(app.services, named) : Object.keys(app.services)
     // Without services, the app's routes; with them, each service's, under its name.
     for (const name of names.length > 0 ? names : [undefined]) {
       const config = name ? await loadConfig(root, 'production', overrides, name) : app

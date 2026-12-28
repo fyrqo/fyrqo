@@ -141,16 +141,24 @@ export function requiredServerEnv(config: ResolvedEnv): string[] {
   return Object.keys(config.server).filter((name) => config.server[name]?.required)
 }
 
-/** `.fyrqo/types/env.d.ts`: the declared public variables on `import.meta.env`, or `undefined` with none declared. */
-export function envTypes(config: ResolvedEnv): string | undefined {
+/** `.fyrqo/types/env.d.ts`: the declared public variables and the form on `import.meta.env`, or `undefined` without. */
+export function envTypes(
+  config: ResolvedEnv,
+  forms: readonly (string | undefined)[] = [],
+): string | undefined {
   const names = Object.keys(config.public)
-  if (names.length === 0) return undefined
+  const some = forms.some((form) => form !== undefined)
+  if (names.length === 0 && !some) return undefined
   const fields = names.map((name) =>
     config.public[name]?.required
       ? `  /** Required: the build fails when it is not set. */\n  readonly ${name}: string`
       : `  readonly ${name}?: string`,
   )
-  return `// Written by fyrqo build/dev/sync from \`env.public\` in fyrqo.config.ts. Do not edit.
+  if (some)
+    fields.unshift(
+      `  /** The form of the app that this code is built for. */\n  readonly FORM: ${forms.map((form) => JSON.stringify(form) ?? 'undefined').join(' | ')}`,
+    )
+  return `// Written by fyrqo build/dev/sync from \`env.public\`${some ? ' and `forms`' : ''} in fyrqo.config.ts. Do not edit.
 interface ImportMetaEnv {
 ${fields.join('\n')}
 }
@@ -158,9 +166,13 @@ ${fields.join('\n')}
 }
 
 /** Writes `types/env.d.ts` in the work folder, or removes it when no public variable is declared any more. */
-export function writeEnvTypes(workDir: string, config: ResolvedEnv): boolean {
+export function writeEnvTypes(
+  workDir: string,
+  config: ResolvedEnv,
+  forms?: readonly (string | undefined)[],
+): boolean {
   const file = join(workDir, 'types', 'env.d.ts')
-  const text = envTypes(config)
+  const text = envTypes(config, forms)
   if (text !== undefined) return writeIfChanged(file, text)
   rmSync(file, { force: true })
   return false

@@ -11,7 +11,7 @@ The extension target (`fyrqo/extension`, part of `fyrqo`) makes a Manifest V3 ex
 
 ## One app, every form
 
-A [named app](/docs/services) for each form shares your components. The adapter of each one decides how its pages are made, so you set no render mode yourself:
+List the [`forms`](/docs/services#one-app-in-several-forms) of an app to build it as a site, a desktop app and an extension from one source. The adapter of each form decides how its pages are made, so you set no render mode yourself:
 
 | Form | Adapter | Pages are made | Loaders, actions, endpoints, channels |
 | --- | --- | --- | --- |
