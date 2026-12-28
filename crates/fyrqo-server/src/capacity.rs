@@ -69,6 +69,7 @@ fn cpu_allowance(cores: f64) -> f64 {
 
 /// Bytes of memory that this process may use: those of the machine, or the least that a group around it allows. 0 where
 /// the system does not say it.
+#[cfg(all(unix, feature = "beside"))]
 pub(crate) fn memory() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse().ok());

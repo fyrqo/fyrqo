@@ -24,7 +24,7 @@
   <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
 </p>
 
-> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. The Rust runtime and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are [experimental](https://www.fyrqo.com/docs/support#hosts). See the [roadmap](https://www.fyrqo.com/docs/roadmap).
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. The Rust and Duoryn runtimes, browser extensions and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are [experimental](https://www.fyrqo.com/docs/support#hosts). See the [roadmap](https://www.fyrqo.com/docs/roadmap).
 
 ## Why Fyrqo
 
@@ -40,7 +40,9 @@
 | **Every rendering mode** | SSR, streaming (`<Suspense>`, `defer`, async components), prerender at build, ISR with `revalidatePath`, client-only pages and static sites, chosen per page. |
 | **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
 | **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
-| **Runs anywhere** | The server is `(Request) => Response`. Adapters: Bun, Node, Deno, Cloudflare Workers/Pages, Vercel, Netlify, AWS Lambda, static (SSG). |
+| **Runs anywhere** | The server is `(Request) => Response`. Adapters: Bun, Node, Deno, Cloudflare Workers/Pages, Vercel, Netlify, AWS Lambda, static (SSG), or a native server in Rust. |
+| **[Three runtimes](https://www.fyrqo.com/docs/runtimes)** | Write TypeScript and build the server as TypeScript, Rust or [Duoryn](https://www.fyrqo.com/docs/duoryn) (a native program for Linux on x86-64). |
+| **[Browser extensions](https://www.fyrqo.com/docs/extension)** | Build an extension for Chrome and Firefox from the pages, islands and stores of your app, with a background script and content scripts. |
 | **[Custom elements](https://www.fyrqo.com/docs/elements)** | Register web components on the pages that use them and listen to typed events in TSX. |
 | **[Named services](https://www.fyrqo.com/docs/services)** | Share defaults and override routes, plugins and hosts per service. Switch traffic with the built-in [blue-green proxy](https://www.fyrqo.com/docs/blue-green). |
 | **[Typed APIs](https://www.fyrqo.com/docs/grpc)** | Serve unary gRPC and Connect from POST contracts. Use [realtime channels](https://www.fyrqo.com/docs/realtime) for events, rooms and presence. |
@@ -54,7 +56,7 @@ cd my-app
 bun run dev
 ```
 
-The build tooling needs [Bun](https://bun.sh) 1.4+. The output runs on Bun, Node 20+, Deno, edge runtimes or any static host.
+The build tooling needs [Bun](https://bun.sh) 1.4.5+. The output runs on Bun, Node 20+, Deno, edge runtimes or any static host.
 
 ## A taste
 
@@ -143,14 +145,15 @@ export default defineConfig({
 | `fyrqo/adapters/aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
 | `fyrqo/adapters/rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
 | `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
+| `fyrqo/extension` | a folder and a zip for each of Chrome and Firefox (Manifest V3) | Chrome and Firefox |
 
-Every adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
+Every server adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
 
-### Two runtimes: TypeScript or native Rust
+### Three runtimes: TypeScript, Rust or Duoryn
 
-Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels into **pure Rust** (no JS engine), with byte-identical HTML. Development always uses TypeScript. To build an API under `/api` on either runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
+Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints it can compile, with the rest as JavaScript in Bun beside it. Development always uses TypeScript. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
 
-You can also import Rust crates in either runtime.
+You can also import Rust crates and [`.duo` files](https://www.fyrqo.com/docs/duoryn) into TypeScript.
 
 ```rust
 // server/src/lib.rs
@@ -162,7 +165,7 @@ pub fn slugify(title: &str) -> String { /* … */ }
 import { slugify } from 'rust:my_server' // a native addon in dev, a direct call in the Rust build
 ```
 
-Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](docs/guide/runtimes.md).
+Also built in: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](docs/guide/runtimes.md).
 
 [PWA support and app icons](docs/guide/pwa.md) are built in. The [roadmap](https://www.fyrqo.com/docs/roadmap) tracks paused targets and tooling.
 
@@ -197,10 +200,9 @@ packages/
     src/realtime/  channels, client, WebRTC signalling
     src/data/      ctx.kv / ctx.db drivers
     src/adapters/  bun, static, node, deno, cloudflare, vercel, netlify, aws-lambda, rust, utils
-    src/targets/   tauri (desktop + mobile). PWA and icons are built in (`pwa`, `icon`)
+    src/targets/   tauri (desktop + mobile), extension (Chrome + Firefox). PWA and icons are built in (`pwa`, `icon`)
     test/<area>/   each area's tests
   create-fyrqo/  project scaffolder
-  targets/       extension (planned)
 crates/        fyrqo (Rust runtime), fyrqo-macros, fyrqo-server, fyrqo-worker, fyrqo-tauri
 examples/      basic (islands), blog (SSG), rust-app (Rust runtime + server crate)
 e2e/           real-browser and adapter tests

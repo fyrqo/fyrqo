@@ -18,7 +18,7 @@ The server of an app is in one language, and you choose it for each build. Fyrqo
 All serve the same HTML byte for byte (checked in CI), with the same options and defaults. The Rust and Duoryn runtimes are experimental: some rare cases still behave differently, and a Rust build stops at the code it can't compile ([how each host is tested](/docs/support#hosts)). An island whose HTML needs such code does not stop it: the build names the island, and the Rust server leaves [its HTML to the browser](/docs/rust-backend#islands).
 
 - **You write TypeScript either way.** `fyrqo dev` always runs your TS on Bun, with instant reloads.
-- **The build picks the runtime.** `fyrqo build --runtime rust` compiles pages, layouts, loaders, actions, endpoints, hooks and channels into one Rust crate. Nothing runs in a JS engine on the server; islands stay JavaScript in the browser.
+- **The build picks the runtime.** `fyrqo build --runtime rust` compiles pages, layouts, loaders, actions, endpoints, hooks and channels into one Rust crate. Server code that can't be compiled, such as a call of an npm package, stays JavaScript, which [Bun runs beside the server](/docs/rust-backend); islands stay JavaScript in the browser.
 - **The deploy can narrow the routes.** `--include /api` or `FYRQO_ROUTES_INCLUDE=/api` serves only the API from the same build ([Serving some routes](/docs/api-mode)).
 
 ```ts title="fyrqo.config.ts"

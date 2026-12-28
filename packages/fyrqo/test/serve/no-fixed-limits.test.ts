@@ -54,9 +54,11 @@ process.stdout.write(String(all.filter((text) => text === 'ok').length))`
       await backend.stop(true)
     }
   }, 40_000)
+})
 
-  // Bun has 512 of its own, and no option for it.
-  test.skipIf(runtime === 'bun' || process.platform !== 'linux' || !Bun.which('ss'))(
+// Bun has 512 of its own, and no option for it.
+describe.each(RUNTIMES.filter((name) => name !== 'bun'))('%s', (runtime) => {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('ss'))(
     'as many new connections wait as the system allows',
     async () => {
       const server = await serveProcess(runtime, `() => new Response('up')`, { workers: 1 })

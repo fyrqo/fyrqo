@@ -132,6 +132,18 @@ async fn http3_client(
     (endpoint, send)
 }
 
+/// A server on a port that is free for TCP and for UDP. The system picks one that is free for TCP, and another test may
+/// have the same one for UDP.
+async fn serve_http3(app: Arc<dyn fyrqo_server::Fetch>, options: &str) -> fyrqo_server::Running {
+    for _ in 0..9 {
+        match fyrqo_server::serve(app.clone(), ServeOptions::from_json(options).unwrap(), local()).await {
+            Err(e) if e.to_string().contains("HTTP/3 on UDP") => {}
+            done => return done.unwrap(),
+        }
+    }
+    panic!("nine ports were free for TCP and not for UDP")
+}
+
 /// A server of `app` with HTTP/3 and these `limits`, and its certificate.
 async fn http3_server(
     name: &str,
@@ -149,25 +161,23 @@ async fn http3_server_that_stops(
     timeout: u64,
 ) -> (fyrqo_server::Running, CertificateDer<'static>) {
     let (cert, key, der) = certificate(&tempdir(name), "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits},
             "shutdown": {{ "signals": false, "timeout": {timeout} }} }}"#,
-    ))
-    .unwrap();
-    (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
+    );
+    (serve_http3(app, &options).await, der)
 }
 
 #[tokio::test]
 async fn https_with_http2_http1_and_http3_on_one_port() {
     let dir = tempdir("both");
     let (cert, key, der) = certificate(&dir, "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {:?}, "key": {:?}, "http3": true }}, "shutdown": {{ "signals": false }} }}"#,
         cert.to_str().unwrap(),
         key.to_str().unwrap()
-    ))
-    .unwrap();
-    let running = fyrqo_server::serve(echo(), options, local()).await.unwrap();
+    );
+    let running = serve_http3(echo(), &options).await;
     let port = running.addr.port();
     assert!(running.url().starts_with("https://"));
 
@@ -202,12 +212,11 @@ async fn https_with_http2_http1_and_http3_on_one_port() {
 async fn stopping_drains_an_accepted_http3_response() {
     let dir = tempdir("h3-drain");
     let (cert, key, der) = certificate(&dir, "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {:?}, "key": {:?}, "http3": true }}, "shutdown": {{ "signals": false }} }}"#,
         cert.to_str().unwrap(),
         key.to_str().unwrap()
-    ))
-    .unwrap();
+    );
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let (start, wait) = (entered.clone(), release.clone());
@@ -219,7 +228,7 @@ async fn stopping_drains_an_accepted_http3_response() {
             fyrqo::text("final".repeat(8192), 200)
         }
     });
-    let running = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let running = serve_http3(Arc::new(app), &options).await;
     let port = running.addr.port();
     let (peer, mut send) = http3_client(port, &der).await;
     let mut stream = send

@@ -13,9 +13,11 @@ the same origin waited their turn.
 Changes (Requests): the Rust server keeps every connection to another server for reuse until `server.fetch.idleMs` is
 over. It kept 16 for an origin, and opened the others anew. `server.fetch.idlePerHost` still sets another number.
 
-Changes (Servers): the workers of a server on Bun, and the Bun beside a Rust server, run more than 256 `fetch` calls at once, Bun's own limit. A server with
-one process sets `BUN_CONFIG_MAX_HTTP_REQUESTS=65336` in its environment for that, as the Dockerfile in the guide does.
+Changes (Servers): the workers of a server on Bun, and the Bun beside a Rust server, run more than 256 `fetch` calls at once,
+Bun's own limit. A server with one process sets `BUN_CONFIG_MAX_HTTP_REQUESTS=65336` in its environment for that, as the
+Dockerfile in the guide does.
 
 Changes (Servers): on Node, Deno and Rust, as many new connections wait for the server as the system allows
 (`net.core.somaxconn` on Linux). It was 511 on Node and Deno and 1,024 on Rust, and more at once had to try again a second
-later. On a Unix socket the Rust server let 128 wait, and the next ones failed. On Rust, more than 32 processors no longer share the counters of a request.
+later. On a Unix socket the Rust server let 128 wait, and the next ones failed.
+On Rust, more than 32 processors no longer share the counters of a request.

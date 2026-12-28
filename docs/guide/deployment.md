@@ -627,6 +627,11 @@ TCP traffic. A connection stays open until its client closes it, or has said not
 seconds: then it has its answers. When the deadline expires, the server cancels the requests that
 remain and tells their clients.
 
+`server.limits.unreadBytes` (8 MiB) is how much one HTTP/2 or HTTP/3 connection may send before your app has read it, on
+Node and the Rust server. An upload sends no more than this in the time of a way there and back, so a small number makes
+uploads from far away slow. A connection can hold this much memory while the app does not read. Lower it on a server with
+little memory and many clients that you do not know. Bun and Deno set their own sizes.
+
 On the Rust server `server.limits` holds for HTTP/3 too. A request whose headers are not complete
 after `headersTimeout` ends, and so does a connection whose handshake takes longer. Headers may
 have 64 KB. The server answers larger ones with a `431`.

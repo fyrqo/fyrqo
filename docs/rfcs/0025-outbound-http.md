@@ -77,8 +77,8 @@ New defaults in `packages/fyrqo/src/config/defaults.ts`, under `server.fetch`:
 | `timeoutMs` | 10 000 | The whole exchange, unless the caller's `signal` ends it sooner |
 | `responseBytes` | 5 MB | What `text()` and `json()` read into memory |
 | `redirects` | 5 | Followed redirects |
-| `connectionsPerHost` | 64 | Open connections to one host; further calls wait |
-| `idlePerHost` | 16 | Idle connections kept for reuse |
+| `connectionsPerHost` | 0 (no limit; 64 until 0.32) | Open connections to one host; further calls wait |
+| `idlePerHost` | 65 535 (16 until 0.32) | Idle connections kept for reuse |
 | `idleMs` | 90 000 | How long an idle connection is kept |
 
 A request to a private or loopback address is not refused by default. An `allow` list of hosts is an option, off
