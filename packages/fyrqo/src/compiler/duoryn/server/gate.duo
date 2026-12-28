@@ -1,0 +1,281 @@
+// New requests wait while the machine is full, and what runs goes on (RFC 0026). One job looks at the processors and the
+// memory and says how many requests may start in a second. Each request takes a number, and one whose turn has not come
+// sleeps until then: that holds no worker, so the server does other work meanwhile.
+
+/// The numbers that all processes of the server share, at the end of those that a program has.
+private const DUORYN_SHARED = 8387584
+private const DUORYN_SHARES = 512
+/// The longest sleep in milliseconds before a request looks again whether its turn has come: the rate may have changed.
+private const DUORYN_NAP = 50
+
+/// How many requests may start in a second (0: all), and since when; the number that had its turn then, and the last one
+/// given away.
+private const RATE = DUORYN_SHARED
+private const SINCE = DUORYN_SHARED + 1
+private const TURN = DUORYN_SHARED + 2
+private const LAST = DUORYN_SHARED + 3
+/// What the job remembers from one look to the next: what the server had used, the part that other programs use, the
+/// memory in use and what it leaves of the rate, and whether the log has it. All parts are in thousandths.
+private const OWN = DUORYN_SHARED + 4
+private const OTHERS = DUORYN_SHARED + 5
+private const MEMORY = DUORYN_SHARED + 6
+private const LEFT = DUORYN_SHARED + 7
+private const SAID = DUORYN_SHARED + 8
+/// Then two numbers for each thing with a limit: what was used of it, and what there was.
+private const COUNTS = DUORYN_SHARED + 16
+
+/// The numbers in a line, whatever is between them.
+private fn numbers(line: Text) -> List<Int> {
+    var all = emptyList<Int>()
+    for word in line.split(" ") { match parseInt(word.trim()) { Ok(number) { all.push(number) } Err(_no) { } } }
+    return all
+}
+
+private fn textOf(path: Text) -> Text uses files {
+    return match readFile(path, 1048576) { Ok(data) { data.asText() } Err(_no) { "" } }
+}
+
+/// The rest of the line that begins with `name`.
+private fn lineOf(text: Text, name: Text) -> Text {
+    for line in text.split("\n") { if line.startsWith(name) { return line.slice(name.len).trim() } }
+    return ""
+}
+
+/// Whether a list as `0-3,8` names this processor.
+fn listed(list: Text, cpu: Int) -> Bool {
+    for part in list.split(",") {
+        let ends = part.split("-")
+        let first = parseInt(ends[0]).getOr(-1)
+        let last = if ends.len > 1 { parseInt(ends[1]).getOr(-1) } else { first }
+        if first >= 0 && cpu >= first && cpu <= last { return true }
+    }
+    return false
+}
+
+/// What was used of something since it began to count, how much there was, and of how many processors.
+record Count { used: Int, all: Int, cores: Int }
+
+/// The time of the processors that this program may run on. Work with a lower priority gives way by itself.
+fn processors(stat: Text, allowed: Text) -> Count {
+    var sum = Count { used: 0, all: 0, cores: 0 }
+    for line in stat.split("\n") {
+        if !line.startsWith("cpu") || line.startsWith("cpu ") { continue }
+        let at = line.indexOf(" ")
+        if allowed != "" && !listed(allowed, parseInt(line.slice(3, at)).getOr(-1)) { continue }
+        let times = numbers(line.slice(at))
+        if times.len < 8 { continue }
+        let used = times[0] + times[2] + times[5] + times[6] + times[7]
+        sum.used += used
+        sum.all += used + times[1] + times[3] + times[4]
+        sum.cores += 1
+    }
+    return sum
+}
+
+/// The folders of the groups that this program is in, as `/proc/self/cgroup` says.
+fn groupsOf(membership: Text) -> List<Text> {
+    let own = lineOf(membership, "0::")
+    var paths = ["/sys/fs/cgroup"]
+    if own.contains("..") { return paths }
+    for part in own.split("/") { if part != "" { paths.push(paths[paths.len - 1] + "/" + part) } }
+    return paths
+}
+
+/// The part in use, in thousandths, of what a limit allows.
+private fn part(used: Int, all: Int) -> Int { return if all > 0 { min(1000, max(0, used) * 1000 / all) } else { 0 } }
+
+/// The part of the memory in use that nothing can give back at once.
+private fn memoryUse(groups: List<Text>) -> Int uses files {
+    let about = textOf("/proc/meminfo")
+    let total = numbers(lineOf(about, "MemTotal:"))
+    let free = numbers(lineOf(about, "MemAvailable:"))
+    var most = if total.len > 0 && free.len > 0 { part(total[0] - free[0], total[0]) } else { 0 }
+    for group in groups {
+        let limit = numbers(textOf(group + "/memory.max"))
+        if limit.len == 0 { continue }
+        let used = numbers(textOf(group + "/memory.current"))
+        let files = numbers(lineOf(textOf(group + "/memory.stat"), "inactive_file "))
+        if used.len > 0 { most = max(most, part(used[0] - (if files.len > 0 { files[0] } else { 0 }), limit[0])) }
+    }
+    return most
+}
+
+/// The time that a process and those it has waited for have used, in ticks. Its name can have any sign, so the numbers
+/// begin after the last bracket.
+private fn ticksOf(id: Int) -> Int uses files {
+    let stat = textOf("/proc/" + intText(id) + "/stat").split(") ")
+    let fields = stat[stat.len - 1].split(" ")
+    if fields.len < 15 { return 0 }
+    var sum = 0
+    for i in 11..15 { sum += parseInt(fields[i]).getOr(0) }
+    return sum
+}
+
+private fn parentOf(id: Int) -> Int uses files {
+    let own = numbers(lineOf(textOf("/proc/" + intText(id) + "/status"), "PPid:"))
+    return if own.len > 0 { own[0] } else { 0 }
+}
+
+private fn childrenOf(id: Int) -> List<Int> uses files {
+    return numbers(textOf("/proc/" + intText(id) + "/task/" + intText(id) + "/children"))
+}
+
+/// What the whole server has used: this program with its workers, and what started it with the processes beside.
+private fn ownTicks() -> Int uses files {
+    let main = parentOf(numbers(lineOf(textOf("/proc/self/status"), "Pid:"))[0])
+    let starter = parentOf(main)
+    var sum = ticksOf(main)
+    for id in childrenOf(main) { sum += ticksOf(id) }
+    if starter > 1 {
+        sum += ticksOf(starter)
+        for id in childrenOf(starter) { if id != main { sum += ticksOf(id) } }
+    }
+    return sum
+}
+
+/// The server's part as it would be if it had the machine alone: what other programs use leaves less for it, but never
+/// less than half of its own.
+fn beside(others: Int, own: Int, target: Int) -> Int { return own * target / max(target - others, max(1, target / 2)) }
+
+/// How many may start in a second from now on (0: all), after so many did in the last one: `share` of the processors was
+/// busy with them, and the memory leaves `left` of what could start.
+fn nextRate(rate: Int, started: Int, share: Int, target: Int, left: Int) -> Int {
+    if left >= 1000 && share <= target {
+        // Fewer came than could start: nobody waits.
+        if rate == 0 || started < rate * 4 / 5 { return 0 }
+    }
+    let next = max(1, started) * target / max(share, target / 2)
+    return max(1, next * min(left, 1000) / 1000)
+}
+
+/// What a memory with so much in use leaves of the rate, after `left` with `before` in use. While it does not rise, the
+/// requests are not what fills it, and more may start again until half of the reserve is gone.
+fn memoryLeaves(left: Int, before: Int, used: Int, target: Int) -> Int {
+    if used < target { return 1000 }
+    if used > before || left >= 1000 { return max(1, (1000 - used) * 1000 / max(1, 1000 - target)) }
+    return if used < (1000 + target) / 2 { min(1000 - 1, left + left / 10 + 1) } else { left }
+}
+
+/// The number that has its turn at this moment.
+private fn turnAt(now: Int, rate: Int) -> Int uses workspace {
+    return workGet(TURN) + (now - workGet(SINCE)) / 1000 * rate / 1000000
+}
+
+/// One look at the machine: what it finds sets the rate until the next one. `target` in thousandths.
+fn look(target: Int) uses clock, console, files, workspace {
+    let now = monotonicNanos()
+    let wall = now - workGet(SINCE)
+    let first = workGet(SINCE) == 0
+    let groups = groupsOf(textOf("/proc/self/cgroup"))
+    var counts = [processors(textOf("/proc/stat"), lineOf(textOf("/proc/self/status"), "Cpus_allowed_list:"))]
+    for group in groups {
+        let most = numbers(textOf(group + "/cpu.max"))
+        let used = numbers(lineOf(textOf(group + "/cpu.stat"), "usage_usec "))
+        // Its quota for each period: so much time there was until now.
+        if most.len == 2 && most[1] > 0 && used.len > 0 {
+            counts.push(Count { used: used[0], all: now / 1000 * most[0] / most[1], cores: max(1, most[0] / most[1]) })
+        }
+    }
+    var share = 0
+    var cores = 1
+    for i in 0..min(counts.len, (DUORYN_SHARES - 16) / 2) {
+        let count = counts[i]
+        let place = COUNTS + 2 * i
+        let one = part(count.used - workGet(place), count.all - workGet(place + 1))
+        if i == 0 || one > share { share = one cores = count.cores }
+        workSet(place, count.used)
+        workSet(place + 1, count.all)
+    }
+    let used = memoryUse(groups)
+    let left = memoryLeaves(if first { 1000 } else { workGet(LEFT) }, workGet(MEMORY), used, target)
+    workSet(MEMORY, used)
+    workSet(LEFT, left)
+    if left < 1000 && workGet(SAID) == 0 {
+        workSet(SAID, 1)
+        eprint("[fyrqo] " + intText(used / 10) + "% of the memory is in use: new requests wait (server.reserve)")
+    }
+    let rate = workGet(RATE)
+    let last = workGet(LAST)
+    let turn = if rate == 0 { last } else { min(last, turnAt(now, rate)) }
+    let started = if first { 0 } else { (turn - workGet(TURN)) * 1000 / max(1, wall / 1000000) }
+    // Only near the limit it matters who uses the processors.
+    if share > target / 2 {
+        let own = ownTicks()
+        if workGet(OWN) > 0 {
+            // The system counts in hundredths of a second: the mean of two looks is steadier.
+            let mine = part(own - workGet(OWN), cores * (wall / 1000000) / 10)
+            workSet(OTHERS, (workGet(OTHERS) + max(0, share - mine)) / 2)
+        }
+        workSet(OWN, own)
+    } else {
+        workSet(OWN, 0)
+        workSet(OTHERS, 0)
+    }
+    let others = workGet(OTHERS)
+    let next = if first { 0 } else { nextRate(rate, started, beside(others, max(0, share - others), target), target, left) }
+    workSet(TURN, turn)
+    workSet(SINCE, now)
+    workSet(RATE, next)
+}
+
+/// Before the server starts: its processes share these numbers.
+fn openGate() uses workspace { shareWork(DUORYN_SHARED, DUORYN_SHARES) }
+
+/// Whether this request may start, once it has had its turn. False when it would wait for longer than `patience`
+/// milliseconds, or as one of more than `most`.
+fn mayStart(patience: Int, most: Int) -> Bool uses clock, net, workspace {
+    let number = workAdd(LAST, 1)
+    if workGet(RATE) == 0 { return true }
+    let begun = monotonicNanos()
+    while true {
+        let rate = workGet(RATE)
+        let now = monotonicNanos()
+        let before = number - turnAt(now, rate)
+        if rate == 0 || before <= 0 { return true }
+        let wait = before * 1000 / rate
+        if (now - begun) / 1000000 + wait > patience || waitingRequests() > most {
+            workAdd(LAST, -1)
+            return false
+        }
+        sleepMillis(max(1, min(wait, DUORYN_NAP)))
+    }
+}
+
+test "a list names processors" {
+    assert(listed("0-3,8", 2) && listed("0-3,8", 8) && !listed("0-3,8", 5) && listed("7", 7))
+}
+
+test "the processors that the program may use count" {
+    let stat = "cpu  9 9 9 9 9 9 9 9 0 0\ncpu0 10 5 20 100 1 2 3 4 0 0\ncpu1 90 0 0 10 0 0 0 0 0 0\nintr 5\n"
+    let one = processors(stat, "0")
+    assert(one.cores == 1 && one.used == 39 && one.all == 145)
+    let both = processors(stat, "")
+    assert(both.cores == 2 && both.used == 129)
+}
+
+test "a program is in its group and those around it" {
+    let paths = groupsOf("0::/a.slice/b.scope\n")
+    assert(paths.len == 3 && paths[2] == "/sys/fs/cgroup/a.slice/b.scope")
+    assert(groupsOf("0::/../x\n").len == 1)
+}
+
+test "other programs leave at least half" {
+    assert(beside(0, 900, 900) == 900)
+    assert(beside(450, 450, 900) == 900)
+    assert(beside(900, 450, 900) == 900)
+}
+
+test "the rate follows the share, and goes when fewer come" {
+    assert(nextRate(0, 1000, 500, 900, 1000) == 0)
+    assert(nextRate(0, 1000, 1000, 900, 1000) == 900)
+    assert(nextRate(900, 900, 450, 900, 1000) == 1800)
+    assert(nextRate(900, 700, 450, 900, 1000) == 0)
+    assert(nextRate(0, 1000, 100, 900, 500) == 1000)
+}
+
+test "a memory that is full leaves less, and more again when it does not rise" {
+    assert(memoryLeaves(1000, 800, 850, 900) == 1000)
+    assert(memoryLeaves(1000, 890, 930, 900) == 700)
+    assert(memoryLeaves(700, 930, 930, 900) == 771)
+    assert(memoryLeaves(700, 930, 1000, 900) == 1)
+}

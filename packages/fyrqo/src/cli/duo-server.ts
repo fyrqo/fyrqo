@@ -25,9 +25,11 @@ import {
 import {
   CACHE_GUARDED,
   CACHE_PAGE,
+  CAPACITY_RETRY_AFTER,
   CLEAR_PAGES_AHEAD,
   SERVER_HOST,
   SERVER_PORT,
+  SERVER_QUEUE_TIME,
 } from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
@@ -35,6 +37,8 @@ import {
   DUORYN_BEHIND_COUNT,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
+  DUORYN_GATE,
+  DUORYN_GATE_INTERVAL,
   DUORYN_KEPT,
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
@@ -283,8 +287,22 @@ private fn roomForSocket() -> Bool uses net {
     return 2 * now.joined + now.webSockets + 2 <= now.socketPlaces
 }
 
+/// What the server that started this program says of \`server.reserve\` and the options beside it, then the paths that are
+/// always answered. Without a reserve there is nothing.
+private const GATE: List<Text> uses env = environment("${DUORYN_GATE}").getOr("").split("\\n")
+/// How full the machine may be, in thousandths. 0: there is no gate.
+private const TARGET: Int uses env = parseInt(GATE[0]).getOr(0)
+private const PATIENCE: Int uses env = parseInt(GATE.tryGet(1).getOr("")).getOr(${SERVER_QUEUE_TIME})
+private const QUEUE: Int uses env = parseInt(GATE.tryGet(2).getOr("")).getOr(0)
+private const MOST: Int uses env = if QUEUE > 0 { min(QUEUE, WAITING) } else { WAITING }
+private const RETRY_AFTER: Text uses env = GATE.tryGet(3).getOr("${CAPACITY_RETRY_AFTER}")
+private const OPEN: List<Text> uses env = if GATE.len > 4 { GATE.slice(4) } else { emptyList<Text>() }
+
+/// One look at the machine: \`gate.duo\` lets as many requests start as there is room for.
+private fn watch() uses clock, console, env, files, workspace { look(TARGET) }
+
 private fn full() -> Response uses net {
-    responseHeader("retry-after", "1")
+    responseHeader("retry-after", RETRY_AFTER)
     return refused(503, title(503))
 }
 
@@ -343,7 +361,9 @@ export function serverMain(
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files, behind } =
     parts
-  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', ...duo.needs])]
+  const uses = [
+    ...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', 'workspace', ...duo.needs]),
+  ]
     .sort()
     .join(', ')
   const nodes = new Map<string, CheckNode>()
@@ -384,6 +404,7 @@ use web
 use server
 use pass
 use files
+use gate
 ${modules.map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${code.replaceAll(ENDPOINT_NEEDS, uses)}
@@ -426,6 +447,9 @@ fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
+    // Health checks and their like never wait, and only the server beside knows their answers.
+    if OPEN.contains(sent) { return beside(request) }
+    if TARGET > 0 && !mayStart(PATIENCE, MOST) { return full() }
 ${files ? '    match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
 ${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
     let place = PLACES.getOr(sent, -1)
@@ -453,6 +477,10 @@ fn main() uses ${uses} {
     // Each worker may be past the look at the limit with a request that does not wait yet.
     let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
     waitLimit(WAITING + BESIDE + 2 * workers)
+    if TARGET > 0 {
+        openGate()
+        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
+    }
     serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }
 `
@@ -520,6 +548,7 @@ export async function buildDuoServer(
       'server.duo': part('server.duo'),
       'pass.duo': part('pass.duo'),
       'files.duo': part('files.duo'),
+      'gate.duo': part('gate.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

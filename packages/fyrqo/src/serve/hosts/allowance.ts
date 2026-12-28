@@ -48,16 +48,21 @@ function clock(name: 'cpuUsage' | 'threadCpuUsage'): CpuClock | undefined {
 /** Node 20 can't tell the CPU time of one thread. It knows how long its event loop was busy. */
 const loopClock: CpuClock = () => performance.eventLoopUtilization().active * 1000
 
-/** What `server.reserve` measures with on `cores` cores; `undefined`, said once, where the CPU time can't be read. */
+/**
+ * What `server.reserve` measures with on `cores` cores; `undefined`, said once, where the CPU time can't be read.
+ * `behind`: a server of ours in front looks at the machine, and lets in what comes here.
+ */
 export function cpuClocks(
   options: Pick<ServeOptions, 'reserve'>,
   cores: number,
   workers?: CpuClocks['workers'],
+  behind = false,
 ): CpuClocks | undefined {
   if ((options.reserve ?? SERVER_RESERVE) <= 0) return undefined
   const all = clock('cpuUsage')
   const thread = clock('threadCpuUsage') ?? loopClock
-  if (all) return { process: all, cores, thread, workers, machine: machine(read) }
+  if (all)
+    return { process: all, cores, thread, workers, machine: behind ? undefined : machine(read) }
   console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
   return undefined
 }

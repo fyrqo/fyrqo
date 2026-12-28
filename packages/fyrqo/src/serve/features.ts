@@ -1,6 +1,13 @@
 import { readEnv, resolveEnv, type Stage } from '#config'
 import { compressesAtOnce } from '#config/at-once'
-import { ENV_STAGE, PROFILE_CPU_MAX_SECONDS, PROFILE_PATH } from '#config/defaults'
+import {
+  ENV_STAGE,
+  HEALTH_PATH,
+  METRICS_PATH,
+  PROFILE_CPU_MAX_SECONDS,
+  PROFILE_PATH,
+  READY_PATH,
+} from '#config/defaults'
 import type { Maybe } from '#config/maybe'
 import type { Compressor } from './compress.ts'
 import type { Profile } from './profile.ts'
@@ -46,6 +53,21 @@ export function profileOf(
     cpuMax: on.cpuMaxSeconds ?? PROFILE_CPU_MAX_SECONDS,
     timing: open,
     ...(typeof on.slow === 'number' ? { slow: on.slow } : {}),
+  }
+}
+
+/** The paths of the server's own answers, which never wait for others; null where the feature is off. */
+export function internalPaths(
+  options: Pick<ServeOptions, 'health' | 'metrics' | 'profile'>,
+  stage: Stage,
+) {
+  const health = feature<{ path?: string; readyPath?: string }>(options.health, stage)
+  const metrics = feature<{ path?: string }>(options.metrics, stage)
+  return {
+    healthPath: health && (health.path ?? HEALTH_PATH),
+    readyPath: health && (health.readyPath ?? READY_PATH),
+    metricsPath: metrics && (metrics.path ?? METRICS_PATH),
+    profilePath: profileOf(options.profile, stage, undefined)?.path ?? null,
   }
 }
 

@@ -951,7 +951,11 @@ These can't be changed, and this is why.
 | `DUORYN_PAUSE` | `50` | As `DUORYN_TRIES`. |
 | `DUORYN_LOOK` | `1000` | How soon a request ends whose visitor has gone. An answer is passed on at once all the same. |
 | `DUORYN_DEEPEST` | `512` | A deeper body goes to the JavaScript, which answers it as without Duoryn. |
-| `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
+| `DUORYN_GATE` | `"FYRQO_FRONT_GATE"` | As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it. |
+| `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
+| `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
+| `DUORYN_SHARES` | `512` | As `DUORYN_SHARED`: the fewest that Duoryn shares. |
+| `DUORYN_NAP` | `50` | How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter. |
 | `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |
 | `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |

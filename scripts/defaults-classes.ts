@@ -636,8 +636,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_DEEPEST: fixed(
     'A deeper body goes to the JavaScript, which answers it as without Duoryn.',
   ),
-  DUORYN_PRIORITY: fixed(
-    'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',
+  DUORYN_GATE: fixed(
+    'As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it.',
+  ),
+  DUORYN_GATE_INTERVAL: fixed('As `DUORYN_BEHIND`. The config has `server.reserveInterval`.'),
+  DUORYN_SHARED: fixed(
+    'A place in the memory of the program, away from those that a `.duo` file uses first.',
+  ),
+  DUORYN_SHARES: fixed('As `DUORYN_SHARED`: the fewest that Duoryn shares.'),
+  DUORYN_NAP: fixed(
+    'How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter.',
   ),
   DUORYN_PROGRAM: fixed('Names a file of the build, which its own entry starts.'),
   DUORYN_FRONT: fixed('Names a file of the build, which the Rust server beside it starts.'),

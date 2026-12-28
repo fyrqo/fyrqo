@@ -111,5 +111,18 @@ export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
 export const PEER_HEADER = 'x-fyrqo-peer'
 /** What a server in Duoryn writes once it listens, before its port. */
 export const DUORYN_LISTENS = 'fyrqo listens on '
-/** The priority of the program while `server.reserve` is on, as `nice` counts it: 0 is the usual one, 19 the last. */
-export const DUORYN_PRIORITY = 5
+/**
+ * What the server that starts the program says of `server.reserve`, `queueTime`, `queue` (0: as many as may wait) and
+ * `retryAfter`, in this order, then the paths that are always answered. Empty without a reserve.
+ */
+export const DUORYN_GATE = 'FYRQO_FRONT_GATE'
+/** The milliseconds between two looks of the program at the machine (`server.reserveInterval`). */
+export const DUORYN_GATE_INTERVAL = 'FYRQO_FRONT_GATE_INTERVAL'
+/**
+ * The numbers of a program that its processes share for the gate: where they begin, and how many. A program has 8,388,608,
+ * and the last of them says how many there are.
+ */
+export const DUORYN_SHARED = 8_387_584
+export const DUORYN_SHARES = 512
+/** The longest that a waiting request sleeps before it looks again whether its turn has come (ms). */
+export const DUORYN_NAP = 50

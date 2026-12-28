@@ -39,7 +39,8 @@ pub(crate) struct Front {
     /// This start has a list of the routes to serve. The program has all of the build, so it leaves the choice to us.
     listed: bool,
     /// Whether the program gives way to what else the machine has to do (`server.reserve`).
-    gives_way: bool,
+    /// What it keeps new requests waiting by, and how often it looks at the machine.
+    gate: [(&'static str, String); 2],
     pause: Duration,
     port: OnceLock<u16>,
     /// Set for its end: until then it may finish what it has.
@@ -79,7 +80,7 @@ impl Front {
             address,
             files: files.map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default(),
             listed: set(d::ENV_ROUTES_INCLUDE) || set(d::ENV_ROUTES_EXCLUDE),
-            gives_way: options.reserve.unwrap_or(d::SERVER_RESERVE) > 0.0,
+            gate: gate(options),
             pause: Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY)),
             port: OnceLock::new(),
             end: watch::channel(None).0,
@@ -136,7 +137,8 @@ impl Front {
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
-        system::set(&mut command, self.gives_way);
+        command.envs(self.gate.iter().map(|(name, value)| (name, value)));
+        system::set(&mut command);
         command
     }
 
@@ -223,6 +225,36 @@ async fn finish(mut running: Listening, deadline: Instant) {
     }
 }
 
+/// What the program keeps new requests waiting by. The paths that are always answered follow in lines of their own.
+fn gate(options: &ServeOptions) -> [(&'static str, String); 2] {
+    let reserve = options.reserve.unwrap_or(d::SERVER_RESERVE);
+    let path = |of: Option<&serde_json::Value>, name: &str, default: &str| {
+        crate::options::feature(of).map(|o| o.get(name).and_then(|v| v.as_str()).unwrap_or(default).to_string())
+    };
+    let health = options.health.as_ref().filter(|_| cfg!(feature = "health"));
+    let metrics = options.metrics.as_ref().filter(|_| cfg!(feature = "metrics"));
+    let profile = options.profile.as_ref().filter(|_| cfg!(feature = "profile"));
+    let paths = [
+        path(health, "path", d::HEALTH_PATH),
+        path(health, "readyPath", d::READY_PATH),
+        path(metrics, "path", d::METRICS_PATH),
+        path(profile, "path", d::PROFILE_PATH),
+    ];
+    let numbers = [
+        ((1.0 - reserve) * 1000.0).round().max(1.0) as u64,
+        options.queue_time.unwrap_or(d::SERVER_QUEUE_TIME),
+        options.queue.unwrap_or(0),
+        options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER),
+    ];
+    let lines: Vec<String> = numbers.iter().map(u64::to_string).chain(paths.into_iter().flatten()).collect();
+    // Near the limit is where it matters how soon it looks again, and one look costs a program next to nothing.
+    let every = crate::capacity::interval(options).as_millis() as u64 / d::CAPACITY_NEAR;
+    [
+        (d::DUORYN_GATE, if reserve > 0.0 { lines.join("\n") } else { String::new() }),
+        (d::DUORYN_GATE_INTERVAL, every.max(1).to_string()),
+    ]
+}
+
 /// The address for the program.
 ///
 /// # Errors
@@ -273,28 +305,24 @@ mod system {
     }
 
     /// The program ends when this server is killed: nobody would start it again or stop it, and it would keep the port.
-    /// And all its processes give way to the others of the machine when `lower` says so.
     #[cfg(target_os = "linux")]
-    pub fn set(command: &mut Command, lower: bool) {
+    pub fn set(command: &mut Command) {
         const PR_SET_PDEATHSIG: i32 = 1;
         unsafe extern "C" {
             fn prctl(option: i32, ...) -> i32;
-            fn nice(more: i32) -> i32;
         }
-        let more = if lower { i32::try_from(fyrqo::defaults::DUORYN_PRIORITY).unwrap_or(0) } else { 0 };
-        // SAFETY: between `fork` and `exec` it makes two system calls and takes no memory. Neither can harm the start:
-        // a system that refuses them runs the program as it is.
+        // SAFETY: between `fork` and `exec` it makes one system call and takes no memory. It can't harm the start:
+        // a system that refuses it runs the program as it is.
         unsafe {
-            command.pre_exec(move || {
+            command.pre_exec(|| {
                 prctl(PR_SET_PDEATHSIG, SIGTERM as std::ffi::c_ulong);
-                nice(more);
                 Ok(())
             });
         }
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn set(_command: &mut Command, _lower: bool) {}
+    pub fn set(_command: &mut Command) {}
 }
 
 #[cfg(test)]
