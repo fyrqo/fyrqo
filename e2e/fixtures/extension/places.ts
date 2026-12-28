@@ -170,7 +170,15 @@ export function firefoxPlaces(
   const extension = `WebExtensionPolicy.getByID(${JSON.stringify(id)}).extension`
   return {
     async popup(file) {
-      await (await open('options.html')).read('browser.action.openPopup()')
+      const options = await open('options.html')
+      await until('the popup to open', async () => {
+        // Firefox says in a panel of its own that the extension has changed the new tab. It takes no second one.
+        await run(`[...document.querySelectorAll('panel')]
+          .filter((panel) => panel.state === 'open' || panel.state === 'showing')
+          .forEach((panel) => panel.hidePopup())`)
+        await options.read('browser.action.openPopup()')
+        return true
+      })
       // Firefox loads the page in a hidden panel and moves it to the one that opens.
       return page(
         `[...document.querySelectorAll('.webextension-popup-browser')]
