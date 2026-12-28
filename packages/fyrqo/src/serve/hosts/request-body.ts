@@ -102,12 +102,14 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
   }
   /** The app is ready for the next piece. */
   const pull = (to: Reader): void => {
-    if (!app) return to.error(dropped())
-    if (!listening && (req.destroyed || req.aborted)) return gone()
-    clearTimeout(pause)
-    waiting = true
-    listen()
-    req.resume()
+    if (!app) to.error(dropped())
+    else if (!listening && (req.destroyed || req.aborted)) gone()
+    else {
+      clearTimeout(pause)
+      waiting = true
+      listen()
+      req.resume()
+    }
   }
   return {
     // Nothing is read ahead: a body the app never asks for stays where it is.
