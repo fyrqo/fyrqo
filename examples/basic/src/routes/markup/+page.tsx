@@ -82,7 +82,7 @@ export default function Page({ data }: PageProps<'/markup'>) {
           <p>few</p>
         </Show>
       </Panel>
-      <textarea>{`<b>${rows.length}</b>`}</textarea>
+      <textarea aria-label="Markup">{`<b>${rows.length}</b>`}</textarea>
       {rows.map((row) => row.tags.map((tag) => `${tag},`))}
     </main>
   )
