@@ -41,7 +41,7 @@ test('sign becomes the runtime call, its options a value', () => {
 const headers = await sign(body, ctx.platform.env.SECRET, { id: 'msg_1' })
 return json(headers)`)
   expect(code).toMatch(
-    /fyrqo::webhooks::sign_value\(&.*, &.*, &fyrqo::Value::fields\(.*"id".*\)\)\?/,
+    /fyrqo::webhooks::sign_value\(&.*, &.*, &fyrqo::Value::record\(.*"id".*\)\)\?/,
   )
 })
 

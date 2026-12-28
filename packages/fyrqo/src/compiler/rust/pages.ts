@@ -24,7 +24,7 @@ import { filled, markup, pushed, type Writer, written } from './markup.ts'
 import { FAILED, THROWN } from './members.ts'
 import { captures, ident, variable } from './names.ts'
 import { isFn, literal } from './nodes.ts'
-import { fixedKey, refer, rust, rustStr, taking } from './print.ts'
+import { record, refer, rust, rustStr, taking } from './print.ts'
 import { COMPONENTS } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
@@ -235,9 +235,9 @@ export function propsOf(
   skip: Set<string> = new Set(),
 ): string {
   const groups: string[] = []
-  let entries: string[] = []
+  let entries: { name: string; code: string }[] = []
   const flush = (): void => {
-    if (entries.length) groups.push(`fyrqo::Value::fields(vec![${entries.join(', ')}])`)
+    if (entries.length) groups.push(record(entries))
     entries = []
   }
   for (const attr of node.openingElement.attributes as Node[]) {
@@ -260,14 +260,14 @@ export function propsOf(
       else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: em.ctx.file })) continue
       else value = em.expr(expr, scope)
     }
-    entries.push(`(${fixedKey(name)}, ${value})`)
+    entries.push({ name, code: value })
   }
   const kids = children(node.children)
   if (kids.length > 0) {
     const values = kids.map((k) => rust(childValue(em, k, scope)))
-    entries.push(
-      `(${fixedKey('children')}, ${values.length === 1 ? values[0] : `fyrqo::Value::array(vec![${values.join(', ')}])`})`,
-    )
+    const [only = '', ...others] = values
+    const code = others.length === 0 ? only : `fyrqo::Value::array(vec![${values.join(', ')}])`
+    entries.push({ name: 'children', code })
   }
   flush()
   if (groups.length === 0) return 'fyrqo::Value::fields(vec![])'

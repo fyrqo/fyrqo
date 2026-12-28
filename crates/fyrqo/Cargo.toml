@@ -51,6 +51,7 @@ regex-lite.workspace = true
 regex = { workspace = true, optional = true }
 url.workspace = true
 ryu-js.workspace = true
+smallvec.workspace = true
 fyrqo-macros.workspace = true
 aes-gcm = { workspace = true, optional = true }
 hkdf = { workspace = true, optional = true }

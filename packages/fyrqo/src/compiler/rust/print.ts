@@ -203,24 +203,42 @@ function array(items: readonly Item[]): string {
 export const iterable = (value: string): string => `fyrqo::js::iterable(&${value})?`
 
 /** The name of a field that is written in the code: no object needs a copy of it. */
-export const fixedKey = (name: string): string => `fyrqo::js::Key::fixed(${rustStr(name)})`
+const fixedKey = (name: string): string => `fyrqo::js::Key::fixed(${rustStr(name)})`
+
+/** From so many fields on the runtime looks one up by hash, and has them in a table for it. */
+const MANY = 16
+
+/** An object with these fields. What is made here again and again shares the names. */
+export function record(fields: readonly { name: string; code: string }[]): string {
+  const names = fields.map(({ name }) => name)
+  const values = fields.map(({ code }) => code)
+  if (names.length === 0 || names.length > MANY || new Set(names).size < names.length)
+    return `${V}::fields(vec![${names.map((name, i) => `(${fixedKey(name)}, ${values[i]})`).join(', ')}])`
+  const keys = `[fyrqo::js::Key; ${names.length}] = [${names.map(fixedKey).join(', ')}]`
+  return `${V}::record({ static NAMES: ${keys}; &NAMES }, [${values.join(', ')}])`
+}
 
 const entry = ({ name, value }: Field): string => {
   const key = typeof name === 'string' ? fixedKey(name) : `${rust(name)}.to_js_string().into()`
   return `(${key}, ${rust(value)})`
 }
 
+function written(fields: readonly Field[]): string {
+  const fixed = fields.flatMap(({ name, value }) =>
+    typeof name === 'string' ? [{ name, code: rust(value) }] : [],
+  )
+  return fixed.length === fields.length
+    ? record(fixed)
+    : `${V}::fields(vec![${fields.map(entry).join(', ')}])`
+}
+
 function object(parts: readonly RecordPart[]): string {
   const [first, ...others] = parts
   if (!first) return `${V}::fields(vec![])`
-  const groups = parts.map((part) =>
-    'spread' in part
-      ? rust(part.spread)
-      : `${V}::fields(vec![${part.fields.map(entry).join(', ')}])`,
-  )
+  const groups = parts.map((part) => ('spread' in part ? rust(part.spread) : written(part.fields)))
   // `{ ...a }` is another object than `a`, and one whatever `a` is.
-  const written = others.length === 0 && 'fields' in first
-  return written ? groups.join('') : `fyrqo::js::merge(vec![${groups.join(', ')}])`
+  const alone = others.length === 0 && 'fields' in first
+  return alone ? groups.join('') : `fyrqo::js::merge(vec![${groups.join(', ')}])`
 }
 
 /** A value that a member is read from, or a method is called on. */
@@ -344,7 +362,7 @@ function each(value: Of<'each'>): string {
   const body = rust(gives)
   /** A list of what the loop adds. */
   const collect = (inside: string): string =>
-    `{ ${recv} let mut ${out} = Vec::new(); ${loop(inside)} ${V}::array(${out}) }`
+    `{ ${recv} let mut ${out} = Vec::${way === 'map' ? `with_capacity(${value.helpers.list}.items().len())` : 'new()'}; ${loop(inside)} ${V}::array(${out}) }`
   /** The first item that decides, or `or`. */
   const search = (not: '' | '!', found: string, or: string): string =>
     `'${out}: { ${recv} ${loop(`if ${not}(${body}).truthy() { break '${out} ${found}; }`)} ${or} }`

@@ -99,10 +99,10 @@ pub fn object(
         // What is taken out leaves `undefined`, as if it had not been given.
         let value = given.get_mut(key).map(take).unwrap_or_default();
         if !matches!(value, Value::Undefined) {
-            out.set(Key::Fixed(key), check(value, &Path::Key(path, key), issues, strings));
+            out.set(Key::fixed(key), check(value, &Path::Key(path, key), issues, strings));
         } else if let Some(json) = default {
             if let Ok(v) = serde_json::from_str::<Json>(json) {
-                out.set(Key::Fixed(key), Value::from(v));
+                out.set(Key::fixed(key), Value::from(v));
             }
         } else if required {
             error(issues, &Path::Key(path, key), "Required");

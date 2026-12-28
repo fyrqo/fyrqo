@@ -143,6 +143,12 @@ impl Value {
     pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<Key>>(entries: I) -> Value {
         Value::Object(Arc::new(entries.into_iter().collect()))
     }
+    /// An object that is written out in compiled code. Each name is there once.
+    #[inline]
+    #[must_use]
+    pub fn record<const N: usize>(names: &'static [Key; N], values: [Value; N]) -> Value {
+        Value::Object(Arc::new(Fields::written(names, values).into()))
+    }
     /// An object with these fields, as compiled code writes one.
     #[must_use]
     pub fn fields(fields: Vec<(Key, Value)>) -> Value {
@@ -387,8 +393,12 @@ impl Value {
             Value::Object(o) => {
                 // At its full size from the start.
                 let mut map = serde_json::Map::with_capacity(o.len());
-                let there = own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined));
-                map.extend(there.map(|(k, v)| (k.to_string(), v.tree())));
+                // A loop, not `extend`: the calls in between would take most of the stack of a deep value.
+                for (k, v) in own_properties(o) {
+                    if !matches!(v, Value::Undefined) {
+                        map.insert(k.to_string(), v.tree());
+                    }
+                }
                 serde_json::Value::Object(map)
             }
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
