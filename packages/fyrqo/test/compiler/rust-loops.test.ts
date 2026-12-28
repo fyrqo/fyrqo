@@ -170,7 +170,7 @@ describe('what a loop finds out about a value is kept beside it', () => {
       /v_s \+= __items\d\.at\(v_i, &mut fyrqo::Value::Undefined\)\?\.or\(&fyrqo::Value::Number\(0\.0\)\);/,
     )
     expect(rustOf('let s = n; s += s; for (const x of xs) s += x')).toMatch(
-      /v_s \+= &v_s\.clone\(\);.*v_s \+= &v_x;/s,
+      /v_s \+= &v_s\.clone\(\);.*v_s \+= v_x;/s,
     )
   })
 })

@@ -163,8 +163,8 @@ export class Visit {
     this.shown = platform
   }
   /** The platform that the request goes on with: the host's, unless a hook has put another one in its place. */
-  platformOf(ctx: HookContext): unknown {
-    return ctx === this.ctx ? (this.shown ?? this.platform) : ctx.platform
+  get platformNow(): unknown {
+    return this.shown ?? this.platform
   }
 
   /** `ctx.path`: the path without its locale, of the address as it is now. */

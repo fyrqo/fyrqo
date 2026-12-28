@@ -18,6 +18,7 @@ mod items;
 mod json;
 mod keyed;
 mod module;
+mod number;
 mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
@@ -30,10 +31,12 @@ pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use fields::{Fields, Key};
 pub use items::Items;
-pub(crate) use json::{as_it_is, read_body, write_json_string, write_number};
+pub(crate) use json::{as_it_is, read_body, write_json_string};
 pub use json::{from_json, from_json_with, json_parse, parse};
 pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};
+pub use number::number_to_string;
+pub(crate) use number::write_number;
 pub use part::Str;
 #[cfg(any(feature = "patterns", test))]
 pub use pattern::{Pattern, Replacing, groups};
@@ -55,7 +58,7 @@ pub enum Value {
     Array(Arc<List>),
     Object(Arc<Object>),
     /// Already-escaped HTML (a rendered JSX element). Rendered as is.
-    Html(Str),
+    Html(Arc<str>),
     /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
     Promise(Promise),
     /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
@@ -125,7 +128,13 @@ impl Value {
     pub fn str(s: impl Into<Str>) -> Value {
         Value::String(s.into())
     }
-    pub fn html(s: impl Into<Str>) -> Value {
+    /// A text that is written in the code, which needs no copy.
+    #[inline]
+    #[must_use]
+    pub const fn fixed(text: &'static str) -> Value {
+        Value::String(Str::fixed(text))
+    }
+    pub fn html(s: impl Into<Arc<str>>) -> Value {
         Value::Html(s.into())
     }
     pub fn array(items: Vec<Value>) -> Value {
@@ -133,6 +142,12 @@ impl Value {
     }
     pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<Key>>(entries: I) -> Value {
         Value::Object(Arc::new(entries.into_iter().collect()))
+    }
+    /// An object that is written out in compiled code. Each name is there once.
+    #[inline]
+    #[must_use]
+    pub fn record<const N: usize>(names: &'static [Key; N], values: [Value; N]) -> Value {
+        Value::Object(Arc::new(Fields::written(names, values).into()))
     }
     /// An object with these fields, as compiled code writes one.
     #[must_use]
@@ -214,7 +229,8 @@ impl Value {
             Value::Null => "null".into(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => number_to_string(*n),
-            Value::String(s) | Value::Html(s) => s.to_string(),
+            Value::String(s) => s.to_string(),
+            Value::Html(s) => s.to_string(),
             Value::Array(items) => {
                 let mut out = String::new();
                 deep::write_items(&mut out, items, ",", 0);
@@ -227,6 +243,16 @@ impl Value {
             Value::Error(e) => e.to_string(),
             Value::Url(u) => u.href(),
             Value::Children(c) => c.value.to_js_string(),
+        }
+    }
+
+    /// ToString at the end of `out`, which most values need no text of their own for.
+    #[inline]
+    pub(crate) fn write_text(&self, out: &mut String) {
+        match self {
+            Value::Number(n) => write_number(out, *n),
+            Value::String(s) => out.push_str(s),
+            other => out.push_str(&other.to_js_string()),
         }
     }
 
@@ -362,13 +388,17 @@ impl Value {
                     }
                 })
                 .unwrap_or(serde_json::Value::Null),
-            Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
+            Value::String(_) | Value::Html(_) => serde_json::Value::String(self.to_js_string()),
             Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::tree).collect()),
             Value::Object(o) => {
                 // At its full size from the start.
                 let mut map = serde_json::Map::with_capacity(o.len());
-                let there = own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined));
-                map.extend(there.map(|(k, v)| (k.to_string(), v.tree())));
+                // A loop, not `extend`: the calls in between would take most of the stack of a deep value.
+                for (k, v) in own_properties(o) {
+                    if !matches!(v, Value::Undefined) {
+                        map.insert(k.to_string(), v.tree());
+                    }
+                }
                 serde_json::Value::Object(map)
             }
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
@@ -468,20 +498,6 @@ pub fn is_safe_integer(n: f64) -> bool {
     n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0
 }
 
-/// `Number.prototype.toString()` (ECMAScript Number::toString).
-pub fn number_to_string(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".into();
-    }
-    if n.is_infinite() {
-        return if n > 0.0 { "Infinity".into() } else { "-Infinity".into() };
-    }
-    if n == 0.0 {
-        return "0".into();
-    }
-    ryu_js::Buffer::new().format(n).to_string()
-}
-
 /// StringToNumber: trims whitespace; `''` → 0; hex/octal/binary prefixes; otherwise decimal.
 pub fn string_to_number(s: &str) -> f64 {
     let t = trim_space(s);
@@ -525,7 +541,8 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
                 out.push_str("null");
             }
         }
-        Value::String(s) | Value::Html(s) => write_json_string(out, s),
+        Value::String(s) => write_json_string(out, s),
+        Value::Html(s) => write_json_string(out, s),
         Value::Array(a) => {
             out.push('[');
             for (i, item) in a.iter().enumerate() {
@@ -674,7 +691,8 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Number(x), Value::Number(y)) => x == y,
-        (Value::String(x), Value::String(y)) | (Value::Html(x), Value::Html(y)) => x == y,
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Html(x), Value::Html(y)) => x == y,
         (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
@@ -760,12 +778,13 @@ pub fn nullish(a: Value, b: impl FnOnce() -> Value) -> Value {
 
 /// Template literal: `` `a${x}b` ``.
 pub fn template(parts: &[&str], values: &[Value]) -> Value {
-    let mut s = String::from(parts.first().copied().unwrap_or(""));
-    for (i, v) in values.iter().enumerate() {
-        s.push_str(&v.to_js_string());
-        s.push_str(parts.get(i + 1).copied().unwrap_or(""));
-    }
-    Value::str(s)
+    text::drafted(|s| {
+        s.push_str(parts.first().copied().unwrap_or(""));
+        for (i, v) in values.iter().enumerate() {
+            v.write_text(s);
+            s.push_str(parts.get(i + 1).copied().unwrap_or(""));
+        }
+    })
 }
 
 /* ---------------------------------------------------------------- methods */
@@ -1388,7 +1407,8 @@ impl Serialize for Value {
                     s.serialize_unit()
                 }
             }
-            Value::String(v) | Value::Html(v) => s.serialize_str(v),
+            Value::String(v) => s.serialize_str(v),
+            Value::Html(v) => s.serialize_str(v),
             Value::Array(a) => {
                 crate::stack::check().map_err(S::Error::custom)?;
                 let mut seq = s.serialize_seq(Some(a.len()))?;
@@ -1427,7 +1447,7 @@ pub enum Item {
 pub fn iterable(v: &Value) -> crate::Result<Value> {
     match v {
         Value::Array(_) => Ok(v.clone()),
-        Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::String(s) => Ok(Value::array(s.chars().map(text::of_char).collect())),
         Value::Children(c) => iterable(&c.value),
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(thrown("TypeError", format!("{} is not iterable", v.to_js_string())))
@@ -1450,8 +1470,14 @@ pub fn spread_array(items: Vec<Item>) -> Value {
     for item in items {
         match item {
             Item::One(v) => out.push(v),
-            Item::Many(Value::String(s)) => out.extend(s.chars().map(|c| Value::str(c.to_string()))),
-            Item::Many(v) => out.extend(v.items().iter().cloned()),
+            Item::Many(Value::String(s)) => out.extend(s.chars().map(text::of_char)),
+            Item::Many(Value::Array(list)) => match Arc::try_unwrap(list) {
+                // Made for this spread, as the letters of a text are: nobody else has it.
+                Ok(mut list) if out.is_empty() => out = std::mem::take(&mut *list),
+                Ok(mut list) => out.append(&mut list),
+                Err(list) => out.extend(list.iter().cloned()),
+            },
+            Item::Many(_) => {}
         }
     }
     Value::array(out)
@@ -1938,23 +1964,6 @@ mod tests {
     }
 
     #[test]
-    fn numbers_print_like_js() {
-        for (n, s) in [
-            (1.0, "1"),
-            (-0.0, "0"),
-            (0.1 + 0.2, "0.30000000000000004"),
-            (1e21, "1e+21"),
-            (1e-7, "1e-7"),
-            (123_456_789.0, "123456789"),
-            (f64::NAN, "NaN"),
-            (f64::NEG_INFINITY, "-Infinity"),
-            (2.5, "2.5"),
-        ] {
-            assert_eq!(number_to_string(n), s);
-        }
-    }
-
-    #[test]
     fn an_argument_left_out_has_its_default() {
         assert_eq!((status_or(&Value::Undefined, 303), status_or(&308.into(), 303)), (303, 308));
         assert_eq!(status_or(&Value::Null, 303), 500);
@@ -2288,6 +2297,9 @@ mod tests {
             Item::Many(Value::array(vec![Value::from(1), Value::from(2)])),
         ]);
         assert_eq!(arr.to_json().unwrap(), "[0,1,2]");
+        // A list that something else has keeps its items.
+        let copy = spread_array(vec![Item::Many(arr.clone())]);
+        assert_eq!((copy.to_json(), arr.items().len()), (arr.to_json(), 3));
         assert_eq!(entries(&a).to_json().unwrap(), r#"[["x",1],["y",2]]"#);
     }
 

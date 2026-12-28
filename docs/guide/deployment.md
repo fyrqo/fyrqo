@@ -896,7 +896,9 @@ fractions included (`?cpu=0.5`), and anything else answers 400.
   [pprof](https://docs.rs/pprof)'s sampling profiler (Linux and macOS), which costs nothing until a profile is asked
   for. The download
   is a gzipped pprof profile (`.pb.gz`): `go tool pprof -http=: fyrqo-rust-….pb.gz`, or load it in
-  [Speedscope](https://www.speedscope.app). A build without `cpu: true` answers 501, and so does one with
+  [Speedscope](https://www.speedscope.app). Time in the system's C library (`malloc`, `memcpy`, calls of the kernel)
+  shows under the name of the function there and without its callers, on a thread named `all threads`: a stack can't be
+  walked safely from inside it. A build without `cpu: true` answers 501, and so does one with
   `heap: true`: the two profilers can stop each other, and the server with them.
 
 ```ts

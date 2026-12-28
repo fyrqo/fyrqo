@@ -1,4 +1,5 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
+
 import { LANG, RENDER_TIMEOUT } from '#config/defaults'
 import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
@@ -23,6 +24,7 @@ import { dataOf, wrongStatus } from '#router/answers'
 import type { FolderParams } from '#router/match'
 import { type Access, admission, admitted } from './access.ts'
 import type { App, AppOptions } from './app-types.ts'
+import { platformOf } from './context-parts.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import {
   clientNavigation,
@@ -575,7 +577,7 @@ export async function fromThrown(
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
   const message = known ? e.message : dev && e instanceof Error ? e.message : 'Something went wrong'
-  const paged = Boolean(route?.page) || pagesServed(ctx.platform)
+  const paged = Boolean(route?.page) || pagesServed(platformOf(ctx))
   if (!paged || !wantsHtml(ctx.request)) {
     const answer = withHeaders(errorJson(status, message), headers)
     // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.

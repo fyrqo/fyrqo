@@ -18,6 +18,7 @@ import {
   waitUntil,
 } from './cache.ts'
 import { cacheIo } from './cache-io.ts'
+import { platformOf } from './context-parts.ts'
 import { typedHeaders, utf8Text } from './kept-body.ts'
 import { endRequest } from './request-end.ts'
 import { runInRequest } from './runtime.ts'
@@ -226,7 +227,7 @@ export function responseCache(o: ResponseCacheOptions): {
    */
   function arm(key: string, route: CachedRoute, ctx: RequestContext): void {
     const every = route.rule.every
-    const timer = timerOf(ctx.platform)
+    const timer = timerOf(platformOf(ctx))
     if (every === undefined || !timer || timers.has(key)) return
     const cancel = timer(every * 1000, () => {
       timers.delete(key)
@@ -262,7 +263,7 @@ export function responseCache(o: ResponseCacheOptions): {
     data.set(URL_KEY, new URL(route.url))
     data.set(I18N_KEY, o.localeOf(ctx))
     data.set(STORES_KEY, new Map())
-    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(ctx.platform, task))
+    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platformOf(ctx), task))
     const gone = (found: unknown): void => {
       if (behind && ends(found) && current(key, id)) forget(key, route, ctx)
     }
@@ -362,7 +363,7 @@ export function responseCache(o: ResponseCacheOptions): {
       // A render goes on for the others and the cache when the route's `timeout` answers the request that began it.
       const begin = (): Render['run'] => {
         const run = regenerate(key, route, ctx)
-        waitUntil(ctx.platform, run.done)
+        waitUntil(platformOf(ctx), run.done)
         return run
       }
       if (o.dev) {
@@ -388,7 +389,7 @@ export function responseCache(o: ResponseCacheOptions): {
             arm(key, route, ctx)
             return send(entry, 'HIT')
           }
-          waitUntil(ctx.platform, refresh(key, route, ctx))
+          waitUntil(platformOf(ctx), refresh(key, route, ctx))
           return send(entry, 'STALE')
         }
         if ((uncacheable.get(key)?.until ?? 0) > Date.now()) return alone()

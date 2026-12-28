@@ -86,6 +86,25 @@ impl Value {
         if self.is_nullish() { Err(no_member(self, name)) } else { Ok(self.get(name)) }
     }
 
+    /// The same for code that only looks at it, which needs no copy of what an object has. `made`: holds anything else.
+    ///
+    /// # Errors
+    /// A `TypeError` for `null` and `undefined`.
+    #[inline]
+    pub fn lend<'a>(&'a self, name: &str, made: &'a mut Value) -> Result<&'a Value, Fault> {
+        if self.is_nullish() { Err(no_member(self, name)) } else { Ok(self.lend_of(name, made)) }
+    }
+
+    /// The same of a value that is there.
+    #[inline]
+    pub fn lend_of<'a>(&'a self, name: &str, made: &'a mut Value) -> &'a Value {
+        if let Value::Object(fields) = self {
+            return fields.get(name).unwrap_or(super::items::NOTHING);
+        }
+        *made = self.get(name);
+        made
+    }
+
     /// `v[key]`, of a value that may be missing.
     ///
     /// # Errors
@@ -179,6 +198,23 @@ mod tests {
             assert!(matches!(there.read_at(&Value::Null), Ok(Value::Undefined)));
         }
         assert_eq!(Value::str("ab").read("length").unwrap().to_js_string(), "2");
+    }
+
+    #[test]
+    fn a_member_that_is_lent_is_the_one_that_is_read() {
+        let object = Value::object([("a", Value::from(1)), ("length", Value::str("own")), ("none", Value::Undefined)]);
+        let list = Value::array(vec![Value::from(1), Value::from(2)]);
+        for v in [object, list, Value::str("é😀"), Value::from(5), Value::from(true), Value::Null, Value::Undefined]
+        {
+            for name in ["a", "length", "none", "0", "1", "other", "toString"] {
+                let (mut made, read) = (Value::Undefined, v.read(name));
+                let lent = v.lend(name, &mut made).map(Value::to_json);
+                match (lent, read) {
+                    (Ok(lent), Ok(read)) => assert_eq!(lent, read.to_json(), "{name}"),
+                    (lent, read) => assert_eq!(lent.unwrap_err().to_string(), read.unwrap_err().to_string()),
+                }
+            }
+        }
     }
 
     #[test]

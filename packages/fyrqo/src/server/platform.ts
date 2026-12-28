@@ -7,6 +7,7 @@ import { isRecord } from '#config/guards'
 import { PLAIN_KEY } from '#config/keys-server'
 import { madeOf } from '#config/made'
 import type { TlsInfo, TlsPeer } from '#router'
+import { platformOf } from './context-parts.ts'
 
 /** A field of an object the host passed, or `undefined`. */
 export function field(o: unknown, key: string): unknown {
@@ -54,7 +55,7 @@ export function forCopy(request: Request): Request {
  * passes, `prerender`), or the server a copy. Nothing in a request says it, so no visitor can.
  */
 export const prerenders = (of: { request: Request; platform?: unknown }): boolean =>
-  field(of.platform, 'prerender') === true || copies.has(of.request)
+  field(platformOf(of), 'prerender') === true || copies.has(of.request)
 
 /** What a host's platform has for every request alike: `env`, `waitUntil`, Fyrqo's server's timer; Netlify's site. */
 const HOST_FIELDS = ['env', 'host', 'timer', 'waitUntil', 'account', 'deploy', 'server', 'site']

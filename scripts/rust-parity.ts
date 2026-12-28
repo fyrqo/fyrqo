@@ -55,7 +55,7 @@ if (crates.some((c) => c.exports.length > 0)) {
 process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
 // Bun leaves the type of a text out of a response's headers, which the standard and the native server have.
 const { noteResponses, standardText } = await import('../packages/fyrqo/src/config/made.ts')
-noteResponses(standardText)
+noteResponses({ typeOf: standardText })
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
   handler: (r: Request, platform?: unknown) => Promise<Response>
 }
@@ -192,6 +192,10 @@ const basicCases: Case[] = [
   { path: '/counter', headers: html },
   // The children of an island between their marks: one, several, text, an island, nothing, and where only text can be.
   { path: '/panels', headers: html },
+  // Lists, conditions and templates, which the Rust build writes straight into the page: with rows, a few, and none.
+  { path: '/markup', headers: html },
+  { path: '/markup?rows=1', headers: html },
+  { path: '/markup?rows=0', headers: html },
   { path: '/news', headers: html },
   // `revalidate.query`: a copy for the named parameters, whatever else the address has and in which order.
   { path: '/news/archive?ref=mail&sort=old&page=2', headers: html },

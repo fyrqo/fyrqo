@@ -3,6 +3,7 @@
  * `Idempotency-Key` gets the first answer again instead of running twice. Stored in `ctx.kv`; the Rust runtime
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
+
 import {
   IDEMPOTENCY_KV_PREFIX,
   IDEMPOTENCY_MAX_BYTES,
@@ -18,6 +19,7 @@ import { type ClientKeys, paced } from '#data'
 import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
+import { platformOf } from './context-parts.ts'
 import { cookieNamed } from './cookies.ts'
 import { typedHeaders, utf8Text } from './kept-body.ts'
 import { type HttpError, refusal, UNSAFE } from './responses.ts'
@@ -175,7 +177,7 @@ function replays(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
     for (let held = claims.get(name); held; held = claims.get(name)) {
       if (await held.run.goesOn()) {
         // A Worker warns of a promise that settles after a request which looked at it has ended: this one lasts as long.
-        waitUntil(ctx.platform, held.run.ended)
+        waitUntil(platformOf(ctx), held.run.ended)
         throw conflict(ctx, held.f !== f)
       }
       // The host ended its request on the way. The note in the store still says how long to wait.
@@ -194,7 +196,7 @@ function replays(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
     }
     claims.set(name, mine)
     // The client that lost its connection comes again for this answer.
-    waitUntil(ctx.platform, mine.run.done)
+    waitUntil(platformOf(ctx), mine.run.done)
     return mine.run.result()
   }
 }
@@ -206,7 +208,8 @@ async function replay(
   ttl: number,
   run: () => Promise<Response>,
 ): Promise<Response> {
-  const { kv, platform } = ctx
+  const { kv } = ctx
+  const platform = platformOf(ctx)
   const id = ANSWERS + name
   const note = NOTES + name
   const [answered, begun] = await Promise.all([kv.get<Stored>(id), kv.get<Stored>(note)])

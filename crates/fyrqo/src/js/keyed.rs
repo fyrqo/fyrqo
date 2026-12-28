@@ -36,7 +36,8 @@ impl Hash for Key {
             // Every `NaN` is one key, and `-0` is `0`.
             Value::Number(n) if n.is_nan() => return f64::NAN.to_bits().hash(to),
             Value::Number(n) => return (n + 0.0).to_bits().hash(to),
-            Value::String(text) | Value::Html(text) => return text.hash(to),
+            Value::String(text) => return text.hash(to),
+            Value::Html(text) => return text.hash(to),
             Value::Url(url) => return url.href().hash(to),
             // Told apart by `===` alone.
             Value::Promise(_) => return,

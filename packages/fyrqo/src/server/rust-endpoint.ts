@@ -3,9 +3,11 @@
  * runs in an addon or a Wasm module, so the request goes there as JSON. What the function did to it comes back, and is
  * done here to the real one. `crates/fyrqo/src/endpoint.rs` is the other side.
  */
+
 import type { RequestContext, Session } from '#router'
 import { buffered } from '#router/codecs'
 import { revalidatePath, revalidateTag } from './cache.ts'
+import { platformOf } from './context-parts.ts'
 import { field } from './platform.ts'
 import { clientAddress, traceIdOf } from './request-context.ts'
 import { error } from './responses.ts'
@@ -86,7 +88,8 @@ function whyOf(read: () => unknown): string {
 /** The request as Rust gets it. */
 function given(ctx: RequestContext): Record<string, unknown> {
   const inner = innerOf(ctx)
-  const { request, platform } = ctx
+  const { request } = ctx
+  const platform = platformOf(ctx)
   const lost: Record<string, string> = {}
   const country = field(platform, 'country') ?? field(field(platform, 'cf'), 'country')
   return {

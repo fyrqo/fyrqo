@@ -6,6 +6,7 @@ import {
   SVG_ELEMENTS,
 } from '../../src/compiler/html.ts'
 import { CompileError, compile } from '../../src/compiler/index.ts'
+import { escapeHtml, part } from '../../src/server/runtime.ts'
 
 const dom = (src: string) => compile(src, 'x.tsx', { mode: 'dom', id: 'src/x.tsx' })
 const ssr = (src: string) => compile(src, 'x.tsx', { mode: 'ssr', id: 'src/x.tsx' })
@@ -324,9 +325,45 @@ describe('ssr mode', () => {
 
   test('writes an attribute that is always a text as markup', () => {
     const { code } = ssr('export const A = (p) => <li className={`row ${p.kind}`} title={p.t} />')
-    expect(code).toContain(
-      '<li class="${_$escapeHtml(`row ${p.kind}`)}"${_$ssrAttr("title", p.t)}>',
+    expect(code).toContain('<li class="row ${_$part(p.kind)}"${_$ssrAttr("title", p.t)}>')
+  })
+
+  test('the words of a template in an attribute are markup, and what stands between is escaped by itself', () => {
+    const { code } = ssr(
+      'export const A = (p) => <li title={`"a" & \\n<${p.a}${p.b}\'>`} id={`${p.id}`} />',
     )
+    expect(code).toContain(
+      ' title="&quot;a&quot; &amp; \\n&lt;${_$part(p.a)}${_$part(p.b)}&#39;&gt;" id="${_$part(p.id)}"',
+    )
+    const run = new Function(
+      '_$ssr',
+      '_$part',
+      `${code.slice(code.indexOf('export')).replace('export const A =', 'return')}`,
+    )
+    const values = [
+      0,
+      -0,
+      1e21,
+      Number.NaN,
+      5n,
+      null,
+      undefined,
+      true,
+      '<b>',
+      "'",
+      '&amp;',
+      '',
+      'x'.repeat(50) + '"',
+      [1, '<'],
+      { toString: () => '"o"' },
+    ]
+    const draw = run((html: string) => html, part)
+    for (const a of values)
+      for (const b of values)
+        expect(draw({ a, b, id: a })).toBe(
+          `<li title="${escapeHtml(`"a" & \n<${a}${b}'>`)}" id="${escapeHtml(`${a}`)}"></li>`,
+        )
+    expect(() => draw({ a: Symbol('s'), b: 1, id: 1 })).toThrow(TypeError)
   })
 
   test('marks dynamic children for hydration, except in raw text elements', () => {

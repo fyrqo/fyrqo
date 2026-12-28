@@ -2,6 +2,7 @@
  * Reads and writes of the response cache's store. A cache is a help, never a condition: a store that fails, or does
  * not answer in time, costs a render and one line in the log, never the visitor's answer. Nobody waits for a write.
  */
+
 import {
   CACHE_READ_TIMEOUT,
   CACHE_TTL_MAX,
@@ -11,6 +12,7 @@ import {
 import { isThenable } from '#core'
 import type { RequestContext } from '#router'
 import { type CacheEntry, type CacheStore, waitUntil } from './cache.ts'
+import { platformOf } from './context-parts.ts'
 
 /** The copy this instance made last for a key, until the store is done with it. */
 export interface Writing {
@@ -176,7 +178,7 @@ export function cacheIo(store: CacheStore, max: number, report: Report): CacheIo
         .finally(() => {
           if (writes.get(key) === mine) writes.delete(key)
         })
-      waitUntil(ctx.platform, mine.done)
+      waitUntil(platformOf(ctx), mine.done)
     },
     drop(key, ctx) {
       const before = writes.get(key)
@@ -190,7 +192,7 @@ export function cacheIo(store: CacheStore, max: number, report: Report): CacheIo
         .finally(() => {
           if (writes.get(key) === mine) writes.delete(key)
         })
-      waitUntil(ctx.platform, mine.done)
+      waitUntil(platformOf(ctx), mine.done)
     },
   }
 }

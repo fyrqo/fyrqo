@@ -36,8 +36,8 @@ test('a custom element gets its data from the HTML', () => {
   const code = emit(
     'export default function P(props: { rows: number[]; t: string }) { return <x-table rows={props.rows}><b title={props.t} /></x-table> }',
   )
-  expect(code).toContain('r.attr("rows", &')
-  expect(code).toContain('fyrqo::html::attr("title", &')
+  expect(code).toContain('r.attr_into(&mut __h, "rows", v_props.lend_of("rows", ')
+  expect(code).toContain('fyrqo::html::attr_into(&mut __h, "title", ')
 })
 
 test('expressions use JS semantics', () => {
@@ -54,7 +54,7 @@ test('raw text elements hold no hydration markers', () => {
   const code = emit(
     'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
   )
-  expect(code).toContain('fyrqo::html::text_into(&mut __h, &v_props')
+  expect(code).toContain('fyrqo::html::text_into(&mut __h, v_props')
   expect(code).not.toContain('r.hole(')
 })
 
@@ -675,11 +675,11 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
   expect(code).toContain(
     `pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::js::from_json(${JSON.stringify(JSON.stringify(image))}))) }`,
   )
-  expect(code).toContain(
-    'fyrqo::image::render(&r, &fyrqo::Value::fields(vec![(fyrqo::js::Key::fixed("src"), super::m_',
+  expect(code).toMatch(
+    /fyrqo::image::render\(&r, &fyrqo::Value::record\(\{ static NAMES: \[fyrqo::js::Key; \d\] = \[fyrqo::js::Key::fixed\("src"\), .*?&NAMES \}, \[super::m_/,
   )
-  expect(code).toContain('::file_hero()?.clone())')
-  expect(code).toContain('(fyrqo::js::Key::fixed("sizes"), fyrqo::Value::str("50vw"))')
+  expect(code).toContain('::file_hero()?.clone(), ')
+  expect(code).toMatch(/fyrqo::js::Key::fixed\("sizes"\).*fyrqo::Value::str\("50vw"\)/)
   // Without the build (portability checks), an image import is `undefined`.
   expect(emit(source)).toContain(
     "pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::Value::Undefined)) }",
@@ -1434,7 +1434,7 @@ test('a handler that is chosen, or made of another function, is left out like an
  const soon = (fn) => later(fn, 1)
  export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
   const plain = page('')
-  expect(plain).toMatch(/"onSale"\), [\w:]*f_price\(/)
+  expect(plain).toMatch(/fixed\("onSale"\)\]; &NAMES \}, \[[\w:]*f_price\(/)
   for (const handler of [
     'p.readonly ? undefined : () => go(1)',
     'p.can && (() => go(1))',
@@ -1455,7 +1455,7 @@ test('data of an on… prop reaches the component, or stops the build, when its 
  ${before}
  export default function Page(p) { return <Badge onSale={${value}} /> }`
   expect(emit(page('untrack(() => p.sale)'))).toContain(
-    '(fyrqo::js::Key::fixed("onSale"), v_p.get("sale"))',
+    '[fyrqo::js::Key::fixed("onSale")]; &NAMES }, [v_p.get("sale")])',
   )
   const refused = (source: string): string[] => {
     const clientOnlyIslands: string[] = []

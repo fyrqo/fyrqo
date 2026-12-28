@@ -154,9 +154,36 @@ const LOOPS = [
   'let left = 3; const all = d.xs.map((x) => { while (left > 0) { left--; if (left % 2) return [x, left] } return x }); return [all, left]',
 ]
 
+/** The text of numbers: random ones of each kind that a runtime may have a quicker way for, and those at the edges. */
+function numbers(at: number): string {
+  const next = random(at)
+  const whole = (below: number): number => Math.floor(next() * below)
+  const bits = new DataView(new ArrayBuffer(8))
+  const kinds: (() => number)[] = [
+    () => {
+      bits.setUint32(0, whole(2 ** 32))
+      bits.setUint32(4, whole(2 ** 32))
+      return bits.getFloat64(0)
+    },
+    () => whole(1000),
+    () => whole(2 ** 53) * 2 ** whole(12),
+    () => whole(2 ** 40) / 1000,
+    () => whole(1e6) / 100 + (whole(2) ? 0 : 2 ** -40),
+    () => whole(1e4) / 7,
+    () => 10 ** (whole(50) - 25) * (1 + whole(3)),
+    () => Number(`${whole(1e6)}e-${whole(12)}`),
+  ]
+  const edges = [0, 1e21, 1e21 - 2 ** 17, 1e-6, 1e-7, 2 ** 53, 2 ** 53 - 1, 2 ** 53 + 2, 5e-324]
+  const random200 = Array.from({ length: 200 }, (_, i) => kinds[i % kinds.length]?.() ?? 0)
+  const all = [...edges, 1e15, 1e12 + 0.001, 0.1 + 0.2, 1.7976931348623157e308, ...random200]
+  const list = all.filter(Number.isFinite).map((n) => (Object.is(n, -0) ? '-0' : String(n)))
+  return `return [NaN, 1 / 0, -0, ${list.join(', ')}].map((n) => [String(n), \`\${-n}\`, 'n' + n / 8, n])`
+}
+
 const programs = new Programs(Number(flags.seed))
 const bodies = [...methodCalls(), ...NAMED, ...LOOPS, ...COLLECTIONS, ...HARD]
 for (let i = 0; i < 60; i++) bodies.push(changes(Number(flags.seed) * 1000 + i))
+for (let i = 0; i < 10; i++) bodies.push(numbers(Number(flags.seed) * 1000 + i))
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
 const loops = new Loops(Number(flags.seed))
 for (let i = 0; i < Number(flags.loops); i++) bodies.push(loops.program())

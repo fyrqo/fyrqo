@@ -9,22 +9,67 @@ import { endSocket } from '../end-socket.ts'
 import type { NodeRequest } from './node.ts'
 
 export interface RequestBody {
-  stream: ReadableStream<Uint8Array>
+  /** Made when something reads the body. Once: a stream is read once. */
+  stream(): ReadableStream<Uint8Array>
+  /** All of it at once, in place of the stream. */
+  whole(): Promise<Uint8Array<ArrayBuffer>>
   /** Whether more is to come than the server reads for nothing: then the connection ends with the answer. */
   tooLong(): boolean
   /** Call it with the answer's status, once the whole answer is written. */
   answered(status: number): void
 }
 
-type Reader = ReadableStreamDefaultController<Uint8Array>
+/** Who takes the pieces: the stream, or `whole`. */
+type Reader = Pick<ReadableStreamDefaultController<Uint8Array>, 'enqueue' | 'close' | 'error'>
 
 const dropped = (): Error =>
   new Error("The request's body was dropped after the answer: read it before you answer")
+
+/** The app's side of a body. */
+interface Side {
+  /** `to` gets the pieces from here on. */
+  take(to: Reader): void
+  /** `to` is ready for the next one. */
+  pull(to: Reader): void
+  /** The app wants no more. */
+  leave(): void
+}
+
+/** Nothing is read ahead: a body the app never asks for stays where it is. */
+const streamOf = ({ take, pull, leave }: Side): ReadableStream<Uint8Array> =>
+  new ReadableStream({ start: take, pull, cancel: leave }, { highWaterMark: 0 })
+
+const wholeOf = ({ take, pull }: Side): Promise<Uint8Array<ArrayBuffer>> =>
+  new Promise((resolve, reject) => {
+    const pieces: Uint8Array[] = []
+    const to: Reader = {
+      enqueue(piece) {
+        if (piece) pieces.push(piece)
+        pull(to)
+      },
+      close: () => resolve(joined(pieces)),
+      error: reject,
+    }
+    take(to)
+    pull(to)
+  })
+
+function joined(pieces: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const all = new Uint8Array(pieces.reduce((size, piece) => size + piece.byteLength, 0))
+  let at = 0
+  for (const piece of pieces) {
+    all.set(piece, at)
+    at += piece.byteLength
+  }
+  return all
+}
 
 /** `req`'s body. When the client leaves halfway, `client` aborts, and the app's read fails with that abort. */
 export function requestBody(req: NodeRequest, client: AbortController): RequestBody {
   /** The app's side of the stream, until it has everything or gets no more. */
   let app: Reader | undefined
+  /** The answer has gone out, and what the app has not begun to read is dropped. */
+  let over = false
   let listening = false
   /** The app waits for a piece. */
   let waiting = false
@@ -79,38 +124,42 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
   }
   /** The app gets no more: the rest is read for nothing. */
   const drop = (): void => {
+    over = true
     finish((to) => listening && to.error(dropped()))
     listen()
     req.resume()
   }
+  const side: Side = {
+    take(to) {
+      if (!over) app = to
+    },
+    pull(to) {
+      if (!app) to.error(dropped())
+      else if (!listening && (req.destroyed || req.aborted)) gone()
+      else {
+        clearTimeout(pause)
+        waiting = true
+        listen()
+        req.resume()
+      }
+    },
+    leave() {
+      app = undefined
+      drop()
+    },
+  }
   return {
-    // Nothing is read ahead: a body the app never asks for stays where it is.
-    stream: new ReadableStream<Uint8Array>(
-      {
-        start(controller) {
-          app = controller
-        },
-        pull(controller) {
-          if (!app) return controller.error(dropped())
-          if (!listening && (req.destroyed || req.aborted)) return gone()
-          clearTimeout(pause)
-          waiting = true
-          listen()
-          req.resume()
-        },
-        cancel() {
-          app = undefined
-          drop()
-        },
-      },
-      { highWaterMark: 0 },
-    ),
+    stream: () => streamOf(side),
+    whole: () => wholeOf(side),
     tooLong: () =>
       !req.stream && !req.complete && Number(req.headers['content-length']) > BODY_LIMIT,
     answered(status) {
       if (req.complete) {
         // Nobody waits behind it. Node itself drops what the app has not begun to read.
-        if (!listening) app = undefined
+        if (!listening) {
+          over = true
+          app = undefined
+        }
         return
       }
       answered = true

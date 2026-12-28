@@ -46,5 +46,15 @@ function read(href: string): string | undefined {
   return PLAIN.test(path) ? path : undefined
 }
 
+/** What `URL` leaves as it is in a query: it writes blanks, controls, quotes, `#`, `<`, `>` and all past ASCII anew. */
+const PLAIN_QUERY = /^[\w!$%&()*+,\-./:;=?@[\\\]^`{|}~]*$/
+
+/** Whether `URL` would write `href` as it is. */
+export function isPlain(href: string): boolean {
+  if (plainPath(href) === undefined) return false
+  const query = href.indexOf('?')
+  return query < 0 || PLAIN_QUERY.test(href.slice(query))
+}
+
 /** The path of the address `href`, as `URL` reads it. */
 export const pathnameOf = (href: string): string => plainPath(href) ?? new URL(href).pathname

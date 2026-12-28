@@ -286,11 +286,14 @@ async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
     );
     let auth = [("authorization", "Bearer t")];
     let busy = std::thread::spawn(|| {
-        // Something to sample.
+        // Something to sample, in this code and in the system's library.
         let end = std::time::Instant::now() + std::time::Duration::from_millis(400);
-        let mut x = 0f64;
+        let (mut x, from, mut to) = (0f64, vec![1u8; 1 << 16], vec![0u8; 1 << 16]);
         while std::time::Instant::now() < end {
-            x = std::hint::black_box((x + 1.0).sqrt());
+            for _ in 0..10_000 {
+                x = std::hint::black_box((x + 1.0).sqrt());
+            }
+            std::hint::black_box(&mut to).copy_from_slice(std::hint::black_box(&from));
         }
         x
     });
@@ -312,6 +315,9 @@ async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
     // pprof's sample types are in the profile's string table.
     let has = |needle: &[u8]| proto.windows(needle.len()).any(|w| w == needle);
     assert!(has(b"samples") && has(b"nanoseconds"), "{} bytes", proto.len());
+    // The samples in the system's library are there too: without them every other share is too large.
+    #[cfg(all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    assert!(has(b"libc.so.6") && has(b"all threads"));
     // Once it ended, the next one runs; its seconds percent-encoded (`0.05`) read as `URLSearchParams` reads them.
     assert_eq!(s.fetch(get("/_fyrqo/profile?cpu=0%2E05", &auth), None).await.status(), 200);
 }

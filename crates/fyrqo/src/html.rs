@@ -87,7 +87,16 @@ fn write(out: &mut String, v: &Value, marks: bool) {
                 out.push_str("<!--}-->");
             }
         }
+        other => string_into(out, other),
+    }
+}
+
+/// `String(v)`, escaped: what a template literal has at this place.
+pub fn string_into(out: &mut String, v: &Value) {
+    match v {
         Value::String(text) => escape_into(out, text),
+        // Nothing in the text of a number is escaped.
+        Value::Number(n) => crate::js::write_number(out, *n),
         other => escape_into(out, &other.to_js_string()),
     }
 }
@@ -115,34 +124,40 @@ fn kebab(key: &str) -> String {
 
 /// One attribute with its leading space, or nothing (`ssrAttr`).
 pub fn attr(name: &str, value: &Value) -> String {
-    attribute(name, value, false)
+    let mut out = String::new();
+    attr_into(&mut out, name, value);
+    out
+}
+
+/// The same at the end of `out`.
+pub fn attr_into(out: &mut String, name: &str, value: &Value) {
+    attribute(out, name, value, false);
 }
 
 /// `data`: an array or an object is written as JSON, for a custom element that gets its data from the HTML.
-pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
+pub(crate) fn attribute(out: &mut String, name: &str, value: &Value, data: bool) {
     if let Value::Children(c) = value {
-        return attribute(name, &c.value, data);
+        return attribute(out, name, &c.value, data);
     }
     let name = if name == "className" { "class" } else { name };
-    // Nearly all are a text.
-    if let Value::String(text) = value {
-        return quoted(name, text);
-    }
-    let v = match (name, value) {
+    match (name, value) {
+        // Nearly all are a text or a number.
+        (_, Value::String(text)) => quoted(out, name, text),
+        (_, Value::Number(_)) => around(out, name, |out| string_into(out, value)),
         ("class", Value::Array(items)) => {
-            Value::str(items.iter().filter(|v| v.truthy()).map(Value::to_js_string).collect::<Vec<_>>().join(" "))
+            let names = items.iter().filter(|v| v.truthy()).map(Value::to_js_string);
+            quoted(out, name, &names.collect::<Vec<_>>().join(" "));
         }
         ("class", Value::Object(o)) => {
             let names = crate::js::own_properties(o).filter(|(_, v)| v.truthy()).map(|(k, _)| k.as_str());
-            Value::str(names.collect::<Vec<_>>().join(" "))
+            quoted(out, name, &names.collect::<Vec<_>>().join(" "));
         }
-        ("style", Value::Object(o)) => Value::str(
-            crate::js::own_properties(o)
+        ("style", Value::Object(o)) => {
+            let rules = crate::js::own_properties(o)
                 .filter(|(_, v)| !v.is_nullish() && !matches!(v, Value::Bool(false)))
-                .map(|(k, v)| format!("{}:{}", kebab(k), v.to_js_string()))
-                .collect::<Vec<_>>()
-                .join(";"),
-        ),
+                .map(|(k, v)| format!("{}:{}", kebab(k), v.to_js_string()));
+            quoted(out, name, &rules.collect::<Vec<_>>().join(";"));
+        }
         // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off.
         (n, Value::Bool(b))
             if n.to_ascii_lowercase().starts_with("aria-")
@@ -151,36 +166,29 @@ pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
                     "draggable" | "spellcheck" | "contenteditable" | "writingsuggestions"
                 ) =>
         {
-            Value::str(if *b { "true" } else { "false" })
+            quoted(out, name, if *b { "true" } else { "false" });
         }
-        _ => value.clone(),
-    };
-    match v {
-        Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
-        Value::Bool(true) => format!(" {name}"),
-        Value::Object(_) | Value::Array(_) if data => quoted(name, &v.to_json().unwrap_or_default()),
+        (_, Value::Bool(true)) => {
+            out.push(' ');
+            out.push_str(name);
+        }
+        (_, Value::Object(_) | Value::Array(_)) if data => quoted(out, name, &value.to_json().unwrap_or_default()),
         // An object for any other attribute is a custom element's property, set in the browser.
-        Value::Object(_)
-        | Value::Array(_)
-        | Value::Html(_)
-        | Value::Promise(_)
-        | Value::File(_)
-        | Value::Response(_)
-        | Value::Error(_)
-        | Value::Url(_) => String::new(),
-        v => quoted(name, &v.to_js_string()),
+        _ => {}
     }
 }
 
-/// ` name="text"`, in one piece of memory where nothing in it is escaped.
-fn quoted(name: &str, text: &str) -> String {
-    let mut out = String::with_capacity(name.len() + text.len() + 4);
+/// ` name="…"`, with what `write` writes between the quotes.
+fn around(out: &mut String, name: &str, write: impl FnOnce(&mut String)) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    escape_into(&mut out, text);
+    write(out);
     out.push('"');
-    out
+}
+
+fn quoted(out: &mut String, name: &str, text: &str) {
+    around(out, name, |out| escape_into(out, text));
 }
 
 /// A props object as attributes, skipping events, refs, children and `client:*` (`ssrSpread`).
@@ -199,7 +207,7 @@ pub(crate) fn element_attrs(props: &Value, tag: &str, selection: bool, data: boo
         {
             continue;
         }
-        out.push_str(&attribute(if key == "htmlFor" { "for" } else { &key }, &v, data));
+        attribute(&mut out, if key == "htmlFor" { "for" } else { &key }, &v, data);
     }
     out
 }
@@ -224,7 +232,7 @@ pub(crate) fn tag_into<'a>(out: &mut String, name: &str, attrs: impl IntoIterato
     out.push('<');
     out.push_str(name);
     for (name, value) in attrs {
-        out.push_str(&quoted(name, value));
+        quoted(out, name, value);
     }
     out.push('>');
 }
@@ -276,11 +284,16 @@ mod tests {
         assert_eq!(attr("aria-expanded", &Value::Bool(true)), " aria-expanded=\"true\"");
         assert_eq!(attr("data", &Value::object([("a", 1.into())])), "");
         // Data for a custom element outside an island. Its `class` and `style` are written as everywhere.
+        let data = |name: &str, value: Value| {
+            let mut out = String::new();
+            attribute(&mut out, name, &value, true);
+            out
+        };
         assert_eq!(
-            attribute("data", &Value::array(vec![Value::object([("a", "\"<b>".into())])]), true),
+            data("data", Value::array(vec![Value::object([("a", "\"<b>".into())])])),
             " data=\"[{&quot;a&quot;:&quot;\\&quot;&lt;b&gt;&quot;}]\""
         );
-        assert_eq!(attribute("class", &Value::object([("on", Value::Bool(true))]), true), " class=\"on\"");
+        assert_eq!(data("class", Value::object([("on", Value::Bool(true))])), " class=\"on\"");
         assert_eq!(attr("title", &"a\"b".into()), " title=\"a&quot;b\"");
         let props =
             Value::object([("htmlFor", "x".into()), ("onClick", 1.into()), ("children", 1.into()), ("id", "i".into())]);
@@ -297,6 +310,19 @@ mod tests {
         ]);
         assert_eq!(spread(&hostile), " title=\"t\" on=\"y\"");
         assert_eq!(esc(&Value::array(vec![Value::html("<b>"), "<".into(), Value::Null, 0.into()])), "<b>&lt;0");
+    }
+
+    #[test]
+    fn a_value_written_into_a_page_is_its_escaped_text() {
+        let list = Value::array(vec![Value::str("<a>"), Value::Null, Value::from(2)]);
+        for v in [list, Value::str("a & \"b\""), Value::from(-0.0), Value::from(1e21), Value::from(0.5), Value::Null] {
+            let mut out = "x".to_string();
+            string_into(&mut out, &v);
+            assert_eq!(out, format!("x{}", escape(&v.to_js_string())));
+            let mut out = "x".to_string();
+            attr_into(&mut out, "title", &v);
+            assert_eq!(out, format!("x{}", attr("title", &v)));
+        }
     }
 
     #[test]

@@ -13,5 +13,7 @@ export const COMPRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.com
 export const BODY_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.body')
 /** On an answer whose body is all there: what it is made of (`./made.ts`). */
 export const MADE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.made')
+/** On a request of the host's: gives the same for another address (`readdressed`). */
+export const READDRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.readdress')
 /** On a server's own platform object: makes the plain one that an app gets as `ctx.platform`. */
 export const PLAIN_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.plain')

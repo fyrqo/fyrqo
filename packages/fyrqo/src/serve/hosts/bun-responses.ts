@@ -7,4 +7,6 @@ import { noteResponses } from '#config/made'
 
 const forgets = typeof Bun !== 'undefined' && Bun.semver.satisfies(Bun.version, '<1.5.0')
 
-noteResponses(forgets ? (text) => (text ? 'text/plain;charset=utf-8' : undefined) : undefined)
+noteResponses({
+  typeOf: forgets ? (text) => (text ? 'text/plain;charset=utf-8' : undefined) : undefined,
+})

@@ -1,4 +1,5 @@
 /** Shared rendering of cacheable pages and endpoints, including CDN invalidation. */
+
 import { readEnv } from '#config'
 import { CACHE_GUARDED, CACHE_MAX_ENTRIES, CACHE_PAGE, REVALIDATE_STALE } from '#config/defaults'
 import { readLate } from '#config/read-late'
@@ -21,6 +22,7 @@ import type { BuiltinCode } from './builtins.ts'
 import { cacheStore, isCacheStore, namedQuery, notShared } from './cache.ts'
 import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
+import { platformOf } from './context-parts.ts'
 import { needsCredential, operationOf } from './contract.ts'
 import { createCookies, headerSetter } from './cookies.ts'
 import { localeState } from './i18n.ts'
@@ -83,7 +85,7 @@ function shared(
     search,
     route: ctx.route,
     locale: ctx.locale,
-    platform: hostPlatform(sharedPlatform(ctx.platform)),
+    platform: hostPlatform(sharedPlatform(platformOf(ctx))),
     tls: platformTls(undefined),
     audit: (event: string, details: Record<string, unknown> = {}) =>
       writeAudit(event, details, idOf(), null, locals, undefined),
@@ -170,7 +172,7 @@ function namedBy(
   if (!query) return { url: ctx.url, told: undefined, search: () => ({ value: ctx.search }) }
   const url = new URL(ctx.url)
   url.search = namedQuery(ctx.url.search, query)
-  const vary = field(ctx.platform, 'varyByQuery')
+  const vary = field(platformOf(ctx), 'varyByQuery')
   // With `query` routing the language is in the query, and a copy has one language.
   const own = i18n?.o.routing === 'query' ? [...query, i18n.o.queryParam] : query
   return {

@@ -222,10 +222,11 @@ export const of = (id) => STOCK[id]`)
   ])
   // More code than data, or data that is short.
   const codes = Array.from({ length: 200 }, (_, i) => `a_rather_long_name_${i}: KG + ${i}`)
-  for (const list of [`{ id: 1, ${codes} }`, `[{ id: 1, at: KG + '${text}' }]`])
-    expect(code(list)).toMatch(
-      new RegExp(`${value}::fields\\(vec!\\[\\(fyrqo::js::Key::fixed\\("id"\\)`),
-    )
+  const [many, few] = [`{ id: 1, ${codes} }`, `[{ id: 1, at: KG + '${text}' }]`].map(code)
+  expect(many).toContain(`${value}::fields(vec![(fyrqo::js::Key::fixed("id"), `)
+  expect(few).toContain(
+    `${value}::record({ static NAMES: [fyrqo::js::Key; 2] = [fyrqo::js::Key::fixed("id"), `,
+  )
 })
 
 test('a `.json` file is the value it holds, and its fields have names', () => {

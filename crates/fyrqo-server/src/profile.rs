@@ -3,6 +3,9 @@
 //! every allocation by where it was made; a CPU profile the `cpu-profile` build (`profile: { cpu: true }`), where
 //! pprof samples the process while one is asked for. Without them the endpoint has the readings only.
 
+#[cfg(feature = "cpu-profile")]
+mod system;
+
 use fyrqo::defaults as d;
 use serde_json::{Value, json};
 
@@ -106,6 +109,7 @@ pub async fn cpu_profile(p: &Profile, value: &str) -> Result<Vec<u8>, (u16, Stri
 
 #[cfg(feature = "cpu-profile")]
 mod cpu {
+    use super::system;
     use fyrqo::defaults as d;
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,12 +132,14 @@ mod cpu {
         }
         let turn = Turn;
         let hz = i32::try_from(1_000_000 / d::PROFILE_CPU_SAMPLE_US.max(1)).unwrap_or(i32::MAX);
-        // pprof's advice: no samples taken inside these, whose frames the unwinder can't always walk.
+        // pprof's advice: it walks no stack from inside these. The unwinder may wait there for a lock that the thread
+        // it stopped holds, and the frames can't always be walked. `system` counts these samples.
         let guard = pprof::ProfilerGuardBuilder::default()
             .frequency(hz)
-            .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+            .blocklist(&system::LIBRARIES)
             .build()
             .map_err(|e| (501, format!("CPU profiles are not available on rust: {e}")))?;
+        system::count();
         tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
         let built = tokio::task::spawn_blocking(move || {
             let _turn = turn;
@@ -146,7 +152,10 @@ mod cpu {
     /// The profile as pprof reads it: the `perftools.profiles.Profile` protobuf, gzipped.
     fn encode(guard: &pprof::ProfilerGuard<'_>) -> Result<Vec<u8>, String> {
         use pprof::protos::Message;
-        let profile = guard.report().build().and_then(|r| r.pprof()).map_err(|e| e.to_string())?;
+        let mut report =
+            guard.report().frames_post_processor(system::without_signal).build().map_err(|e| e.to_string())?;
+        report.data.extend(system::counted());
+        let profile = report.pprof().map_err(|e| e.to_string())?;
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(&profile.encode_to_vec()).map_err(|e| e.to_string())?;
         gz.finish().map_err(|e| e.to_string())

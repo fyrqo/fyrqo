@@ -21,7 +21,7 @@ import { METHODS, type Method } from '../targets/methods.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { rustMethod } from './methods.ts'
-import { isBorrowed, reading } from './names.ts'
+import { isBorrowed, isLent, reading } from './names.ts'
 import { compared, counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
 
 /** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
@@ -56,6 +56,9 @@ export function rustNum(n: number): string {
     : `${s}.0`
 }
 
+/** A value has room for a text of so many bytes. A longer one stays where the program has it, without a copy. */
+const SHORT = 22
+
 export const COMPARISONS: Readonly<Record<Comparison, string>> = {
   '===': 'fyrqo::js::strict_eq',
   '!==': '!fyrqo::js::strict_eq',
@@ -88,7 +91,7 @@ export function rust(value: Value): string {
     case 'number':
       return `${V}::Number(${rustNum(value.value)})`
     case 'text':
-      return `${V}::str(${rustStr(value.value)})`
+      return `${V}::${value.value.length > SHORT ? 'fixed' : 'str'}(${rustStr(value.value)})`
     case 'template':
       return `fyrqo::js::template(&[${value.texts.map(rustStr).join(', ')}], &[${list(value.values)}])`
     case 'math':
@@ -200,24 +203,42 @@ function array(items: readonly Item[]): string {
 export const iterable = (value: string): string => `fyrqo::js::iterable(&${value})?`
 
 /** The name of a field that is written in the code: no object needs a copy of it. */
-export const fixedKey = (name: string): string => `fyrqo::js::Key::fixed(${rustStr(name)})`
+const fixedKey = (name: string): string => `fyrqo::js::Key::fixed(${rustStr(name)})`
+
+/** From so many fields on the runtime looks one up by hash, and has them in a table for it. */
+const MANY = 16
+
+/** An object with these fields. What is made here again and again shares the names. */
+export function record(fields: readonly { name: string; code: string }[]): string {
+  const names = fields.map(({ name }) => name)
+  const values = fields.map(({ code }) => code)
+  if (names.length === 0 || names.length > MANY || new Set(names).size < names.length)
+    return `${V}::fields(vec![${names.map((name, i) => `(${fixedKey(name)}, ${values[i]})`).join(', ')}])`
+  const keys = `[fyrqo::js::Key; ${names.length}] = [${names.map(fixedKey).join(', ')}]`
+  return `${V}::record({ static NAMES: ${keys}; &NAMES }, [${values.join(', ')}])`
+}
 
 const entry = ({ name, value }: Field): string => {
   const key = typeof name === 'string' ? fixedKey(name) : `${rust(name)}.to_js_string().into()`
   return `(${key}, ${rust(value)})`
 }
 
+function written(fields: readonly Field[]): string {
+  const fixed = fields.flatMap(({ name, value }) =>
+    typeof name === 'string' ? [{ name, code: rust(value) }] : [],
+  )
+  return fixed.length === fields.length
+    ? record(fixed)
+    : `${V}::fields(vec![${fields.map(entry).join(', ')}])`
+}
+
 function object(parts: readonly RecordPart[]): string {
   const [first, ...others] = parts
   if (!first) return `${V}::fields(vec![])`
-  const groups = parts.map((part) =>
-    'spread' in part
-      ? rust(part.spread)
-      : `${V}::fields(vec![${part.fields.map(entry).join(', ')}])`,
-  )
+  const groups = parts.map((part) => ('spread' in part ? rust(part.spread) : written(part.fields)))
   // `{ ...a }` is another object than `a`, and one whatever `a` is.
-  const written = others.length === 0 && 'fields' in first
-  return written ? groups.join('') : `fyrqo::js::merge(vec![${groups.join(', ')}])`
+  const alone = others.length === 0 && 'fields' in first
+  return alone ? groups.join('') : `fyrqo::js::merge(vec![${groups.join(', ')}])`
 }
 
 /** A value that a member is read from, or a method is called on. */
@@ -249,7 +270,7 @@ export function receiver(value: Value): Receiver {
 
 /**
  * A `&Value` of what `value` gives, without a copy, where something holds it already. It is there as long as the
- * statement it is in: an item that a loop reads, `item ?? 0`, a variable that keeps its value.
+ * statement it is in: an item that a loop reads, `item ?? 0`, a field, a variable that keeps its value.
  */
 export function lent(value: Value): string | undefined {
   if (value.op === 'item' && value.items && hasCounter(value.index))
@@ -257,6 +278,11 @@ export function lent(value: Value): string | undefined {
   if (value.op === 'logical' && value.operator === '??' && value.right.op === 'number') {
     const first = lent(value.left)
     return first && `${first}.or(&${rust(value.right)})`
+  }
+  if (value.op === 'field' && !value.items && !/^(?:searchParams|length)$/.test(value.name)) {
+    const of = lent(value.of)?.replace(/^&/, '') ?? receiver(value.of).code
+    const read = `(${rustStr(value.name)}, &mut ${V}::Undefined)`
+    return value.known ? `${of}.lend_of${read}` : `${of}.lend${read}?`
   }
   const on = value.op === 'name' ? receiver(value) : undefined
   return on?.place ? borrow(on) : undefined
@@ -309,21 +335,34 @@ export function applied(
   return `{ let ${helpers.on} = ${value.place ? borrow(value) : value.code}; ${there} ${lets} ${call({ ...value, code: helpers.on }, helpers.args)} }`
 }
 
-/** Array methods with callbacks become loops: no closures, `.await` works inside. */
-function each({ way, on, helpers, takes, gives, start }: Of<'each'>): string {
-  const { list: arr, out, index: i, item, total } = helpers
+/** The loop that a callback of an array method becomes. `list`: gives the array its name, before the loop. */
+export function going({ way, on, helpers, takes }: Omit<Of<'each'>, 'gives' | 'start'>): {
+  list: string
+  loop: (inside: string) => string
+} {
+  const { list: arr, index: i, item } = helpers
   const value = receiver(on.value)
   // Borrowed or its own, the array stays for the loop. The check borrows it, so the value is named first.
   const named = value.place ? '' : `let ${arr} = ${value.code}; `
   const own = checked(value.place ? value : { ...value, code: arr }, on, METHODS[way])
-  const recv = on.sure && !value.place ? named : `${named}let ${arr} = ${borrow(own)};`
+  const list = on.sure && !value.place ? named : `${named}let ${arr} = ${borrow(own)};`
   const bind = taking(takes)
+  return {
+    list,
+    loop: (inside) =>
+      `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`,
+  }
+}
+
+/** Array methods with callbacks become loops: no closures, `.await` works inside. */
+function each(value: Of<'each'>): string {
+  const { way, helpers, gives, start } = value
+  const { out, index: i, item, total } = helpers
+  const { list: recv, loop } = going(value)
   const body = rust(gives)
-  const loop = (inside: string): string =>
-    `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
   /** A list of what the loop adds. */
   const collect = (inside: string): string =>
-    `{ ${recv} let mut ${out} = Vec::new(); ${loop(inside)} ${V}::array(${out}) }`
+    `{ ${recv} let mut ${out} = Vec::${way === 'map' ? `with_capacity(${value.helpers.list}.items().len())` : 'new()'}; ${loop(inside)} ${V}::array(${out}) }`
   /** The first item that decides, or `or`. */
   const search = (not: '' | '!', found: string, or: string): string =>
     `'${out}: { ${recv} ${loop(`if ${not}(${body}).truthy() { break '${out} ${found}; }`)} ${or} }`
@@ -505,8 +544,11 @@ function step(of: Step): string {
         return `let mut ${of.place.name} = fyrqo::js::Text::new(&${rust(of.value)});`
       return of.place.is === 'number'
         ? `let ${of.changes ? 'mut ' : ''}${of.place.name}: f64 = ${counted(of.value)};`
-        : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
+        : of.place.lent && isLent(of.value)
+          ? `let ${of.place.name}: &${V} = ${of.value.name};`
+          : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
     case 'keep':
+      if (isLent(of.value)) return `let ${of.name} = ${of.value.name};`
       return `let ${of.name} = ${rust(of.value)};${of.value.op === 'default' ? ' ' : ''}`
     case 'group':
       return taking(of.steps)

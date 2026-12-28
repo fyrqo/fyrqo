@@ -21,6 +21,10 @@ export const POST = ({ request }) => answer(request)\n`,
   for (let i = 0; i < 5; i++) headers.append('set-cookie', \`c\${i}=\${i}; Path=/\`)
   return new Response('heads', { headers })
 }\n`,
+  'src/routes/api/long/+server.ts': `export const GET = ({ url }) => {
+  const bytes = new Uint8Array(Number(url.searchParams.get('size')))
+  return new Response(url.searchParams.has('parts') ? new Blob([bytes]).stream() : bytes)
+}\n`,
 }
 
 interface Server {
@@ -205,6 +209,33 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     expect(duo.said()).toContain('at most 32768 bytes')
     expect((await ask(duo, 10))[0]).toBe(200)
   })
+
+  test('an answer of any length says its length, also to a question for the head alone', async () => {
+    const { duo, alone } = servers()
+    const ask = async ({ url }: Server, method: string, search: string) => {
+      const answer = await fetch(`${url}/api/long?size=${search}`, { method })
+      const { status, headers } = answer
+      return [method, search, status, headers.get('content-length'), (await answer.bytes()).length]
+    }
+    const whole = 4 * 1024 * 1024
+    for (const size of [
+      '0',
+      '1000',
+      `${whole}`,
+      `${whole + 1}`,
+      '9000000',
+      '1000&parts',
+      '9000000&parts',
+    ])
+      for (const method of ['GET', 'HEAD'])
+        expect(await ask(duo, method, size)).toEqual(await ask(alone, method, size))
+    // The connection holds after each of them.
+    const two = [`HEAD /api/long?size=9000000`, 'GET /api/echo/after'].map(
+      (a) => `${a} HTTP/1.1\r\nhost: a\r\n`,
+    )
+    const got = await sent(duo, [`${two[0]}\r\n${two[1]}${END}`])
+    expect(got).toContain('/api/echo/after')
+  }, 30_000)
 
   test('a visitor who reads slowly gets all of a long answer', async () => {
     const answer = await fetch(`${servers().duo.url}/api/large`)

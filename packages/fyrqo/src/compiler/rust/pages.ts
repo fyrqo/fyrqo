@@ -14,16 +14,17 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { held, leaf, type Step, type Value } from '../targets/form.ts'
+import { held, itemOf, leaf, type Step, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { isCallback } from './callbacks.ts'
 import type { About, EmitContext, FnState, Node, Scope } from './emit.ts'
 import { deferred } from './given.ts'
 import { knownOf } from './known.ts'
+import { filled, markup, pushed, type Writer, written } from './markup.ts'
 import { FAILED, THROWN } from './members.ts'
 import { captures, ident, variable } from './names.ts'
 import { isFn, literal } from './nodes.ts'
-import { fixedKey, rust, rustStr, taking } from './print.ts'
+import { record, refer, rust, rustStr, taking } from './print.ts'
 import { COMPONENTS } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
@@ -34,6 +35,7 @@ export interface PageEmitter {
   uid(prefix: string): string
   fail(node: Node, refusal: Refusal): never
   expr(node: Node, scope: Scope): string
+  value(node: Node, scope: Scope): Value
   bind(p: Node | undefined, value: Value, scope: Scope, about?: About): Step[]
   fnBodyValue(fn: Node, scope: Scope): Value
   waits(node: Node | null | undefined): void
@@ -67,7 +69,7 @@ function children(list: Node[]): Child[] {
   return out
 }
 
-export function jsx(em: PageEmitter, node: Node, scope: Scope): string {
+export function jsx(em: PageEmitter, node: Node, scope: Scope): Value {
   if (!em.fn.async) em.fail(node, COMPONENTS.jsxOutside())
   if (node.type === 'JSXFragment') return fragment(em, node.children, scope)
   const name = node.openingElement.name
@@ -76,23 +78,19 @@ export function jsx(em: PageEmitter, node: Node, scope: Scope): string {
 }
 
 /** A fragment: each child escaped like `esc()`, so text escapes quotes too. */
-export function fragment(em: PageEmitter, list: Node[], scope: Scope): string {
-  const parts = children(list)
-  let code = '{ let mut __h = String::new();'
-  for (const p of parts) {
-    if (p.kind === 'text')
-      code += `__h.push_str(${rustStr(escapeHtml(decodeEntities(p.text ?? '')))});`
-    else code += `fyrqo::html::esc_into(&mut __h, &${childValue(em, p, scope)});`
-  }
-  return `${code} fyrqo::Value::html(__h) }`
-}
+export const fragment = (em: PageEmitter, list: Node[], scope: Scope): Value =>
+  markup(
+    children(list)
+      .map((p) => written(childValue(em, p, scope), 'fyrqo::html::esc_into'))
+      .join(''),
+  )
 
 /** A child as a value: text as a string, everything else compiled. */
-export function childValue(em: PageEmitter, p: Child, scope: Scope): string {
-  if (p.kind === 'text') return `fyrqo::Value::str(${rustStr(decodeEntities(p.text ?? ''))})`
+export function childValue(em: PageEmitter, p: Child, scope: Scope): Value {
+  if (p.kind === 'text') return { op: 'text', value: decodeEntities(p.text ?? '') }
   if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild') {
     em.shows(p.node.expression)
-    return em.expr(p.node.expression, scope)
+    return em.value(p.node.expression, scope)
   }
   return jsx(em, p.node, scope)
 }
@@ -120,18 +118,15 @@ export function elementTag(
         const text = literal
           ? decodeEntities(kid.text ?? '')
           : escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&')
-        code += `__h.push_str(${rustStr(text)});`
+        code += pushed(text)
       } else {
         const child = childValue(em, kid, scope)
-        if (literal) code += `__h.push_str(&fyrqo::html::raw(&${child}));`
-        else {
-          const helper = RAW_TEXT_ELEMENTS.has(tag)
-            ? 'fyrqo::html::text_into'
-            : kid.kind === 'element'
-              ? 'fyrqo::html::esc_into'
-              : 'r.hole'
-          code += `${helper}(&mut __h, &${child});`
-        }
+        const by: Writer = RAW_TEXT_ELEMENTS.has(tag)
+          ? 'fyrqo::html::text_into'
+          : kid.kind === 'element'
+            ? 'fyrqo::html::esc_into'
+            : 'r.hole'
+        code += literal ? `__h.push_str(&fyrqo::html::raw(${refer(child)}));` : written(child, by)
       }
     }
     code += ' __h };'
@@ -140,14 +135,14 @@ export function elementTag(
 }
 
 /** An intrinsic element tree, written into one string. */
-export function element(em: PageEmitter, node: Node, scope: Scope): string {
+export function element(em: PageEmitter, node: Node, scope: Scope): Value {
   const ops: string[] = []
   let pending = ''
   const push = (s: string): void => {
     pending += s
   }
   const flush = (): void => {
-    if (pending) ops.push(`__h.push_str(${rustStr(pending)});`)
+    if (pending) ops.push(pushed(pending))
     pending = ''
   }
   const op = (code: string): void => {
@@ -191,8 +186,8 @@ export function element(em: PageEmitter, node: Node, scope: Scope): string {
       if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
         raw =
           name === 'innerHTML'
-            ? `__h.push_str(&fyrqo::html::raw(&${em.expr(expr, scope)}));`
-            : `fyrqo::html::text_into(&mut __h, &${em.expr(expr, scope)});`
+            ? `__h.push_str(&fyrqo::html::raw(${refer(em.value(expr, scope))}));`
+            : written(em.value(expr, scope), 'fyrqo::html::text_into')
         continue
       }
       const lit = name === 'style' ? undefined : literal(expr)
@@ -203,25 +198,33 @@ export function element(em: PageEmitter, node: Node, scope: Scope): string {
           push(` ${name}="${escapeAttr(String(lit.value))}"`)
         continue
       }
-      const write = tag.includes('-') ? 'r.attr' : 'fyrqo::html::attr'
-      op(`__h.push_str(&${write}(${rustStr(name)}, &${em.expr(expr, scope)}));`)
+      const value = em.value(expr, scope)
+      if (value.op === 'template') {
+        // A text, whatever its parts are.
+        push(` ${name}="`)
+        filled(value, push, op)
+        push('"')
+        continue
+      }
+      const write = tag.includes('-') ? 'r.attr_into' : 'fyrqo::html::attr_into'
+      op(`${write}(&mut __h, ${rustStr(name)}, ${refer(value)});`)
     }
     push('>')
     if (VOID_ELEMENTS.has(tag)) return
     // Dynamic children are marked inside islands (`hole`), like the TS runtime does.
-    const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::text_into(' : 'r.hole('
+    const by: Writer = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::text_into' : 'r.hole'
     if (raw !== undefined) op(raw)
     else
       for (const kid of children(el.children)) {
         if (kid.kind === 'text') push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
         else if (kid.kind === 'element') build(kid.node)
-        else op(`${hole}&mut __h, &${childValue(em, kid, scope)});`)
+        else op(written(childValue(em, kid, scope), by))
       }
     push(`</${tag}>`)
   }
   build(node)
   flush()
-  return `{ let mut __h = String::new(); ${ops.join(' ')} fyrqo::Value::html(__h) }`
+  return markup(ops.join(' '))
 }
 
 /** Component props as a JS object, in source order (spreads merged like `mergeProps`). */
@@ -232,9 +235,9 @@ export function propsOf(
   skip: Set<string> = new Set(),
 ): string {
   const groups: string[] = []
-  let entries: string[] = []
+  let entries: { name: string; code: string }[] = []
   const flush = (): void => {
-    if (entries.length) groups.push(`fyrqo::Value::fields(vec![${entries.join(', ')}])`)
+    if (entries.length) groups.push(record(entries))
     entries = []
   }
   for (const attr of node.openingElement.attributes as Node[]) {
@@ -249,7 +252,7 @@ export function propsOf(
     let value: string
     if (v === null) value = 'fyrqo::Value::Bool(true)'
     else if (v.type === 'Literal')
-      value = `fyrqo::Value::str(${rustStr(decodeEntities(String(v.value)))})`
+      value = rust({ op: 'text', value: decodeEntities(String(v.value)) })
     else {
       const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
       if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
@@ -257,14 +260,14 @@ export function propsOf(
       else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: em.ctx.file })) continue
       else value = em.expr(expr, scope)
     }
-    entries.push(`(${fixedKey(name)}, ${value})`)
+    entries.push({ name, code: value })
   }
   const kids = children(node.children)
   if (kids.length > 0) {
-    const values = kids.map((k) => childValue(em, k, scope))
-    entries.push(
-      `(${fixedKey('children')}, ${values.length === 1 ? values[0] : `fyrqo::Value::array(vec![${values.join(', ')}])`})`,
-    )
+    const values = kids.map((k) => rust(childValue(em, k, scope)))
+    const [only = '', ...others] = values
+    const code = others.length === 0 ? only : `fyrqo::Value::array(vec![${values.join(', ')}])`
+    entries.push({ name: 'children', code })
   }
   flush()
   if (groups.length === 0) return 'fyrqo::Value::fields(vec![])'
@@ -298,50 +301,104 @@ export function region(
   scope: Scope,
   body: () => string,
 ): string {
-  return `{ ${captures(nodes, scope)} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { #[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
+  const kept = captures(nodes, scope)
+  return `{ ${kept.own} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { ${kept.lent}#[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
 }
 
 /** The same for what an `<ErrorBoundary>` shows, once for each part of its children that fails with `e`. */
 export function onError(node: Node | undefined, scope: Scope, body: () => string): string {
   const kept = captures([node], scope)
-  return `{ ${kept} move |r: fyrqo::Render, e: fyrqo::Value| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { ${kept} Box::pin(async move { #[allow(unused_variables)] let (r, e) = (r, e); Ok(${body()}) }) } }`
+  return `{ ${kept.own} move |r: fyrqo::Render, e: fyrqo::Value| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { ${kept.own} Box::pin(async move { ${kept.lent}#[allow(unused_variables)] let (r, e) = (r, e); Ok(${body()}) }) } }`
 }
 
-export function component(em: PageEmitter, node: Node, scope: Scope): string {
+export function component(em: PageEmitter, node: Node, scope: Scope): Value {
   const name = jsxName(node.openingElement.name)
   const b = scope.get(name)
   if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return flow(em, b.name, node, scope)
   // `<Image>` from fyrqo/image: the same markup rules in Rust (`fyrqo::image`).
   if (b?.kind === 'builtin' && b.name === 'image.Image')
-    return `fyrqo::image::render(&r, &${propsOf(em, node, scope)})`
+    return leaf(`fyrqo::image::render(&r, &${propsOf(em, node, scope)})`)
   if (b?.kind === 'component') {
     em.ctx.uses.add(b.path)
     em.calls = true
-    return `${b.boxed ?? b.path}(r.clone(), ${propsOf(em, node, scope)}).await?`
+    return leaf(`${b.boxed ?? b.path}(r.clone(), ${propsOf(em, node, scope)}).await?`)
   }
   if (b?.kind === 'npm') em.fail(node, COMPONENTS.npm(name, b.source))
   if (b?.kind === 'closure') em.fail(node, COMPONENTS.inner(name))
   return em.fail(node, COMPONENTS.unknown(name))
 }
 
-export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): string {
+/** `<For>`: each row as a value of a list, or written into the page one after the other. */
+function rows(
+  em: PageEmitter,
+  node: Node,
+  scope: Scope,
+  fallback: (() => Value) | undefined,
+): Value {
+  const each = attrOf(node, 'each')
+  if (!each) em.fail(node, COMPONENTS.forEach())
+  const render = renderFn(em, node)
+  if (!render) em.fail(node, COMPONENTS.forRender())
+  const inner = scope.child()
+  const arr = em.uid('__arr')
+  const out = em.uid('__out')
+  const i = em.uid('__i')
+  const item = em.uid('__item')
+  // With `key`, the browser matches rows by key and passes the item and the position as accessors
+  // (RFC 0016): on the server each row renders once, so an accessor is its value, read by calling it.
+  // The key itself only matters to the browser.
+  const keyed = attrOf(node, 'key') !== undefined
+  const param = (p: Node | undefined, value: Value, about: About = {}): Step[] => {
+    if (!p || !keyed) return em.bind(p, value, inner, about)
+    if (p.type !== 'Identifier') em.fail(p, COMPONENTS.forNames())
+    const place = variable(ident(p.name))
+    inner.set(p.name, { kind: 'accessor', variable: place.name })
+    return [{ op: 'let', place, changes: false, value, at: p.start }]
+  }
+  const bind = taking([
+    ...param(render.params[0], itemOf(item)),
+    ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
+  ])
+  const row = em.fnBodyValue(render, inner)
+  const list = `let ${arr} = fyrqo::js::rows(${em.expr(each, scope)});`
+  const loop = (inside: string): string =>
+    `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
+  const none = fallback?.()
+  const write = (value: Value): string => written(value, 'fyrqo::html::esc_into')
+  const all = `fyrqo::Value::array(${out})`
+  const isEmpty = `if ${arr}.items().is_empty()`
+  return {
+    op: 'rust',
+    code: `{ ${list} let mut ${out} = Vec::with_capacity(${arr}.items().len()); ${loop(`${out}.push(${rust(row)});`)} ${none ? `${isEmpty} { ${rust(none)} } else { ${all} }` : all} }`,
+    writes: `${list} ${loop(write(row))}${none ? ` ${isEmpty} { ${write(none)} }` : ''}`,
+  }
+}
+
+export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): Value {
   const kids = children(node.children)
-  const childrenValue = (s: Scope): string => {
-    const values = kids.map((k) => childValue(em, k, s))
-    return values.length === 0
-      ? 'fyrqo::Value::Undefined'
-      : values.length === 1
-        ? (values[0] as string)
-        : `fyrqo::Value::array(vec![${values.join(', ')}])`
+  const childrenValue = (s: Scope): Value => {
+    const [first, ...others] = kids.map((k) => childValue(em, k, s))
+    if (!first) return { op: 'undefined' }
+    if (others.length === 0) return first
+    const items = [first, ...others].map((value) => ({ spread: false, value }))
+    return { op: 'list', items, at: node.start }
   }
   const fallbackNode = attrOf(node, 'fallback')
   em.shows(fallbackNode)
-  const fallback = (s: Scope): string =>
-    fallbackNode ? em.expr(fallbackNode, s) : 'fyrqo::Value::Undefined'
+  const fallback = (s: Scope): Value =>
+    fallbackNode ? em.value(fallbackNode, s) : { op: 'undefined' }
+  /** As a value, and written into the page. */
+  const both = (code: (give: (value: Value) => string) => string): Value => ({
+    op: 'rust',
+    code: code(rust),
+    writes: code((value) => written(value, 'fyrqo::html::esc_into')),
+  })
   switch (kind) {
     case 'Suspense': {
       const kidNodes = kids.map((k) => k.node)
-      return `r.suspense(${region(kidNodes, scope, () => childrenValue(scope))}, ${region([fallbackNode], scope, () => fallback(scope))}).await?`
+      return leaf(
+        `r.suspense(${region(kidNodes, scope, () => rust(childrenValue(scope)))}, ${region([fallbackNode], scope, () => rust(fallback(scope)))}).await?`,
+      )
     }
     case 'Await': {
       const value = attrOf(node, 'value')
@@ -374,61 +431,46 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): s
           : em.expr(value, s)
         return `match fyrqo::js::settle_result(${given}).await { Ok(${v}) => { ${bind} ${rust(em.fnBodyValue(render, inner))} } ${onErr} }`
       }
-      if (fallbackNode === undefined) return body(scope)
-      return `r.suspense(${region([value, render, errorFn], scope, () => body(scope))}, ${region([fallbackNode], scope, () => fallback(scope))}).await?`
+      if (fallbackNode === undefined) return leaf(body(scope))
+      return leaf(
+        `r.suspense(${region([value, render, errorFn], scope, () => body(scope))}, ${region([fallbackNode], scope, () => rust(fallback(scope)))}).await?`,
+      )
     }
     case 'Show': {
       const when = attrOf(node, 'when')
       if (!when) em.fail(node, COMPONENTS.showWhen())
       const render = renderFn(em, node)
       const w = em.uid('__w')
-      let then: string
+      let bind = ''
+      let then: Value
       if (render && render.params.length > 0) {
         const inner = scope.child()
         const about = { known: knownOf(when, scope) ?? 'some' } as const
-        then = `{ ${taking(em.bind(render.params[0], held(w), inner, about))} ${rust(em.fnBodyValue(render, inner))} }`
+        bind = taking(em.bind(render.params[0], held(w), inner, about))
+        then = em.fnBodyValue(render, inner)
       } else then = childrenValue(scope)
-      return `{ let ${w} = ${em.expr(when, scope)}; if ${w}.truthy() { ${then} } else { ${fallback(scope)} } }`
+      const test = em.expr(when, scope)
+      const otherwise = fallback(scope)
+      return both(
+        (give) =>
+          `{ let ${w} = ${test}; if ${w}.truthy() { ${bind} ${give(then)} } else { ${give(otherwise)} } }`,
+      )
     }
-    case 'For': {
-      const each = attrOf(node, 'each')
-      if (!each) em.fail(node, COMPONENTS.forEach())
-      const render = renderFn(em, node)
-      if (!render) em.fail(node, COMPONENTS.forRender())
-      const inner = scope.child()
-      const arr = em.uid('__arr')
-      const out = em.uid('__out')
-      const i = em.uid('__i')
-      const item = em.uid('__item')
-      // With `key`, the browser matches rows by key and passes the item and the position as accessors
-      // (RFC 0016): on the server each row renders once, so an accessor is its value, read by calling it.
-      // The key itself only matters to the browser.
-      const keyed = attrOf(node, 'key') !== undefined
-      const param = (p: Node | undefined, value: Value, about: About = {}): Step[] => {
-        if (!p || !keyed) return em.bind(p, value, inner, about)
-        if (p.type !== 'Identifier') em.fail(p, COMPONENTS.forNames())
-        const place = variable(ident(p.name))
-        inner.set(p.name, { kind: 'accessor', variable: place.name })
-        return [{ op: 'let', place, changes: false, value, at: p.start }]
-      }
-      const bind = taking([
-        ...param(render.params[0], held(item)),
-        ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
-      ])
-      const body = rust(em.fnBodyValue(render, inner))
-      return `{ let ${arr} = fyrqo::js::rows(${em.expr(each, scope)}); let mut ${out} = Vec::new(); for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${out}.push(${body}); } if ${out}.is_empty() && ${fallbackNode ? 'true' : 'false'} { ${fallback(scope)} } else { fyrqo::Value::array(${out}) } }`
-    }
+    case 'For':
+      return rows(em, node, scope, fallbackNode ? () => fallback(scope) : undefined)
     case 'ErrorBoundary': {
       const f = fallbackNode ? unwrapTs(fallbackNode) : undefined
       const shown = (): string => {
-        if (!f || !isFn(f)) return fallback(scope)
+        if (!f || !isFn(f)) return rust(fallback(scope))
         const es = scope.child()
         const eb = taking(em.bind(f.params[0], { op: 'helper', name: 'e', last: true }, es, THROWN))
         if (f.params[1]) es.set(f.params[1].name, { kind: 'closure', node: f })
         return `{ ${eb} ${rust(em.fnBodyValue(f, es))} }`
       }
       const kidNodes = kids.map((k) => k.node)
-      return `r.error_boundary(${region(kidNodes, scope, () => childrenValue(scope))}, ${onError(fallbackNode ?? undefined, scope, shown)}).await?`
+      return leaf(
+        `r.error_boundary(${region(kidNodes, scope, () => rust(childrenValue(scope)))}, ${onError(fallbackNode ?? undefined, scope, shown)}).await?`,
+      )
     }
   }
   return em.fail(node, COMPONENTS.unsupported(kind))

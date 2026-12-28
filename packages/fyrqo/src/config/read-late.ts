@@ -23,13 +23,20 @@ export function defineGetter(into: object, name: PropertyKey, get: () => unknown
   else Object.defineProperty(into, name, { configurable: true, enumerable: true, get })
 }
 
+/** Gives an object its late fields. `from`: what they are read from, or nothing for another object, also a copy. */
+export interface LateFields<Of extends object, Fields extends object> {
+  <Into extends object>(into: Into, of: Of): Into & Fields
+  from(object: object): Of | undefined
+}
+
 /** Gives an object `getters`, each of which gets what `of` was for this object. */
 export function readLate<Of extends object, Fields extends object>(
   getters: Getters<Of, Fields>,
   setters: Setters<Of, Fields> = {},
-): <Into extends object>(into: Into, of: Of) => Into & Fields {
+): LateFields<Of, Fields> {
   const key = Symbol('of')
   type Held = { [key]: Of }
+  const holds = (object: object): object is Held => key in object
   const plain: [string, (this: Held) => unknown][] = []
   const settable: [string, PropertyDescriptor][] = []
   for (const name in getters) {
@@ -52,11 +59,14 @@ export function readLate<Of extends object, Fields extends object>(
       ])
     else plain.push([name, get])
   }
-  return (into, of) => {
+  const give = <Into extends object>(into: Into, of: Of): Into & Fields => {
     // Not one that a copy has, or that shows in a log.
     Object.defineProperty(into, key, { value: of })
     for (const [name, get] of plain) defineGetter(into, name, get)
     for (const [name, both] of settable) Object.defineProperty(into, name, both)
-    return into as typeof into & Fields
+    return into as Into & Fields
   }
+  return Object.assign(give, {
+    from: (object: object) => (holds(object) ? object[key] : undefined),
+  })
 }
