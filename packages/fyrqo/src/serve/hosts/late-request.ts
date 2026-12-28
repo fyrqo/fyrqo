@@ -29,6 +29,8 @@ class LateRequest {
   #source: Source
   #headers: Headers | undefined
   #made: Request | undefined
+  /** The whole body was read from the connection. */
+  #read = false
 
   constructor(url: string, source: Source) {
     this.#url = url
@@ -49,8 +51,11 @@ class LateRequest {
       return this.#made
     }
     const { method, body, visitor } = this.#source
-    const init = { method, headers, ...(body ? { body: body.stream(), duplex: 'half' } : {}) }
+    const sent = this.#read ? new Blob().stream() : body?.stream()
+    const init = { method, headers, ...(sent ? { body: sent, duplex: 'half' } : {}) }
     this.#made = visitorRequest(this.url, init, visitor)
+    // A body is read once: of this one too.
+    if (this.#read) void this.#made.text()
     return this.#made
   }
 
@@ -71,12 +76,40 @@ class LateRequest {
     return this.#source.body ? this.#native().body : null
   }
   get bodyUsed(): boolean {
-    return this.#made?.bodyUsed ?? false
+    return this.#read || (this.#made?.bodyUsed ?? false)
+  }
+
+  /** The whole body from the connection, while nothing has asked for Node's own. */
+  #whole(): Promise<Uint8Array<ArrayBuffer>> | undefined {
+    const { body } = this.#source
+    if (!body || this.#made || this.#read) return undefined
+    this.#read = true
+    return body.whole()
+  }
+  async #text(): Promise<string> {
+    const whole = this.#whole()
+    return whole ? new TextDecoder().decode(await whole) : this.#native().text()
+  }
+  async #buffer(): Promise<ArrayBuffer> {
+    const whole = this.#whole()
+    return whole ? (await whole).buffer : this.#native().arrayBuffer()
+  }
+  text(): Promise<string> {
+    return this.#text()
+  }
+  async json(): Promise<unknown> {
+    return JSON.parse(await this.#text())
+  }
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return new Uint8Array(await this.#buffer())
+  }
+  arrayBuffer(): Promise<ArrayBuffer> {
+    return this.#buffer()
   }
 
   /** The same request for another address, as `new Request(url, request)` makes it: its body goes over to that one. */
   [READDRESS_KEY](url: string): Request {
-    if (this.#made) return new Native(url, this.#made)
+    if (this.#made || this.#read) return new Native(url, this.#native())
     const source = this.#source
     this.#source = { ...source, body: undefined }
     return shown(new LateRequest(url, { ...source, headers: () => new Headers(this.headers) }))

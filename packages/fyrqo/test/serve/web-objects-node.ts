@@ -40,7 +40,7 @@ const uses: Record<string, (r: Response) => unknown> = {
     READS.map((read) => [read, async (r: Response) => [await told(() => r[read]()), ...seen(r)]]),
   ),
   twice: async (r) => [await r.text(), await told(() => r.text()), await told(() => r.clone())],
-  stream: async (r) => [r.body === r.body, r.body?.locked, await pieces(r), ...seen(r)],
+  stream: async (r) => [Object.is(r.body, r.body), r.body?.locked, await pieces(r), ...seen(r)],
   locked: async (r) => [r.body?.getReader() !== undefined, r.bodyUsed, await told(() => r.text())],
   cancelled: async (r) => [await r.body?.cancel(), r.bodyUsed, await told(() => r.text())],
   copies: async (r) => {

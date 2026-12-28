@@ -108,9 +108,11 @@ export function rulesOf(options: {
  * whole, up to the limit), or `undefined` for one whose body is larger.
  */
 export function limitBody(request: Request, limit: number): Maybe<Request | undefined> {
-  if (!request.body) return request
   const length = request.headers.get('content-length')
-  if (length !== null) return Number(length) > limit ? undefined : request
+  // Most say how long they are. A host may have to make the stream that `body` is.
+  if (length !== null && Number(length) <= limit) return request
+  if (!request.body) return request
+  if (length !== null) return undefined
   return readLimited(request, request.body, limit)
 }
 

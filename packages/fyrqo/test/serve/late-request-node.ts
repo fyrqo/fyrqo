@@ -12,7 +12,7 @@ const { readdressed } = await import('../../src/serve/proxy.ts')
 interface Case {
   method: string
   headers: [string, string][]
-  body?: string
+  body?: string | Uint8Array<ArrayBuffer>
 }
 const HEADERS: [string, string][] = [
   ['Host', 'a.test'],
@@ -30,6 +30,12 @@ const CASES: Case[] = [
   { method: 'post', headers: typed('text/plain'), body: 'not json' },
   { method: 'PATCH', headers: HEADERS, body: '' },
   { method: 'patch', headers: HEADERS, body: 'x' },
+  { method: 'POST', headers: typed('application/json'), body: '\ufeff{"a":1}' },
+  {
+    method: 'POST',
+    headers: typed('text/plain'),
+    body: new Uint8Array([0xef, 0xbb, 0xbf, 0xc3, 0x28, 0]),
+  },
   { method: 'M-SEARCH', headers: HEADERS, body: 'x' },
 ]
 const URL_ = 'http://a.test/a/b?c=d'
@@ -85,7 +91,7 @@ const seen = (r: Request): unknown[] => [
     r.signal instanceof AbortSignal,
     r.signal.aborted,
     r.body === null,
-    r.headers === r.headers,
+    Object.is(r.headers, r.headers),
   ],
   ['class', r instanceof Native, r instanceof Request, r.constructor === Request, String(r)],
 ]
@@ -127,6 +133,27 @@ const uses: Record<string, (made: Made) => unknown> = {
     leave()
     return [...out, ...all.map((r) => r.signal.aborted), request.signal.aborted]
   },
+  ...Object.fromEntries(
+    (['text', 'json', 'arrayBuffer', 'bytes'] as const).map((read) => [
+      `${read}, then the rest`,
+      async ({ request }: Made) => {
+        const first = told(() => request[read]())
+        // While it is being read, and once it is.
+        const during = [seen(request), await told(() => request.json())]
+        const after = [
+          () => new Request(request),
+          () => new Request('http://b.test/', request),
+          () => new Request(request, { method: 'PUT', body: 'new' }),
+          () => request.formData(),
+          () => request.body?.getReader().read(),
+          () => request.body?.locked,
+        ]
+        const rest: unknown[] = []
+        for (const use of after) rest.push(await told(use))
+        return [await first, during, rest, seen(request)]
+      },
+    ]),
+  ),
   'another with it': async ({ request }) => {
     const next = new Request(request, { headers: { 'x-new': '1' } })
     return [seen(next), request.bodyUsed, await told(() => next)]
@@ -177,19 +204,27 @@ for (const of of CASES)
   }
 
 // Behind a proxy: the same request for the address that the visitor asked for.
+const before: ((request: Request) => void)[] = [
+  () => {},
+  (request) => void request.body,
+  (request) => request.headers.set('x-new', '1'),
+  (request) => void request.text(),
+]
 for (const of of CASES)
-  for (const before of [
-    (_: Request) => {},
-    (r: Request) => void r.body,
-    (r: Request) => r.headers.set('x-new', '1'),
-  ]) {
+  for (const use of before) {
     const [ours, theirs] = [late(of).request, native(of).request]
-    before(ours)
-    before(theirs)
+    use(ours)
+    use(theirs)
     const url = new URL('https://b.test/a/b?c=d')
-    const [one, two] = [readdressed(ours, url), new Native(url, theirs)]
-    assert.deepEqual(seen(one), seen(two))
-    assert.deepEqual(await told(() => one.text()), await told(() => two.text()))
+    const all = (make: () => Request) =>
+      told(async () => {
+        const made = make()
+        return [seen(made), await made.text()]
+      })
+    assert.deepEqual(
+      await all(() => readdressed(ours, url)),
+      await all(() => new Native(url, theirs)),
+    )
   }
 
 assert.throws(() => Reflect.construct(Request, []), TypeError)

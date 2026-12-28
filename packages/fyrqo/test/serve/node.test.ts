@@ -51,6 +51,12 @@ test(
 )
 
 test(
+  'a body comes whole or in pieces, and ends with its visitor or its answer',
+  () => inNode('bodies-node.ts'),
+  30_000,
+)
+
+test(
   'an HTTP/2 upload has as much on its way as the config says',
   () => inNode('uploads-node.ts'),
   30_000,
