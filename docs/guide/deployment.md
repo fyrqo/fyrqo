@@ -314,6 +314,11 @@ on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prin
 between threads only when it is started with `--unstable-net`: without it one thread serves, and the start says so.
 `fyrqo preview` on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
+**Deno's notice about `request.signal`.** Deno prints "request.signal aborts on successful responses (legacy behavior)" once
+per thread when something listens for a visitor who leaves: your code, or the server for those who wait in its queue.
+Start it with `--unstable-no-legacy-abort` as well: then the signal aborts only for a visitor who has left, as on every
+other host, and nothing is printed.
+
 **SSE channels** require each POST to reach the worker holding the stream. A built TypeScript
 server with SSE channels uses one process on `'auto'`. Explicit counts still apply. For multiple
 workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
@@ -361,7 +366,7 @@ export default defineConfig({
 
 **`limits.requests`** holds beside the reserve, on every server. One more waits in `server.queue`, and past that it gets
 the same `503` with `Retry-After`. Health, readiness, metrics and profile endpoints answer at once. A visitor who leaves
-while waiting makes room for the next, and nothing runs for them. (Deno and the Rust server learn that a visitor has
+while waiting makes room for the next within some milliseconds, and nothing runs for them. (Deno and the Rust server learn that a visitor has
 left in the middle of an upload only when your code reads it: that request keeps its place in the queue, and runs.) At a
 stop those who wait still get their turn. When none has come by the end of `server.shutdown.timeout`, they get the
 `503`, so that another instance can answer.
