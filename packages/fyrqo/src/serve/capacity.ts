@@ -189,10 +189,14 @@ export class Capacity {
     // Late says it by itself: beside other programs a thread that never rests has less than its core.
     const slow = late > CAPACITY_LATE
     const busy = slow || thread > this.target
-    // One at a time is still too much, or was: what is left to change is how long new ones wait.
-    if (share > this.target ? Math.min(this.#limit, this.#running) <= 1 : this.#work < 1)
+    // Quick ones never run beside each other, so no limit holds them: what changes is how long new ones wait.
+    const alone = Math.min(this.#limit, this.#running) <= 1
+    if (share > this.target ? alone : this.#work < 1)
       this.#work = Math.min(1, (this.#work * this.target) / Math.max(share, 0.01))
-    if (share > this.target || (slow && this.#slow)) {
+    if (share > this.target && alone && !slow) {
+      // None runs while others wait: a limit from before holds up quick ones.
+      if (this.#running === 0) this.#limit = Math.min(this.most, 2 * this.#limit)
+    } else if (share > this.target || (slow && this.#slow)) {
       const base = Math.min(this.#limit, Math.max(1, this.#running))
       const part = Math.min(this.target / share, slow ? 0.5 : 1)
       this.#limit = Math.max(1, Math.floor(base * part))
@@ -276,7 +280,7 @@ export class Capacity {
 
   /**
    * Lets in a few in a row, `LOOP_TURN` milliseconds of them, then the event loop has a pause. It begins with one, and
-   * twice as many follow while they take little: a turn of the loop looks at all connections, which can take longer than
+   * more follow by how long the last ones took: a turn of the loop looks at all connections, which can take longer than
    * many quick requests.
    */
   #startSlowly(): void {
@@ -293,8 +297,12 @@ export class Capacity {
       setImmediate(() => {
         this.#starting = false
         const took = (this.#running > running ? performance.now() : this.#ended) - from
-        if (took > LOOP_TURN) this.#batch = 1
-        else if (took < LOOP_TURN / 4 && started === this.#batch) this.#batch *= 2
+        // So many would have taken half of a turn, and at most four times as many as now.
+        const fit = Math.min(
+          4 * started,
+          Math.floor((started * LOOP_TURN) / 2 / Math.max(took, 0.01)),
+        )
+        if (took > LOOP_TURN / 2 || started === this.#batch) this.#batch = Math.max(1, fit)
         this.#startSlowly()
       })
     }
