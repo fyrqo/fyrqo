@@ -58,7 +58,7 @@ FROM oven/bun:1-distroless
 WORKDIR /app
 COPY --from=build /src/dist/ /app/
 # No transpiler cache: the root filesystem is read-only.
-ENV PORT=3000 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+ENV PORT=3000 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 BUN_CONFIG_MAX_HTTP_REQUESTS=65336
 EXPOSE 3000
 USER 65532:65532
 CMD ["index.js"]

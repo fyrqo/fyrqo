@@ -133,9 +133,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   HTTP3_HEADERS_AT_ONCE: fixed(
     'Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short.',
   ),
-  HTTP3_RECEIVE_BYTES: fixed(
-    'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
-  ),
   HTTP3_SILENCE: fixed(
     'QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives.',
   ),
@@ -331,6 +328,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
   ENV_SUPERVISOR: fixed('Goes from a server to the workers it starts, and is read by them alone.'),
+  BUN_FETCHES_ENV: fixed(
+    "Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`.",
+  ),
+  BUN_FETCHES: option('the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS`'),
+  LISTEN_BACKLOG: fixed(
+    "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",
+  ),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
@@ -568,9 +572,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_IDLE: fixed(
     'A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice.',
   ),
-  DUORYN_QUEUE: fixed(
-    'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
-  ),
   DUORYN_MOMENT: fixed(
     'Ten times what a thread takes to begin such a call, so little is lost by one that begins again, and other requests of the thread wait for no more than that.',
   ),
@@ -612,10 +613,23 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program.",
   ),
   DUORYN_KEPT: fixed(
-    'Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow.',
+    'Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow.',
   ),
-  DUORYN_WAITING: fixed(
-    'Bounds memory only: a request that waits takes about 135 KB, and nothing is taken before it waits.',
+  DUORYN_WAITING_PART: option('`duoryn.waiting`'),
+  DUORYN_WAITING_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.waiting`.'),
+  DUORYN_WHOLE: fixed('Bounds memory only. A longer answer is passed on while it comes.'),
+  DUORYN_PIECE: fixed('What a buffer of a local socket holds: more at once is no faster.'),
+  DUORYN_HEAD: fixed('Decides only how the first read is cut. A longer head is read on.'),
+  DUORYN_CONNECTIONS: fixed(
+    'More than one server can hold, so that it never closes one that it needs again.',
+  ),
+  DUORYN_TRIES: fixed('Two seconds in all, in which JavaScript that stopped has started again.'),
+  DUORYN_PAUSE: fixed('As `DUORYN_TRIES`.'),
+  DUORYN_LOOK: fixed(
+    'How soon a request ends whose visitor has gone. An answer is passed on at once all the same.',
+  ),
+  DUORYN_DEEPEST: fixed(
+    'A deeper body goes to the JavaScript, which answers it as without Duoryn.',
   ),
   DUORYN_PRIORITY: fixed(
     'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',

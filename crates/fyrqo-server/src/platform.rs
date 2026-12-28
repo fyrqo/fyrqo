@@ -148,7 +148,7 @@ impl Platform for ServerPlatform {
             None => Box::pin(async move { Err(fyrqo::program::no_program(&function)) }),
         }
     }
-    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
+    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, ()> {
         let apart = self.host.apart.clone();
         Box::pin(async move { apart.run(most, work).await })
     }

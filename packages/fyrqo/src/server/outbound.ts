@@ -34,7 +34,7 @@ function limitsOf(o: Spec.FetchOptions | undefined): Limits {
     timeoutMs: o?.timeoutMs ?? d.FETCH_TIMEOUT,
     responseBytes: o?.responseBytes ?? d.FETCH_RESPONSE_BYTES,
     redirects: o?.redirects ?? d.FETCH_REDIRECTS,
-    perHost: Math.max(1, o?.connectionsPerHost ?? d.FETCH_CONNECTIONS_PER_HOST),
+    perHost: (o?.connectionsPerHost ?? d.FETCH_CONNECTIONS_PER_HOST) || Number.POSITIVE_INFINITY,
     allow: o?.allow?.map((h) => h.toLowerCase()),
   }
 }
@@ -74,7 +74,6 @@ const REQUEST_OPTIONS = [
 const origins = new Map<string, { active: number; waiting: (() => void)[] }>()
 
 async function acquire(origin: string, max: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted()
   let o = origins.get(origin)
   if (!o) {
     o = { active: 0, waiting: [] }
@@ -176,8 +175,11 @@ class Call {
    * Errors other than the signal's are `fetch failed`, the platform's as the cause.
    */
   async exchange(url: URL, input: URL | Request, init: RequestInit): Promise<Response> {
-    await acquire(url.origin, this.perHost, this.signal)
-    this.origin = url.origin
+    this.signal.throwIfAborted()
+    if (this.perHost < Number.POSITIVE_INFINITY) {
+      await acquire(url.origin, this.perHost, this.signal)
+      this.origin = url.origin
+    }
     if (this.ended) {
       this.free()
       throw this.signal.reason

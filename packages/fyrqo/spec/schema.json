@@ -1548,6 +1548,12 @@
           "maximum": 9007199254740991,
           "description": "Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds."
         },
+        "unreadBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Bytes one HTTP/2 or HTTP/3 connection may send before the app has read them. Default 8 MiB."
+        },
         "requests": {
           "type": "integer",
           "minimum": 0,

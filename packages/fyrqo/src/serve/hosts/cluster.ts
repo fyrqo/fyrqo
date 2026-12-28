@@ -1,7 +1,7 @@
 import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { ENV_WORKERS } from '#config/defaults'
-import { ENV_SUPERVISOR, SIGNAL_WAIT } from '#config/defaults-hosts'
+import { BUN_FETCHES, BUN_FETCHES_ENV, ENV_SUPERVISOR, SIGNAL_WAIT } from '#config/defaults-hosts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
 import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
@@ -125,6 +125,7 @@ export function supervise(
   const places = new Map<Worker, number>()
   const fork = (place: number): void => {
     const worker = cluster.fork({
+      [BUN_FETCHES_ENV]: process.env[BUN_FETCHES_ENV] || String(BUN_FETCHES),
       ...front?.env(place),
       [ENV_WORKERS]: String(count),
       [ENV_SUPERVISOR]: String(process.pid),

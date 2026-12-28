@@ -167,8 +167,8 @@ Anything else stops the build and says what to write instead: a `Request` or `UR
 | `timeoutMs` | 10 000 | the whole call, redirects and reading the body included: a `TimeoutError` |
 | `responseBytes` | 5 MB | what `text()` and `json()` read, counted after decompression |
 | `redirects` | 5 | redirects followed |
-| `connectionsPerHost` | 64 | calls to one origin waiting for an answer; the next ones wait their turn, inside their timeout |
-| `idlePerHost`, `idleMs` | 16, 90 s | idle connections the Rust server keeps for reuse (Bun, Node and Deno keep their own pools) |
+| `connectionsPerHost` | 0, no limit | calls to one origin waiting for an answer; the next ones wait their turn, inside their timeout. Set it to protect a server that takes only so many |
+| `idlePerHost`, `idleMs` | all, 90 s | idle connections the Rust server keeps for reuse (Bun, Node and Deno keep their own pools) |
 | `allow` | any host | hosts calls may reach: `api.example.com`, `localhost:8080`, `*.example.com`. Each redirect is checked too |
 
 A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: use [`fetchPublic`](#addresses-that-a-visitor-typed) for an address that a visitor typed, and set `allow` when you know the hosts.

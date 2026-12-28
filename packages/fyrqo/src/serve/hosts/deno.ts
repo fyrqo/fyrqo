@@ -1,4 +1,4 @@
-import { DENO_DRAIN_INTERVAL } from '#config/defaults-hosts'
+import { DENO_DRAIN_INTERVAL, LISTEN_BACKLOG } from '#config/defaults-hosts'
 import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
 import { withDeployArgs } from '../args.ts'
@@ -53,6 +53,7 @@ interface DenoLike {
     options: {
       port?: number
       hostname?: string
+      tcpBacklog?: number
       /** A Unix socket's path, in place of `port` and `hostname`. */
       path?: string
       signal?: AbortSignal
@@ -413,7 +414,7 @@ export async function serveDeno(
         {
           ...(address.kind === 'unix'
             ? { path: address.path }
-            : { port: address.port, hostname: address.host }),
+            : { port: address.port, hostname: address.host, tcpBacklog: LISTEN_BACKLOG }),
           signal: abort.signal,
           onListen: () => {},
           // The app's own errors are answers before they come here: this is a body, whose status has gone out.

@@ -72,6 +72,44 @@ async fn over_tls(port: u16, trusted: &CertificateDer<'static>, alpn: &[u8]) -> 
     (status, alt, body, chosen)
 }
 
+/// What an HTTP/2 client may send on one request and on all of its connection, as the server says it first.
+async fn windows(port: u16, trusted: &CertificateDer<'static>) -> (u32, u32) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config(trusted, b"h2")));
+    let mut tls = connector.connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap();
+    // The greeting of a client, and its settings: none.
+    tls.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0").await.unwrap();
+    let number = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+    let (mut request, mut connection) = (65_535, 65_535);
+    while request == 65_535 || connection == 65_535 {
+        let mut head = [0; 9];
+        tls.read_exact(&mut head).await.unwrap();
+        let mut body = vec![0; number(&[0, head[0], head[1], head[2]]) as usize];
+        tls.read_exact(&mut body).await.unwrap();
+        match (head[3], head[4]) {
+            (4, 0) => {
+                if let Some(one) = body.chunks(6).find(|one| one[..2] == [0, 4]) {
+                    request = number(&one[2..]);
+                }
+            }
+            (8, _) => connection += number(&body),
+            _ => {}
+        }
+    }
+    (request, connection)
+}
+
+#[tokio::test]
+async fn an_http2_upload_has_as_much_on_its_way_as_the_config_says() {
+    for (limits, bytes) in [("{}", 8_388_608), (r#"{ "unreadBytes": 1000000 }"#, 1_000_000)] {
+        let (running, der) = http3_server("windows", echo(), limits).await;
+        let said = tokio::time::timeout(std::time::Duration::from_secs(5), windows(running.addr.port(), &der)).await;
+        assert_eq!(said, Ok((bytes, bytes)));
+        running.stop().await;
+    }
+}
+
 /// A QUIC connection to the server, for HTTP/3.
 async fn quic(port: u16, der: &CertificateDer<'static>) -> (quinn::Endpoint, quinn::Connection) {
     let mut quic = client_config(der, b"h3");
@@ -94,6 +132,18 @@ async fn http3_client(
     (endpoint, send)
 }
 
+/// A server on a port that is free for TCP and for UDP. The system picks one that is free for TCP, and another test may
+/// have the same one for UDP.
+async fn serve_http3(app: Arc<dyn fyrqo_server::Fetch>, options: &str) -> fyrqo_server::Running {
+    for _ in 0..9 {
+        match fyrqo_server::serve(app.clone(), ServeOptions::from_json(options).unwrap(), local()).await {
+            Err(e) if e.to_string().contains("HTTP/3 on UDP") => {}
+            done => return done.unwrap(),
+        }
+    }
+    panic!("nine ports were free for TCP and not for UDP")
+}
+
 /// A server of `app` with HTTP/3 and these `limits`, and its certificate.
 async fn http3_server(
     name: &str,
@@ -111,25 +161,23 @@ async fn http3_server_that_stops(
     timeout: u64,
 ) -> (fyrqo_server::Running, CertificateDer<'static>) {
     let (cert, key, der) = certificate(&tempdir(name), "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits},
             "shutdown": {{ "signals": false, "timeout": {timeout} }} }}"#,
-    ))
-    .unwrap();
-    (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
+    );
+    (serve_http3(app, &options).await, der)
 }
 
 #[tokio::test]
 async fn https_with_http2_http1_and_http3_on_one_port() {
     let dir = tempdir("both");
     let (cert, key, der) = certificate(&dir, "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {:?}, "key": {:?}, "http3": true }}, "shutdown": {{ "signals": false }} }}"#,
         cert.to_str().unwrap(),
         key.to_str().unwrap()
-    ))
-    .unwrap();
-    let running = fyrqo_server::serve(echo(), options, local()).await.unwrap();
+    );
+    let running = serve_http3(echo(), &options).await;
     let port = running.addr.port();
     assert!(running.url().starts_with("https://"));
 
@@ -164,12 +212,11 @@ async fn https_with_http2_http1_and_http3_on_one_port() {
 async fn stopping_drains_an_accepted_http3_response() {
     let dir = tempdir("h3-drain");
     let (cert, key, der) = certificate(&dir, "a");
-    let options = ServeOptions::from_json(&format!(
+    let options = format!(
         r#"{{ "tls": {{ "cert": {:?}, "key": {:?}, "http3": true }}, "shutdown": {{ "signals": false }} }}"#,
         cert.to_str().unwrap(),
         key.to_str().unwrap()
-    ))
-    .unwrap();
+    );
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let (start, wait) = (entered.clone(), release.clone());
@@ -181,7 +228,7 @@ async fn stopping_drains_an_accepted_http3_response() {
             fyrqo::text("final".repeat(8192), 200)
         }
     });
-    let running = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let running = serve_http3(Arc::new(app), &options).await;
     let port = running.addr.port();
     let (peer, mut send) = http3_client(port, &der).await;
     let mut stream = send

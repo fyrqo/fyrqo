@@ -205,6 +205,19 @@ impl State {
         }
     }
 
+    /// Lets a call wait behind the others.
+    fn waits(&mut self, call: Call) {
+        let room = self.waiting.capacity();
+        if self.waiting.len() == room {
+            // Before it takes more memory, those whose request is gone leave.
+            self.waiting.retain(|call| !call.to.is_closed());
+            if self.waiting.len() > room / 2 {
+                self.waiting.reserve(room);
+            }
+        }
+        self.waiting.push_back(call);
+    }
+
     /// Other processes get these calls, which have not begun.
     fn again(&mut self, calls: VecDeque<Call>) {
         for call in calls.into_iter().rev().filter(|call| !call.late) {
@@ -361,15 +374,7 @@ impl Turns {
                 Err(back) => call = back,
             }
         }
-        let most = usize::try_from(d::DUORYN_QUEUE).unwrap_or(usize::MAX);
-        if state.waiting.len() >= most {
-            // Those whose request is gone don't wait any more.
-            state.waiting.retain(|call| !call.to.is_closed());
-        }
-        if state.waiting.len() >= most {
-            return Err(function.full(self.runners.len(), self.program.settings));
-        }
-        state.waiting.push_back(call);
+        state.waits(call);
         self.grow(&mut state);
         Ok(id)
     }

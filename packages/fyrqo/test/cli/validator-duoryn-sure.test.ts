@@ -31,6 +31,7 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
       bodyLimit: 1000,
       timeout: 5000,
       workers: 4,
+      waiting: undefined,
       files: false,
       paged: false,
       ahead: false,

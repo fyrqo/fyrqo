@@ -6,7 +6,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import cluster from 'node:cluster'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { availableParallelism, tmpdir } from 'node:os'
+import { availableParallelism, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import {
@@ -26,6 +26,11 @@ import {
   DUORYN_MOST_WORKERS,
   DUORYN_PRIORITY,
   DUORYN_SOCKET_ENV,
+  DUORYN_WAITING_BYTES,
+  DUORYN_WAITING_ENV,
+  DUORYN_WAITING_LEAST,
+  DUORYN_WAITING_MOST,
+  DUORYN_WAITING_PART,
   DUORYN_WORKERS_EACH,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
@@ -36,7 +41,7 @@ import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
-import { availableCpu } from './allowance.ts'
+import { availableCpu, availableMemory } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 
@@ -94,6 +99,13 @@ export const frontWorkers = (cores: number): number =>
     Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores * DUORYN_WORKERS_EACH)),
   )
 
+/** How many requests may wait in it at once with so many bytes of memory, where the config does not say it. */
+export const frontWaiting = (memory: number): number =>
+  Math.min(
+    DUORYN_WAITING_MOST,
+    Math.max(DUORYN_WAITING_LEAST, Math.floor(memory / DUORYN_WAITING_PART / DUORYN_WAITING_BYTES)),
+  )
+
 /** The program with the public port. */
 class Program implements InFront {
   private child: ChildProcess | undefined
@@ -133,6 +145,7 @@ class Program implements InFront {
         [DUORYN_BEHIND]: this.folder,
         [DUORYN_BEHIND_COUNT]: String(this.count),
         [DUORYN_WORKERS_ENV]: String(frontWorkers(availableCpu(availableParallelism()))),
+        [DUORYN_WAITING_ENV]: String(frontWaiting(availableMemory(totalmem()))),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
       },

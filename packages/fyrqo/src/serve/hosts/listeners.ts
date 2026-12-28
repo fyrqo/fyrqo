@@ -17,7 +17,8 @@ import {
   type Server,
   type Socket,
 } from 'node:net'
-import { SHUTDOWN_LOOK } from '#config/defaults'
+import { LIMIT_UNREAD_BYTES, SHUTDOWN_LOOK } from '#config/defaults'
+import { LISTEN_BACKLOG } from '#config/defaults-hosts'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -158,7 +159,7 @@ export async function listenOn(server: Server, address: Address): Promise<void> 
       address.kind === 'unix'
         ? { path: address.path }
         : { port: address.port, host: address.host, ipv6Only: address.v6Only ?? false }
-    server.listen(options, () => {
+    server.listen({ ...options, backlog: LISTEN_BACKLOG }, () => {
       server.off('error', failed)
       resolve()
     })
@@ -184,8 +185,12 @@ export interface Front {
   sockets: Set<Socket>
 }
 
-/** The HTTP (or HTTPS) server for one listen address, or for every PROXY one. */
-export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Front {
+/** The HTTP (or HTTPS) server for one listen address, or for every PROXY one. `unread`: `limits.unreadBytes`. */
+export function makeFront(
+  tls: TlsMaterial | undefined,
+  listener: Listener,
+  unread: number = LIMIT_UNREAD_BYTES,
+): Front {
   // Leave other protocols to HTTP, including requests with a body.
   const upgrades = {
     shouldUpgradeCallback: (request: { headers: { upgrade?: string | undefined } }) =>
@@ -196,6 +201,7 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
         {
           ...upgrades,
           allowHTTP1: true,
+          settings: { initialWindowSize: unread },
           cert: tls.cert,
           key: tls.key,
           // Mutual TLS: ask every client; `require` refuses the handshake without a certificate the CA signed.
@@ -215,6 +221,8 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
   if (secure) {
     front.secure = secure
     secure.on('session', (session: Http2Session) => {
+      // The setting is for one request, and this for all of the connection.
+      session.setLocalWindowSize(unread)
       front.sessions.add(session)
       session.once('close', () => front.sessions.delete(session))
     })

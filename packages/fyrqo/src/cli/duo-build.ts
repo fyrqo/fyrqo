@@ -11,6 +11,7 @@ import {
   DUORYN_MOST_WORKERS,
   DUORYN_PROGRAM,
   DUORYN_SOCKET_ENV,
+  DUORYN_WAITING_MOST,
 } from '#config/defaults-duoryn'
 import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
@@ -77,6 +78,7 @@ export async function buildDuoryn(
   const { limits } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
+  const waiting = config.duoryn?.waiting
   const paged = app.routes.some(({ page }) => page)
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
@@ -91,6 +93,7 @@ export async function buildDuoryn(
     paged,
     ahead: paged && pagesAhead(app.options ?? {}),
     workers,
+    waiting: waiting && Math.min(waiting, DUORYN_WAITING_MOST),
     behind: rust
       ? { name: 'the Rust server', start: `server/${config.rust.binary}` }
       : { name: "the app's JavaScript", start: 'bun index.js' },

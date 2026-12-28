@@ -165,14 +165,15 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
 | `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own. `0`: no limit. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. With `connections` on Node and the Rust server the default is 75. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
+| `server.limits.unreadBytes` | `number` | `8388608` | Bytes that one HTTP/2 or HTTP/3 connection may have sent before the app has read them, on Node and the Rust server. An upload sends no more than this in the time of a way there and back, so a larger number makes large uploads from far away faster and may take more memory. 65,535 at least. Bun and Deno have limits of their own. |
 | `server.limits.requests` | `number` | `0` | Requests that run at once in a TypeScript worker, or in the Rust server; more wait in `server.queue`. `0`: no limit. |
 | `server.limits.connections` | `number` | `0` | Connections that are open at once in a worker on Node, or in the Rust server. One more closes the longest idle one, and gets a 503 when none is idle. Not on Bun and Deno. `0`: no limit. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
 | `server.fetch.redirects` | `number` | `5` | Redirects one call follows; one more makes it throw. |
-| `server.fetch.connectionsPerHost` | `number` | `64` | Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own. |
-| `server.fetch.idlePerHost` | `number` | `16` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
+| `server.fetch.connectionsPerHost` | `number` | `0` | Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. `0`: no limit. Not on Cloudflare, which sets its own. |
+| `server.fetch.idlePerHost` | `number` | `65535` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
@@ -389,6 +390,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
 | `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
+| `duoryn.waiting` | `number` | — | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 6371 at most. Further ones get a 503 at once. Each takes about 135 KB of memory. Default: as many as fit into a quarter of the memory that the server may use, at least 256. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -695,6 +697,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_USER_AGENT` | `"fyrqo"` | a call's own `User-Agent` header (`fetch(url, { headers })`) |
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
+| `BUN_FETCHES` | `65336` | the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS` |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
 | `PRERENDER_ORIGIN` | `"http://localhost"` | `i18n.site`, `og.site`, `staticAdapter({ origin })` |
@@ -711,6 +714,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `JOB_CONCURRENCY` | `1` | `job({ concurrency })` |
 | `JOB_OVERLAP` | `false` | `job({ overlap })` |
 | `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
+| `DUORYN_WAITING_PART` | `4` | `duoryn.waiting` |
 
 ### Fixed by design
 
@@ -749,7 +753,6 @@ These can't be changed, and this is why.
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
 | `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
 | `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |
-| `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
 | `HTTP3_SILENCE` | `2000` | QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives. |
 | `STATIC_AT_ONCE_BYTES` | `65536` | Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces. |
 | `DISK_LATE_MS` | `2` | Decides only how a file is read, never what is sent. A local disk takes far less, and a network disk more for each file. |
@@ -812,6 +815,8 @@ These can't be changed, and this is why.
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
+| `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
+| `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
@@ -916,7 +921,6 @@ These can't be changed, and this is why.
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
-| `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
 | `DUORYN_MOMENT` | `1` | Ten times what a thread takes to begin such a call, so little is lost by one that begins again, and other requests of the thread wait for no more than that. |
 | `DUORYN_AHEAD` | `16` | Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more. |
 | `DUORYN_AHEAD_TIME` | `2` | Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it. |
@@ -933,8 +937,16 @@ These can't be changed, and this is why.
 | `DUORYN_SHORT_BODY` | `16384` | Decides only whether a request has a timer of its own. A body this short is read and checked in no time. |
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
-| `DUORYN_KEPT` | `8` | Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow. |
-| `DUORYN_WAITING` | `2048` | Bounds memory only: a request that waits takes about 135 KB, and nothing is taken before it waits. |
+| `DUORYN_KEPT` | `8` | Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow. |
+| `DUORYN_WAITING_ENV` | `"FYRQO_FRONT_WAITING"` | As `DUORYN_BEHIND`. The config has `duoryn.waiting`. |
+| `DUORYN_WHOLE` | `4194304` | Bounds memory only. A longer answer is passed on while it comes. |
+| `DUORYN_PIECE` | `65536` | What a buffer of a local socket holds: more at once is no faster. |
+| `DUORYN_HEAD` | `4096` | Decides only how the first read is cut. A longer head is read on. |
+| `DUORYN_CONNECTIONS` | `65536` | More than one server can hold, so that it never closes one that it needs again. |
+| `DUORYN_TRIES` | `40` | Two seconds in all, in which JavaScript that stopped has started again. |
+| `DUORYN_PAUSE` | `50` | As `DUORYN_TRIES`. |
+| `DUORYN_LOOK` | `1000` | How soon a request ends whose visitor has gone. An answer is passed on at once all the same. |
+| `DUORYN_DEEPEST` | `512` | A deeper body goes to the JavaScript, which answers it as without Duoryn. |
 | `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
 | `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |

@@ -107,8 +107,8 @@ export const CONNECTION_RUNS = 200
 export const HTTP3_HEADER_BYTES = 65_536
 /** Rust, HTTP/3: header blocks the server reads at once from one connection. The others wait, in `HEADERS_TIMEOUT`. */
 export const HTTP3_HEADERS_AT_ONCE = 8
-/** Rust, HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
-export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
+/** HTTP/2 and HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
+export const LIMIT_UNREAD_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
 /** The same where `limits.connections` holds: longer than the 60 seconds that proxies keep theirs. */
@@ -169,10 +169,10 @@ export const FETCH_TIMEOUT = 10_000
 export const FETCH_RESPONSE_BYTES = 5 * 1024 * 1024
 /** Redirects one call follows; one more fails it. */
 export const FETCH_REDIRECTS = 5
-/** Calls to one origin at a time (on HTTP/1.1, a connection each); further calls wait their turn. */
-export const FETCH_CONNECTIONS_PER_HOST = 64
-/** Idle connections to one origin the Rust server keeps for reuse. */
-export const FETCH_IDLE_PER_HOST = 16
+/** Calls to one origin at a time (on HTTP/1.1, a connection each); further calls wait their turn. `0`: no limit. */
+export const FETCH_CONNECTIONS_PER_HOST = 0
+/** Idle connections to one origin the Rust server keeps for reuse: one for each port there is, so all that were used. */
+export const FETCH_IDLE_PER_HOST = 65_535
 /** Milliseconds the Rust server keeps an idle connection. */
 export const FETCH_IDLE_MS = 90_000
 /** `User-Agent` of the Rust server's calls that set none (Bun, Node and Deno send their own). */

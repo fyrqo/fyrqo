@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_WORKERS } from '#config/defaults'
 import { BESIDE_SHARE_ENV } from '#config/defaults-beside'
-import { DUORYN_QUEUE, DUORYN_SAID } from '#config/defaults-duoryn'
+import { DUORYN_SAID } from '#config/defaults-duoryn'
 import { Program, type ProgramOptions } from '#serve/program'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-program-test-'))
@@ -195,16 +195,10 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     expect(await next).toEqual([1])
   })
 
-  test('has a limit of calls that wait', async () => {
+  test('answers all calls, however many wait', async () => {
     const program = start({ processes: 1 })
-    const all = await Promise.allSettled(
-      Array.from({ length: DUORYN_QUEUE + 5 }, () => call(program, 'echo')),
-    )
-    const refused = all.filter((one) => one.status === 'rejected')
-    expect(refused).toHaveLength(5)
-    expect(refused[0]?.reason.message).toBe(
-      'echo: 1000 calls of Duoryn functions wait already, with at most 1 at the same time (`duoryn.processes`)',
-    )
+    const all = await Promise.all(Array.from({ length: 5000 }, (_, i) => call(program, 'echo', i)))
+    expect(all).toEqual(Array.from({ length: 5000 }, (_, i) => [i]))
   })
 
   test('that is ended fails each call: the one it has, the one that waits and a later one', async () => {

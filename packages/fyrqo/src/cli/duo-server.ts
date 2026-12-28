@@ -40,11 +40,11 @@ import {
   DUORYN_PATIENCE,
   DUORYN_SERVER_SECONDS,
   DUORYN_SHORT_BODY,
-  DUORYN_WAITING,
+  DUORYN_WAITING_ENV,
+  DUORYN_WAITING_LEAST,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
-import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES, statusTitle } from '#config/http'
 import { checkedByLibrary, fields, mayList, onlyList, portableError } from '#openapi/portable'
@@ -247,6 +247,8 @@ export interface MainParts {
   readonly timeout: number
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
   readonly workers: number | undefined
+  /** `duoryn.waiting`. Without it, what starts the program knows the memory. */
+  readonly waiting: number | undefined
   /** It sends the app's files itself. */
   readonly files: boolean
   /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
@@ -265,16 +267,20 @@ export interface Behind {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 const helpers = (
-  { timeout, paged, ahead, set, behind }: MainParts,
+  { timeout, waiting, paged, ahead, set, behind }: MainParts,
   uses: string,
 ): string => `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
+
+/// The requests that may wait for them, and the places beside: for those that wait or compute for long in this program.
+private const WAITING: Int uses env = ${waiting ?? `parseInt(environment("${DUORYN_WAITING_ENV}").getOr("")).getOr(${DUORYN_WAITING_LEAST})`}
+private const BESIDE: Int uses env = (WAITING + ${DUORYN_KEPT - 1}) / ${DUORYN_KEPT}
 
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
 private fn beside(request: Request) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
-    let most = if wantsSocket() || requestHeader("accept").contains("text/event-stream") { ${DUORYN_WAITING - Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} } else { ${DUORYN_WAITING} }
+    let most = if wantsSocket() || requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if poolState()[15] >= most {
         responseHeader("retry-after", "1")
         return refused(503, title(503))
@@ -436,7 +442,7 @@ fn main() uses ${uses} {
     print("${DUORYN_LISTENS}" + intText(at))
     // Each worker may be past the look at the limit with a request that does not wait yet.
     let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
-    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} + 2 * workers)
+    waitLimit(WAITING + BESIDE + 2 * workers)
     serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }
 `
@@ -496,16 +502,12 @@ export async function buildDuoServer(
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })
-  const runtime = part('server.duo').replace(
-    /^const MOST_ISSUES = \d+$/m,
-    `const MOST_ISSUES = ${SCHEMA_MAX_ISSUES}`,
-  )
   const file = await compileDuoProgram(
     config,
     'server',
     (from) => ({
       'main.duo': main,
-      'server.duo': runtime,
+      'server.duo': part('server.duo'),
       'pass.duo': part('pass.duo'),
       'files.duo': part('files.duo'),
       'duoryn.toml': `[dependencies]\n${files

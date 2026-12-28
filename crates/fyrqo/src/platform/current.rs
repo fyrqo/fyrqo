@@ -197,7 +197,7 @@ impl Platform for Unvisited {
     ) -> BoxFuture<'static, crate::Result<Vec<u8>>> {
         self.0.program(function, request)
     }
-    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
+    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, ()> {
         self.0.apart(most, work)
     }
     fn bindings(&self) -> Option<&dyn Bindings> {

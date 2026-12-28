@@ -538,7 +538,7 @@ async function openAll(
     connection,
   )
   const front = (): Front => {
-    const f = makeFront(tls, listener)
+    const f = makeFront(tls, listener, opts.limits?.unreadBytes)
     f.http.on('upgrade', (req: NodeRequest, socket: Duplex, rest: Buffer) => {
       if (req.headers.upgrade?.toLowerCase() !== 'websocket')
         return withoutUpgrade(f.http, req, rest)

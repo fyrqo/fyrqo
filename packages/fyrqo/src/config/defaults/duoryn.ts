@@ -12,8 +12,6 @@ export const DUORYN_LONGEST = 86_400_000
 export const DUORYN_START_TIMEOUT = 10_000
 /** Milliseconds without work after which the Duoryn programs that ran beside the first one end. */
 export const DUORYN_IDLE = 30_000
-/** Calls that wait for a free Duoryn program at most, in one process of the server. */
-export const DUORYN_QUEUE = 1000
 /**
  * Milliseconds that a call of a function inside a compiled server may take on the thread of its request. One that takes
  * longer is stopped, and begins again on a thread for such.
@@ -50,8 +48,18 @@ export const DUORYN_WORKERS_EACH = 8
 export const DUORYN_WORKERS_LEAST = 8
 /** How the server that starts the program tells it their number, where the config has none. */
 export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
-/** Requests that may wait at once for the server behind one in Duoryn, each in a process beside the workers. */
-export const DUORYN_WAITING = 2048
+/**
+ * `duoryn.waiting`: requests that may wait at once for the server behind one in Duoryn. Without it as many as fit into
+ * one part of `DUORYN_WAITING_PART` of the memory that the server may use, at least `DUORYN_WAITING_LEAST`.
+ */
+export const DUORYN_WAITING_PART = 4
+/** Bytes that one of them takes: each waits in a process beside the workers. */
+export const DUORYN_WAITING_BYTES = 135_000
+export const DUORYN_WAITING_LEAST = 256
+/** The most: Duoryn lets 8,192 wait, and some of these are for `DUORYN_KEPT` and for two times `DUORYN_MOST_WORKERS`. */
+export const DUORYN_WAITING_MOST = 6371
+/** How the server that starts the program tells it their number, where the config has none. */
+export const DUORYN_WAITING_ENV = 'FYRQO_FRONT_WAITING'
 /** The oldest Duoryn that makes a server: with these few workers, long calculations stop one of an older release. */
 export const DUORYN_SERVER_LEAST = '0.16.0'
 /** The most that Duoryn starts. */
@@ -61,7 +69,7 @@ export const DUORYN_PROGRAM = 'app'
 /** The same in front of a Rust server, which has the other name, and with this ending the table of the app's files. */
 export const DUORYN_FRONT = 'fyrqo-front'
 /**
- * One place for so many of `DUORYN_WAITING` comes on top, for requests that wait or compute for long in the program. As many
+ * One place for so many of `duoryn.waiting` comes on top, for requests that wait or compute for long in the program. As many
  * within it are not for WebSockets and event streams, which stay open: other requests still find a place.
  */
 export const DUORYN_KEPT = 8
@@ -73,6 +81,20 @@ export const DUORYN_PATIENCE = 5000
 export const DUORYN_BODY_LIMIT = 256 * 1024 * 1024
 /** Bytes of a request body that is read in no time: an endpoint that only computes a little gets no timer for it. */
 export const DUORYN_SHORT_BODY = 16_384
+/** Bytes of an answer that the program holds in memory at most. It passes on a longer one while it comes. */
+export const DUORYN_WHOLE = 4_194_304
+/** Bytes that it sends and reads at once, and of the first read, before the length of an answer is known. */
+export const DUORYN_PIECE = 65_536
+export const DUORYN_HEAD = 4096
+/** Connections to the server behind it that it keeps open. */
+export const DUORYN_CONNECTIONS = 65_536
+/** How often it tries to connect to that server while it starts, and the milliseconds between two times. */
+export const DUORYN_TRIES = 40
+export const DUORYN_PAUSE = 50
+/** Milliseconds after which it looks whether the visitor is still there. */
+export const DUORYN_LOOK = 1000
+/** Lists and objects inside each other, up to which it reads a JSON body. The JavaScript answers a deeper one. */
+export const DUORYN_DEEPEST = 512
 /** The folder with the sockets of the JavaScript beside a server in Duoryn, and how many there are. */
 export const DUORYN_BEHIND = 'FYRQO_BEHIND'
 export const DUORYN_BEHIND_COUNT = 'FYRQO_BEHIND_COUNT'

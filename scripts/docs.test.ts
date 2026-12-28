@@ -10,6 +10,7 @@ import { Glob } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { BUDGETS } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 import { HELP } from '../packages/fyrqo/src/cli/help.ts'
+import { RUNTIMES } from '../packages/fyrqo/src/cli/runtimes.ts'
 
 const root = join(import.meta.dir, '..')
 const guide = join(root, 'docs', 'guide')
@@ -28,13 +29,37 @@ const NOT_FOR_APPS: Record<string, string> = {
   './framework-sizes': "www.fyrqo.com's build measures the runtime with it",
 }
 
-test('every import path fyrqo publishes is documented in docs/guide', () => {
+/** The import paths that `fyrqo` publishes, as in its package.json. */
+function published(): string[] {
   const pkg: unknown = JSON.parse(
     readFileSync(join(root, 'packages', 'fyrqo', 'package.json'), 'utf8'),
   )
   const exports =
     typeof pkg === 'object' && pkg !== null ? Object.keys(Reflect.get(pkg, 'exports') ?? {}) : []
   expect(exports.length).toBeGreaterThan(10)
+  return exports
+}
+
+test('the README names every runtime, and has a row for every adapter and target', () => {
+  const readme = readFileSync(join(root, 'README.md'), 'utf8')
+  const places = published()
+    .map((path) => path.slice(2))
+    .filter(
+      (path) => /^(adapters\/[a-z-]+|tauri|extension)$/.test(path) && path !== 'adapters/utils',
+    )
+  expect(places.length).toBeGreaterThan(10)
+  const missing = [
+    ...places.filter((path) => !readme.includes(`| \`fyrqo/${path}\``)),
+    ...RUNTIMES.filter((name) => name !== 'ts' && !readme.includes(`--runtime ${name}`)),
+    ...readdirSync(join(root, 'packages', 'fyrqo', 'src', 'targets')).filter(
+      (name) => !new RegExp(`src/targets/ .*\\b${name}\\b`).test(readme),
+    ),
+  ]
+  expect(missing).toEqual([])
+})
+
+test('every import path fyrqo publishes is documented in docs/guide', () => {
+  const exports = published()
   const missing = exports
     .filter((e) => !(e in NOT_FOR_APPS))
     .map((e) => (e === '.' ? 'fyrqo' : `fyrqo/${e.slice(2)}`))

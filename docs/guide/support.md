@@ -63,7 +63,7 @@ Supported means tested in CI, on every pull request that touches the code a runt
 | Node | 22 | the Node adapter, and the hosts that run on Node (Netlify, AWS Lambda) |
 | Deno | 2 | the Deno adapter, on the latest 2.x |
 | Rust | stable; the crates declare 1.89 as their minimum (`fyrqo-worker`: 1.91) | the crates and the Rust runtime on the latest stable Rust |
-| Browsers | Baseline Widely available | the browser tests, in Chrome |
+| Browsers | Baseline Widely available | the browser tests, in Chrome; browser extensions in Firefox too |
 
 Other versions may work (the Node adapter's output runs on Node 20 and later), but aren't tested. CI doesn't build
 the crates with their minimum Rust version.
@@ -76,6 +76,8 @@ Dropping a runtime version from this table is a breaking change.
 | --- | --- | --- |
 | Bun, Node, Deno, static hosts | supported | the example apps, started as the guide says, and their answers compared with the last release's |
 | Rust server | experimental | the same, and a comparison with the answers of the TypeScript runtime |
+| Duoryn server | experimental | the example apps' endpoints and pages through it, with Bun and with Rust behind it |
+| Browser extension | experimental | an extension with every kind of page, in Chrome and Firefox on Linux |
 | Cloudflare | experimental | the same, in Cloudflare's local runtime |
 | Vercel, Netlify, AWS Lambda | experimental | the output of the build, and calls of its function |
 

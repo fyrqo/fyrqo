@@ -68,6 +68,10 @@ impl Process {
         let mut command = Command::new(&program.command);
         command.args(&program.args).envs(program.env.iter().map(|(name, value)| (name, value)));
         command.env(d::BESIDE_SOCKET_ENV, &socket);
+        // Bun lets 256 calls of `fetch` run at once by itself, and reads this as it starts.
+        if std::env::var_os(d::BUN_FETCHES_ENV).is_none_or(|own| own.is_empty()) {
+            command.env(d::BUN_FETCHES_ENV, d::BUN_FETCHES.to_string());
+        }
         command.stdin(Stdio::piped()).kill_on_drop(true);
         if program.one_call {
             command.stderr(Stdio::piped());

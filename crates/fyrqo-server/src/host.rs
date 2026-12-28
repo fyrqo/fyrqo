@@ -346,6 +346,8 @@ async fn stop_app(srv: &Server, deadline: tokio::time::Instant) {
 pub(crate) struct Limits {
     pub headers_timeout: Duration,
     pub request_timeout: Duration,
+    /// `unreadBytes`, as far as the protocols can say it.
+    pub unread: u32,
     keep_alive: Duration,
     shutdown_timeout: Duration,
 }
@@ -361,6 +363,9 @@ impl Limits {
         Limits {
             headers_timeout: limit(Duration::from_millis(set.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT))),
             request_timeout: limit(Duration::from_millis(set.request_timeout.unwrap_or(d::REQUEST_TIMEOUT))),
+            unread: u32::try_from(set.unread_bytes.unwrap_or(d::LIMIT_UNREAD_BYTES))
+                .unwrap_or(u32::MAX)
+                .min(i32::MAX as u32),
             keep_alive: limit(Duration::from_secs(set.keep_alive_timeout.unwrap_or(keep_alive))),
             shutdown_timeout: Duration::from_millis(options.shutdown.timeout.unwrap_or(d::SHUTDOWN_TIMEOUT)),
         }
@@ -394,7 +399,12 @@ fn builder(limits: Limits) -> Builder<Streams> {
         .http1()
         .timer(crate::header_timer::HeaderTimer::new(limits.keep_alive))
         .header_read_timeout(limits.headers_timeout);
-    builder.http2().timer(TokioTimer::new()).keep_alive_interval(limits.keep_alive);
+    builder
+        .http2()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(limits.keep_alive)
+        .initial_stream_window_size(limits.unread)
+        .initial_connection_window_size(limits.unread);
     builder
 }
 
@@ -427,7 +437,8 @@ impl Secure {
         if !self.http3 {
             return Ok(None);
         }
-        let endpoint = crate::h3::endpoint(addr, (*self.config).clone()).map_err(std::io::Error::other)?;
+        let endpoint =
+            crate::h3::endpoint(addr, (*self.config).clone(), limits.0.unread).map_err(std::io::Error::other)?;
         tasks.spawn(crate::h3::serve(endpoint, server.clone(), limits, stop, self.client.clone()));
         Ok(Some(crate::tls::alt_svc(addr.port(), &self.tls)))
     }

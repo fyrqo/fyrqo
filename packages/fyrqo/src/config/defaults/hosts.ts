@@ -18,6 +18,12 @@ export const PRERENDER_ORIGIN = 'http://localhost'
  * the process that started it with this (another process manager would not know the messages).
  */
 export const ENV_SUPERVISOR = 'FYRQO_SUPERVISOR'
+/** Bun's own setting: how many `fetch` calls of a process run at once, 256 without it. It reads this as it starts. */
+export const BUN_FETCHES_ENV = 'BUN_CONFIG_MAX_HTTP_REQUESTS'
+/** The most that Bun takes for it. */
+export const BUN_FETCHES = 65_336
+/** New connections the system keeps for a server that has not taken them yet: as many as the system itself allows. */
+export const LISTEN_BACKLOG = 2_147_483_647
 /** Milliseconds a worker waits for the others to take in what it tells them (a page was revalidated). */
 export const WORKER_TELL_TIMEOUT = 1000
 /** Milliseconds from one message about an `app` store to the next, between the workers of one machine. */

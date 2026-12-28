@@ -1,13 +1,40 @@
 /**
- * Writes `crates/fyrqo/src/defaults.rs` from `packages/fyrqo/src/config/defaults.ts`, so the Rust
- * runtime uses exactly the same defaults. `--check` fails if the Rust file is out of date.
+ * Writes `crates/fyrqo/src/defaults.rs` from `packages/fyrqo/src/config/defaults.ts`, so the Rust runtime uses exactly
+ * the same defaults, and the values of the constants in the server written in Duoryn. `--check` fails if one of these
+ * files is out of date.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import * as defaults from '../packages/fyrqo/src/config/all-defaults.ts'
 
 const root = join(import.meta.dir, '..')
 const out = join(root, 'crates', 'fyrqo', 'src', 'defaults.rs')
+
+const duoDir = join(root, 'packages', 'fyrqo', 'src', 'compiler', 'duoryn', 'server')
+
+/** A `.duo` file whose constants with a number have the value of the default of that name. */
+export function withDefaults(name: string, code: string): string {
+  const values = new Map<string, unknown>(Object.entries(defaults))
+  return code.replace(/^((?:private )?const (\w+) = )-?\d[\d._]*$/gm, (_line, before, constant) => {
+    const value = values.get(constant)
+    if (typeof value !== 'number')
+      throw new Error(
+        `${name}: the constant ${constant} is no default. Add it to packages/fyrqo/src/config/defaults/duoryn.ts`,
+      )
+    return `${before}${value}`
+  })
+}
+
+/** The files that this script writes, by their path. */
+export function generated(): Map<string, string> {
+  const duo = readdirSync(duoDir)
+    .filter((file) => file.endsWith('.duo'))
+    .map((file) => join(duoDir, file))
+  return new Map([
+    [out, generate()],
+    ...duo.map((file) => [file, withDefaults(file, readFileSync(file, 'utf8'))] as const),
+  ])
+}
 
 function rust(name: string, value: unknown): string {
   if (typeof value === 'string')
@@ -48,20 +75,12 @@ ${lines.join('\n')}
 }
 
 if (import.meta.main) {
-  const code = generate()
-  if (process.argv.includes('--check')) {
-    const current = (() => {
-      try {
-        return readFileSync(out, 'utf8')
-      } catch {
-        return ''
-      }
-    })()
-    if (current !== code) {
-      console.error(
-        'crates/fyrqo/src/defaults.rs is out of date: run `bun scripts/gen-defaults.ts`',
-      )
-      process.exit(1)
-    }
-  } else writeFileSync(out, code)
+  for (const [file, code] of generated()) {
+    const same = existsSync(file) && readFileSync(file, 'utf8') === code
+    if (same) continue
+    if (process.argv.includes('--check')) {
+      console.error(`${relative(root, file)} is out of date: run \`bun scripts/gen-defaults.ts\``)
+      process.exitCode = 1
+    } else writeFileSync(file, code)
+  }
 }

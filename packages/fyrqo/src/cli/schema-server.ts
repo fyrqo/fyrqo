@@ -243,6 +243,11 @@ export const serverSpec: Spec = {
           'Seconds a connection stays open without a request. With `connections` on Node and the Rust server the default is 75. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit.',
           d.KEEP_ALIVE_TIMEOUT,
         ),
+        unreadBytes: whole(
+          'Bytes that one HTTP/2 or HTTP/3 connection may have sent before the app has read them, on Node and the Rust server. An upload sends no more than this in the time of a way there and back, so a larger number makes large uploads from far away faster and may take more memory. 65,535 at least. Bun and Deno have limits of their own.',
+          d.LIMIT_UNREAD_BYTES,
+          65_535,
+        ),
         requests: whole(
           'Requests that run at once in a TypeScript worker, or in the Rust server; more wait in `server.queue`. `0`: no limit.',
           d.LIMIT_REQUESTS,
@@ -269,7 +274,7 @@ export const serverSpec: Spec = {
         ),
         redirects: num('Redirects one call follows; one more makes it throw.', d.FETCH_REDIRECTS),
         connectionsPerHost: num(
-          'Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own.',
+          'Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. `0`: no limit. Not on Cloudflare, which sets its own.',
           d.FETCH_CONNECTIONS_PER_HOST,
         ),
         idlePerHost: num(

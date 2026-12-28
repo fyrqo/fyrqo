@@ -49,19 +49,32 @@ pub fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
-/// Measure admission against actual CPU time, including sub-core cgroup v2 quotas.
-fn cpu_allowance(cores: f64) -> f64 {
-    let Ok(membership) = std::fs::read_to_string("/proc/self/cgroup") else { return cores };
-    let Some(relative) = membership.lines().find_map(|s| s.strip_prefix("0::/")) else { return cores };
+/// What a file of cgroup v2 says for this process and for each group around it.
+fn group_limits(file: &str) -> Vec<String> {
+    let Ok(membership) = std::fs::read_to_string("/proc/self/cgroup") else { return Vec::new() };
+    let Some(relative) = membership.lines().find_map(|s| s.strip_prefix("0::/")) else { return Vec::new() };
     let root = std::path::Path::new("/sys/fs/cgroup");
     let mut path = root.to_owned();
     if relative.split('/').all(|p| p != ".." && p != ".") {
         path.push(relative.trim_start_matches('/'));
     }
-    path.ancestors().take_while(|p| p.starts_with(root)).fold(cores, |available, dir| {
-        let Ok(limit) = std::fs::read_to_string(dir.join("cpu.max")) else { return available };
-        cpu_limit(available, &limit)
-    })
+    let groups = path.ancestors().take_while(|p| p.starts_with(root));
+    groups.filter_map(|dir| std::fs::read_to_string(dir.join(file)).ok()).collect()
+}
+
+/// Measure admission against actual CPU time, including sub-core cgroup v2 quotas.
+fn cpu_allowance(cores: f64) -> f64 {
+    group_limits("cpu.max").iter().fold(cores, |available, limit| cpu_limit(available, limit))
+}
+
+/// Bytes of memory that this process may use: those of the machine, or the least that a group around it allows. 0 where
+/// the system does not say it.
+#[cfg(all(unix, feature = "beside"))]
+pub(crate) fn memory() -> u64 {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse().ok());
+    let limits = group_limits("memory.max").into_iter().filter_map(|limit| limit.trim().parse().ok());
+    limits.fold(total.unwrap_or(0_u64) * 1024, u64::min)
 }
 
 fn cpu_limit(cores: f64, text: &str) -> f64 {

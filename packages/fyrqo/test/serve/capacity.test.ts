@@ -528,7 +528,9 @@ ${call}
   })
   try {
     const pids = new Set<string>()
-    for (let i = 0; i < 200 && pids.size < 2; i++) {
+    // By time: a busy machine starts the second process long after the first one has answered hundreds of requests.
+    const until = performance.now() + 10_000
+    while (performance.now() < until && pids.size < 2) {
       try {
         const r = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' } })
         pids.add(await r.text())
@@ -542,7 +544,8 @@ ${call}
       const [dead] = [...pids]
       process.kill(Number(dead), 'SIGKILL')
       const before = new Set(pids)
-      for (let i = 0; i < 200 && pids.size === before.size; i++) {
+      const again = performance.now() + 10_000
+      while (performance.now() < again && pids.size === before.size) {
         try {
           const r = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' } })
           pids.add(await r.text())

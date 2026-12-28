@@ -324,6 +324,35 @@ test('calls run at once; connectionsPerHost makes them wait their turn', async (
   expect(unread.map((r) => r.status)).toEqual([200, 200])
 })
 
+test('without connectionsPerHost no call waits for another one', async () => {
+  let now = 0
+  let most = 0
+  let all = (): void => {}
+  const together = new Promise<void>((resolve) => {
+    all = resolve
+  })
+  const backend = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch() {
+      most = Math.max(most, ++now)
+      // Each answer waits until all calls are here.
+      if (now === 200) all()
+      await together
+      return new Response('ok')
+    },
+  })
+  configureFetch({ timeoutMs: 5000 })
+  try {
+    const answers = await Promise.all(
+      Array.from({ length: 200 }, async () => (await fetch(backend.url)).text()),
+    )
+    expect([answers.length, new Set(answers), most]).toEqual([200, new Set(['ok']), 200])
+  } finally {
+    await backend.stop(true)
+  }
+})
+
 test('calls given up while they work or wait for their turn hold none of it', async () => {
   let stalled = true
   const backend = Bun.serve({

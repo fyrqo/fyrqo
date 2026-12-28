@@ -1,6 +1,10 @@
 /** The checks of `route()` schemas in Duoryn, made from the same description as those in JavaScript and Rust. */
 import { text } from '#compiler/duoryn'
+import type * as Defaults from '#config/defaults-schema'
 import { type CheckNode, type Limit, NONE, NOT_ONE, NOTHING } from './validator-nodes.ts'
+
+/** The constant of `server.duo` with this number. It has the name of the default, which `scripts/gen-defaults.ts` checks. */
+const MOST: keyof typeof Defaults = 'SCHEMA_MAX_ISSUES'
 
 const texts = (all: readonly string[]): string =>
   all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
@@ -17,14 +21,14 @@ const wrong = (message: string): string =>
 
 /** The schemas for the same value: each gets what the one before it made of it. */
 function others(n: CheckNode): string[] {
-  const full = '_n + _e.len >= MOST_ISSUES'
+  const full = `_n + _e.len >= ${MOST}`
   const all = n.all.map(
     (sub, i) =>
       `if !(${full}) { let _a${i} = ${sub}(_v, _p, _n + _e.len, _t) _v = _a${i}.value _e += _a${i}.issues }`,
   )
   if (n.all.length) all.push(`if ${full} { return Checked { value: _v, issues: _e } }`)
   // One more issue than the last that counts ends a check, so the first one is enough to know.
-  const tried = (sub: string): string => `${sub}(_v, _p, MOST_ISSUES - 1, _t)`
+  const tried = (sub: string): string => `${sub}(_v, _p, ${MOST} - 1, _t)`
   const any = n.any
     ? [
         'var _fits = false',

@@ -4,17 +4,19 @@ use http
 use web
 
 /// Where an answer in parts begins: a longer one is not held in memory.
-private const WHOLE = 4194304
-private const PIECE = 65536
+private const DUORYN_WHOLE = 4194304
+private const DUORYN_PIECE = 65536
 /// Bytes read at once until the length of the answer is known.
-private const HEAD = 4096
+private const DUORYN_HEAD = 4096
 /// A stream may be silent for as long as a handler may run at all.
-private const LONGEST = 86400000
+private const DUORYN_LONGEST = 86400000
 /// More connections than requests can hold.
-private const MOST = 4096
+private const DUORYN_CONNECTIONS = 65536
+/// Milliseconds until it looks again whether the visitor has gone.
+private const DUORYN_LOOK = 1000
 /// How often it tries to connect, and the pause between: two seconds in all.
-private const TRIES = 40
-private const PAUSE = 50
+private const DUORYN_TRIES = 40
+private const DUORYN_PAUSE = 50
 
 /// The bytes of a head that ends with an empty line, or 0 while its end has not come.
 private fn headEnd(data: Bytes) -> Int {
@@ -91,10 +93,10 @@ fn hasLeft(reason: Text) -> Bool { return reason == GONE }
 private fn next(id: Int, millis: Int, most: Int) -> Result<Bytes> uses net, connect {
     var left = millis
     while left > 0 {
-        let ready = waitConnections([id], emptyList<Int>(), min(left, 1000))
-        if ready.len > 0 { return receiveData(id, most, 1000) }
+        let ready = waitConnections([id], emptyList<Int>(), min(left, DUORYN_LOOK))
+        if ready.len > 0 { return receiveData(id, most, DUORYN_LOOK) }
         if clientGone() { return Err(GONE) }
-        left -= 1000
+        left -= DUORYN_LOOK
     }
     return Err("no answer in " + intText(millis) + " ms")
 }
@@ -102,7 +104,7 @@ private fn next(id: Int, millis: Int, most: Int) -> Result<Bytes> uses net, conn
 /// A kept connection that still stands, or 0. One that has something to read has ended: nothing was asked on it.
 private fn standing(name: Text) -> Result<Int> uses connect {
     while true {
-        let id = keptConnection(name, MOST, 0)?
+        let id = keptConnection(name, DUORYN_CONNECTIONS, 0)?
         if id == 0 || waitConnections([id], emptyList<Int>(), 0).len == 0 { return Ok(id) }
         let _ = closeConnection(id)
     }
@@ -123,12 +125,12 @@ private fn opened(places: List<Text>, from: Int) -> Result<Int> uses connect, cl
     var tries = 0
     while true {
         let place = places[(from + tries) % places.len]
-        match openConnection(bytes(1, 1) + bytes(1) + place.asBytes() + bytes(1), false, nameOf(place), 1000) {
+        match openConnection(bytes(1, 1) + bytes(1) + place.asBytes() + bytes(1), false, nameOf(place), DUORYN_LOOK) {
             Ok(id) { return Ok(id) }
-            Err(reason) { if tries == TRIES { return Err(reason) } }
+            Err(reason) { if tries == DUORYN_TRIES { return Err(reason) } }
         }
         tries += 1
-        sleepMillis(PAUSE)
+        sleepMillis(DUORYN_PAUSE)
     }
 }
 
@@ -140,7 +142,7 @@ private record Sent { data: Bytes, whole: Bool, open: Bool }
 /// meanwhile is kept, up to twice the size of the request, and the sending goes on.
 private fn sent(id: Int, message: Bytes, millis: Int) -> Result<Sent> uses net, connect {
     var data = bytes(0)
-    if message.len <= PIECE {
+    if message.len <= DUORYN_PIECE {
         sendData(id, message, millis)?
         return Ok(Sent { data: data, whole: true, open: true })
     }
@@ -149,25 +151,25 @@ private fn sent(id: Int, message: Bytes, millis: Int) -> Result<Sent> uses net, 
     var begins = false
     while at < message.len {
         let listens = if data.len < 2 * message.len { [id] } else { emptyList<Int>() }
-        if waitConnections(listens, [id], 1000).len == 0 {
+        if waitConnections(listens, [id], DUORYN_LOOK).len == 0 {
             if clientGone() { return Err(GONE) }
-            left -= 1000
+            left -= DUORYN_LOOK
             if left <= 0 { return Err("the request was not read in " + intText(millis) + " ms") }
             continue
         }
         left = millis
         if listens.len == 0 || waitConnections(listens, emptyList<Int>(), 0).len == 0 {
-            sendData(id, message.slice(at, min(at + PIECE, message.len)), millis)?
-            at += PIECE
+            sendData(id, message.slice(at, min(at + DUORYN_PIECE, message.len)), millis)?
+            at += DUORYN_PIECE
             continue
         }
-        let more = receiveData(id, PIECE, 1000)?
+        let more = receiveData(id, DUORYN_PIECE, DUORYN_LOOK)?
         if more.len == 0 { return Ok(Sent { data: data, whole: false, open: begins }) }
         data += more
         while !begins {
             let end = headEnd(data)
             if end == 0 {
-                if data.len > 2 * PIECE { return Err(ENDLESS) }
+                if data.len > 2 * DUORYN_PIECE { return Err(ENDLESS) }
                 break
             }
             let status = headOf(data.slice(0, end))?.status
@@ -191,11 +193,11 @@ private fn begun(places: List<Text>, from: Int, message: Bytes, again: Bool, mil
         while now.open {
             let end = headEnd(now.data)
             if end > 0 { return Ok(Begun { id: id, data: now.data, end: end, whole: now.whole }) }
-            if now.data.len > PIECE {
+            if now.data.len > DUORYN_PIECE {
                 reason = ENDLESS
                 break
             }
-            match next(id, millis, HEAD) {
+            match next(id, millis, DUORYN_HEAD) {
                 Ok(more) { if more.len == 0 { now.open = false } else { now.data = if now.data.len == 0 { more } else { now.data + more } } }
                 Err(why) {
                     let _ = closeConnection(id)
@@ -233,7 +235,7 @@ private fn parts(id: Int, first: Bytes, length: Int, chunked: Bool, millis: Int)
     if !chunked {
         var left = length
         while left > 0 {
-            if data.len == 0 { data = more(id, millis, PIECE)? }
+            if data.len == 0 { data = more(id, millis, DUORYN_PIECE)? }
             left -= data.len
             if !sendPart(data) { return Err(GONE) }
             data = bytes(0)
@@ -243,20 +245,20 @@ private fn parts(id: Int, first: Bytes, length: Int, chunked: Bool, millis: Int)
     while true {
         var end = data.indexOf("\r\n", 0)
         while end >= data.len {
-            data += more(id, millis, PIECE)?
+            data += more(id, millis, DUORYN_PIECE)?
             end = data.indexOf("\r\n", 0)
         }
         let size = hexNumber(data.slice(0, end))?
         data = data.slice(end + 2)
         var left = size
         while left > 0 {
-            if data.len == 0 { data = more(id, millis, PIECE)? }
+            if data.len == 0 { data = more(id, millis, DUORYN_PIECE)? }
             let now = min(left, data.len)
             if !sendPart(data.take(now)) { return Err(GONE) }
             data = data.slice(now)
             left -= now
         }
-        while data.len < 2 { data += more(id, millis, PIECE)? }
+        while data.len < 2 { data += more(id, millis, DUORYN_PIECE)? }
         data = data.slice(2)
         if size == 0 { return Ok(true) }
     }
@@ -272,8 +274,8 @@ private fn rest(id: Int, first: Bytes, length: Int, millis: Int) -> Result<Bytes
 /// An answer that says no length and closes: it ends with its connection.
 private fn untilEnd(id: Int, first: Bytes, millis: Int) -> Result<Bytes> uses net, connect {
     var body = first
-    while body.len <= WHOLE {
-        let data = next(id, millis, PIECE)?
+    while body.len <= DUORYN_WHOLE {
+        let data = next(id, millis, DUORYN_PIECE)?
         if data.len == 0 { return Ok(body) }
         body += data
     }
@@ -294,7 +296,7 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
         data = data.slice(end)
         end = headEnd(data)
         while end == 0 {
-            data += more(one.id, millis, HEAD)?
+            data += more(one.id, millis, DUORYN_HEAD)?
             end = headEnd(data)
         }
         head = headOf(data.slice(0, end))?
@@ -321,17 +323,17 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     if request.method == "HEAD" {
         returned(one.id, head.keep && one.whole)
         // Its length is told, and no byte of it is sent.
-        if !head.chunked && head.length >= 0 && head.length <= WHOLE { return Ok(Response { status: head.status, contentType: head.kind, body: bytes(head.length) }) }
+        if !head.chunked && head.length >= 0 && head.length <= DUORYN_WHOLE { return Ok(Response { status: head.status, contentType: head.kind, body: bytes(head.length) }) }
         let _ = startStream(head.status, head.kind)
         return Ok(Response { status: head.status, body: "" })
     }
-    if !head.chunked && head.length <= WHOLE {
+    if !head.chunked && head.length <= DUORYN_WHOLE {
         let body = rest(one.id, first, head.length, millis)?
         returned(one.id, head.keep && one.whole)
         return Ok(Response { status: head.status, contentType: head.kind, body: body })
     }
     if !startStream(head.status, head.kind) { return Err(GONE) }
-    match parts(one.id, first, head.length, head.chunked, LONGEST) {
+    match parts(one.id, first, head.length, head.chunked, DUORYN_LONGEST) {
         Ok(_done) { returned(one.id, head.keep && one.whole) }
         Err(reason) {
             let _ = closeConnection(one.id)
