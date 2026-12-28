@@ -2,12 +2,14 @@
 //! header in its order, and its body. Each server here is asked everything twice, once with the straight way turned
 //! off. The requests come from tables, so a new route, header or path belongs in one of them.
 
+mod apps;
+
 use crate::host::Running;
 use crate::options::ServeOptions;
+use apps::{Does, app, text};
 use bytes::Bytes;
 use futures_util::FutureExt;
-use fyrqo::app::{Before, EndpointModule, PageModule, before_fn, handler_fn, render_fn, rule_set};
-use fyrqo::{App, Body, Ctx, Error, Response, Route, Value};
+use fyrqo::{Ctx, Response};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,8 +17,6 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
-
-type Answer = Result<Response, Error>;
 
 /// What each route of the first table has besides its handlers: a rule, a hook, a file of its name.
 const ROUTES: &[(&str, &str)] = &[
@@ -53,6 +53,9 @@ const ANSWERS: &[&str] = &[
     "/of/three.txt",
     "/of/_~-.",
     "/some/1/of",
+    "/guarded",
+    "/guarded/page",
+    "/guarded/by/one",
     "/some/1/of/a/b",
     "/_fyrqo/health",
     "/_fyrqo/ready",
@@ -148,99 +151,6 @@ const CONFIGS: &[&str] = &[
     r#"{"rateLimit":{"/*":{"limit":1000000,"window":60}}}"#,
     r#"{"api":{"version":{"header":"Api-Version"}}}"#,
 ];
-
-fn text(text: impl Into<String>) -> Answer {
-    Ok(fyrqo::text(text.into(), 200))
-}
-
-/// Tells all that the app is given of a request.
-async fn tell(ctx: Arc<Ctx>) -> Answer {
-    let body = ctx.text().await?;
-    ctx.set_header("x-seen", "1");
-    let headers: Vec<String> = ctx.headers.iter().map(|(name, value)| format!("{name}: {value:?}")).collect();
-    let (url, path, id) = (ctx.url.href(), ctx.path(), ctx.route_id());
-    let of = (ctx.platform.client_address(), ctx.cookie("a"), ctx.param("name"), &ctx.locale);
-    text(format!("{} {url} {path} {id:?} {of:?}\n{body:?}\n{}", ctx.method, headers.join("\n")))
-}
-
-/// Opens a WebSocket for whoever asks.
-async fn socket(ctx: Arc<Ctx>) -> Answer {
-    let app = App::builder().channel(fyrqo::realtime::Channel::new("test")).build().unwrap();
-    let request = http::Request::get("http://site.test/_fyrqo/ch/test").header("upgrade", "websocket");
-    Ok(app.fetch(request.body(Body::Empty).unwrap(), ctx.platform.clone()).await)
-}
-
-/// Its pieces come one after the other.
-async fn pieces(_: Arc<Ctx>) -> Answer {
-    let all = ["a", "b", "c"].map(|piece| Ok(Bytes::from(piece)));
-    Ok(Response::new(Body::stream(futures_util::stream::iter(all))))
-}
-
-fn page() -> PageModule {
-    PageModule::new(render_fn(|_, _| async { Ok(Value::str("a page")) }))
-}
-
-/// An endpoint that answers each of these methods with [`tell`].
-fn telling(methods: &[&str]) -> EndpointModule {
-    let mut endpoint = EndpointModule::default();
-    endpoint.handlers.extend(methods.iter().map(|method| ((*method).to_string(), handler_fn(tell))));
-    endpoint
-}
-
-fn routes() -> Vec<Route> {
-    let mut all: Vec<Route> = Vec::new();
-    for &(path, rule) in ROUTES {
-        let mut route = Route::new(path);
-        let mut endpoint = telling(&["GET", "POST", "PUT", "DELETE"]);
-        if path == "/hooked" {
-            endpoint.before.push(before_fn(|ctx: Arc<Ctx>| async move {
-                ctx.set_header("x-hook", "1");
-                Ok(Before::Next(Value::Undefined))
-            }));
-        }
-        route.endpoint = Some(endpoint);
-        if let Some(key) = rule.split('"').nth(1) {
-            let rule = format!(r#"{{{rule},"from":{{"{key}":"r/+server"}}}}"#);
-            let methods = ["GET", "POST", "PUT", "DELETE"].map(|method| format!(r#""{method}":{rule}"#)).join(",");
-            route.rules = rule_set(&format!(r#"{{"methods":{{{methods}}}}}"#));
-        }
-        all.push(route);
-    }
-    let mut alone = Route::new("/page");
-    alone.page = Some(page());
-    let mut both = Route::new("/both");
-    both.page = Some(page());
-    both.endpoint = Some(telling(&["GET"]));
-    let mut slow = Route::new("/slow");
-    slow.rules = rule_set(r#"{"methods":{"GET":{"timeout":1,"from":{"timeout":"r/+server"}}}}"#);
-    let mut endpoint = EndpointModule::default();
-    endpoint.handlers.insert("GET".into(), handler_fn(|_| std::future::pending::<Answer>()));
-    slow.endpoint = Some(endpoint);
-    all.extend([alone, both, slow]);
-    all
-}
-
-fn app(options: &str) -> fyrqo::app::AppBuilder {
-    use fyrqo::Method;
-    let own = |_: Arc<Ctx>| async {
-        let mut response = fyrqo::text("own", 201);
-        response.headers_mut().insert("cache-control", "max-age=9".parse().unwrap());
-        response.headers_mut().insert("x-frame-options", "ALLOWALL".parse().unwrap());
-        Ok(response)
-    };
-    let app = App::builder()
-        .options(serde_json::from_str(options).unwrap())
-        .api(Method::GET, "/", tell)
-        .api(Method::GET, "/pieces", pieces)
-        .api(Method::GET, "/own", own)
-        .api(Method::GET, "/empty", |_| async { Ok(fyrqo::response::empty(204)) })
-        .api(Method::GET, "/socket", socket)
-        .api(Method::GET, "/away", |_| async { Err::<Response, _>(fyrqo::redirect("/a", 302)) })
-        .api(Method::POST, "/away", |_| async { Err::<Response, _>(fyrqo::redirect("https://other.test/", 303)) })
-        .api(Method::GET, "/refused", |_| async { Err::<Response, _>(fyrqo::error(418, "no tea")) })
-        .api(Method::GET, "/panics", |_| async { panic!("this handler panics") as Answer });
-    routes().into_iter().fold(app, fyrqo::app::AppBuilder::route)
-}
 
 /// A folder with a file for some of the routes.
 struct Folder(PathBuf);
@@ -523,6 +433,8 @@ async fn each_config_of_the_app() {
     };
     let apps = CONFIGS.iter().map(|config| (*config, app(config)));
     let apps = apps.chain([("hooks", hook(app("{}"))), ("after", after(app("{}")))]);
+    let plugins = ["derives", "refuses", "answers"].map(|name| (name, app("{}").plugin(Arc::new(Does(name)))));
+    let apps = apps.chain(plugins);
     let folder = Arc::new(Folder::new("configs"));
     let all: Vec<_> = apps.map(|(name, app)| tokio::spawn(one_config(name, app, folder.clone()))).collect();
     for one in all {
@@ -542,6 +454,33 @@ async fn one_config(name: &'static str, app: fyrqo::app::AppBuilder, folder: Arc
     let none = name == "hooks" || name.contains("version");
     assert_eq!(server.went_straight() == 0, none, "{name}");
     server.running.stop().await;
+}
+
+/// What the tables compare is really there, and went straight.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guards_and_plugins_do_their_work_on_the_straight_way() {
+    let with = |name| app("{}").plugin(Arc::new(Does(name)));
+    for (app, line, rest, expected) in [
+        (app("{}"), "GET /guarded", "", "HTTP/1.1 401 "),
+        (app("{}"), "GET /guarded", "cookie: a=1\r\n", "\r\ncache-control: private\r\n"),
+        (app("{}"), "GET /guarded/by/one", "", "HTTP/1.1 302 "),
+        (app("{}"), "GET /guarded/by/one", "cookie: x=1\r\n", "\r\ncache-control: private\r\n"),
+        (app("{}"), "GET /guarded/page", "cookie: a=1\r\n", "\r\ncache-control: private, no-cache\r\n"),
+        (with("derives"), "GET /of/two", "cookie: b=2\r\n", r#"tenant of site.test Some(\"2\")"#),
+        (with("derives"), "GET /empty", "cookie: b=2\r\n", "\r\ncache-control: private\r\n"),
+        (with("refuses"), "GET /plain", "range: bytes=0-1\r\n", "HTTP/1.1 403 "),
+        (with("refuses"), "POST /of/two", "range: bytes=0-1\r\ncontent-length: 0\r\n", "HTTP/1.1 403 "),
+        (with("answers"), "GET /plain", "", "HTTP/1.1 202 "),
+        (with("answers"), "GET /page", "", "\r\nx-answered: 1\r\n"),
+    ] {
+        let server = Twice::serve(app, SMALL).await;
+        let answer = server.same(&format!("{line} HTTP/1.1\r\nhost: site.test\r\n{rest}\r\n")).await;
+        let first = answer.split("HTTP/1.1 ").nth(1).map(|first| format!("HTTP/1.1 {first}")).unwrap_or_default();
+        assert!(first.contains(expected), "{line} {rest}: {first}");
+        // This one, and the one after it on the same connection.
+        assert_eq!(server.went_straight(), 2, "{line} {rest}");
+        server.running.stop().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
