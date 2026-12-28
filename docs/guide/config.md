@@ -939,6 +939,7 @@ These can't be changed, and this is why.
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
 | `DUORYN_KEPT` | `8` | Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow. |
+| `DUORYN_WAITING_MOST` | `772000` | More than these Duoryn does not let wait. |
 | `DUORYN_WAITING_ENV` | `"FYRQO_FRONT_WAITING"` | As `DUORYN_BEHIND`. The config has `duoryn.waiting`. |
 | `DUORYN_WHOLE` | `4194304` | Bounds memory only. A longer answer is passed on while it comes. |
 | `DUORYN_PIECE` | `65536` | What a buffer of a local socket holds: more at once is no faster. |
