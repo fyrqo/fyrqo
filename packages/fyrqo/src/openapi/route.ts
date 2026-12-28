@@ -6,7 +6,7 @@
 
 import { lifecycleHeaders } from '#config/api'
 import { SCHEMA_LARGE_BODY } from '#config/defaults-schema'
-import { problemJson, statusTitle } from '#config/http'
+import { invalidJson, problemJson, statusTitle } from '#config/http'
 import { given, type Maybe, whenHere } from '#config/maybe'
 import {
   type After,
@@ -264,7 +264,7 @@ export const Problem = s
 
 /** The 400 every validated route can answer with (same bytes on the Rust runtime). */
 export function invalid(issues: Issue[]): Response {
-  return problem(400, { detail: 'The request is invalid.', errors: issues })
+  return invalidJson(issues)
 }
 
 /** A request body as `route()` reads it: its value, whether its fields are text, and what was wrong with it. */

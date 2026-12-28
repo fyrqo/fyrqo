@@ -316,6 +316,11 @@ test.skipIf(!cargo)('the status of a success, with the headers and cookies it se
   const refused = await both('POST', '/api/items', json({ name: '', by: '' }))
   expect([refused.status, refused.text]).toEqual([422, expect.stringContaining('A name, please')])
   expect((await both('POST', '/api/items', json({ name: 1 }))).status).toBe(400)
+  // Half of a character, and a number beyond all numbers: JavaScript reads them, and Rust has no value for them.
+  for (const body of ['{"name":"a\\ud83c","by":""}', '{"name":"lamp","by":"","n":1e400}']) {
+    const headers = { 'content-type': 'application/json' }
+    expect((await both('POST', '/api/items', { headers, body })).status).toBe(400)
+  }
   const gone = await both('DELETE', '/api/items/1')
   expect([gone.status, gone.text, header(gone, 'content-type')]).toEqual([204, '', []])
   expect((await both('DELETE', '/api/items/2')).status).toBe(404)

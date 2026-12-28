@@ -173,6 +173,19 @@ export const errorJson = (status: number, detail: string): Response =>
     status,
   )
 
+/** The 400 every validated route can answer with (same bytes on the Rust runtime). */
+export const invalidJson = (errors: readonly { path: string; message: string }[]): Response =>
+  problemJson(
+    {
+      type: 'about:blank',
+      title: statusTitle(400),
+      status: 400,
+      detail: 'The request is invalid.',
+      errors,
+    },
+    400,
+  )
+
 /** A `Content-Type` (or `Accept` range) without its parameters, lowercase: `application/json`; `''` for none. */
 export const mediaType = (header: string | null | undefined): string =>
   (header ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
