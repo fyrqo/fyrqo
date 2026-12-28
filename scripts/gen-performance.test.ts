@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { amount, count, END, START, withResults } from './gen-performance.ts'
 import { comparison, round } from './runtimes-fixture.ts'
 
-const empty = ['machine', 'best', 'behind', 'routes']
+const empty = ['machine', 'best', 'behind', 'open', 'routes']
   .map((block) => `Before ${block}.\n\n${START(block)}\nold\n${END(block)}\n`)
   .join('\n')
 
@@ -45,6 +47,24 @@ test('lists what is below half of the bare server, the widest gap first', () => 
   expect(made('behind')).not.toContain('Rust')
   const close = { ...comparison, results: comparison.results.slice(2) }
   expect(made('behind', close)).toContain('No route is below 50%')
+})
+
+test('a server beside further open connections stands under the same one without them', () => {
+  const block = made('open')
+  expect(block).toContain('asks for the small JSON every 4 seconds')
+  expect(block).toContain('| Fyrqo on Rust | 0 | 60,000 | 100% | 0.5 | 2.3 | 40 | 210 | 0% |')
+  expect(block).toContain('| Fyrqo on Rust | 10,000 | 45,000 | 75% | 0.5 | 2.3 | 55 | 210 | 0% |')
+  expect(block).not.toContain('Duoryn')
+  expect(made('open', { ...comparison, beside: [] })).toContain('Not measured')
+})
+
+test('the text that people write names no result, which the next run would make wrong', () => {
+  const page = readFileSync(join(import.meta.dir, '../docs/guide/performance.md'), 'utf8')
+  const written = page
+    .replaceAll(/<!-- (\w+):start [\s\S]*?<!-- \1:end -->/g, '')
+    .replaceAll(/```[\s\S]*?```/g, '')
+  expect(written).not.toContain('| ---: |')
+  expect(written.match(/\d[\d.,]*\s*(?:%|ms|µs|MiB|MB|KB|requests|times)(?!\w)/g) ?? []).toEqual([])
 })
 
 test('has every server of a route, and says when requests failed', () => {

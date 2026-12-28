@@ -3,7 +3,7 @@
  * the page and the script work out of them, and when they are too old. `scripts/bench-runtimes.ts` writes the file and
  * `scripts/gen-performance.ts` makes the tables of `docs/guide/performance.md` from it.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Infer, s } from '../packages/fyrqo/src/openapi/schema.ts'
 import { versionsIn } from './release-changes.ts'
@@ -61,9 +61,36 @@ const Result = s
   .strict()
 export type Result = Infer<typeof Result>
 
+/** The servers that pass `/script` on to the JavaScript beside them: also measured beside many open connections. */
+export const PASSING = ['rust', 'duoryn'] as const
+/** The route of that measurement. Without further connections it is the usual one, which `results` has. */
+export const PASSED: Route = 'script'
+
+const Beside = s
+  .object({
+    runtime: s.enum(PASSING),
+    /** How many further connections are open. */
+    open: s.integer().min(1),
+    rounds: s.array(Round).min(1),
+  })
+  .strict()
+export type Beside = Infer<typeof Beside>
+
+const Machine = s
+  .object({
+    name: s.string().min(1),
+    processor: s.string().min(1),
+    system: s.string().min(1),
+    cpus: s.integer().min(1),
+    serverCpus: s.integer().min(1),
+    memoryMiB: s.integer().min(1),
+  })
+  .strict()
+export type Machine = Infer<typeof Machine>
+
 const Comparison = s
   .object({
-    schema: s.literal(1),
+    schema: s.literal(2),
     fyrqo: s
       .object({
         version: s.string().pattern('^\\d+\\.\\d+\\.\\d+$'),
@@ -73,16 +100,7 @@ const Comparison = s
       })
       .strict(),
     date: s.string().pattern('^\\d{4}-\\d\\d-\\d\\d$'),
-    machine: s
-      .object({
-        name: s.string().min(1),
-        processor: s.string().min(1),
-        system: s.string().min(1),
-        cpus: s.integer().min(1),
-        serverCpus: s.integer().min(1),
-        memoryMiB: s.integer().min(1),
-      })
-      .strict(),
+    machine: Machine,
     /** The version of each tool, by its name. */
     tools: s.record(s.string().min(1)),
     settings: s
@@ -93,9 +111,12 @@ const Comparison = s
         connections: s.integer().min(1),
         upstreamConnections: s.integer().min(1),
         upstreamDelayMs: s.integer().min(0),
+        /** Milliseconds after which each further connection of `beside` sends its next request. */
+        openEveryMs: s.integer().min(1),
       })
       .strict(),
     results: s.array(Result).min(1),
+    beside: s.array(Beside),
   })
   .strict()
 export type Comparison = Infer<typeof Comparison>
@@ -104,8 +125,11 @@ export type Comparison = Infer<typeof Comparison>
 export function parseComparison(text: string): Comparison {
   const data = Comparison.parse(JSON.parse(text))
   const seen = new Set<string>()
-  for (const { runtime, route, kind } of data.results) {
-    const key = `${runtime} ${route} ${kind}`
+  const keys = [
+    ...data.results.map(({ runtime, route, kind }) => `${runtime} ${route} ${kind}`),
+    ...data.beside.map(({ runtime, open }) => `${runtime} beside ${open}`),
+  ]
+  for (const key of keys) {
     if (seen.has(key)) throw new Error(`${DATA_FILE}: ${key} is there twice`)
     seen.add(key)
   }
@@ -114,6 +138,13 @@ export function parseComparison(text: string): Comparison {
 
 export const readComparison = (): Comparison =>
   parseComparison(readFileSync(join(ROOT, DATA_FILE), 'utf8'))
+
+/** The machine of the last results, also of ones with an older shape. */
+export const lastMachine = (): Machine | undefined => {
+  const file = join(ROOT, DATA_FILE)
+  if (!existsSync(file)) return undefined
+  return s.object({ machine: Machine }).parse(JSON.parse(readFileSync(file, 'utf8'))).machine
+}
 
 export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)

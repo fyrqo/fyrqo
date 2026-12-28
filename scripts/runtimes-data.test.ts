@@ -4,6 +4,7 @@ import {
   KINDS,
   median,
   oldestAllowed,
+  PASSING,
   parseComparison,
   preparesMinor,
   ROUTES,
@@ -28,7 +29,7 @@ describe('the file with the results', () => {
 
   test('is refused with the place of the mistake', () => {
     const read = (change: (data: Comparison) => void) => () => parseComparison(changed(change))
-    expect(read((d) => Object.assign(d, { schema: 2 }))).toThrow('/schema')
+    expect(read((d) => Object.assign(d, { schema: 1 }))).toThrow('/schema')
     expect(read((d) => Object.assign(d.results[1] ?? {}, { runtime: 'perl' }))).toThrow(
       '/results/1/runtime',
     )
@@ -113,5 +114,11 @@ describe('benchmarks/runtimes.json', () => {
     expect(all.filter((one) => !found.has(one))).toEqual([])
     expect(data.results.filter((result) => summary(result).errors > 0)).toEqual([])
     expect(data.results.filter((r) => r.rounds.length !== data.settings.rounds)).toEqual([])
+  })
+
+  test('has the servers that pass requests on beside further open connections', () => {
+    expect(PASSING.filter((name) => !data.beside.some((one) => one.runtime === name))).toEqual([])
+    expect(data.beside.filter((one) => summary(one).errors > 0)).toEqual([])
+    expect(data.beside.filter((r) => r.rounds.length !== data.settings.rounds)).toEqual([])
   })
 })

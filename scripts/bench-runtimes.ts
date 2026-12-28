@@ -8,7 +8,10 @@
  * --rounds 5 --seconds 4 --warm-up 5 --connections 64   how it measures
  * --server-cpus 0-3 --upstream-cpus 4,5 --load-cpus 6-11   which processors each part has (default: a third for the
  *                                               server, a sixth for the upstream, the rest for the load tool)
- * --machine "a virtual machine"                 what the page calls this machine
+ * --open 1000,10000                             further connections that are open beside the load, for the servers that
+ *                                               pass requests on ("" for none)
+ * --machine "a virtual machine"                 what the page calls this machine (default: as in the last results, when
+ *                                               they are from the same kind of machine)
  * --no-build                                    takes what the last run built
  * --out <file>                                  where the results go. A run of a part writes nothing without it
  *
@@ -24,8 +27,13 @@ import { s } from '../packages/fyrqo/src/openapi/schema.ts'
 import { freePort, startLocal } from './local-server.ts'
 import { cpuMicros, memoryMiB } from './process-usage.ts'
 import {
+  type Beside,
   type Comparison,
   DATA_FILE,
+  lastMachine,
+  type Machine,
+  PASSED,
+  PASSING,
   parseComparison,
   type Result,
   ROUTES,
@@ -58,6 +66,8 @@ const SETTLE_MS = 400
 /** So many connections ask for `/upstream` for each one elsewhere: these requests mostly wait. */
 const UPSTREAM_TIMES = 4
 const UPSTREAM_DELAY_MS = 5
+/** A server closes a connection that says nothing for five seconds, so the further ones ask for something before. */
+const OPEN_EVERY_MS = 4000
 
 interface Options {
   runtimes: Runtime[]
@@ -66,8 +76,11 @@ interface Options {
   seconds: number
   warmUp: number
   connections: number
+  /** Numbers of further open connections. */
+  open: number[]
   cpus: { server: string; upstream: string; load: string }
-  machine: string
+  /** Without a name it is that of the last results. */
+  machine: string | undefined
   build: boolean
   /** Where the results go, if anywhere. */
   out: string | undefined
@@ -125,10 +138,11 @@ export function options(args: string[], processors: number): Options {
       seconds: { type: 'string' },
       'warm-up': { type: 'string' },
       connections: { type: 'string', default: '64' },
+      open: { type: 'string' },
       'server-cpus': { type: 'string' },
       'upstream-cpus': { type: 'string' },
       'load-cpus': { type: 'string' },
-      machine: { type: 'string', default: 'a computer' },
+      machine: { type: 'string' },
       'no-build': { type: 'boolean', default: false },
       out: { type: 'string' },
     },
@@ -145,6 +159,10 @@ export function options(args: string[], processors: number): Options {
     seconds: positive(values.seconds ?? (quick ? '0.5' : '4'), 'seconds'),
     warmUp: positive(values['warm-up'] ?? (quick ? '0.3' : '5'), 'warm-up'),
     connections: Math.ceil(positive(values.connections, 'connections')),
+    open: (values.open ?? (quick ? '1000' : '1000,10000'))
+      .split(',')
+      .filter(Boolean)
+      .map((one) => Math.ceil(positive(one, 'open'))),
     cpus: {
       server: server ?? parts.server,
       upstream: upstream ?? parts.upstream,
@@ -199,13 +217,22 @@ const Loaded = s.object({
 const rounded = (value: number, digits: number): number => Number(value.toFixed(digits))
 
 /** One run of the load tool against a server that listens, with what the server used meanwhile. */
-async function load(route: Route, port: number, pid: number, o: Options): Promise<Round> {
+async function load(
+  route: Route,
+  { port, pid }: { port: number; pid: number },
+  o: Options,
+  open = 0,
+): Promise<Round> {
   const { path, body } = REQUESTS[route]
   const connections = o.connections * (route === 'upstream' ? UPSTREAM_TIMES : 1)
   const threads = cpuList(o.cpus.load).length
   const numbers = [connections, o.warmUp, o.seconds, threads].map(String)
+  const further = open ? { OPEN: String(open), OPEN_EVERY: String(OPEN_EVERY_MS) } : {}
+  // Linux starts a program with 1,024 files, and lets it have more. The servers see to that themselves.
+  const files = open ? ['prlimit', `--nofile=${open + connections + 256}:`] : []
   const proc = Bun.spawn(
     [
+      ...files,
       'taskset',
       '-c',
       o.cpus.load,
@@ -215,7 +242,11 @@ async function load(route: Route, port: number, pid: number, o: Options): Promis
       ...numbers,
       join(EXPECTED, route),
     ],
-    { env: { ...process.env, ...(body ? { BODY: body } : {}) }, stdout: 'pipe', stderr: 'inherit' },
+    {
+      env: { ...process.env, ...further, ...(body ? { BODY: body } : {}) },
+      stdout: 'pipe',
+      stderr: 'inherit',
+    },
   )
   const serverCpus = cpuList(o.cpus.server)
   let cpu = 0
@@ -240,28 +271,61 @@ async function load(route: Route, port: number, pid: number, o: Options): Promis
   return { ...seen, cpu: rounded(cpu / requests, 2), memory: rounded(memory, 1) }
 }
 
+const say = (round: number, o: Options, what: string, seen: Round): void =>
+  console.log(
+    `${round + 1}/${o.rounds} ${what.padEnd(24)} ${String(seen.rps).padStart(7)}/s  p50 ${seen.p50}  p99 ${seen.p99}  p99.9 ${seen.p999} ms  ${seen.cpu} us  ${seen.memory} MiB  errors ${seen.errors}`,
+  )
+
+/** One round of the servers that pass requests on, beside further open connections. */
+async function measureBeside(
+  all: Server[],
+  o: Options,
+  round: number,
+  found: Map<string, Beside>,
+): Promise<void> {
+  if (!o.routes.includes(PASSED)) return
+  const passing = PASSING.flatMap((runtime) =>
+    all.flatMap((server) =>
+      server.runtime === runtime && server.kind === 'fyrqo' ? [{ runtime, server }] : [],
+    ),
+  )
+  for (const open of o.open)
+    for (const { runtime, server } of round % 2 ? [...passing].reverse() : passing) {
+      const seen = await during(server, o.cpus.server, (at) => load(PASSED, at, o, open))
+      const key = `${runtime} beside ${open}`
+      const result: Beside = found.get(key) ?? { runtime, open, rounds: [] }
+      result.rounds.push(seen)
+      found.set(key, result)
+      say(round, o, key, seen)
+    }
+}
+
 /** Measures every route on every server, round by round. */
-async function measure(all: Server[], o: Options): Promise<Result[]> {
+async function measure(all: Server[], o: Options): Promise<Pick<Comparison, 'results' | 'beside'>> {
   const results = new Map<string, Result>()
-  for (let round = 0; round < o.rounds; round++)
+  const beside = new Map<string, Beside>()
+  for (let round = 0; round < o.rounds; round++) {
     for (const route of o.routes)
       for (const server of round % 2 ? [...all].reverse() : all) {
         const { runtime, kind } = server
-        const seen = await during(server, o.cpus.server, ({ port, pid }) =>
-          load(route, port, pid, o),
-        )
+        const seen = await during(server, o.cpus.server, (at) => load(route, at, o))
         const key = `${route} ${nameOf(server)}`
         const result: Result = results.get(key) ?? { runtime, route, kind, rounds: [] }
         result.rounds.push(seen)
         results.set(key, result)
-        console.log(
-          `${round + 1}/${o.rounds} ${key.padEnd(24)} ${String(seen.rps).padStart(7)}/s  p50 ${seen.p50}  p99 ${seen.p99}  p99.9 ${seen.p999} ms  ${seen.cpu} us  ${seen.memory} MiB  errors ${seen.errors}`,
-        )
+        say(round, o, key, seen)
       }
+    await measureBeside(all, o, round, beside)
+  }
   // By place and not by the order of the rounds, so that two files can be compared.
   const place = ({ route, runtime, kind }: Result): number =>
     ROUTES.indexOf(route) * 100 + RUNTIMES.indexOf(runtime) * 10 + (kind === 'bare' ? 1 : 0)
-  return [...results.values()].sort((a, b) => place(a) - place(b))
+  return {
+    results: [...results.values()].sort((a, b) => place(a) - place(b)),
+    beside: [...beside.values()].sort(
+      (a, b) => PASSING.indexOf(a.runtime) - PASSING.indexOf(b.runtime) || a.open - b.open,
+    ),
+  }
 }
 
 /** The measured code: the last commit that changed the framework, and how far it is from its release. */
@@ -289,10 +353,29 @@ function tools(runtimes: Runtime[]): Record<string, string> {
   return Object.fromEntries(runtimes.map((name) => [name, versionIn(run(commands[name]))]))
 }
 
+/** This machine, by the name it has in the last results when they are from one like it. */
+function machineHere(name: string | undefined, serverCpus: number): Machine {
+  const processor = cpus()[0]?.model.trim() ?? 'unknown'
+  const count = availableParallelism()
+  const last = lastMachine()
+  const same = last?.processor === processor && last.cpus === count ? last.name : undefined
+  return {
+    name: name ?? same ?? 'a computer',
+    processor,
+    system: `${process.platform}-${process.arch}`,
+    cpus: count,
+    serverCpus,
+    memoryMiB: Math.round(totalmem() / 1024 / 1024),
+  }
+}
+
 async function main(): Promise<void> {
   const o = options(process.argv.slice(2), availableParallelism())
   const fyrqo = measuredCode()
   const versions = tools(o.runtimes)
+  const serverCpus = cpuList(o.cpus.server).length
+  // Before the hour that it takes: it reads the last results.
+  const machine = machineHere(o.machine, serverCpus)
   if (o.build) build(o.runtimes)
 
   const upstreamPort = freePort()
@@ -307,25 +390,17 @@ async function main(): Promise<void> {
     stderr: 'inherit',
   })
   try {
-    const serverCpus = cpuList(o.cpus.server).length
     const all = servers(o.runtimes, serverCpus, `http://127.0.0.1:${upstreamPort}/`)
     mkdirSync(EXPECTED, { recursive: true })
     for (const [route, { body }] of await sameAnswers(all, o.cpus.server))
       writeFileSync(join(EXPECTED, route), body)
     console.log(`${all.length} servers answer the same`)
-    const results = await measure(all, o)
+    const { results, beside } = await measure(all, o)
     const data: Comparison = {
-      schema: 1,
+      schema: 2,
       fyrqo,
       date: new Date().toISOString().slice(0, 10),
-      machine: {
-        name: o.machine,
-        processor: cpus()[0]?.model.trim() ?? 'unknown',
-        system: `${process.platform}-${process.arch}`,
-        cpus: availableParallelism(),
-        serverCpus,
-        memoryMiB: Math.round(totalmem() / 1024 / 1024),
-      },
+      machine,
       tools: versions,
       settings: {
         rounds: o.rounds,
@@ -334,14 +409,19 @@ async function main(): Promise<void> {
         connections: o.connections,
         upstreamConnections: o.connections * UPSTREAM_TIMES,
         upstreamDelayMs: UPSTREAM_DELAY_MS,
+        openEveryMs: OPEN_EVERY_MS,
       },
       results,
+      beside,
     }
     const text = `${JSON.stringify(data, null, 2)}\n`
     parseComparison(text)
-    const failed = results.filter((result) => summary(result).errors > 0)
-    for (const { route, runtime, kind } of failed)
-      console.error(`${route}, ${nameOf({ runtime, kind })}: some requests failed`)
+    const names = [
+      ...results.map((one) => ({ name: `${one.route} ${nameOf(one)}`, one })),
+      ...beside.map((one) => ({ name: `${one.runtime} beside ${one.open}`, one })),
+    ]
+    const failed = names.filter(({ one }) => summary(one).errors > 0)
+    for (const { name } of failed) console.error(`${name}: some requests failed`)
     if (o.out && failed.length === 0) {
       writeFileSync(o.out, text)
       console.log(`${o.out} written: now run \`bun run gen\``)

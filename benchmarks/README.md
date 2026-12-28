@@ -43,7 +43,8 @@ one out with `--runtimes`. Let nothing else run on the machine.
 | `--rounds`, `--seconds`, `--warm-up` | 5, 4, 5 | How often and how long. Node and Bun need about five seconds until they are at their speed |
 | `--connections` | 64 | Four times as many for the route that asks another server |
 | `--server-cpus 0-3`, `--upstream-cpus 4,5`, `--load-cpus 6-11` | a third, a sixth, the rest | Which processors each part gets. Two that share a core disturb each other: name others where the machine has such pairs (`lscpu -e`) |
-| `--machine "my server"` | `a computer` | What the page calls the machine |
+| `--open 1000,10000` | 1000,10000 | How many further connections are open beside the load, at the servers that pass `/script` on. `--open ""` leaves that part out |
+| `--machine "my server"` | as in the last results | What the page calls the machine. On another kind of machine it is `a computer` |
 | `--no-build` | | Takes what is built |
 | `--out <file>` | | Where the results go. A quick run or a part writes nothing without it |
 
@@ -53,12 +54,21 @@ one out with `--runtimes`. Let nothing else run on the machine.
 - **Order.** Each measurement starts a server of its own. Every other round goes through the servers backwards.
 - **Processor time** is that of the server's processors from `/proc/stat`, so another program on them would count too.
 - **Memory** is the proportional share (`Pss`) of the server and its child processes at the end of the load.
+- **Further open connections** ask for `/hello` every four seconds, as the servers close a silent one after five. One that
+  breaks counts as a failed request.
 - **Failed requests** end the run with an error, and the results are not written.
 
-**When to measure again.** `scripts/runtimes-data.test.ts` fails when the results are from an older minor version than
-the last one released before the one that is being prepared. So after 0.33 is out, results of 0.32 are allowed until the
-first changeset for 0.34 comes. From then on the test fails, until somebody measures 0.33 or newer. The version pull
-request asks for no more than `main` did before it, so it never fails by itself.
+**When to measure again: right after each release.** On the machine that `runtimes.json` names, in a clean checkout of
+the released `main`:
+
+```sh
+bun install --frozen-lockfile && bun run bench:runtimes && bun run gen
+```
+
+Then commit `benchmarks/runtimes.json` and what `gen` wrote. `scripts/runtimes-data.test.ts` fails when that was
+forgotten: from the first changeset for the next minor version on, the results must be of the last one that was released.
+Until then those of the minor version before it are allowed. The version pull request asks for no more than `main` did
+before it, so it never fails by itself.
 
 ## CI reports
 

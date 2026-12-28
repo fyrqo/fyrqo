@@ -13,7 +13,7 @@ export const round = (part: Partial<Round> = {}): Round => ({
 })
 
 export const comparison: Comparison = {
-  schema: 1,
+  schema: 2,
   fyrqo: { version: '0.32.0', commit: '98bf6fd72'.padEnd(40, '0'), ahead: 13 },
   date: '2026-12-28',
   machine: {
@@ -32,6 +32,7 @@ export const comparison: Comparison = {
     connections: 64,
     upstreamConnections: 256,
     upstreamDelayMs: 5,
+    openEveryMs: 4000,
   },
   results: [
     { runtime: 'bun', route: 'hello', kind: 'fyrqo', rounds: [round({ rps: 80_123 })] },
@@ -44,5 +45,7 @@ export const comparison: Comparison = {
       kind: 'fyrqo',
       rounds: [round({ rps: 9_876, memory: 9.44 })],
     },
+    { runtime: 'rust', route: 'script', kind: 'fyrqo', rounds: [round({ rps: 60_000, cpu: 40 })] },
   ],
+  beside: [{ runtime: 'rust', open: 10_000, rounds: [round({ rps: 45_000, cpu: 55 })] }],
 }

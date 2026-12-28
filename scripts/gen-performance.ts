@@ -10,6 +10,8 @@ import {
   type Comparison,
   DATA_FILE,
   type Kind,
+  PASSED,
+  PASSING,
   ROUTE_NAMES,
   ROUTES,
   type Route,
@@ -28,6 +30,7 @@ const BLOCKS = {
   machine: machineBlock,
   best: bestBlock,
   behind: behindBlock,
+  open: openBlock,
   routes: routesBlock,
 } as const
 type Block = keyof typeof BLOCKS
@@ -143,9 +146,11 @@ function behindBlock(data: Comparison): string {
   })
     .filter(({ part }) => part < FAR_BEHIND)
     .sort((a, b) => a.part - b.part)
+  const least = percent(FAR_BEHIND)
   if (gaps.length === 0)
-    return `No route is below ${percent(FAR_BEHIND)} of the requests per second of the bare server.`
-  return table(
+    return `No route is below ${least} of the requests per second of the bare server.`
+  const about = `Every route where Fyrqo answers less than ${least} of the requests per second of the bare server in the same language, the widest gap first.`
+  const rows = table(
     ['Runtime and route', 'Of the bare server', 'Fyrqo, µs a request', 'Bare, µs a request'],
     gaps.map(({ route, row, bare, part }) => [
       `${RUNTIME_NAMES[row.runtime]}: ${ROUTE_NAMES[route]}`,
@@ -154,6 +159,45 @@ function behindBlock(data: Comparison): string {
       amount(bare.cpu),
     ]),
   )
+  return `${about}\n\n${rows}`
+}
+
+/** The servers that pass a request on, beside further open connections. */
+function openBlock(data: Comparison): string {
+  const lines = PASSING.flatMap((runtime) => {
+    const beside = data.beside.filter((one) => one.runtime === runtime)
+    const alone = data.results.filter(
+      (one) => one.runtime === runtime && one.route === PASSED && one.kind === 'fyrqo',
+    )
+    const [first] = alone.map(summary)
+    if (!first || beside.length === 0) return []
+    return [
+      { open: 0, ...first },
+      ...beside.map((one) => ({ open: one.open, ...summary(one) })),
+    ].map((row) => [
+      `Fyrqo on ${RUNTIME_NAMES[runtime]}`,
+      row.open.toLocaleString('en-US'),
+      count(row.rps),
+      percent(first.rps > 0 ? row.rps / first.rps : 0),
+      ...[row.p50, row.p99, row.cpu, row.memory].map(amount),
+      percent(row.spread),
+    ])
+  })
+  if (lines.length === 0) return 'Not measured in these results.'
+  const { connections, openEveryMs } = data.settings
+  const about = `"${ROUTE_NAMES[PASSED]}" with ${connections} busy connections, as in the other tables, and further ones that are open beside them. Each of the further ones asks for the small JSON every ${openEveryMs / 1000} seconds, because a server closes a connection that says nothing for longer. Those requests are not counted, but the processor time has them in it.`
+  const head = [
+    'Server',
+    'Further open connections',
+    'Requests per second',
+    'Of those without',
+    'p50 ms',
+    'p99 ms',
+    'Processor µs a request',
+    'Memory MiB',
+    'Rounds apart',
+  ]
+  return `${about}\n\n${table(head, lines)}`
 }
 
 function routesBlock(data: Comparison): string {
@@ -192,7 +236,7 @@ function routesBlock(data: Comparison): string {
 
 /** The page with every generated part made from `data`. */
 export function withResults(page: string, data: Comparison): string {
-  const names: Block[] = ['machine', 'best', 'behind', 'routes']
+  const names: Block[] = ['machine', 'best', 'behind', 'open', 'routes']
   return names.reduce(
     (text, name) => withBlock(text, START(name), END(name), `\n${BLOCKS[name](data)}\n`),
     page,

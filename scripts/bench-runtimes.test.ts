@@ -14,6 +14,9 @@ describe('the options', () => {
 
   test('a part or a short run writes nothing unless it is told where', () => {
     expect(options(['--quick'], 12)).toMatchObject({ rounds: 1, seconds: 0.5, out: undefined })
+    expect(options([], 12).open).toEqual([1000, 10_000])
+    expect(options(['--open', ''], 12).open).toEqual([])
+    expect(options(['--open', '50'], 12).open).toEqual([50])
     expect(options(['--quick', '--rounds', '2'], 12).rounds).toBe(2)
     const part = options(['--runtimes', 'rust,bun', '--routes', 'rows'], 12)
     expect(part).toMatchObject({ runtimes: ['bun', 'rust'], routes: ['rows'], out: undefined })
@@ -24,6 +27,7 @@ describe('the options', () => {
     const o = options(['--server-cpus', '0,2', '--machine', 'a laptop'], 16)
     expect(o.cpus).toEqual({ server: '0,2', upstream: '5-6', load: '7-15' })
     expect(o.machine).toBe('a laptop')
+    expect(options([], 12).machine).toBeUndefined()
     const all = ['--server-cpus', '0', '--upstream-cpus', '1', '--load-cpus', '1']
     expect(options(all, 2).cpus).toEqual({ server: '0', upstream: '1', load: '1' })
   })
