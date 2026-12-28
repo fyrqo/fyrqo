@@ -1,10 +1,11 @@
 //! Keeps the CPU reserve with quick requests. A limit on those that run can't: of requests that take some microseconds,
 //! two at once are too few for the processors and three too many, and with a limit each one waits, for a lock and for a
-//! worker that wakes up. So all of them run, and when the process has used more than its part of the time, new ones wait
-//! until it has made up for that, about a millisecond. What runs goes on meanwhile, and no thread sleeps.
+//! worker that wakes up. So for each moment there is a number of requests that may start, by what one has cost lately,
+//! and who comes after them waits for the next moment, a part of a millisecond as a rule. What runs goes on meanwhile,
+//! and no thread sleeps.
 //!
-//! Requests that compute for long go on while others wait, and use more all the same. For them a limit is right:
-//! [`Step::Long`].
+//! Something else in the process may compute, or requests that go on for long: then nothing new starts, and the process
+//! uses more than its part all the same. For that a limit on those that run is right: [`Step::Long`].
 
 use std::time::Duration;
 
@@ -28,15 +29,25 @@ pub(super) struct Pace {
     rate: f64,
     /// Seconds of CPU time beyond that. Below 0: what it has left over, of the last moment only.
     debt: f64,
+    /// CPU time and the requests that started, the last ones counting most: what one costs.
+    spent: f64,
+    started: f64,
+    /// The part of a request that the last moment had room for.
+    rest: f64,
 }
+
+/// What of the time before counts beside that of a new moment.
+const FADES: f64 = 0.95;
+/// A moment with less than this part of its time used has room for whoever comes.
+const ROOM: f64 = 0.9;
 
 /// What comes next.
 #[derive(Debug, PartialEq)]
 pub(super) enum Step {
-    /// New requests start.
+    /// All new requests start.
     Open,
-    /// They wait until the next look.
-    Shut,
+    /// So many of them start until the next look.
+    Starts(i64),
     /// To wait does not help: those that run are too long, or something else in the process computes.
     Long,
 }
@@ -44,7 +55,7 @@ pub(super) enum Step {
 impl Pace {
     /// Of `all` processors the process may use this part.
     pub fn new(all: f64, target: f64) -> Pace {
-        Pace { all, target, rate: all * target, debt: 0.0 }
+        Pace { all, target, rate: all * target, debt: 0.0, spent: 0.0, started: 0.0, rest: 0.0 }
     }
 
     /// Other programs use this part of the processors.
@@ -52,14 +63,25 @@ impl Pace {
         self.rate = self.all * beside(others, self.target);
     }
 
-    /// `used` seconds of CPU time in the last `wall`.
-    pub fn look(&mut self, used: f64, wall: Duration) -> Step {
-        self.debt = (self.debt + used - self.rate * wall.as_secs_f64()).max(-self.rate * LOOK.as_secs_f64());
+    /// `used` seconds of CPU time in the last `wall`, in which so many requests started.
+    pub fn look(&mut self, used: f64, wall: Duration, started: i64) -> Step {
+        // The next moment is about as long as this one: the system's timer says how long.
+        let part = self.rate * wall.as_secs_f64();
+        self.debt = (self.debt + used - part).max(-part);
         if self.debt > (self.all - self.rate) * PATIENCE.as_secs_f64() {
             self.debt = 0.0;
             return Step::Long;
         }
-        if self.debt > 0.0 { Step::Shut } else { Step::Open }
+        self.spent = self.spent * FADES + used;
+        self.started = self.started * FADES + started as f64;
+        if used < part * ROOM && self.debt <= 0.0 || self.started < f64::EPSILON {
+            self.rest = 0.0;
+            return Step::Open;
+        }
+        let room = (part - self.debt) * self.started / self.spent.max(f64::MIN_POSITIVE) + self.rest;
+        let starts = room.floor().max(0.0);
+        self.rest = (room - starts).clamp(0.0, 1.0);
+        Step::Starts(starts as i64)
     }
 }
 
@@ -99,45 +121,55 @@ mod tests {
     use super::*;
 
     /// Runs requests that compute for `each` seconds on 4 processors for a second, as many as may start, beside other
-    /// programs: which part of the time they used, the most looks in a row that new ones waited, and whether they were
-    /// too long.
+    /// programs: which part of the time they used, the most looks in a row without a start, and whether they were too
+    /// long.
     fn second(each: f64, others: f64) -> (f64, u32, bool) {
         let mut pace = Pace::new(4.0, 0.9);
         pace.others(others);
-        let (mut open, mut used, mut before) = (true, 0.0, 0.0);
-        let (mut shut, mut longest) = (0, 0);
+        let (mut starts, mut used, mut before) = (i64::MAX, 0.0, 0.0);
+        let (mut none, mut longest) = (0, 0);
         // When each worker is done with what it does.
         let mut free = [0.0_f64; 4];
         let wall = LOOK.as_secs_f64();
         for look in 1..=1000 {
-            let now = f64::from(look) * wall;
-            for worker in &mut free {
-                *worker = worker.max(now - wall);
-                while open && *worker < now {
-                    *worker += each;
-                    used += each;
-                }
+            let (now, mut started) = (f64::from(look) * wall, 0);
+            free = free.map(|at| at.max(now - wall));
+            while let Some(at) =
+                free.iter_mut().min_by(|a, b| a.total_cmp(b)).filter(|at| **at < now && started < starts)
+            {
+                *at += each;
+                used += each;
+                started += 1;
             }
             // What the workers have begun and not done yet is not used yet.
             let ahead: f64 = free.iter().map(|at| (at - now).max(0.0)).sum();
             let did = used - ahead - before;
             before += did;
-            match pace.look(did, LOOK) {
+            starts = match pace.look(did, LOOK, started) {
                 Step::Long => return (before / 4.0 / now, longest, true),
-                step => open = step == Step::Open,
-            }
-            shut = if open { 0 } else { shut + 1 };
-            longest = longest.max(shut);
+                Step::Open => i64::MAX,
+                Step::Starts(n) => n,
+            };
+            none = if starts > 0 { 0 } else { none + 1 };
+            longest = longest.max(none);
         }
         (before / 4.0, longest, false)
     }
 
     #[test]
-    fn quick_requests_come_to_the_target_with_short_waits() {
-        for each in [35e-6, 200e-6, 1e-3] {
+    fn quick_requests_come_to_the_target_and_some_start_in_each_moment() {
+        for each in [20e-6, 35e-6, 200e-6] {
             let (share, longest, long) = second(each, 0.0);
             assert!((0.88..=0.905).contains(&share), "{each}: {share}");
-            assert!(longest <= 2 && !long, "{each}: {longest}");
+            assert!(longest <= 1 && !long, "{each}: {longest}");
+        }
+    }
+
+    #[test]
+    fn requests_of_some_milliseconds_come_to_the_target_too() {
+        for each in [1e-3, 10e-3] {
+            let (share, _, long) = second(each, 0.0);
+            assert!((0.86..=0.92).contains(&share) && !long, "{each}: {share} {long}");
         }
     }
 
@@ -148,21 +180,23 @@ mod tests {
     }
 
     #[test]
-    fn requests_that_no_wait_makes_up_for_are_long() {
+    fn what_no_wait_makes_up_for_is_long() {
         assert!(second(0.5, 0.0).2);
         // Something in the process has all processors, and starts nothing.
         let mut pace = Pace::new(4.0, 0.9);
-        let looks = (1..100).find(|_| pace.look(0.004, LOOK) == Step::Long);
+        let looks = (1..100).find(|_| pace.look(0.004, LOOK, 0) == Step::Long);
         assert_eq!(looks, Some(51), "past 50 ms");
-        assert_eq!(pace.look(0.0036, LOOK), Step::Open, "it begins again");
     }
 
     #[test]
-    fn below_the_target_nobody_waits() {
+    fn with_room_left_nobody_waits() {
         let mut pace = Pace::new(4.0, 0.9);
-        assert!((0..1000).all(|_| pace.look(0.003, LOOK) == Step::Open));
-        // What was left over counts for a moment, not for ever.
-        assert_eq!(pace.look(0.008, LOOK), Step::Shut);
+        assert!((0..1000).all(|_| pace.look(0.003, LOOK, 100) == Step::Open));
+        // What one moment had left over is there for the next, and no more: 3.6 ms and the 1.6 that are left of it.
+        let Step::Starts(starts) = pace.look(0.0056, LOOK, 187) else { panic!("open") };
+        assert!((170..=175).contains(&starts), "{starts}");
+        let Step::Starts(starts) = pace.look(0.0056, LOOK, 187) else { panic!("open") };
+        assert!((100..=110).contains(&starts), "{starts}");
     }
 
     #[test]

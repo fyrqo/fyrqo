@@ -2,7 +2,7 @@
 
 use super::machine::Machine;
 use super::pace::{LOOK, PATIENCE, Pace, Step, beside};
-use super::{Capacity, cores, cpu_allowance, cpu_seconds};
+use super::{ANY, Capacity, cores, cpu_allowance, cpu_seconds};
 use fyrqo::defaults as d;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
@@ -40,16 +40,26 @@ struct Watch {
     limited: u32,
     /// The part of the processors that other programs use.
     others: f64,
+    /// How many requests may start since the last look.
+    given: i64,
 }
 
 impl Watch {
     /// Looks at the last moment. Whether there will be another look soon.
     fn moment(&mut self, capacity: &Capacity, used: f64, wall: Duration) -> bool {
+        let started = capacity.started(self.given);
         let Keeps::Moments { pace, held } = &mut self.keeps else { return false };
-        let step = pace.look(used, wall);
-        if step != Step::Long {
-            *held |= step == Step::Shut;
-            capacity.shut(step == Step::Shut);
+        let starts = match pace.look(used, wall, started) {
+            Step::Long => None,
+            Step::Open => Some(ANY),
+            Step::Starts(starts) => {
+                *held = true;
+                Some(starts)
+            }
+        };
+        if let Some(starts) = starts {
+            self.given = starts;
+            capacity.let_start(starts);
             return true;
         }
         // Those that run, or as many as there are processors for.
@@ -58,8 +68,14 @@ impl Watch {
         }
         self.keeps = Keeps::Limit(self.limited);
         self.limited = (2 * self.limited).min(LONGEST_LIMIT);
-        capacity.shut(false);
+        self.open(capacity);
         false
+    }
+
+    /// All that come may start.
+    fn open(&mut self, capacity: &Capacity) {
+        self.given = ANY;
+        capacity.let_start(ANY);
     }
 
     /// What the processors did since the last look: `share` of so many `cores`, for `own` seconds in each second for this
@@ -97,7 +113,7 @@ impl Watch {
                     self.limited = 1;
                 } else if !near {
                     self.keeps = Keeps::Nothing;
-                    capacity.shut(false);
+                    self.open(capacity);
                 }
             }
             Keeps::Limit(_) if capacity.limit.load(Ordering::SeqCst) == capacity.most => self.keeps = moments,
@@ -136,7 +152,7 @@ pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
     let weak: Weak<Capacity> = Arc::downgrade(capacity);
     capacity.workers.store(workers, Ordering::SeqCst);
     let cores = cpu_allowance(cores() as f64);
-    let mut watch = Watch { keeps: Keeps::Nothing, cores, workers, limited: 1, others: 0.0 };
+    let mut watch = Watch { keeps: Keeps::Nothing, cores, workers, limited: 1, others: 0.0, given: ANY };
     let mut machine = Machine::new();
     // A task of the workers: when it is late, so is every answer (`Capacity::adjust`).
     tokio::spawn(async move {
@@ -188,7 +204,7 @@ mod tests {
     #[tokio::test]
     async fn requests_too_long_for_a_moment_get_a_limit_until_they_are_quick_again() {
         let c = Arc::new(Capacity::new(0.1, 100));
-        let mut watch = Watch { keeps: Keeps::Nothing, cores: 4.0, workers: 4, limited: 1, others: 0.0 };
+        let mut watch = Watch { keeps: Keeps::Nothing, cores: 4.0, workers: 4, limited: 1, others: 0.0, given: ANY };
         let (start, second) = (Instant::now(), Duration::from_secs(1));
         watch.measured(&c, at(start, 0, 0.0), at(start, 1000, 4.0), second);
         assert_eq!(c.limit(), usize::MAX, "moments come first");
@@ -196,7 +212,7 @@ mod tests {
         // They compute on, whoever waits.
         let looks = (1..=100).find(|_| !watch.moment(&c, 0.004, LOOK));
         assert_eq!(looks, Some(51));
-        assert_eq!((c.limit(), c.shut.load(Ordering::Relaxed)), (4, false));
+        assert_eq!((c.limit(), c.starts.load(Ordering::Relaxed) > 1000), (4, true));
         let mut waiting: Vec<_> = (0..20).map(|_| Box::pin(c.admit())).collect();
         assert!(waiting.iter_mut().all(|w| w.as_mut().now_or_never().is_none()));
         // Four a second are no quick ones.
