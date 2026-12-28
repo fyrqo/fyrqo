@@ -39,7 +39,7 @@ export interface Binding {
   source?: string
 }
 
-/** Kind → the `worker::Env` method and the type it returns (workers-rs 0.9). */
+/** Kind → the `worker::Env` method and the type it returns (workers-rs 0.10). */
 const RUST: Record<
   Exclude<BindingKind, 'other'>,
   { method: string; type: string; what: string }
@@ -107,7 +107,7 @@ export function collectBindings(config: WranglerConfig, secretNames: string[] = 
   // Fyrqo's assets binding (Workers): the static files.
   if (!('pages_build_output_dir' in config))
     add(str(record(config.assets)?.binding) ?? CLOUDFLARE_ASSETS_BINDING, 'assets')
-  // No typed accessor in workers-rs 0.9: `get_binding::<T>()`.
+  // No typed accessor in workers-rs 0.10: `get_binding::<T>()`.
   add(record(config.images)?.binding, 'other', undefined, 'images')
   add(record(config.browser)?.binding, 'other', undefined, 'browser')
   add(record(config.version_metadata)?.binding, 'other', undefined, 'version_metadata')
@@ -163,7 +163,7 @@ export function bindingsRs(bindings: Binding[], source: string): string {
     seen.set(method, b.name)
     const name = JSON.stringify(b.name)
     if (b.kind === 'other') {
-      body += `    /// \`${b.name}\` (${b.source}${b.target ? `: ${b.target}` : ''}): no typed accessor in workers-rs 0.9.\n`
+      body += `    /// \`${b.name}\` (${b.source}${b.target ? `: ${b.target}` : ''}): no typed accessor in workers-rs 0.10.\n`
       body += `    pub fn ${method}<T: ::fyrqo_worker::worker::EnvBinding>(&self) -> ::fyrqo_worker::worker::Result<T> {\n        self.0.get_binding(${name})\n    }\n`
       continue
     }

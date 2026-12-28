@@ -52,6 +52,18 @@ pub async fn own_handler<T>(env: worker::Env, handler: impl Future<Output = T>) 
     fyrqo::platform::scope(platform, std::pin::pin!(handler)).await
 }
 
+/// A panic is written to the log and ends its own request. The hook that the `worker` crate sets ends the whole isolate,
+/// and with it the requests of all others that run in it. The app is built after this, so a hook of its own stays.
+pub(crate) fn log_panics() {
+    if cfg!(panic = "abort") {
+        std::panic::set_hook(Box::new(|info| {
+            let error = worker::js_sys::Error::new(&format!("Rust panic: {info}"));
+            let stack = worker::js_sys::Reflect::get(&error, &"stack".into()).ok().and_then(|stack| stack.as_string());
+            worker::console_error!("{}", stack.unwrap_or_else(|| format!("Rust panic: {info}")));
+        }));
+    }
+}
+
 /// A panic traps here, so nothing gives the platform before back: what runs next must not run as the visitor whose
 /// request it ended. The trap also leaves the tasks that were to be polled after this one. A new task has them polled
 /// at once, in their own request: polled in the next one, their I/O would throw and end that request too.

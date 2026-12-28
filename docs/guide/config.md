@@ -826,7 +826,7 @@ These can't be changed, and this is why.
 | `ENV_RUST_FOUND` | `"FYRQO_RUST_FOUND"` | The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |
-| `RUST_WORKER_CRATE` | `"0.9"` | The version of workers-rs the generated Worker code is written for. |
+| `RUST_WORKER_CRATE` | `"0.10"` | The version of workers-rs the generated Worker code is written for. |
 | `RUST_WORKER_FEATURES` | `["http","d1","queue"]` | The workers-rs features the generated Worker code uses. |
 | `CLOUDFLARE_CONFIG_FILES` | `["wrangler.json","wrangler.jsonc","wrangler.toml"]` | Wrangler's own file names, in the order Wrangler looks for them. |
 | `CLOUDFLARE_COMPATIBILITY_FLAGS` | `["nodejs_compat"]` | The output needs `nodejs_compat` (streaming islands). Your own flags are kept beside it. |

@@ -275,6 +275,8 @@ The crate needs `worker` (the version in the generated crate, with the `queue` f
 
 In all of these, `fyrqo::Ctx::detached()` and the `#[fyrqo::export]` functions you call have the Worker's bindings and variables, without a visitor.
 
+**A panic** ends its own request with a 500 and goes to the log. Other requests that run in the same isolate go on.
+
 ## Environments
 
 `fyrqo build --cf-env staging` (or `CLOUDFLARE_ENV=staging`, or `cloudflareAdapter({ env: 'staging' })`) flattens `env.staging` the way Wrangler does: bindings and `vars` come from the environment only, keys like `compatibility_date` and `routes` are inherited, and the Worker is named `<name>-staging`. Deploy it with `wrangler deploy` as usual.

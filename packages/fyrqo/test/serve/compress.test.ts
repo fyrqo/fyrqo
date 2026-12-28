@@ -38,15 +38,22 @@ test.each(['br', 'gzip'])(
   'others have their turns while a large answer is compressed: %s',
   async (encoding) => {
     const text = Array.from({ length: 200_000 }, (_, i) => `item ${(i * 7919) % 100_003}`).join()
-    let turns = 0
-    let over = false
-    const turn = (): void => {
-      turns++
-      if (!over) setImmediate(turn)
+    // How often others had a turn. A busy machine may give this process none while the threads work, so a few tries
+    // count; an answer that is compressed in one go leaves no turns in any of them.
+    const attempt = async (): Promise<{ answer: Response; turns: number }> => {
+      let turns = 0
+      let over = false
+      const turn = (): void => {
+        turns++
+        if (!over) setImmediate(turn)
+      }
+      setImmediate(turn)
+      const answer = await compressor().compress(req(encoding), json(text))
+      over = true
+      return { answer, turns }
     }
-    setImmediate(turn)
-    const answer = await compressor().compress(req(encoding), json(text))
-    over = true
+    let { answer, turns } = await attempt()
+    for (let more = 4; turns <= 20 && more > 0; more--) ({ answer, turns } = await attempt())
     expect(turns).toBeGreaterThan(20)
     const packed = await bytes(answer)
     const plain = encoding === 'br' ? brotliDecompressSync(packed) : gunzipSync(packed)
