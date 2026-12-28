@@ -1,10 +1,11 @@
-//! Server capacity (RFC 0026): `workers` worker threads, a CPU reserve and a bounded queue. While the process's CPU
-//! share is above `1 - reserve`, a new request waits in the queue instead of starting; running ones go on, and the
-//! internal endpoints (health, readiness, metrics, profile) answer at once. A full queue answers `503` with
-//! `Retry-After`. Below the limit nothing waits: admission is one atomic read. `fyrqo/serve` does the same per worker.
+//! Server capacity (RFC 0026): `workers` worker threads, a reserve of CPU and memory, and a bounded queue. While the
+//! machine is fuller than `1 - reserve`, a new request waits in the queue instead of starting, for `queueTime` at most;
+//! running ones go on, and the internal endpoints (health, readiness, metrics, profile) answer at once. A full queue
+//! answers `503` with `Retry-After`. Below the limit nothing waits: admission is a few atomic reads. `fyrqo/serve` does
+//! the same per worker.
 //!
-//! Before quick requests a worker naps now and then, for a fifth of a millisecond ([`pace`]). For those that compute for
-//! long there is a limit on how many run, which follows the measured share.
+//! Quick requests wait for about a millisecond now and then ([`pace`]). For those that compute for long there is a limit
+//! on how many run, which follows the measured share. No thread sleeps for either.
 //!
 //! With fewer worker threads than cores the process's share stays low however busy they are. When they are, and the
 //! server is late, nobody has an answer meanwhile, a health check neither: as long as a task can run, tokio looks at the
@@ -25,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+mod machine;
 mod pace;
 mod watch;
 pub use watch::watch;
@@ -172,15 +174,19 @@ pub struct Capacity {
     queued: AtomicUsize,
     /// The workers were late: requests start slowly, until none waits.
     slow: AtomicBool,
-    /// Nanoseconds that the workers nap until the next look, so that the processors have their rest: whoever starts a
-    /// request takes a part of them.
-    naps: AtomicU64,
+    /// New requests wait until the next look: the process has used more than its part of the time.
+    shut: AtomicBool,
+    /// Requests that may run at once by the memory in use, and how much that was (the bits of an `f64`).
+    fits: AtomicUsize,
+    used: AtomicU64,
     /// Requests that ended while others waited, since the last measurement.
     ended: AtomicUsize,
     /// Requests that are starting, while `slow`; at most `workers`.
     starting: AtomicUsize,
     workers: AtomicUsize,
     queue: usize,
+    /// How long one waits at most (`server.queueTime`).
+    patience: Duration,
     target: f64,
 }
 
@@ -236,11 +242,14 @@ impl Capacity {
             left: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
             slow: AtomicBool::new(false),
-            naps: AtomicU64::new(0),
+            shut: AtomicBool::new(false),
+            fits: AtomicUsize::new(usize::MAX),
+            used: AtomicU64::new(0),
             ended: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),
             workers: AtomicUsize::new(1),
             queue,
+            patience: Duration::MAX,
             target: 1.0 - reserve,
         }
     }
@@ -259,11 +268,13 @@ impl Capacity {
             0 => usize::MAX,
             most => usize::try_from(most).unwrap_or(usize::MAX),
         };
-        (reserve > 0.0 || most < usize::MAX).then(|| Capacity::new(reserve, queue).with_most(most))
+        let patience = Duration::from_millis(options.queue_time.unwrap_or(d::SERVER_QUEUE_TIME).max(1));
+        (reserve > 0.0 || most < usize::MAX)
+            .then(|| Capacity { patience, ..Capacity::new(reserve, queue).with_most(most) })
     }
 
     pub fn limit(&self) -> usize {
-        self.limit.load(Ordering::SeqCst)
+        self.limit.load(Ordering::SeqCst).min(self.fits.load(Ordering::SeqCst))
     }
     pub fn running(&self) -> usize {
         self.running.load(Ordering::SeqCst)
@@ -282,7 +293,7 @@ impl Capacity {
             if self.start_at_once() {
                 return Some(Permit(self));
             }
-            let free = self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst);
+            let free = !self.shut.load(Ordering::SeqCst) && self.running() < self.limit();
             // Who has left keeps nobody out of the queue. All of them go at once, so that few requests look through it.
             if q.len() >= self.queue && self.left.swap(0, Ordering::SeqCst) > 0 {
                 q.retain(|tx| !tx.is_closed());
@@ -302,7 +313,8 @@ impl Capacity {
             rx
         };
         let mut waiting = Waiting { capacity: self, rx, heard: false };
-        let slowly = (&mut waiting.rx).await;
+        // It gives its place back when it has waited for too long.
+        let slowly = tokio::time::timeout(self.patience, &mut waiting.rx).await.ok()?;
         waiting.heard = true;
         let slowly = slowly.ok()?;
         let permit = Permit(self);
@@ -318,11 +330,9 @@ impl Capacity {
 
     /// Lets a request in that has nothing to wait for.
     pub(crate) fn at_once(self: &Arc<Self>) -> Option<Permit<'_>> {
-        let naps = self.naps.load(Ordering::Relaxed);
-        if naps > 0 {
-            self.nap(naps);
-        }
-        if self.limit.load(Ordering::Relaxed) == usize::MAX && !self.slow.load(Ordering::Relaxed) {
+        let shut = self.shut.load(Ordering::Relaxed) || self.slow.load(Ordering::Relaxed);
+        let limit = self.limit.load(Ordering::Relaxed).min(self.fits.load(Ordering::Relaxed));
+        if limit == usize::MAX && !shut {
             self.running.fetch_add(1, Ordering::SeqCst);
             return Some(Permit(self));
         }
@@ -332,23 +342,39 @@ impl Capacity {
 
     /// Takes a free slot, unless requests start slowly.
     fn start_at_once(&self) -> bool {
-        !self.slow.load(Ordering::SeqCst) && self.take(self.limit.load(Ordering::SeqCst))
+        !self.shut.load(Ordering::SeqCst) && !self.slow.load(Ordering::SeqCst) && self.take(self.limit())
     }
 
-    /// The workers nap for `seconds` until this is said again, and no more for what was said before.
-    fn nap_for(&self, seconds: f64) {
-        self.naps.store((seconds * 1e9) as u64, Ordering::Relaxed);
-    }
-
-    /// This worker's part of the naps that are due. It holds the thread, so that the processor is free: the others take
-    /// what waits for this one.
-    #[cold]
-    fn nap(&self, due: u64) {
-        let nap = pace::nap(due, self.workers.load(Ordering::Relaxed));
-        // Another one was quicker: it naps.
-        if self.naps.compare_exchange(due, due - nap, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-            std::thread::sleep(Duration::from_nanos(nap));
+    /// New requests wait until they are let in again.
+    fn shut(&self, shut: bool) {
+        if self.shut.swap(shut, Ordering::SeqCst) && !shut {
+            self.wake();
         }
+    }
+
+    /// Whether new requests may have to wait.
+    fn holds(&self) -> bool {
+        self.shut.load(Ordering::SeqCst) || self.slow.load(Ordering::SeqCst) || self.limit() < self.most
+    }
+
+    /// One look at the memory: `used` is the part of it in use. Above the target fewer may run than do, the fewer the
+    /// less is left. While it does not rise, they are not what fills it, and more may run again, until half of the
+    /// reserve is gone.
+    fn memory(&self, used: f64) {
+        let fits = self.fits.load(Ordering::SeqCst);
+        let before = f64::from_bits(self.used.swap(used.to_bits(), Ordering::SeqCst));
+        let next = if used < self.target {
+            usize::MAX
+        } else if used > before || fits == usize::MAX {
+            let left = (1.0 - used).max(0.0) / (1.0 - self.target);
+            ((fits.min(self.running()) as f64 * left).round() as usize).max(1)
+        } else if used < f64::midpoint(1.0, self.target) {
+            fits.saturating_add(1 + fits / 10)
+        } else {
+            fits
+        };
+        self.fits.store(next, Ordering::SeqCst);
+        self.wake();
     }
 
     /// Takes a slot while fewer than `limit` run. In one step, as it is taken with the lock and without.
@@ -396,7 +422,7 @@ impl Capacity {
 
     /// The limit with its part; infinite without one.
     fn exact(&self) -> f64 {
-        match self.limit() {
+        match self.limit.load(Ordering::SeqCst) {
             usize::MAX => f64::INFINITY,
             whole => whole as f64 + self.part.load(Ordering::SeqCst) as f64 / WHOLE as f64,
         }
@@ -424,7 +450,7 @@ impl Capacity {
             self.slow.store(false, Ordering::SeqCst);
         } else if limit.is_finite() && !busy {
             // Only `most` keeps them waiting now, not the workers.
-            if self.limit() == self.most {
+            if self.limit.load(Ordering::SeqCst) == self.most {
                 self.slow.store(false, Ordering::SeqCst);
             }
             self.set(limit * self.target / share.max(workers).max(0.01));
@@ -453,7 +479,9 @@ impl Capacity {
             limit = limit.saturating_add(owed / WHOLE);
             self.owed.store(owed % WHOLE, Ordering::SeqCst);
         }
+        limit = limit.min(self.fits.load(Ordering::SeqCst));
         while !q.is_empty()
+            && !self.shut.load(Ordering::SeqCst)
             && !(slow && self.starting.load(Ordering::SeqCst) >= self.workers.load(Ordering::SeqCst))
             && self.take(limit)
         {
@@ -573,6 +601,42 @@ mod tests {
         // Each fourth one that ends.
         assert_eq!(two, 50);
         drop(running);
+    }
+
+    #[tokio::test]
+    async fn new_requests_wait_while_it_is_shut_and_what_runs_goes_on() {
+        let c = Arc::new(Capacity { patience: Duration::from_millis(30), ..Capacity::new(0.1, 2) });
+        let held = c.admit().await.unwrap();
+        c.shut(true);
+        let mut waiting = Box::pin(c.admit());
+        assert!(waiting.as_mut().now_or_never().is_none());
+        assert_eq!((c.running(), c.waiting()), (1, 1));
+        c.shut(false);
+        assert!(waiting.now_or_never().flatten().is_some(), "all are let in at once");
+        c.shut(true);
+        assert!(c.admit().await.is_none(), "it has waited for too long");
+        c.shut(false);
+        assert!(c.admit().now_or_never().flatten().is_some(), "who has gone is in nobody's way");
+        drop(held);
+        assert_eq!(c.running(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_fuller_the_memory_the_fewer_run() {
+        let c = Arc::new(Capacity::new(0.1, 100));
+        let held: Vec<_> = futures_util::future::join_all((0..40).map(|_| c.admit())).await;
+        let limits = [0.89, 0.925, 0.95, 0.93, 0.96, 0.96, 1.0].map(|used| {
+            c.memory(used);
+            c.limit()
+        });
+        // Others fill it when it is as full as before: more may run, until half of the reserve is gone.
+        assert_eq!(limits, [usize::MAX, 30, 15, 17, 7, 7, 1]);
+        assert_eq!(c.running(), 40, "what runs goes on");
+        let mut waiting = Box::pin(c.admit());
+        assert!(waiting.as_mut().now_or_never().is_none());
+        c.memory(0.5);
+        assert!(waiting.now_or_never().flatten().is_some());
+        drop(held);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
