@@ -99,7 +99,8 @@ export async function chrome(folder: string): Promise<Browser> {
       const own = `chrome.developerPrivate.getExtensionInfo(${JSON.stringify(id)}).then((i) =>
         JSON.stringify([...i.manifestErrors, ...i.runtimeErrors, ...i.installWarnings]
           .map((e) => e.message ?? e)))`
-      return [...errors, ...listed(String(await list.evaluate(own)))]
+      const all = [...errors, ...listed(String(await list.evaluate(own)))]
+      return all.filter((message) => !message.endsWith(LATE_TRANSITION))
     },
     async close() {
       await context.close()
@@ -107,6 +108,12 @@ export async function chrome(folder: string): Promise<Browser> {
     },
   }
 }
+
+/**
+ * What Chrome itself says of `@view-transition` when a page was shown before its transition could begin, as on a slow
+ * machine. The page is there all the same, and no script of it has the promise that this comes from.
+ */
+const LATE_TRANSITION = 'Transition was aborted because of invalid state. Page already revealed'
 
 /** A connection to Firefox's WebDriver BiDi server. */
 async function bidi(address: string): Promise<Send> {
