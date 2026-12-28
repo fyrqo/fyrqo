@@ -146,3 +146,6 @@ export const VERCEL_EDGE_BUNDLED = [
 
 /** Milliseconds that a new connection has for its first request, before it makes room for another one like an idle one. */
 export const CONNECTION_FIRST = 1000
+
+/** A file, or a part of one, up to this size is read at once. A larger one goes out in pieces, as the visitor takes them. */
+export const STATIC_AT_ONCE_BYTES = 65_536

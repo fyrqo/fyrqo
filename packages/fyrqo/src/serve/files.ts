@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { STATIC_AT_ONCE_BYTES } from '#config/defaults'
+import { STATIC_AT_ONCE_BYTES } from '#config/defaults-hosts'
 
 /** How the server reads files. Bun, Node and Deno all support `node:fs`. */
 export interface Files {
