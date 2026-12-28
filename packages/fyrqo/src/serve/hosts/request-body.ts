@@ -9,7 +9,8 @@ import { endSocket } from '../end-socket.ts'
 import type { NodeRequest } from './node.ts'
 
 export interface RequestBody {
-  stream: ReadableStream<Uint8Array>
+  /** Made when something reads the body. Once: a stream is read once. */
+  stream(): ReadableStream<Uint8Array>
   /** Whether more is to come than the server reads for nothing: then the connection ends with the answer. */
   tooLong(): boolean
   /** Call it with the answer's status, once the whole answer is written. */
@@ -85,26 +86,27 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
   }
   return {
     // Nothing is read ahead: a body the app never asks for stays where it is.
-    stream: new ReadableStream<Uint8Array>(
-      {
-        start(controller) {
-          app = controller
+    stream: () =>
+      new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            app = controller
+          },
+          pull(controller) {
+            if (!app) return controller.error(dropped())
+            if (!listening && (req.destroyed || req.aborted)) return gone()
+            clearTimeout(pause)
+            waiting = true
+            listen()
+            req.resume()
+          },
+          cancel() {
+            app = undefined
+            drop()
+          },
         },
-        pull(controller) {
-          if (!app) return controller.error(dropped())
-          if (!listening && (req.destroyed || req.aborted)) return gone()
-          clearTimeout(pause)
-          waiting = true
-          listen()
-          req.resume()
-        },
-        cancel() {
-          app = undefined
-          drop()
-        },
-      },
-      { highWaterMark: 0 },
-    ),
+        { highWaterMark: 0 },
+      ),
     tooLong: () =>
       !req.stream && !req.complete && Number(req.headers['content-length']) > BODY_LIMIT,
     answered(status) {

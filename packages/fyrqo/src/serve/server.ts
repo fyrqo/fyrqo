@@ -61,7 +61,7 @@ import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from
 import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
 import { type HostPart, RequestPlatform } from './platform.ts'
 import { type CpuProfiler, type Memory, profileResponse } from './profile.ts'
-import { clientAddress, readForwarded, validHost } from './proxy.ts'
+import { clientAddress, readdressed, readForwarded, validHost } from './proxy.ts'
 import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
@@ -467,7 +467,7 @@ export function serverWith(
       if (!/:\d+$/.test(named)) url.port = ''
     }
     // One with such a method cannot be made again.
-    if (!refused && url.href !== request.url) a.seen = new Request(url, request)
+    if (!refused && url.href !== request.url) a.seen = readdressed(request, url)
   }
 
   function handle(a: Arrival): Maybe<Response> {

@@ -4,6 +4,7 @@
  * `crates/fyrqo/tests/fixtures/forwarded.json` holds the cases both runtimes answer alike.
  */
 import { ipBytes } from '#config/ip'
+import { READDRESS_KEY } from '#config/keys-server'
 
 export interface Forwarded {
   /** One entry per element of the header, so that proxies can be counted: `''` where it names nothing. */
@@ -19,10 +20,21 @@ const unquote = (v: string): string => v.replace(/^"(.*)"$/, '$1')
  * with an optional port, and nothing else (no path, user info or spaces).
  */
 export function validHost(host: string): boolean {
-  return (
-    URL.canParse('http://' + host + '/') &&
+  if (host === known) return true
+  const valid =
+    URL.canParse(`http://${host}/`) &&
     /^[\w.-]+(:\d{1,5})?$|^\[[\da-f:.]+\](:\d{1,5})?$/i.test(host)
-  )
+  if (valid) known = host
+  return valid
+}
+/** The last valid one: nearly every request to a server has the same. */
+let known: string | undefined
+
+/** `new Request(url, request)`, for which a host may have a quicker way. */
+export function readdressed(request: Request, url: URL): Request {
+  const own: unknown = Reflect.get(request, READDRESS_KEY)
+  const made: unknown = typeof own === 'function' ? Reflect.apply(own, request, [url.href]) : null
+  return made instanceof Request ? made : new Request(url, request)
 }
 
 /** Strips the port, the IPv6 brackets and the zone: `"[2001:db8::1]:4711"` → `2001:db8::1`. */

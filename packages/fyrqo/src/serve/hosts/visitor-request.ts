@@ -44,7 +44,8 @@ class VisitorRequest extends Request {
     )
   }
 }
-Object.defineProperty(VisitorRequest.prototype, 'constructor', { value: Request })
+// An app sees the class that it knows.
+Reflect.deleteProperty(VisitorRequest.prototype, 'constructor')
 
 const own: Make = (url, init, visitor) => using(visitor, () => new VisitorRequest(url, init))
 const usual: Make = (url, init, { signal }) => new Request(url, { ...init, signal })

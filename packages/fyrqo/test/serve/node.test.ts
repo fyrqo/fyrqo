@@ -39,6 +39,12 @@ test(
 )
 
 test(
+  'a request is what that of Node is, whatever an app does with it',
+  () => inNode('late-request-node.ts'),
+  60_000,
+)
+
+test(
   'an HTTP/2 upload has as much on its way as the config says',
   () => inNode('uploads-node.ts'),
   30_000,

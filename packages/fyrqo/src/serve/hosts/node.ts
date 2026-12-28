@@ -4,7 +4,7 @@ import { constants } from 'node:http2'
 import type { Server as NetServer, Socket } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
-import { plainPath } from '#config/address'
+import { isPlain } from '#config/address'
 import {
   HEADERS_TIMEOUT,
   KEEP_ALIVE_TIMEOUT,
@@ -41,6 +41,7 @@ import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { type ConnectionLimit, connectionLimit, startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { lateRequest, takeLate } from './late-request.ts'
 import {
   adminFront,
   adminUrl,
@@ -60,7 +61,6 @@ import {
 import { processReading } from './memory.ts'
 import { type RequestBody, requestBody } from './request-body.ts'
 import { textResponse, untouchedText } from './text-response.ts'
-import { visitorRequest } from './visitor-request.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
 export type NodeRequest = Readable & {
@@ -114,8 +114,9 @@ export type NodeResponse = Writable & {
  */
 const PIECE = 64 * 1024
 
-// Before the app's modules load: one of their classes may extend `Response`.
+// Before the app's modules load: one of their classes may extend `Response` or `Request`.
 noteResponses({ ofText: textResponse })
+takeLate()
 
 /** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
 const HTTP1_ONLY = new Set([
@@ -143,13 +144,8 @@ function requestHref(req: NodeRequest): string | null {
   // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
   // `*` (OPTIONS) is `/`.
   let target = (req.url ?? '/').split('#')[0] as string
-  // A plain one stands behind its origin as it is, and the request reads it once. (`URL` drops blanks and controls at the end.)
-  if (
-    target.startsWith('/') &&
-    target.charCodeAt(target.length - 1) > 0x20 &&
-    plainPath(origin + target) !== undefined
-  )
-    return origin + target
+  // A plain one stands behind its origin as it is.
+  if (target.startsWith('/') && isPlain(origin + target)) return origin + target
   const url = new URL(`${origin}/`)
   if (!target.startsWith('/')) target = URL.canParse(target) ? pathOf(new URL(target)) : '/'
   const q = target.indexOf('?')
@@ -167,22 +163,16 @@ export function toRequest(
 ): { request: Request; body: RequestBody | undefined } | null {
   const url = requestHref(req)
   if (url === null) return null
-  const headers = headersOf(req)
-  const controller = new AbortController()
-  const left = (): void => controller.abort()
+  const visitor = new AbortController()
+  const left = (): void => visitor.abort()
   // HTTP/2 finishes the answer of a request that the client broke off, before `close`.
   req.once('aborted', left)
   res.once('close', () => {
     if (!res.writableFinished) left()
   })
-  const body =
-    req.method !== 'GET' && req.method !== 'HEAD' ? requestBody(req, controller) : undefined
-  const init = {
-    method: req.method ?? 'GET',
-    headers,
-    ...(body ? { body: body.stream, duplex: 'half' } : {}),
-  }
-  const request = visitorRequest(url, init, controller)
+  const method = req.method ?? 'GET'
+  const body = method !== 'GET' && method !== 'HEAD' ? requestBody(req, visitor) : undefined
+  const request = lateRequest(url, { method, headers: () => headersOf(req), body, visitor })
   return { request, body }
 }
 

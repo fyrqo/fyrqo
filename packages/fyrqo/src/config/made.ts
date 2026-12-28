@@ -71,6 +71,8 @@ export function noteResponses({ typeOf, ofText }: HostResponses = {}): () => voi
   Object.setPrototypeOf(Response, Native)
   Object.defineProperties(Response, {
     prototype: { value: Native.prototype },
+    // A build may write another one for the function.
+    name: { value: 'Response', configurable: true },
     json: { value: json, writable: true, configurable: true },
     [MADE_KEY]: { value: true },
   })
