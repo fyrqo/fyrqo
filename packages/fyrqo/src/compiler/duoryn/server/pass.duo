@@ -84,7 +84,13 @@ private record Begun { id: Int, data: Bytes, end: Int, whole: Bool }
 
 /// Why a request got no answer. The text goes to the log.
 private const GONE = "the visitor has left"
+private const LATE = "no answer"
 private const ENDLESS = "the head of the answer has no end"
+
+private const FULL = "too many connections stay open"
+
+/// Whether there was no room for another WebSocket.
+fn isFull(reason: Text) -> Bool { return reason == FULL }
 
 /// Whether nobody waits for the answer any more, which is no error.
 fn hasLeft(reason: Text) -> Bool { return reason == GONE }
@@ -98,10 +104,16 @@ private fn next(id: Int, millis: Int, most: Int) -> Result<Bytes> uses net, conn
         if clientGone() { return Err(GONE) }
         left -= DUORYN_LOOK
     }
-    return Err("no answer in " + intText(millis) + " ms")
+    return Err(late(millis))
 }
 
-/// A kept connection that still stands, or 0. One that has something to read has ended: nothing was asked on it.
+private fn late(millis: Int) -> Text { return LATE + " in " + intText(millis) + " ms" }
+
+/// Whether nobody is to be asked again: the visitor has left, or the time is over.
+private fn isOver(reason: Text) -> Bool { return reason == GONE || reason.startsWith(LATE) }
+
+/// A kept connection that still stands, or 0. One that has something to read has ended, or has more than its last answer,
+/// which nobody else may get: nothing was asked on it.
 private fn standing(name: Text) -> Result<Int> uses connect {
     while true {
         let id = keptConnection(name, DUORYN_CONNECTIONS, 0)?
@@ -143,8 +155,11 @@ private record Sent { data: Bytes, whole: Bool, open: Bool }
 private fn sent(id: Int, message: Bytes, millis: Int) -> Result<Sent> uses net, connect {
     var data = bytes(0)
     if message.len <= DUORYN_PIECE {
-        sendData(id, message, millis)?
-        return Ok(Sent { data: data, whole: true, open: true })
+        // All of it fits into the buffer of the socket. The first bytes of the answer come back with the same call.
+        match askConnection(id, message, DUORYN_HEAD, millis) {
+            Ok(first) { return Ok(Sent { data: first, whole: true, open: first.len > 0 }) }
+            Err(reason) { return Err(match reason { "the client has gone" { GONE } "timed out" { late(millis) } else { reason } }) }
+        }
     }
     var at = 0
     var left = millis
@@ -189,7 +204,16 @@ private fn begun(places: List<Text>, from: Int, message: Bytes, again: Bool, mil
         if fresh { id = opened(places, from)? }
         var now = Sent { data: bytes(0), whole: true, open: false }
         var reason = "the connection ended before the answer"
-        match sent(id, message, millis) { Ok(all) { now = all } Err(why) { reason = why } }
+        match sent(id, message, millis) {
+            Ok(all) { now = all }
+            Err(why) {
+                if isOver(why) {
+                    let _ = closeConnection(id)
+                    return Err(why)
+                }
+                reason = why
+            }
+        }
         while now.open {
             let end = headEnd(now.data)
             if end > 0 { return Ok(Begun { id: id, data: now.data, end: end, whole: now.whole }) }
@@ -309,7 +333,7 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     if head.status == 101 {
         if !wantsSocket() { return Err("a change of the protocol that nobody asked for") }
         // The visitor gets the answer as it came, and from there on both sides send what they like until one ends.
-        if !joinConnection(one.id, data) { return Err(if clientGone() { GONE } else { "too many connections stay open" }) }
+        if !joinConnection(one.id, data) { return Err(if clientGone() { GONE } else { FULL }) }
         let _ = closeConnection(one.id)
         return Ok(Response { body: "" })
     }

@@ -147,10 +147,10 @@ export const CAPACITY_LATE = 100
  */
 export const LOOP_TURN = 10
 /**
- * Where the host can put its thread to sleep (Bun): how long (ms) a server at its limit does so at a time, to keep the
- * reserve. Longer, and more of the visitors notice; shorter, and the system's own work for each takes too much of it.
+ * How long (ms) the thread of a TypeScript server at its limit sleeps at a time, to keep the reserve. Longer, and more of
+ * the visitors notice; shorter, and a typical answer takes longer, as more of them meet such a sleep.
  */
-export const CAPACITY_SLEEP = 1
+export const CAPACITY_SLEEP = 0.5
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
 /**

@@ -23,5 +23,6 @@ export {
   cpuAllowance,
   memoryAllowance,
   percentage,
+  processAllowance,
   reserveFor,
 } from './utilization.ts'

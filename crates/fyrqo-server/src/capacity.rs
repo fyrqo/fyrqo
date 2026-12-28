@@ -77,6 +77,17 @@ pub(crate) fn memory() -> u64 {
     limits.fold(total.unwrap_or(0_u64) * 1024, u64::min)
 }
 
+/// How many processes, threads included, this one and its children may be: the least of what the user, the machine and a
+/// group they are in allow. `u64::MAX` where nothing says so.
+#[cfg(all(unix, feature = "beside"))]
+pub(crate) fn processes() -> u64 {
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
+    let user = limits.lines().find_map(|line| line.strip_prefix("Max processes")?.split_whitespace().next()?.parse().ok());
+    let machine = std::fs::read_to_string("/proc/sys/kernel/pid_max").ok();
+    let all = group_limits("pids.max").into_iter().chain(machine).filter_map(|limit| limit.trim().parse().ok());
+    all.fold(user.unwrap_or(u64::MAX), u64::min)
+}
+
 fn cpu_limit(cores: f64, text: &str) -> f64 {
     let mut fields = text.split_whitespace();
     let mut number = || fields.next().and_then(|s| s.parse::<f64>().ok()).filter(|n| *n > 0.0);

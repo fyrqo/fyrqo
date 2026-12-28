@@ -389,8 +389,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
-| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
-| `duoryn.waiting` | `number` | — | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 6371 at most. Further ones get a 503 at once. Each takes about 135 KB of memory. Default: as many as fit into a quarter of the memory that the server may use, at least 256. |
+| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
+| `duoryn.waiting` | `number` | — | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it. Further ones get a 503 at once. Each takes a process and about 135 KB of memory. Default: as many as fit into a quarter of the memory that the server may use, and into half of the processes that the system allows, at least 256. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -715,6 +715,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `JOB_OVERLAP` | `false` | `job({ overlap })` |
 | `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
 | `DUORYN_WAITING_PART` | `4` | `duoryn.waiting` |
+| `DUORYN_WAITING_PROCESSES` | `2` | `duoryn.waiting` |
 
 ### Fixed by design
 
@@ -772,7 +773,7 @@ These can't be changed, and this is why.
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
-| `CAPACITY_SLEEP` | `1` | How long a server on Bun sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput. |
+| `CAPACITY_SLEEP` | `0.5` | How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput. |
 | `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
@@ -917,7 +918,7 @@ These can't be changed, and this is why.
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
-| `DUORYN_SERVER_LEAST` | `"0.16.0"` | What an older release of Duoryn can not do, which no option changes. |
+| `DUORYN_SERVER_LEAST` | `"0.17.0"` | What an older release of Duoryn can not do, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
@@ -932,8 +933,8 @@ These can't be changed, and this is why.
 | `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
-| `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
-| `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |
+| `DUORYN_MOST_WORKERS` | `65536` | More than these Duoryn does not start. |
+| `DUORYN_BODY_LIMIT` | `1073741824` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |
 | `DUORYN_SHORT_BODY` | `16384` | Decides only whether a request has a timer of its own. A body this short is read and checked in no time. |
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |

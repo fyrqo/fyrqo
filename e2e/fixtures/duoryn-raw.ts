@@ -25,6 +25,18 @@ export const POST = ({ request }) => answer(request)\n`,
   const bytes = new Uint8Array(Number(url.searchParams.get('size')))
   return new Response(url.searchParams.has('parts') ? new Blob([bytes]).stream() : bytes)
 }\n`,
+  // Every line is another one, in parts smaller than any buffer.
+  'src/routes/api/lines/+server.ts': `export const GET = () => {
+  let n = 0
+  return new Response(new ReadableStream({
+    pull(c) {
+      let part = ''
+      while (part.length < 20_000) part += 'line ' + n++ + '\\n'
+      c.enqueue(new TextEncoder().encode(part))
+      if (n > 1_000_000) c.close()
+    },
+  }))
+}\n`,
 }
 
 interface Server {
@@ -66,6 +78,19 @@ function sent(
 const END = 'connection: close\r\n\r\n'
 const statusOf = (text: string): string => text.slice(9, 12)
 const bodyOf = (text: string): string => text.slice(text.lastIndexOf('\r\n\r\n') + 4)
+/** The body of an answer that came in chunks. */
+function inOne(answer: Buffer): Buffer {
+  const parts: Buffer[] = []
+  for (let at = answer.indexOf('\r\n\r\n') + 4; at < answer.length; ) {
+    const end = answer.indexOf('\r\n', at)
+    const size = Number.parseInt(answer.toString('latin1', at, end), 16)
+    if (!(size > 0)) break
+    parts.push(answer.subarray(end + 2, end + 2 + size))
+    at = end + 4 + size
+  }
+  return Buffer.concat(parts)
+}
+
 const SECOND = 'GET /api/echo/a?second HTTP/1.1\r\nhost: a\r\n\r\n'
 
 /** Requests whose end two servers could see at two places. Each has another request in what may be its body. */
@@ -237,13 +262,25 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     expect(got).toContain('/api/echo/after')
   }, 30_000)
 
-  test('a visitor who reads slowly gets all of a long answer', async () => {
-    const answer = await fetch(`${servers().duo.url}/api/large`)
-    let size = 0
-    for await (const part of answer.body ?? []) {
-      size += part.length
-      if (size < 3_000_000) await Bun.sleep(20)
-    }
-    expect(size).toBe(6_000_000)
-  }, 30_000)
+  test('visitors who read slowly get every byte of an answer in parts as it was sent', async () => {
+    const { duo, alone } = servers()
+    const want = Buffer.from(await (await fetch(`${alone.url}/api/lines`)).arrayBuffer())
+    expect(want.length).toBeGreaterThan(10_000_000)
+    const read = (): Promise<Buffer> =>
+      new Promise((done, failed) => {
+        const socket = createConnection(Number(new URL(duo.url).port), '127.0.0.1')
+        const got: Buffer[] = []
+        socket.on('data', (data) => {
+          got.push(data)
+          // The program finds its buffer full, over and over.
+          socket.pause()
+          setTimeout(() => socket.resume(), 10)
+        })
+        socket.on('error', failed)
+        socket.on('close', () => done(inOne(Buffer.concat(got))))
+        socket.write(`GET /api/lines HTTP/1.1\r\nhost: a\r\n${END}`)
+      })
+    const all = await Promise.all(Array.from({ length: 16 }, read))
+    expect(all.map((got) => got.equals(want))).toEqual(all.map(() => true))
+  }, 60_000)
 }

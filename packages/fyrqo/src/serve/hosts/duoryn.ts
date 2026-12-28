@@ -31,6 +31,7 @@ import {
   DUORYN_WAITING_LEAST,
   DUORYN_WAITING_MOST,
   DUORYN_WAITING_PART,
+  DUORYN_WAITING_PROCESSES,
   DUORYN_WORKERS_EACH,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
@@ -41,7 +42,7 @@ import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
-import { availableCpu, availableMemory } from './allowance.ts'
+import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 
@@ -99,11 +100,17 @@ export const frontWorkers = (cores: number): number =>
     Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores * DUORYN_WORKERS_EACH)),
   )
 
-/** How many requests may wait in it at once with so many bytes of memory, where the config does not say it. */
-export const frontWaiting = (memory: number): number =>
-  Math.min(
-    DUORYN_WAITING_MOST,
-    Math.max(DUORYN_WAITING_LEAST, Math.floor(memory / DUORYN_WAITING_PART / DUORYN_WAITING_BYTES)),
+/** How many requests may wait in it at once with so much memory and so many processes, where the config does not say it. */
+export const frontWaiting = (memory: number, processes: number): number =>
+  Math.max(
+    DUORYN_WAITING_LEAST,
+    Math.floor(
+      Math.min(
+        DUORYN_WAITING_MOST,
+        memory / DUORYN_WAITING_PART / DUORYN_WAITING_BYTES,
+        processes / DUORYN_WAITING_PROCESSES,
+      ),
+    ),
   )
 
 /** The program with the public port. */
@@ -145,7 +152,9 @@ class Program implements InFront {
         [DUORYN_BEHIND]: this.folder,
         [DUORYN_BEHIND_COUNT]: String(this.count),
         [DUORYN_WORKERS_ENV]: String(frontWorkers(availableCpu(availableParallelism()))),
-        [DUORYN_WAITING_ENV]: String(frontWaiting(availableMemory(totalmem()))),
+        [DUORYN_WAITING_ENV]: String(
+          frontWaiting(availableMemory(totalmem()), availableProcesses()),
+        ),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
       },

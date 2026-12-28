@@ -33,6 +33,19 @@ export const memoryAllowance = (
 ): number =>
   Math.min(total, ...paths.map((path) => Number(read(`${path}/memory.max`))).filter((n) => n > 0))
 
+/**
+ * How many processes, threads included, this one and its children may be: the least of what the user, the machine and a
+ * group they are in allow. `Infinity` where nothing says so.
+ */
+export function processAllowance(
+  paths: readonly string[],
+  read: (file: string) => string | undefined,
+): number {
+  const user = /^Max processes +(\d+)/m.exec(read('/proc/self/limits') ?? '')?.[1]
+  const all = [user, read('/proc/sys/kernel/pid_max'), ...paths.map((p) => read(`${p}/pids.max`))]
+  return Math.min(...all.map(Number).filter((n) => n > 0))
+}
+
 /** Kernel quotas can be fractional even though worker counts are integers. */
 export function cpuAllowance(
   cores: number,
