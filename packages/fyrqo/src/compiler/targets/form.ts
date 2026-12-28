@@ -14,8 +14,8 @@ export type Known = Kind | 'some'
 
 /** What holds the value of a name of the app. */
 export type Place =
-  /** A local variable. */
-  | { is: 'variable'; name: string }
+  /** A local variable. `lent`: something else keeps its value for as long as the variable is there: the list a loop is in. */
+  | { is: 'variable'; name: string; lent?: boolean }
   /** A text that a loop adds to (`growing.ts`), which a target may keep in a way that grows cheaply. */
   | { is: 'text'; name: string }
   /**
@@ -79,8 +79,8 @@ export type Value =
    * is, which a loop that does not change it has found out.
    */
   | { op: 'name'; place: Place; changes: boolean; counted?: string | undefined; at: number }
-  /** A helper variable, which holds one value. `last`: nothing reads it after this. */
-  | { op: 'helper'; name: string; last: boolean }
+  /** A helper variable, which holds one value. `last`: nothing reads it after this. `lent`: as of a local variable. */
+  | { op: 'helper'; name: string; last: boolean; lent?: boolean }
   /** The position of an item, which a loop counts in the helper `name`. */
   | { op: 'position'; name: string }
   /** A template: one text more than there are values, which stand between them. */
@@ -425,3 +425,6 @@ export const leaf = (code: string): Value => ({ op: 'rust', code })
 
 /** The value of a helper variable. */
 export const held = (name: string): Value => ({ op: 'helper', name, last: false })
+
+/** An item of the list that a loop goes through, which the list keeps meanwhile. */
+export const itemOf = (name: string): Value => ({ op: 'helper', name, last: false, lent: true })

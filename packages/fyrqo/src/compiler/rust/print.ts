@@ -21,7 +21,7 @@ import { METHODS, type Method } from '../targets/methods.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { rustMethod } from './methods.ts'
-import { isBorrowed, reading } from './names.ts'
+import { isBorrowed, isLent, reading } from './names.ts'
 import { compared, counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
 
 /** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
@@ -56,6 +56,9 @@ export function rustNum(n: number): string {
     : `${s}.0`
 }
 
+/** A value has room for a text of so many bytes. A longer one stays where the program has it, without a copy. */
+const SHORT = 22
+
 export const COMPARISONS: Readonly<Record<Comparison, string>> = {
   '===': 'fyrqo::js::strict_eq',
   '!==': '!fyrqo::js::strict_eq',
@@ -88,7 +91,7 @@ export function rust(value: Value): string {
     case 'number':
       return `${V}::Number(${rustNum(value.value)})`
     case 'text':
-      return `${V}::str(${rustStr(value.value)})`
+      return `${V}::${value.value.length > SHORT ? 'fixed' : 'str'}(${rustStr(value.value)})`
     case 'template':
       return `fyrqo::js::template(&[${value.texts.map(rustStr).join(', ')}], &[${list(value.values)}])`
     case 'math':
@@ -523,8 +526,11 @@ function step(of: Step): string {
         return `let mut ${of.place.name} = fyrqo::js::Text::new(&${rust(of.value)});`
       return of.place.is === 'number'
         ? `let ${of.changes ? 'mut ' : ''}${of.place.name}: f64 = ${counted(of.value)};`
-        : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
+        : of.place.lent && isLent(of.value)
+          ? `let ${of.place.name}: &${V} = ${of.value.name};`
+          : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
     case 'keep':
+      if (isLent(of.value)) return `let ${of.name} = ${of.value.name};`
       return `let ${of.name} = ${rust(of.value)};${of.value.op === 'default' ? ' ' : ''}`
     case 'group':
       return taking(of.steps)

@@ -18,6 +18,7 @@ import {
   type Field,
   held,
   type Item,
+  itemOf,
   type Known,
   type Leave,
   leaf,
@@ -91,7 +92,7 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { ident, isLocalized, keptOf, variable } from './names.ts'
+import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
@@ -1336,7 +1337,7 @@ export class Emitter {
     const takes = [
       ...(total ? this.bind(params[0], held(total), inner) : []),
       ...(bindFound(this, ofItem, callee.object, item, inner, cb, way) ??
-        this.bind(ofItem, held(item), inner)),
+        this.bind(ofItem, itemOf(item), inner)),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
     const gives = this.fnBodyValue(cb, inner)
@@ -1395,7 +1396,7 @@ export class Emitter {
 
   private bindName(pat: Node, value: Value, scope: Scope, about: About): Step {
     const { mutable = false, shape } = about
-    const place = variable(ident(pat.name))
+    const place = variable(ident(pat.name), !mutable && isLent(value))
     // A `let` may hold another value later.
     if (mutable && isPartial(shape)) this.fail(pat, VALUES.notCopied(pat.name))
     const held = mutable
@@ -1827,7 +1828,7 @@ export class Emitter {
       this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
     const { id } = own.declarations[0]
-    const takes = bindFound(this, id, s.right, item, inner, s) ?? this.bind(id, held(item), inner)
+    const takes = bindFound(this, id, s.right, item, inner, s) ?? this.bind(id, itemOf(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
     this.checkIterable(s.right, scope)
@@ -1951,7 +1952,7 @@ export class Emitter {
     const inner = scope.child()
     const [ofItem, ofIndex]: Node[] = cb.params
     const takes = [
-      ...this.bind(ofItem, held(item), inner),
+      ...this.bind(ofItem, itemOf(item), inner),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
     this.fn.ret.push({ kind: 'label', label, shown: false })

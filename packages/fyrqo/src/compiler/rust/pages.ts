@@ -14,7 +14,7 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { held, leaf, type Step, type Value } from '../targets/form.ts'
+import { held, itemOf, leaf, type Step, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { isCallback } from './callbacks.ts'
 import type { About, EmitContext, FnState, Node, Scope } from './emit.ts'
@@ -252,7 +252,7 @@ export function propsOf(
     let value: string
     if (v === null) value = 'fyrqo::Value::Bool(true)'
     else if (v.type === 'Literal')
-      value = `fyrqo::Value::str(${rustStr(decodeEntities(String(v.value)))})`
+      value = rust({ op: 'text', value: decodeEntities(String(v.value)) })
     else {
       const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
       if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
@@ -301,13 +301,14 @@ export function region(
   scope: Scope,
   body: () => string,
 ): string {
-  return `{ ${captures(nodes, scope)} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { #[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
+  const kept = captures(nodes, scope)
+  return `{ ${kept.own} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { ${kept.lent}#[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
 }
 
 /** The same for what an `<ErrorBoundary>` shows, once for each part of its children that fails with `e`. */
 export function onError(node: Node | undefined, scope: Scope, body: () => string): string {
   const kept = captures([node], scope)
-  return `{ ${kept} move |r: fyrqo::Render, e: fyrqo::Value| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { ${kept} Box::pin(async move { #[allow(unused_variables)] let (r, e) = (r, e); Ok(${body()}) }) } }`
+  return `{ ${kept.own} move |r: fyrqo::Render, e: fyrqo::Value| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { ${kept.own} Box::pin(async move { ${kept.lent}#[allow(unused_variables)] let (r, e) = (r, e); Ok(${body()}) }) } }`
 }
 
 export function component(em: PageEmitter, node: Node, scope: Scope): Value {
@@ -431,7 +432,7 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): V
         return [{ op: 'let', place, changes: false, value, at: p.start }]
       }
       const bind = taking([
-        ...param(render.params[0], held(item)),
+        ...param(render.params[0], itemOf(item)),
         ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
       ])
       const row = em.fnBodyValue(render, inner)

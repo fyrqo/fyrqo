@@ -58,7 +58,7 @@ pub enum Value {
     Array(Arc<List>),
     Object(Arc<Object>),
     /// Already-escaped HTML (a rendered JSX element). Rendered as is.
-    Html(Str),
+    Html(Arc<str>),
     /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
     Promise(Promise),
     /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
@@ -128,7 +128,13 @@ impl Value {
     pub fn str(s: impl Into<Str>) -> Value {
         Value::String(s.into())
     }
-    pub fn html(s: impl Into<Str>) -> Value {
+    /// A text that is written in the code, which needs no copy.
+    #[inline]
+    #[must_use]
+    pub const fn fixed(text: &'static str) -> Value {
+        Value::String(Str::fixed(text))
+    }
+    pub fn html(s: impl Into<Arc<str>>) -> Value {
         Value::Html(s.into())
     }
     pub fn array(items: Vec<Value>) -> Value {
@@ -217,7 +223,8 @@ impl Value {
             Value::Null => "null".into(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => number_to_string(*n),
-            Value::String(s) | Value::Html(s) => s.to_string(),
+            Value::String(s) => s.to_string(),
+            Value::Html(s) => s.to_string(),
             Value::Array(items) => {
                 let mut out = String::new();
                 deep::write_items(&mut out, items, ",", 0);
@@ -238,7 +245,7 @@ impl Value {
     pub(crate) fn write_text(&self, out: &mut String) {
         match self {
             Value::Number(n) => write_number(out, *n),
-            Value::String(s) | Value::Html(s) => out.push_str(s),
+            Value::String(s) => out.push_str(s),
             other => out.push_str(&other.to_js_string()),
         }
     }
@@ -375,7 +382,7 @@ impl Value {
                     }
                 })
                 .unwrap_or(serde_json::Value::Null),
-            Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
+            Value::String(_) | Value::Html(_) => serde_json::Value::String(self.to_js_string()),
             Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::tree).collect()),
             Value::Object(o) => {
                 // At its full size from the start.
@@ -524,7 +531,8 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
                 out.push_str("null");
             }
         }
-        Value::String(s) | Value::Html(s) => write_json_string(out, s),
+        Value::String(s) => write_json_string(out, s),
+        Value::Html(s) => write_json_string(out, s),
         Value::Array(a) => {
             out.push('[');
             for (i, item) in a.iter().enumerate() {
@@ -673,7 +681,8 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Number(x), Value::Number(y)) => x == y,
-        (Value::String(x), Value::String(y)) | (Value::Html(x), Value::Html(y)) => x == y,
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Html(x), Value::Html(y)) => x == y,
         (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
@@ -1388,7 +1397,8 @@ impl Serialize for Value {
                     s.serialize_unit()
                 }
             }
-            Value::String(v) | Value::Html(v) => s.serialize_str(v),
+            Value::String(v) => s.serialize_str(v),
+            Value::Html(v) => s.serialize_str(v),
             Value::Array(a) => {
                 crate::stack::check().map_err(S::Error::custom)?;
                 let mut seq = s.serialize_seq(Some(a.len()))?;

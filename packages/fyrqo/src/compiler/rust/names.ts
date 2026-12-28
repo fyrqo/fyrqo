@@ -3,7 +3,7 @@
  * whether a name is a variable asks for that here, and never looks at the Rust.
  */
 
-import type { Place } from '../targets/form.ts'
+import type { Place, Value } from '../targets/form.ts'
 import type { Node, Scope } from './emit.ts'
 import type { Kept } from './loop-reads.ts'
 import { namesIn } from './nodes.ts'
@@ -39,7 +39,8 @@ export function rustName(name: string, own?: { readonly inName: RegExp }): strin
 
 export const ident = (name: string): string => `v_${rustName(name)}`
 
-export const variable = (name: string) => ({ is: 'variable', name }) as const
+export const variable = (name: string, lent = false) =>
+  ({ is: 'variable', name, ...(lent ? { lent } : {}) }) as const
 
 /** The Rust that reads what is held there. */
 export function reading(place: Place): string {
@@ -64,9 +65,15 @@ export const localOf = (place: Place): string | undefined =>
 export const isLocalized = (place: Place): boolean =>
   place.is === 'constant' && place.kept === 'localized'
 
+/** Whether `value` is a helper that has what another variable keeps. */
+export const isLent = (value: Value): value is Value & { op: 'helper' } =>
+  value.op === 'helper' && value.lent === true && !value.last
+
 /** Whether what is read there is borrowed from what holds it. */
 export const isBorrowed = (place: Place): boolean =>
-  place.is === 'text' || (place.is === 'constant' && place.kept === 'shared')
+  place.is === 'text' ||
+  (place.is === 'constant' && place.kept === 'shared') ||
+  (place.is === 'variable' && place.lent === true)
 
 /** The variable for what a loop has found out about the value that `name` holds: see `loop-reads.ts`. */
 export function keptOf(as: Kept, name: string, scope: Scope): string | undefined {
@@ -74,16 +81,24 @@ export function keptOf(as: Kept, name: string, scope: Scope): string | undefined
   return b?.kind === 'kept' && b.of === scope.get(name) ? b.variable : undefined
 }
 
-/** Clones the locals a closure body uses, so the closure can own them. */
-export function captures(nodes: (Node | null | undefined)[], scope: Scope): string {
+/**
+ * Clones the locals a closure body uses, so the closure can own them. `lent`: the first statements of the body, for those
+ * that its code takes for borrowed.
+ */
+export function captures(
+  nodes: (Node | null | undefined)[],
+  scope: Scope,
+): { own: string; lent: string } {
   const names = new Set<string>()
   for (const n of nodes) if (n) namesIn(n, names)
   const taken: string[] = []
+  const lent: string[] = []
   for (const name of names) {
     const b = scope.get(name)
     // Module constants and image imports are calls, not locals: nothing to capture.
     const local = b?.kind === 'value' ? localOf(b.at) : undefined
     if (local !== undefined) taken.push(local)
+    if (b?.kind === 'value' && b.at.is === 'variable' && b.at.lent) lent.push(b.at.name)
     if (b?.kind === 'value' && b.found?.at) taken.push(b.found.at)
     if (b?.kind === 'signal' || b?.kind === 'accessor' || b?.kind === 'store')
       taken.push(b.variable)
@@ -91,5 +106,8 @@ export function captures(nodes: (Node | null | undefined)[], scope: Scope): stri
     // The context may have two names.
     if (b?.kind === 'ctx' && !taken.includes(b.variable)) taken.push(b.variable)
   }
-  return taken.map((name) => `let ${name} = ${name}.clone();`).join('')
+  return {
+    own: taken.map((name) => `let ${name} = ${name}.clone();`).join(''),
+    lent: lent.map((name) => `let ${name} = &${name};`).join(''),
+  }
 }

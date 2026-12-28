@@ -279,5 +279,6 @@ export function deferred(
   if (!em.fn.async) em.fail(e, CONTEXT.deferOutside())
   em.waits(inner)
   const body = em.expr(inner, scope)
-  return `{ ${captures([inner], scope)} fyrqo::js::defer_value(async move { Ok::<fyrqo::Value, fyrqo::Error>(${body}) }) }`
+  const kept = captures([inner], scope)
+  return `{ ${kept.own} fyrqo::js::defer_value(async move { ${kept.lent}Ok::<fyrqo::Value, fyrqo::Error>(${body}) }) }`
 }

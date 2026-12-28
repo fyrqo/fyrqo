@@ -540,8 +540,10 @@ export default function Page(props) { return <p>{props.data}</p> }`
       const tsOnly: string[] = []
       const code = emit(log(`url.host, ${args}`), PAGE, { tsOnly })
       const [, line = ''] = code.split('fyrqo::console::out(')
+      const shown = `<${args}>`
+      const text = shown.length > 22 ? 'fixed' : 'str'
       expect(line).toStartWith(
-        `&fyrqo::Value::array(vec![v_url.get("host"), fyrqo::Value::str(${JSON.stringify(`<${args}>`)})]));`,
+        `&fyrqo::Value::array(vec![v_url.get("host"), fyrqo::Value::${text}(${JSON.stringify(shown)})]));`,
       )
       // The build says so, with the place and with what there is instead.
       expect(tsOnly).toEqual([
