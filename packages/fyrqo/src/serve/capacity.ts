@@ -53,7 +53,8 @@ export class Capacity {
   #shut = false
   /** Requests that may run at once by the memory in use, and how much that was. */
   #fits = Number.POSITIVE_INFINITY
-  #used = 0
+  /** The most of the memory that was in use since it passed the target. */
+  #fullest = 0
   /** Whether a look at those who still wait is on its way. */
   #watching = false
   /** The server has stopped: nobody waits any more. */
@@ -220,16 +221,18 @@ export class Capacity {
 
   /**
    * One look at the memory: `used` is the part of it in use. Above the target fewer may run than do, the fewer the less
-   * is left. While it does not rise, they are not what fills it, and more may run again, until half of the reserve is gone.
+   * is left. While it is not fuller than it was before, they are not what fills it, and more may run again, until half of the reserve is gone.
    */
   memory(used: number): void {
     const { target } = this
-    if (used < target) this.#fits = Number.POSITIVE_INFINITY
-    else if (used > this.#used || this.#fits === Number.POSITIVE_INFINITY) {
+    if (used < target) {
+      this.#fits = Number.POSITIVE_INFINITY
+      this.#fullest = 0
+    } else if (used > this.#fullest) {
+      this.#fullest = used
       const left = Math.max(0, 1 - used) / (1 - target)
       this.#fits = Math.max(1, Math.round(Math.min(this.#fits, this.#running) * left))
     } else if (used < (1 + target) / 2) this.#fits += 1 + Math.floor(this.#fits / 10)
-    this.#used = used
     this.#wake()
   }
 

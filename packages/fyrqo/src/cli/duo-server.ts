@@ -301,7 +301,7 @@ private const OPEN: List<Text> uses env = if GATE.len > 4 { GATE.slice(4) } else
 /// One look at the machine: \`gate.duo\` lets as many requests start as there is room for.
 private fn watch() uses clock, console, env, files, workspace { look(TARGET) }
 
-private fn full() -> Response uses net {
+private fn full() -> Response uses env, net {
     responseHeader("retry-after", RETRY_AFTER)
     return refused(503, title(503))
 }
@@ -352,6 +352,29 @@ private fn own(request: Request, answer: Answer) -> Response uses net, console {
         }
     }
 ${set.some(([name]) => name === 'cache-control') ? '' : '    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }\n'}${set.map(([name, value]) => (value === null ? '' : `    if !answer.names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }\n`)).join('')}${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
+}`
+
+/** What the program does before its first request. */
+const start = (
+  workers: number | undefined,
+  bodyLimit: number,
+  behind: Behind,
+  uses: string,
+): string => `fn main() uses ${uses} {
+    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
+    let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
+    let host = environment("HOST").getOr("${SERVER_HOST}")
+    bodyLimit(${bodyLimit}, true)
+    let at = listenOn(host, port)?
+    print("${DUORYN_LISTENS}" + intText(at))
+    // Each worker may be past the look at the limit with a request that does not wait yet.
+    let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
+    waitLimit(WAITING + BESIDE + 2 * workers)
+    if TARGET > 0 {
+        openGate()
+        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
+    }
+    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`
 
 /** The generated main of the server. */
@@ -467,22 +490,7 @@ ${paged ? '    // An endpoint runs once, so who has to answer its error is known
     }
 }
 
-fn main() uses ${uses} {
-    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
-    let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
-    let host = environment("HOST").getOr("${SERVER_HOST}")
-    bodyLimit(${bodyLimit}, true)
-    let at = listenOn(host, port)?
-    print("${DUORYN_LISTENS}" + intText(at))
-    // Each worker may be past the look at the limit with a request that does not wait yet.
-    let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
-    waitLimit(WAITING + BESIDE + 2 * workers)
-    if TARGET > 0 {
-        openGate()
-        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
-    }
-    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
-}
+${start(workers, bodyLimit, behind, uses)}
 `
 }
 

@@ -17,7 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { getPriority, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
@@ -793,7 +793,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
       }
     }, 30_000)
 
-    loadTests(() => start('duoryn'), programOf, until)
+    loadTests(
+      (...args) => start('duoryn', {}, () => [...behind.start(join(work, 'duoryn')), ...args]),
+      programOf,
+      until,
+    )
     rawTests(() => ({ duo, alone }))
     bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
@@ -829,14 +833,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       },
       20_000,
     )
-
-    test('the rest of the machine goes first, without `server.reserve: 0`', () => {
-      const program = programOf(duo)
-      const [worker] = readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').split(' ')
-      // Five steps behind what started it: these tests may run behind others themselves.
-      expect(getPriority(program)).toBe(getPriority() + 5)
-      expect(getPriority(Number(worker))).toBe(getPriority() + 5)
-    })
 
     test('port 0 is a free one, which the start names, also after the program stopped', async () => {
       const [program = '', ...args] = behind.start(join(work, 'duoryn'))

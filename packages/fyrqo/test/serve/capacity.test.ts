@@ -260,6 +260,9 @@ describe('admission (RFC 0026)', () => {
     // Others fill it: it is as full as before, whatever this server does.
     c.memory(0.93)
     expect(c.limit).toBe(17)
+    // It goes up and down a little all the time.
+    c.memory(0.94)
+    expect(c.limit).toBe(19)
     // Half of the reserve is gone: no more than now.
     c.memory(0.96)
     const least = c.limit

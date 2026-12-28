@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { processAllowance } from '../../src/config/index.ts'
-import { frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
+import { frontGate, frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
 
 test('the processors say how many requests a server in Duoryn computes at once', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same. A container may have a part of a processor.
@@ -48,4 +48,22 @@ test('the processes are the least of what the user, the machine and a container 
   ).toBe(4_194_304)
   const groups = { '/a/pids.max': 'max\n', '/a/b/pids.max': '2048\n' }
   expect(processAllowance(['/a', '/a/b'], files({ ...some, ...groups }))).toBe(2048)
+})
+
+test('a server in Duoryn hears what new requests wait by', () => {
+  // `crates/fyrqo-server/src/beside/front.rs` has the same.
+  const gate = (more: Parameters<typeof frontGate>[0]) => Object.values(frontGate(more))
+  expect(gate({})).toEqual(['900\n5000\n0\n1', '250'])
+  expect(gate({ reserve: 0 })).toEqual(['', '250'])
+  expect(
+    gate({
+      reserve: 0.05,
+      reserveInterval: 100,
+      queue: 20,
+      queueTime: 300,
+      retryAfter: 7,
+      health: { path: '/up' },
+      metrics: true,
+    }),
+  ).toEqual(['950\n300\n20\n7\n/up\n/_fyrqo/ready\n/_fyrqo/metrics', '25'])
 })

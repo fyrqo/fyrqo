@@ -73,11 +73,11 @@ interface Started {
   said: () => string
 }
 
-/** `start`: a server of its own. `programOf`: the process of its program. */
+/** `start`: a server of its own, with these arguments. `programOf`: the process of its program. */
 export function loadTests<S extends Started>(
-  start: () => Promise<S>,
+  start: (...args: string[]) => Promise<S>,
   programOf: (server: S) => number,
-  until: (is: () => boolean, what: string) => Promise<void>,
+  until: (is: () => boolean | Promise<boolean>, what: string) => Promise<void>,
 ): void {
   test('slow JavaScript holds up no compiled route, and what is too much is refused at once', async () => {
     const server = await start()
@@ -127,6 +127,31 @@ export function loadTests<S extends Started>(
       await Bun.sleep(500)
     }
   }, 60_000)
+
+  test('on a full machine new requests wait or are refused, and what runs goes on', async () => {
+    // One part of a hundred is less than these visitors need.
+    const { url } = await start('--usage=1%')
+    const [stream] = visits(url, 1, '/api/open')
+    await until(() => stream?.got().includes('data: open') === true, 'the stream is open')
+    const seen = new Map<number, number>()
+    const end = performance.now() + 3000
+    const visitor = async (): Promise<void> => {
+      while (performance.now() < end) {
+        const answer = await fetch(`${url}/api/hello`)
+        await answer.text()
+        seen.set(answer.status, (seen.get(answer.status) ?? 0) + 1)
+        if (answer.status !== 503) continue
+        expect(answer.headers.get('retry-after')).toBe('1')
+        await Bun.sleep(20)
+      }
+    }
+    await Promise.all(Array.from({ length: 200 }, visitor))
+    expect([...seen.keys()].sort()).toEqual([200, 503])
+    expect(stream?.socket.closed).toBe(false)
+    stream?.socket.destroy()
+    // Nobody has to start it again.
+    await until(async () => (await fetch(`${url}/api/hello`)).ok, 'it answers as before')
+  }, 30_000)
 
   test('endpoints that never end or crash stop no other request', async () => {
     const server = await start()

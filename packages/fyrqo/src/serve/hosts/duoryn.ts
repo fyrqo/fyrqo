@@ -76,7 +76,7 @@ const listed = ({ env }: Deployed): boolean =>
   [ENV_ROUTES_INCLUDE, ENV_ROUTES_EXCLUDE].some((name) => env?.[name] || process.env[name])
 
 /** What the program keeps new requests waiting by. The paths that are always answered follow in lines of their own. */
-export function frontGate(opts: Deployed): Record<string, string> {
+export function frontGate(opts: ServeOptions): Record<string, string> {
   const { reserve = SERVER_RESERVE, queue = 0 } = opts
   const { healthPath, readyPath, metricsPath, profilePath } = internalPaths(opts, stageOf())
   const lines = [

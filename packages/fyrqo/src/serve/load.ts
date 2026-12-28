@@ -1,6 +1,14 @@
 /** The one look in the background at how busy the machine is, which tells `Capacity` how many new requests may start. */
-import { CAPACITY_LATE, CAPACITY_NEAR } from '#config/defaults'
-import type { Capacity } from './capacity.ts'
+import {
+  CAPACITY_INTERVAL,
+  CAPACITY_LATE,
+  CAPACITY_NEAR,
+  LIMIT_REQUESTS,
+  SERVER_QUEUE_TIME,
+  SERVER_RESERVE,
+} from '#config/defaults'
+import { Capacity } from './capacity.ts'
+import type { ServeOptions } from './types.ts'
 
 /** How a host reads the CPU time its process or a thread of it has used, in microseconds. */
 export type CpuClock = () => number
@@ -112,4 +120,23 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
     stopped = true
     clearTimeout(timer)
   }
+}
+
+/** What new requests of a server wait at, and what stops its looks. Without a reserve and a limit there is nothing. */
+export function gateOf(
+  options: ServeOptions,
+  given: { capacity?: Capacity; cpu?: CpuClocks | undefined },
+): { capacity: Capacity | null; unwatch: (() => void) | null } {
+  const reserve = options.reserve ?? SERVER_RESERVE
+  const requests = options.limits?.requests ?? LIMIT_REQUESTS
+  const { cpu } = given
+  const watched = reserve > 0 && cpu !== undefined
+  const patience = options.queueTime ?? SERVER_QUEUE_TIME
+  const capacity =
+    given.capacity ??
+    (requests > 0 || watched
+      ? new Capacity(reserve, options.queue, requests || undefined, patience)
+      : null)
+  const interval = Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL)
+  return { capacity, unwatch: capacity && watched ? watchLoad(capacity, cpu, interval) : null }
 }

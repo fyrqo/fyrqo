@@ -354,6 +354,18 @@ mod tests {
     }
 
     #[test]
+    fn it_hears_what_new_requests_wait_by() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        let said = |options: serde_json::Value| gate(&serde_json::from_value(options).unwrap()).map(|(_, value)| value);
+        assert_eq!(said(serde_json::json!({})), ["900\n5000\n0\n1", "250"]);
+        assert_eq!(said(serde_json::json!({ "reserve": 0 })), ["", "250"]);
+        let own = serde_json::json!({
+            "reserve": 0.05, "reserveInterval": 100, "queue": 20, "queueTime": 300, "retryAfter": 7,
+        });
+        assert_eq!(said(own), ["950\n300\n20\n7", "25"]);
+    }
+
+    #[test]
     fn the_memory_and_the_processes_say_how_many_requests_may_wait() {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
         const GB: u64 = 1 << 30;
