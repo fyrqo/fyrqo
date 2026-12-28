@@ -226,19 +226,7 @@ An answer is `json()`, `new Response()` with a text or without a body, `redirect
 
 **Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
-**How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
-
-| Endpoint | Duoryn | Bun alone |
-| --- | --- | --- |
-| Small JSON, compiled | 598,000 (0.2 ms) | 261,000 (1.0 ms) |
-| `POST` with a checked body, compiled | 358,000 (0.3 ms) | 193,000 (1.2 ms) |
-| Small JSON, passed on | 103,000 (2.7 ms) | 240,000 (1.2 ms) |
-| 41 KB of JSON, passed on | 22,000 (11 ms) | 34,000 (3.9 ms) |
-| Waits 50 ms, passed on | 1,279 (52 ms) | 1,279 (52 ms) |
-
-A route that is passed on takes about 0.02 ms more of a processor. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile. Measured on a laptop with an AMD Ryzen AI 7 350, four of its threads for the server and 64 connections, with Bun 1.5.0 and Duoryn 0.10.0.
-
-Files, on a virtual machine with four processors for the server and 64 connections: a small text file 88,000 times a second (Bun alone 19,000), a stylesheet of 40 KB 81,000 times (18,000), a file of 3 MB 5,700 times (4,900).
+**How fast it is.** [Performance](/docs/performance) has the program beside Bun alone and beside the other runtimes, measured again for each minor version. A compiled route takes less time of the processor than on Bun, and so does a file. A route that is passed on takes more, as it goes through both. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile.
 
 JavaScript has one kind of number, and Duoryn is fast with whole ones. The compiler finds what is always a whole number: a variable that only counts (`i++`, `i -= 2`), the position in `map((item, i) => …)` and the length of a list. Counting the primes below 20,000 takes 0.65 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.46 ms in Bun, each with the request.
 
