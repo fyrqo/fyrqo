@@ -752,6 +752,10 @@ These can't be changed, and this is why.
 | `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
 | `HTTP3_SILENCE` | `2000` | QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives. |
 | `STATIC_AT_ONCE_BYTES` | `65536` | Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces. |
+| `DISK_LATE_MS` | `2` | Decides only how a file is read, never what is sent. A local disk takes far less, and a network disk more for each file. |
+| `DISK_LATE_FILES` | `3` | As `DISK_LATE_MS`. On a busy machine a process that waits for its processor looks like a slow disk, but not so often in a row. |
+| `DISK_LATE_WITHIN` | `4` | As `DISK_LATE_FILES`. |
+| `DISK_LATE_PAUSE` | `5000` | As `DISK_LATE_MS`. A slow disk holds up the other requests once in this time, for one file. |
 | `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent. |
 | `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
 | `COMPRESS_COPY_RUNS` | `2` | Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start. |

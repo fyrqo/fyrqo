@@ -22,16 +22,16 @@ const plain = (): Response => {
     },
   })
 }
-const large = (): Response => {
-  const file = nodeFiles.open(join(dir, 'large.txt'))
-  return new Response(file?.body(0, text.length - 1))
+const large = async (): Promise<Response> => {
+  const file = await nodeFiles.open(join(dir, 'large.txt'))
+  return new Response(await file?.body(0, text.length - 1))
 }
 
 const server = await serveBun(
-  (request) => {
+  async (request) => {
     if (new URL(request.url).pathname !== '/again') return plain()
     // As a hook or the compression makes an answer anew, with a header more.
-    const answer = large()
+    const answer = await large()
     return new Response(answer.body, { headers: { 'x-own': '1' } })
   },
   { port: 0, host: '127.0.0.1', static: { dir } },
@@ -51,7 +51,7 @@ test('the body of a plain answer is left alone: to look at it costs as much as t
 })
 
 test('an answer that was made anew around the stream of a file still goes out as one, with its length', async () => {
-  const copy = new Response(large().body, { status: 203, headers: { 'x-own': '1' } })
+  const copy = new Response((await large()).body, { status: 203, headers: { 'x-own': '1' } })
   const sent = withBunFile(copy)
   expect(sent).not.toBe(copy)
   expect([sent.status, sent.headers.get('x-own')]).toEqual([203, '1'])

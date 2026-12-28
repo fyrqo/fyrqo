@@ -18,7 +18,7 @@ export { fileEtag, ifRangeHolds, parseRange }
 
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
-import { firstOf, type Maybe, whenHere } from '#config/maybe'
+import { firstOf, type Maybe, thenOver, whenHere } from '#config/maybe'
 import {
   builtAddress,
   canonicalPath,
@@ -179,7 +179,10 @@ export function answerFile(
     // A header rule names a file as it is called, by its address, or by its page's path.
     const route = known?.path ?? name
     const names = own === name && route === name ? name : [name, own, route]
-    const response = respond(request, file, found, names, options, files, { locale, endpoint })
+    const response = await respond(request, file, found, names, options, files, {
+      locale,
+      endpoint,
+    })
     close(found)
     if (!response) return null
     for (const field of vary) response.headers.append('vary', field)
@@ -230,7 +233,7 @@ function respond(
   options: StaticOptions,
   files: Files,
   { locale, endpoint = {} }: { locale?: string | undefined; endpoint?: Own | undefined },
-): Response | null {
+): Maybe<Response | null> {
   const ext = extension(path)
   const prefix = options.immutablePrefix ?? ASSETS_PREFIX
   // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
@@ -282,15 +285,18 @@ function respond(
   if (range) headers.set('content-range', `bytes ${start}-${end}/${info.size}`)
   const init = { status: range ? 206 : 200, headers }
   if (request.method === 'HEAD') return new Response(null, init)
-  const file = 'body' in info ? info : files.open(path)
-  // Another file has the name since `stat`: what this one is, its own size and date say.
-  if (!file) return null
-  if (file.size !== info.size || file.mtimeMs !== info.mtimeMs) {
-    const other = respond(request, path, file, names, options, files, { locale, endpoint })
-    file.close()
-    return other
-  }
-  const response = new Response(file.body(start, end), init)
-  fileAnswers.add(response)
-  return response
+  return whenHere('body' in info ? info : files.open(path), (file) => {
+    if (!file) return null
+    // Another file has the name since `stat`: what this one is, its own size and date say.
+    if (file.size !== info.size || file.mtimeMs !== info.mtimeMs)
+      return thenOver(
+        () => respond(request, path, file, names, options, files, { locale, endpoint }),
+        () => file.close(),
+      )
+    return whenHere(file.body(start, end), (body) => {
+      const response = new Response(body, init)
+      fileAnswers.add(response)
+      return response
+    })
+  })
 }

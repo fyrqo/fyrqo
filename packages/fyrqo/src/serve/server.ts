@@ -39,7 +39,7 @@ import { isRequestId, methodRefusal } from '#config/http'
 import { PLAIN_KEY } from '#config/keys-server'
 import { isLeft } from '#config/left'
 import { logError } from '#config/log'
-import { type Maybe, whenHere } from '#config/maybe'
+import { type Maybe, unlessFailed, whenHere } from '#config/maybe'
 import type { PageFile } from '#config/paths'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
@@ -575,7 +575,9 @@ export function serverWith(
     if (body instanceof Response) return body
     const { request } = body
     const file = options.static ? answerFile(request, options.static, files, pageOf(request)) : null
-    if (file) return whenHere(file, (found) => found ?? started(a, body))
+    // One that can't be read, or became shorter meanwhile, is an error and no half answer.
+    const sent = file && unlessFailed(() => file, unhandled)
+    if (sent) return whenHere(sent, (found) => found ?? started(a, body))
     return started(a, body)
   }
 

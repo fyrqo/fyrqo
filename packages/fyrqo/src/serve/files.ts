@@ -1,16 +1,9 @@
-import {
-  closeSync,
-  constants,
-  type Dirent,
-  fstatSync,
-  openSync,
-  read,
-  readdirSync,
-  readSync,
-} from 'node:fs'
+import { closeSync, type Dirent, read, readdirSync, readSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { STATIC_AT_ONCE_BYTES } from '#config/defaults-hosts'
+import { DISK_LATE_MS, STATIC_AT_ONCE_BYTES } from '#config/defaults-hosts'
+import type { Maybe } from '#config/maybe'
+import { closeLater, Disk, type Opened, openLater, openNow, readLater, readNow } from './disk.ts'
 
 /** How the server reads files. Bun, Node and Deno all support `node:fs`. */
 export interface Files {
@@ -21,15 +14,15 @@ export interface Files {
   /** Size and modification time of a regular file, or `null`. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>
   /** Opens a regular file, or gives `null`. Another one that takes its name later changes nothing here. */
-  open(path: string): OpenFile | null
+  open(path: string): Maybe<OpenFile | null>
 }
 
 /** A file whose size, date and bytes belong together. Whoever opened it closes it, or takes its bytes. */
 export interface OpenFile {
   readonly size: number
   readonly mtimeMs: number
-  /** Its bytes from `start` to `end` (inclusive) as a response body, which then closes it. */
-  body(start: number, end: number): BodyInit
+  /** Its bytes from `start` to `end` (inclusive) as a response body. This closes it, now or when all of them are read. */
+  body(start: number, end: number): Maybe<BodyInit>
   /** Nothing after `body`. */
   close(): void
 }
@@ -40,7 +33,7 @@ let untouched = 0
 /** A part of an open file, and how far it is sent. */
 export class FilePart {
   #at: number
-  #untouched = true
+  #untouched: boolean
   #reading = false
   #over = false
   #closed = false
@@ -51,9 +44,12 @@ export class FilePart {
     readonly fd: number,
     readonly start: number,
     readonly end: number,
+    /** Off a slow disk: only its stream sends it, which waits elsewhere. */
+    readonly slow = false,
   ) {
     this.#at = start
-    untouched++
+    this.#untouched = !slow
+    if (!slow) untouched++
   }
 
   /** Whether nobody has read of it yet, or closed it. */
@@ -79,7 +75,8 @@ export class FilePart {
     this.#over = true
     if (this.#reading || this.#closed) return
     this.#closed = true
-    closeSync(this.fd)
+    if (this.slow) closeLater(this.fd)
+    else closeSync(this.fd)
   }
 
   /** The next bytes, for a stream that asks for them one after the other. */
@@ -132,61 +129,74 @@ function streamOf(part: FilePart): ReadableStream<Uint8Array> {
   return stream
 }
 
-/** All of a small part at once. */
-function readNow(fd: number, start: number, length: number): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(length)
-  let at = 0
-  while (at < length) {
-    const count = readSync(fd, bytes, at, length - at, start + at)
-    if (!count) break
-    at += count
-  }
-  return bytes.subarray(0, at)
-}
+/** One byte, to see how long the disk takes for it. */
+const ONE = new Uint8Array(1)
 
-function openFile(path: string): OpenFile | null {
-  let open: number | undefined
+/** `took`: how long it took to open the file at once. Without it that was done off the event loop, and so is the rest. */
+function fileOf(disk: Disk, path: string, { fd, size, mtimeMs }: Opened, took?: number): OpenFile {
+  let open = true
   const close = (): void => {
-    if (open !== undefined) closeSync(open)
-    open = undefined
+    if (!open) return
+    open = false
+    if (took === undefined) closeLater(fd)
+    else {
+      closeSync(fd)
+      disk.took(took)
+    }
   }
-  try {
-    // Without `O_NONBLOCK` a pipe that nobody writes to would hold up the server. Windows has neither.
-    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
-    open = fd
-    const info = fstatSync(fd)
-    if (info.isFile())
-      return {
-        size: info.size,
-        mtimeMs: info.mtimeMs,
-        close,
-        body(start, end) {
-          const length = Math.max(end - start + 1, 0)
-          if (length > STATIC_AT_ONCE_BYTES) {
-            open = undefined
-            return streamOf(new FilePart(path, fd, start, end))
-          }
-          try {
-            return readNow(fd, start, length)
-          } finally {
-            close()
-          }
-        },
+  return {
+    size,
+    mtimeMs,
+    close,
+    body(start, end) {
+      const length = Math.max(end - start + 1, 0)
+      const large = length > STATIC_AT_ONCE_BYTES
+      if (took === undefined) {
+        open = false
+        if (large) return streamOf(new FilePart(path, fd, start, end, true))
+        return readLater(fd, start, length).finally(() => closeLater(fd))
       }
-  } catch {
-    // Not there, or not for us to read.
+      const from = disk.now()
+      if (large) {
+        readSync(fd, ONE, 0, 1, start)
+        const slow = !disk.took(took + disk.now() - from)
+        // The stream has the file now.
+        open = false
+        return streamOf(new FilePart(path, fd, start, end, slow))
+      }
+      try {
+        return readNow(fd, start, length)
+      } finally {
+        took += disk.now() - from
+        close()
+      }
+    },
   }
-  close()
-  return null
 }
 
-export const nodeFiles: Files = {
-  async stat(path) {
-    const info = await stat(path).catch(() => null)
-    return info?.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : null
-  },
-  open: openFile,
+/** The files of a disk whose speed `now` measures, in milliseconds. */
+export function filesBy(now: () => number): Files {
+  const disk = new Disk(now)
+  return {
+    async stat(path) {
+      const info = await stat(path).catch(() => null)
+      return info?.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : null
+    },
+    open(path) {
+      const from = now()
+      if (!disk.fast(from))
+        return openLater(path).then((opened) => opened && fileOf(disk, path, opened))
+      const opened = openNow(path)
+      const took = now() - from
+      // In time so far: to read it counts as well.
+      if (opened && took <= DISK_LATE_MS) return fileOf(disk, path, opened, took)
+      const fast = disk.took(took)
+      return opened && fileOf(disk, path, opened, fast ? 0 : undefined)
+    },
+  }
 }
+
+export const nodeFiles: Files = filesBy(() => performance.now())
 
 /**
  * `files`, with the names that `dir` holds now. The address of a page or of an endpoint has no ending and is seldom a

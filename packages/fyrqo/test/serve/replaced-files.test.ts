@@ -4,11 +4,13 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -103,6 +105,32 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
       server.signalAll('SIGTERM')
     },
     60_000,
+  )
+
+  // The system says 4,096 bytes of this file, and it has some five.
+  const FEWER = '/sys/class/net/lo/mtu'
+  test.skipIf(!existsSync(FEWER))(
+    'a file with fewer bytes than its size is an error, and the next answer is whole',
+    async () => {
+      symlinkSync(FEWER, join(dir, `${runtime}.txt`))
+      write('next.txt', 1, 2000)
+      const server = await serveProcess(runtime, `() => new Response('the app', { status: 404 })`, {
+        static: { dir },
+      })
+      const ask = (name: string) => fetch(`${server.url}/${name}.txt`)
+      const up = () =>
+        ask('next').then(
+          (r) => r.ok,
+          () => false,
+        )
+      expect(await until(up)).toBe(true)
+      const answer = await ask(runtime)
+      expect([answer.status, await answer.text()]).toEqual([500, 'Internal Server Error'])
+      expect(await (await ask('next')).text()).toBe(contentOf(1, 2000))
+      expect(server.log()).toContain('became shorter')
+      server.signalAll('SIGTERM')
+    },
+    30_000,
   )
 
   test.each([

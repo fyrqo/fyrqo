@@ -145,6 +145,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   STATIC_AT_ONCE_BYTES: fixed(
     'Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces.',
   ),
+  DISK_LATE_MS: fixed(
+    'Decides only how a file is read, never what is sent. A local disk takes far less, and a network disk more for each file.',
+  ),
+  DISK_LATE_FILES: fixed(
+    'As `DISK_LATE_MS`. On a busy machine a process that waits for its processor looks like a slow disk, but not so often in a row.',
+  ),
+  DISK_LATE_WITHIN: fixed('As `DISK_LATE_FILES`.'),
+  DISK_LATE_PAUSE: fixed(
+    'As `DISK_LATE_MS`. A slow disk holds up the other requests once in this time, for one file.',
+  ),
   COMPRESS_COPY_BYTES: fixed(
     'Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent.',
   ),

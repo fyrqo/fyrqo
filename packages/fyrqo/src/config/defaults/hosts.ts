@@ -149,3 +149,11 @@ export const CONNECTION_FIRST = 1000
 
 /** A file, or a part of one, up to this size is read at once. A larger one goes out in pieces, as the visitor takes them. */
 export const STATIC_AT_ONCE_BYTES = 65_536
+/** Milliseconds to open and read a file at once, while nothing else runs. One that takes longer is late. */
+export const DISK_LATE_MS = 2
+/** So many late files make the disk a slow one, whose files are read off the event loop. */
+export const DISK_LATE_FILES = 3
+/** Late files count together while fewer than this come in time between them. */
+export const DISK_LATE_WITHIN = 4
+/** Milliseconds until a slow disk is tried again, with one file. */
+export const DISK_LATE_PAUSE = 5_000
