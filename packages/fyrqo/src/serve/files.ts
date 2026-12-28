@@ -34,9 +34,13 @@ export interface OpenFile {
   close(): void
 }
 
+/** How many parts there are that nobody has begun to read, taken or closed. */
+let untouched = 0
+
 /** A part of an open file, and how far it is sent. */
 export class FilePart {
   #at: number
+  #untouched = true
   #reading = false
   #over = false
   #closed = false
@@ -49,21 +53,29 @@ export class FilePart {
     readonly end: number,
   ) {
     this.#at = start
+    untouched++
   }
 
   /** Whether nobody has read of it yet, or closed it. */
   get whole(): boolean {
-    return !this.#reading && !this.#over && this.#at === this.start
+    return this.#untouched
+  }
+
+  #touch(): void {
+    if (this.#untouched) untouched--
+    this.#untouched = false
   }
 
   /** Whoever calls this sends the bytes in another way than the stream, and then closes `fd`. */
   take(): void {
+    this.#touch()
     this.#over = true
     this.#closed = true
   }
 
   /** Not while a read is under way: another file could get the number. */
   close(): void {
+    this.#touch()
     this.#over = true
     if (this.#reading || this.#closed) return
     this.#closed = true
@@ -72,6 +84,7 @@ export class FilePart {
 
   /** The next bytes, for a stream that asks for them one after the other. */
   next(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+    this.#touch()
     const bytes = new Uint8Array(Math.min(this.end - this.#at + 1, STATIC_AT_ONCE_BYTES))
     this.#reading = true
     return new Promise((resolve, reject) => {
@@ -95,8 +108,14 @@ const parts = new WeakMap<ReadableStream, FilePart>()
 /** Of streams that nobody can read any more. The part must not lead to its stream, which would then stay for ever. */
 const forgotten = new FinalizationRegistry<FilePart>((part) => part.close())
 
-/** The part of a file that `body` is the stream of, unless somebody reads it already. */
-export function partOf(body: ReadableStream | null): FilePart | undefined {
+/**
+ * The part of a file that the body of `answer` is the stream of, unless somebody reads it already. Also of an answer that
+ * was made anew around that body. To look at `body` costs as much as the answer itself, so it is left alone while there
+ * is no such part anywhere.
+ */
+export function partOf(answer: { readonly body: ReadableStream | null }): FilePart | undefined {
+  if (untouched === 0) return undefined
+  const { body } = answer
   const part = body && !body.locked ? parts.get(body) : undefined
   return part?.whole ? part : undefined
 }

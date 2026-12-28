@@ -67,7 +67,7 @@ function nameOf({ fd, path }: FilePart): string | undefined {
  * a file that it gets open, so it opens this one again, as soon as it has the answer and before anything else runs.
  */
 export function withBunFile(response: Response): Response {
-  const part = partOf(response.body)
+  const part = partOf(response)
   const name = part && nameOf(part)
   if (!name) return response
   part.take()
