@@ -236,11 +236,16 @@ export class Capacity {
     this.#wake()
   }
 
-  /** By how many have started lately: so many have their turn before their time is over. */
+  /**
+   * By how many have started lately: so many have their turn before their time is over. One slow moment tells little of
+   * that, and would refuse those whose turn comes: the room goes down over the time that one waits.
+   */
   #measure(): void {
     const now = performance.now()
-    const each = this.#started / Math.max(1, now - this.#measured)
-    if (this.#grows) this.#room = Math.max(SERVER_QUEUE, Math.floor(each * this.patience))
+    const time = Math.max(1, now - this.#measured)
+    const fits = (this.#started / time) * this.patience
+    const before = this.#room * Math.max(0, 1 - time / this.patience)
+    if (this.#grows) this.#room = Math.max(SERVER_QUEUE, Math.floor(Math.max(fits, before)))
     this.#started = 0
     this.#measured = now
   }

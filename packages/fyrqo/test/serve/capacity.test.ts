@@ -203,22 +203,26 @@ describe('admission (RFC 0026)', () => {
 
   test('without `queue` as many may wait as have their turn in time, and with it so many', async () => {
     const sizes = async (queue?: number) => {
-      const c = new Capacity(0.1, queue, undefined, 5000)
-      for (let i = 0; i < 5000; i++) {
+      const c = new Capacity(0.1, queue, undefined, 400)
+      for (let i = 0; i < 100_000; i++) {
         c.admit()
         c.release()
       }
-      await Bun.sleep(10)
-      c.adjust(0.5)
-      const quick = c.queue
-      await Bun.sleep(10)
-      c.adjust(0.5)
-      return [quick, c.queue]
+      const seen: number[] = []
+      for (const pause of [0, 10, 450]) {
+        await Bun.sleep(pause)
+        c.adjust(0.5)
+        seen.push(c.queue)
+      }
+      return seen
     }
-    const [quick = 0, idle] = await sizes()
+    const [quick = 0, slow = 0, idle] = await sizes()
     expect(quick).toBeGreaterThan(5000)
+    // One slow moment is no reason to refuse those who wait.
+    expect(slow).toBeLessThan(quick)
+    expect(slow).toBeGreaterThan(1024)
     expect(idle).toBe(1024)
-    expect(await sizes(5)).toEqual([5, 5])
+    expect(await sizes(5)).toEqual([5, 5, 5])
   })
 
   test('a late server starts more in a row the quicker they are, and one that computes for long alone', async () => {

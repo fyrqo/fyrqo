@@ -353,11 +353,14 @@ impl Capacity {
         !self.slow.load(Ordering::SeqCst) && self.begin(self.limit())
     }
 
-    /// So many requests have their turn in a second.
-    fn turns(&self, each_second: f64) {
+    /// So many requests had their turn in a second, for the last `time`. One slow moment would refuse those whose turn
+    /// comes: the queue gets shorter over the time that one waits.
+    fn turns(&self, each_second: f64, time: Duration) {
         if self.grows {
             let all = each_second * self.patience.as_secs_f64();
-            self.queue.store((all as usize).max(d::SERVER_QUEUE as usize), Ordering::SeqCst);
+            let kept = (1.0 - time.as_secs_f64() / self.patience.as_secs_f64()).max(0.0);
+            let before = self.queue.load(Ordering::SeqCst) as f64 * kept;
+            self.queue.store((all.max(before) as usize).max(d::SERVER_QUEUE as usize), Ordering::SeqCst);
         }
     }
 

@@ -54,7 +54,7 @@ impl Watch {
             Step::Open => Some(ANY),
             Step::Starts(starts) => {
                 *held = true;
-                capacity.turns(pace.each_second());
+                capacity.turns(pace.each_second(), wall);
                 Some(starts)
             }
         };
@@ -102,7 +102,7 @@ impl Watch {
         capacity.adjust(over, workers, wall.saturating_sub(every));
         let ended = capacity.ended.swap(0, Ordering::Relaxed);
         if limited {
-            capacity.turns(ended as f64 / wall.as_secs_f64());
+            capacity.turns(ended as f64 / wall.as_secs_f64(), wall);
         }
         let near = share > capacity.target * NEAR;
         let mut pace = Pace::new(self.cores, capacity.target);

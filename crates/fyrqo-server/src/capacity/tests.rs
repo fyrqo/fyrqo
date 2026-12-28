@@ -99,12 +99,13 @@ async fn as_many_wait_as_have_their_turn_in_time_unless_the_app_says_how_many() 
     let own = ServeOptions { queue: Some(5), ..Default::default() };
     let queues = [ServeOptions::default(), own].map(|options| {
         let c = Capacity::from_options(&options).unwrap();
-        [100_000.0, 1.0].map(|each_second| {
-            c.turns(each_second);
+        // One slow moment is no reason to refuse those who wait.
+        [(100_000.0, 250), (1.0, 500), (1.0, 5000)].map(|(each_second, time)| {
+            c.turns(each_second, Duration::from_millis(time));
             c.queue.load(Ordering::SeqCst)
         })
     });
-    assert_eq!(queues, [[500_000, 1024], [5, 5]]);
+    assert_eq!(queues, [[500_000, 450_000, 1024], [5, 5, 5]]);
 }
 
 #[tokio::test]
