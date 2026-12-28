@@ -828,8 +828,9 @@ export const duorynSuite = (server: Behind, name: string): void =>
     test('the rest of the machine goes first, without `server.reserve: 0`', () => {
       const program = programOf(duo)
       const [worker] = readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').split(' ')
-      expect(getPriority(program)).toBe(5)
-      expect(getPriority(Number(worker))).toBe(5)
+      // Five steps behind what started it: these tests may run behind others themselves.
+      expect(getPriority(program)).toBe(getPriority() + 5)
+      expect(getPriority(Number(worker))).toBe(getPriority() + 5)
     })
 
     test('port 0 is a free one, which the start names, also after the program stopped', async () => {
