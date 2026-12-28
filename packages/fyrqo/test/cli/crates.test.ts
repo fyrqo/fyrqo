@@ -13,6 +13,7 @@ import {
   workerClientGuard,
 } from '../../src/cli/crates.ts'
 import { dataRef, renameField, renameVariant, scanDataTypes } from '../../src/cli/data-types.ts'
+import { RUST_WORKER_CRATE } from '../../src/config/defaults.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -190,7 +191,7 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
   expect(files['Cargo.toml']).toContain('"my-server" = { path = "/app/server" }')
   // The workers-rs version and features come from the defaults, not the generator.
   expect(files['Cargo.toml']).toContain(
-    'worker = { version = "0.9", features = ["http", "d1", "queue"] }',
+    `worker = { version = "${RUST_WORKER_CRATE}", features = ["http", "d1", "queue"] }`,
   )
   expect(files['src/lib.rs']).toContain('include_str!("/d/manifest.json")')
   expect(files['src/lib.rs']).toContain('operations: None')
