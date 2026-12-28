@@ -335,6 +335,12 @@ private fn thrown(route: Int, text: Text) -> Answer uses console, net {
     return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
+/// Whether a request has had its turn. False: the machine is full and too many wait.
+private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
+
+/// Lets the JavaScript answer once the request has had its turn.
+private fn inTurn(request: Request) -> Response uses ${uses} { return if hasTurn(true) { beside(request) } else { full() } }
+
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
 private fn own(request: Request, answer: Answer) -> Response uses net, console {
     var response = answer.response
@@ -459,8 +465,15 @@ ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
-    match called(route, asked, request) {
-        Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
+    let slow = TARGET > 0 && isSlow(route)
+    if !(if slow { mayCalculate(route, PATIENCE, MOST) } else { hasTurn(false) }) { return full() }
+    let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
+    let used = if slow { usedNanos() } else { 0 }
+    let made = called(route, asked, request)
+    let ran = match made { Ok(one) { one.isSome() } Err(_reason) { true } }
+    if TARGET > 0 { hasTaken(route, slow, begun, used, ran) }
+    match made {
+        Ok(one) { match one { Some(response) { return own(request, response) } None { return inTurn(request) } } }
         // A cut may go through a character, and only the JavaScript has halves of one.
         Err(reason) { return if thrownWith(reason).reason == ${text(HALF)} { beside(request) } else { own(request, thrown(route, reason)) } }
     }
@@ -472,18 +485,17 @@ fn answer(request: Request) -> Response uses ${uses} {
     let sent = target.slice(0, target.indexOf("?"))
     // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request) }
-    if TARGET > 0 && !mayStart(PATIENCE, MOST) { return full() }
-${files ? '    match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
-${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
+${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return inTurn(request) }\n' : ''}    if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return inTurn(request) }
     let place = PLACES.getOr(sent, -1)
     if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>() }, request) }
     let path = webPath(sent)
-    if withoutSlash(path).isSome() { return beside(request) }
+    if withoutSlash(path).isSome() { return inTurn(request) }
     match matchPath(ROUTES, path) {
-        Err(_reason) { return beside(request) }
+        Err(_reason) { return inTurn(request) }
         Ok(found) {
             match found {
-                None { return beside(request) }
+                None { return inTurn(request) }
                 Some(at) { return routed(at.route, Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params }, request) }
             }
         }

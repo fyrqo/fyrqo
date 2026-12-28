@@ -342,6 +342,11 @@ TypeScript worker starts them for a part of each ten milliseconds, and those tha
 ones. A Rust server works out what one costs, and lets as many start in each millisecond or two as there is time for.
 For requests that take longer there is a limit on how many run at once, which follows the measurement.
 
+*Long calculations* hold up nobody on a Rust server and on one in Duoryn. A route that usually keeps a processor for more
+than a millisecond leaves the threads of the short requests, and only as many run at once as there are processors for, one
+of each route always. A JavaScript process has one thread for all of its requests: put such work into a function in
+[Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
+
 *Other programs.* What they use leaves less for the server, down to half of its part: with a reserve of 0.1 it keeps 45%
 of the processors, however much the others want. It would not help the machine to give up more, as they would take that
 too. Programs with a lower priority (`nice`) don't count.

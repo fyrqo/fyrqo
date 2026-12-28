@@ -8,6 +8,7 @@ Changes (Servers): a server at its limit lets new requests wait and leaves what 
 - A request waits for `server.queueTime` at most (new, 5000 milliseconds), then it gets the `503` with `Retry-After`.
 - Without your own `server.queue`, as many wait as have their turn in that time. With 3,000 visitors at once the Rust server refused most requests before, and answers all of them now.
 - A server in Duoryn had a lower priority in place of the reserve. Now it keeps `server.reserve` like the others, and its requests that wait hold no worker.
+- On a server in Duoryn, long calculations leave short requests at least half of the processors: they wait in a queue of their own, and as many run at once as there is room for.
 - A server in Duoryn answers its compiled routes itself also in an app with `health()`, or with `server.queue`, `server.reserveInterval` or `server.retryAfter` in the config. All routes went to the JavaScript before.
 
 **What to do:** nothing in most apps. If your server runs on a machine whose memory is more than 90% in use all the time, set a smaller `server.reserve`, or start it with `--usage=95%`. `--usage=full` turns the limit off.

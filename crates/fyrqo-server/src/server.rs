@@ -124,7 +124,7 @@ pub struct Server {
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// The program with its functions of another language.
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
-    apart: Arc<crate::apart::Apart>,
+    pub(crate) apart: Arc<crate::apart::Apart>,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
     life_done: tokio::sync::Notify,
@@ -363,7 +363,7 @@ impl Server {
             init,
             beside,
             program,
-            apart: Arc::new(crate::apart::Apart::new(options.reserve)),
+            apart: Arc::new(crate::apart::Apart::new(&options)),
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),

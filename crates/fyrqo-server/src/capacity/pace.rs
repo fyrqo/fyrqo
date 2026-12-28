@@ -92,8 +92,15 @@ impl Pace {
 
 /// The CPU time that all threads of this process have used, in seconds, to the microsecond: the numbers in `/proc` are
 /// whole hundredths, far longer than a look.
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub(super) fn exact_cpu_seconds() -> Option<f64> {
+    /// `CLOCK_PROCESS_CPUTIME_ID`.
+    const PROCESS: i32 = 2;
+    clock_seconds(PROCESS)
+}
+
+/// One of the system's clocks, in seconds.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+pub(crate) fn clock_seconds(clock: i32) -> Option<f64> {
     use std::ffi::c_int;
 
     /// `struct timespec`.
@@ -103,21 +110,18 @@ pub(super) fn exact_cpu_seconds() -> Option<f64> {
         nanoseconds: i64,
     }
 
-    /// `CLOCK_PROCESS_CPUTIME_ID`.
-    const PROCESS: c_int = 2;
-
     unsafe extern "C" {
         fn clock_gettime(clock: c_int, time: *mut Time) -> c_int;
     }
 
     let mut time = Time { seconds: 0, nanoseconds: 0 };
     // SAFETY: the call fills in the two numbers it is given room for.
-    let read = unsafe { clock_gettime(PROCESS, &raw mut time) } == 0;
+    let read = unsafe { clock_gettime(clock, &raw mut time) } == 0;
     read.then_some(time.seconds as f64 + time.nanoseconds as f64 / 1e9)
 }
 
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-pub(super) fn exact_cpu_seconds() -> Option<f64> {
+pub(crate) fn clock_seconds(_: i32) -> Option<f64> {
     None
 }
 

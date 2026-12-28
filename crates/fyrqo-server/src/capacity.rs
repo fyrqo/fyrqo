@@ -29,7 +29,8 @@ use tokio::sync::oneshot;
 mod machine;
 mod pace;
 mod watch;
-pub use watch::watch;
+pub(crate) use pace::clock_seconds;
+pub(crate) use watch::watch;
 
 /// `server.workers`: every core the process may use, or a count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

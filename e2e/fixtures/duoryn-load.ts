@@ -155,14 +155,15 @@ export function loadTests<S extends Started>(
 
   test('endpoints that never end or crash stop no other request', async () => {
     const server = await start()
-    // More than compute at once: others stand in for them.
+    // Far more than there is room for: some run until their time is over, and the others wait for `server.queueTime`.
     const endless = visits(server.url, 2 * WORKERS, '/api/endless')
     await Bun.sleep(1000)
     expect(await small(server.url)).toBeLessThan(1000)
     expect((await fetch(`${server.url}/api/deep`)).status).toBe(500)
     expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
-    for (const { text } of await Promise.all(endless.map(({ whole }) => whole)))
-      expect(text).toStartWith('HTTP/1.1 504')
+    const ends = await Promise.all(endless.map(({ whole }) => whole))
+    expect(ends.filter(({ text }) => text.startsWith('HTTP/1.1 504')).length).toBeGreaterThan(0)
+    for (const { text } of ends) expect(text).toMatch(/^HTTP\/1\.1 (504|503.*\nretry-after: 1\r)/is)
     expect(server.said()).toContain('GET /api/endless took longer than its timeLimit')
     expect(await small(server.url)).toBeLessThan(500)
   }, 60_000)

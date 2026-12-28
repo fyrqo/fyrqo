@@ -5,6 +5,7 @@
 //! ([`begin`]). And a function without `async` hands the place of its worker to another thread when it is slow
 //! ([`block`]): one that waits for a file has no use for a processor, and there may be one worker only.
 
+use crate::clocks::Clocks;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -60,15 +61,20 @@ const FIRST_CALLS: u32 = 16;
 /// that is quick mostly, as it has most answers in memory, holds up the others once and not each time.
 const EACH: Duration = Duration::from_micros(50);
 
+/// Whether the calls counted here are slow as a rule.
+pub(crate) fn is_slow(calls: &AtomicU32) -> bool {
+    calls.load(Relaxed) > FIRST_CALLS + 1
+}
+
 /// Runs `call`, a function without `async`. Another thread takes the worker's place meanwhile, for its other requests.
 /// That costs some microseconds, more than most functions take, so one that always is quick runs without. `calls`: 0 for
 /// a new function, then one more than the calls that still hand the place over.
-pub(crate) fn block(calls: &AtomicU32, call: &mut dyn FnMut()) {
+pub(crate) fn block(calls: &AtomicU32, clocks: &Clocks, call: &mut dyn FnMut()) {
     let before = calls.load(Relaxed);
     let left = if before == 0 { FIRST_CALLS } else { before - 1 };
     let started = Instant::now();
     if left > 0 && Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread) {
-        tokio::task::block_in_place(call);
+        tokio::task::block_in_place(|| clocks.count(call));
     } else {
         call();
     }
@@ -90,7 +96,7 @@ mod tests {
     async fn beside(quick: &'static AtomicU32, call: fn()) -> bool {
         let request = async move {
             let other = tokio::spawn(async {});
-            block(quick, &mut || call());
+            block(quick, &Clocks::default(), &mut || call());
             other.is_finished()
         };
         tokio::spawn(request).await.unwrap()

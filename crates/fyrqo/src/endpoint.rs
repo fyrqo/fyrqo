@@ -300,6 +300,9 @@ impl Platform for Visitor {
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         self.host.block(quick, call);
     }
+    fn place(&self, quick: &AtomicU32) -> Option<BoxFuture<'static, crate::platform::Place>> {
+        self.host.place(quick)
+    }
     fn fetch(
         &self,
         request: crate::fetch::Request,

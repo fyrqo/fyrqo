@@ -31,6 +31,7 @@ mod beside;
 #[path = "beside/none.rs"]
 mod beside;
 pub mod capacity;
+mod clocks;
 #[cfg(feature = "compression")]
 pub mod compress;
 mod connections;
@@ -58,6 +59,7 @@ pub mod outbound;
 mod outbound_body;
 #[cfg(feature = "fetch")]
 mod outbound_names;
+mod places;
 pub mod platform;
 pub mod profile;
 pub mod proxy;

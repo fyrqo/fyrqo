@@ -63,7 +63,10 @@ impl Inner {
     pub(super) async fn answer_of(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by: &AnsweredBy) -> Response {
         // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
         let served = {
-            let serving = std::pin::pin!(unless_panic("the route", self.serve_route(route, ctx, by.way)));
+            let serving = std::pin::pin!(unless_panic(
+                "the route",
+                route.ruled.long.run(&ctx.platform, self.serve_route(route, ctx, by.way))
+            ));
             self.within_timeout(&by.rules, ctx, serving).await
         };
         match served {

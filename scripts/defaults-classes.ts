@@ -648,6 +648,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A place in the memory of the program, away from those that a `.duo` file uses first.',
   ),
   DUORYN_SHARES: fixed('As `DUORYN_SHARED`: the fewest that Duoryn shares.'),
+  DUORYN_QUICK: fixed(
+    'Far more than a short answer takes, and so little that thousands of them fit into a second of each processor.',
+  ),
   DUORYN_NAP: fixed(
     'How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter.',
   ),

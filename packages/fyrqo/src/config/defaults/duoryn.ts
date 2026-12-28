@@ -124,5 +124,7 @@ export const DUORYN_GATE_INTERVAL = 'FYRQO_FRONT_GATE_INTERVAL'
  */
 export const DUORYN_SHARED = 8_387_584
 export const DUORYN_SHARES = 512
+/** Up to so many microseconds a route of the program is quick: long calculations beside it do not hold it up (`gate.duo`). */
+export const DUORYN_QUICK = 1000
 /** The longest that a waiting request sleeps before it looks again whether its turn has come (ms): each look is a switch of processes. */
 export const DUORYN_NAP = 250

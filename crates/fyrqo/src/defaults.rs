@@ -200,6 +200,7 @@ pub const DUORYN_PATIENCE: u64 = 5_000;
 pub const DUORYN_PAUSE: u64 = 50;
 pub const DUORYN_PIECE: u64 = 65_536;
 pub const DUORYN_PROGRAM: &str = "app";
+pub const DUORYN_QUICK: u64 = 1_000;
 pub const DUORYN_SAID: u64 = 65_536;
 pub const DUORYN_SERVER_LEAST: &str = "0.17.0";
 pub const DUORYN_SERVER_SECONDS: u64 = 86_400;

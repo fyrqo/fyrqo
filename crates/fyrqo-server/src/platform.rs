@@ -110,7 +110,10 @@ impl Platform for ServerPlatform {
         Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
     }
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
-        crate::lookout::block(quick, call);
+        crate::lookout::block(quick, &self.host.apart.clocks, call);
+    }
+    fn place(&self, quick: &AtomicU32) -> Option<BoxFuture<'static, fyrqo::platform::Place>> {
+        crate::lookout::is_slow(quick).then(|| self.host.apart.place(quick))
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.host.outbound.send(request)

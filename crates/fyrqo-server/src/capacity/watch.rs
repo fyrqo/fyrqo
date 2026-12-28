@@ -3,6 +3,7 @@
 use super::machine::Machine;
 use super::pace::{LOOK, PATIENCE, Pace, Step, beside};
 use super::{ANY, Capacity, cores, cpu_allowance, cpu_seconds};
+use crate::apart::Apart;
 use fyrqo::defaults as d;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
@@ -26,7 +27,9 @@ enum Keeps {
 /// One reading of the clocks.
 #[derive(Clone, Copy)]
 struct Seen {
+    /// Of the short requests, and of the routes that compute for long.
     cpu: f64,
+    long: f64,
     work: Duration,
     at: Instant,
 }
@@ -38,8 +41,11 @@ struct Watch {
     workers: usize,
     /// How long the limit stays when moments don't help the next time.
     limited: u32,
-    /// The part of the processors that other programs use.
+    /// The part of the processors that other programs use, and the part of routes that compute for long. To short
+    /// requests it is the same who leaves them less: at least half of the server's part stays theirs.
     others: f64,
+    long: f64,
+    apart: Arc<Apart>,
     /// How many requests may start since the last look.
     given: i64,
 }
@@ -85,6 +91,12 @@ impl Watch {
         self.others = f64::midpoint(self.others, (share - own / cores).max(0.0));
     }
 
+    /// Routes that compute for long have the processors that the others leave, and half of the server's part at least.
+    fn places(&self, target: f64, short: f64) {
+        let room = (self.cores * beside(self.others + short, target)).round() as usize;
+        self.apart.room(room.clamp(1, self.apart.most()));
+    }
+
     /// The measurement of the time from `last` to `now`.
     fn measured(&mut self, capacity: &Capacity, last: Seen, now: Seen, every: Duration) {
         let wall = now.at.duration_since(last.at);
@@ -92,9 +104,13 @@ impl Watch {
             return;
         }
         let part = |used: f64, of: f64| used / (wall.as_secs_f64() * of);
-        let used = now.cpu - last.cpu;
+        let used = (now.cpu - last.cpu).max(0.0);
+        self.long = part(now.long - last.long, self.cores).max(0.0);
+        let own = part(used, self.cores);
+        self.places(capacity.target, own);
+        let elsewhere = self.others + self.long;
         // As it would be if the server had the machine alone.
-        let share = part(used, self.cores) * capacity.target / beside(self.others, capacity.target);
+        let share = own * capacity.target / beside(elsewhere, capacity.target);
         let workers = part(now.work.saturating_sub(last.work).as_secs_f64(), self.workers as f64);
         let limited = matches!(self.keeps, Keeps::Limit(_));
         // Without a limit the moments see to the share.
@@ -106,13 +122,13 @@ impl Watch {
         }
         let near = share > capacity.target * NEAR;
         let mut pace = Pace::new(self.cores, capacity.target);
-        pace.others(self.others);
+        pace.others(elsewhere);
         let moments = Keeps::Moments { pace, held: false };
         match &mut self.keeps {
             Keeps::Nothing if near => self.keeps = moments,
             Keeps::Nothing => {}
             Keeps::Moments { held, pace } => {
-                pace.others(self.others);
+                pace.others(elsewhere);
                 if std::mem::take(held) {
                     self.limited = 1;
                 } else if !near {
@@ -139,15 +155,17 @@ impl Watch {
 /// exists; `CAPACITY_NEAR` times as often near the limit, and there also what the process used in the last milliseconds.
 /// With `reserve: 0` there is nothing to measure for.
 /// Where the CPU time can't be read the reserve is off, said once.
-pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
+pub(crate) fn watch(capacity: &Arc<Capacity>, every: Duration, apart: &Arc<Apart>) {
     if capacity.target >= 1.0 {
         return;
     }
     let threads = tokio::runtime::Handle::current().metrics();
     let workers = threads.num_workers().max(1);
+    let clocks = apart.clone();
     let seen = move || {
         let work = (0..workers).map(|w| threads.worker_total_busy_duration(w)).sum();
-        cpu_seconds().map(|cpu| Seen { cpu, work, at: Instant::now() })
+        let long = clocks.clocks.seconds();
+        cpu_seconds().map(|cpu| Seen { cpu: cpu - long, long, work, at: Instant::now() })
     };
     let Some(first) = seen() else {
         eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
@@ -156,7 +174,16 @@ pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
     let weak: Weak<Capacity> = Arc::downgrade(capacity);
     capacity.workers.store(workers, Ordering::SeqCst);
     let cores = cpu_allowance(cores() as f64);
-    let mut watch = Watch { keeps: Keeps::Nothing, cores, workers, limited: 1, others: 0.0, given: ANY };
+    let mut watch = Watch {
+        keeps: Keeps::Nothing,
+        cores,
+        workers,
+        limited: 1,
+        others: 0.0,
+        long: 0.0,
+        apart: apart.clone(),
+        given: ANY,
+    };
     let mut machine = Machine::new();
     // A task of the workers: when it is late, so is every answer (`Capacity::adjust`).
     tokio::spawn(async move {
@@ -170,13 +197,13 @@ pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
                 tokio::time::sleep(every).await;
                 continue;
             };
-            near = watch.moment(&capacity, now.cpu - looked.cpu, now.at.duration_since(looked.at));
+            near = watch.moment(&capacity, (now.cpu - looked.cpu).max(0.0), now.at.duration_since(looked.at));
             looked = now;
             if now.at.duration_since(measured.at) >= every {
                 let load = machine.look();
                 if let Some(cpu) = load.cpu {
                     let wall = now.at.duration_since(measured.at).as_secs_f64();
-                    watch.machine((now.cpu - measured.cpu) / wall, cpu);
+                    watch.machine((now.cpu + now.long - measured.cpu - measured.long) / wall, cpu);
                 }
                 if let Some(used) = load.memory {
                     capacity.memory(used);
@@ -202,13 +229,42 @@ mod tests {
 
     fn at(first: Instant, ms: u64, cpu: f64) -> Seen {
         let after = Duration::from_millis(ms);
-        Seen { cpu, work: after.mul_f64(cpu.min(4.0)), at: first + after }
+        Seen { cpu, long: 0.0, work: after.mul_f64(cpu.min(4.0)), at: first + after }
+    }
+
+    fn watch() -> Watch {
+        Watch {
+            keeps: Keeps::Nothing,
+            cores: 4.0,
+            workers: 4,
+            limited: 1,
+            others: 0.0,
+            long: 0.0,
+            apart: Arc::default(),
+            given: ANY,
+        }
+    }
+
+    #[tokio::test]
+    async fn short_requests_keep_half_beside_routes_that_compute() {
+        let c = Arc::new(Capacity::new(0.1, 100));
+        let mut watch = watch();
+        let (start, second) = (Instant::now(), Duration::from_secs(1));
+        // The long ones use all, and the short ones nearly nothing.
+        let now = Seen { long: 3.9, ..at(start, 1000, 0.1) };
+        watch.measured(&c, at(start, 0, 0.0), now, second);
+        assert!(matches!(watch.keeps, Keeps::Nothing));
+        assert_eq!(c.limit(), usize::MAX);
+        // Both want more than half.
+        let after = Seen { long: 3.9 + 2.0, ..at(start, 2000, 0.1 + 2.0) };
+        watch.measured(&c, now, after, second);
+        assert!(matches!(watch.keeps, Keeps::Moments { .. }));
     }
 
     #[tokio::test]
     async fn requests_too_long_for_a_moment_get_a_limit_until_they_are_quick_again() {
         let c = Arc::new(Capacity::new(0.1, 100));
-        let mut watch = Watch { keeps: Keeps::Nothing, cores: 4.0, workers: 4, limited: 1, others: 0.0, given: ANY };
+        let mut watch = watch();
         let (start, second) = (Instant::now(), Duration::from_secs(1));
         watch.measured(&c, at(start, 0, 0.0), at(start, 1000, 4.0), second);
         assert_eq!(c.limit(), usize::MAX, "moments come first");

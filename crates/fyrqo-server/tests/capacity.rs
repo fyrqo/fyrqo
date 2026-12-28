@@ -132,8 +132,9 @@ fn beside_busy_pages(first: Duration) -> Option<Duration> {
     slowest
 }
 
-/// The slowest of ten answers to `/` while a server with this many worker threads is at work on `/slow` for a second.
-fn beside_slow_code<F>(workers: u32, slow: fn() -> F) -> Duration
+/// The slowest of ten answers to `/` while a server with this many worker threads is at work on so many requests for
+/// `/slow`, which takes a second.
+fn beside_slow_code<F>(workers: u32, many: usize, slow: fn() -> F) -> Duration
 where
     F: Future<Output = String> + Send + 'static,
 {
@@ -153,7 +154,7 @@ where
     let slowest = client.block_on(async {
         // The server has nothing to do before.
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let slow = tokio::spawn(ask(port, "/slow"));
+        let slow: Vec<_> = (0..many).map(|_| tokio::spawn(ask(port, "/slow"))).collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut slowest = Duration::ZERO;
         for _ in 0..10 {
@@ -162,7 +163,9 @@ where
             slowest = slowest.max(asked.elapsed());
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(slow.await.unwrap(), Some(200));
+        for one in slow {
+            assert_eq!(one.await.unwrap(), Some(200));
+        }
         slowest
     });
     drop(running);
@@ -170,17 +173,22 @@ where
     slowest
 }
 
+async fn compute() -> String {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) {
+        std::hint::spin_loop();
+    }
+    "computed".to_string()
+}
+
 #[test]
-fn a_request_that_computes_for_a_second_holds_up_no_other() {
-    let slowest = beside_slow_code(2, || async {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1) {
-            std::hint::spin_loop();
-        }
-        "computed".to_string()
-    });
-    // The slow code goes on for 900 ms more.
-    assert!(slowest < Duration::from_millis(300), "{slowest:?}");
+fn requests_that_compute_for_a_second_hold_up_no_other() {
+    // Fewer than there are workers, and more.
+    for many in [1, 4] {
+        let slowest = beside_slow_code(2, many, compute);
+        // The slow code goes on for 900 ms more.
+        assert!(slowest < Duration::from_millis(300), "{many}: {slowest:?}");
+    }
 }
 
 #[fyrqo::export]
@@ -192,7 +200,7 @@ pub fn resize(name: &str) -> String {
 /// A Rust function without `async` that waits for a file or computes: on a server with one thread for its requests.
 #[test]
 fn a_slow_rust_function_holds_up_no_other_request() {
-    let slowest = beside_slow_code(1, || async {
+    let slowest = beside_slow_code(1, 1, || async {
         fyrqo::bridge::call_export("resize", __fyrqo_export_resize, &["photo".into()]).await.unwrap().to_js_string()
     });
     // The slow code goes on for 900 ms more.
