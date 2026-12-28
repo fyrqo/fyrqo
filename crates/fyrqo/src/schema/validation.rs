@@ -263,17 +263,14 @@ impl Run<'_> {
         };
         let changed = self.changes.get() > changes;
         let mut known = self.known.borrow_mut();
-        // The result fits as well. One that says the same stands for the value it came from.
+        // A result that says the same stands for the value it came from. Of a changed one nothing is known: a default
+        // that was filled in need not fit its own schema.
         if miss.is_none()
+            && !changed
             && let Some(result) = nested(&value)
             && result != address
         {
-            if changed {
-                let result = known.origin.get(&result).copied().unwrap_or(result);
-                known.facts.insert((key.0, result), Fact { value: value.clone(), miss: None, changed: false });
-            } else {
-                known.origin.insert(result, origin);
-            }
+            known.origin.insert(result, origin);
         }
         known.kept.push(v.clone());
         known.facts.insert(key, Fact { value: value.clone(), miss, changed });

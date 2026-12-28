@@ -348,10 +348,9 @@ function refer(
   if (!probing && issues.length > before) return value
   const changed = run.changes > changes
   learn(known, v, { target, value, issue, changed, next: undefined })
-  // The result fits as well. One that says the same shares all that is known about the value.
-  if (issue || value === v) return value
-  if (changed) learn(known, value, { target, value, issue, changed: false, next: undefined })
-  else known.set(value, known.get(v))
+  // A result that says the same shares all that is known about the value. Of a changed one nothing is known: a default
+  // that was filled in need not fit its own schema.
+  if (!issue && !changed && value !== v) known.set(value, known.get(v))
   return value
 }
 
