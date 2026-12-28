@@ -65,7 +65,7 @@
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":155},
     "benchmarks": {"about":"what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`","modules":13,"files":26},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":125},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":54},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":55},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":5,"files":23}
   },
@@ -888,6 +888,7 @@
     ".changeset/files-in-one-go.md": {"module":".changeset"},
     ".changeset/files-with-one-look.md": {"module":".changeset"},
     ".changeset/kept-bodies.md": {"module":".changeset"},
+    ".changeset/kept-files.md": {"module":".changeset"},
     ".changeset/large-bodies-beside.md": {"module":".changeset"},
     ".changeset/large-bodies-refused.md": {"module":".changeset"},
     ".changeset/lengths-behind-duoryn.md": {"module":".changeset"},

@@ -69,7 +69,6 @@ fn cpu_allowance(cores: f64) -> f64 {
 
 /// Bytes of memory that this process may use: those of the machine, or the least that a group around it allows. 0 where
 /// the system does not say it.
-#[cfg(all(unix, feature = "beside"))]
 pub(crate) fn memory() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse().ok());
@@ -82,7 +81,8 @@ pub(crate) fn memory() -> u64 {
 #[cfg(all(unix, feature = "beside"))]
 pub(crate) fn processes() -> u64 {
     let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
-    let user = limits.lines().find_map(|line| line.strip_prefix("Max processes")?.split_whitespace().next()?.parse().ok());
+    let user =
+        limits.lines().find_map(|line| line.strip_prefix("Max processes")?.split_whitespace().next()?.parse().ok());
     let machine = std::fs::read_to_string("/proc/sys/kernel/pid_max").ok();
     let all = group_limits("pids.max").into_iter().chain(machine).filter_map(|limit| limit.trim().parse().ok());
     all.fold(user.unwrap_or(u64::MAX), u64::min)

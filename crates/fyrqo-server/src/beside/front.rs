@@ -131,7 +131,8 @@ impl Front {
         command.env(d::ENV_PORT, port.to_string()).env(d::ENV_HOST, host);
         command.env(d::DUORYN_BEHIND, &self.folder.0).env(d::DUORYN_BEHIND_COUNT, "1");
         command.env(d::DUORYN_WORKERS_ENV, workers(crate::capacity::cores()).to_string());
-        command.env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
+        command
+            .env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
