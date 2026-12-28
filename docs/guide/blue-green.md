@@ -53,7 +53,7 @@ have no configured limit. Inspect the reported capacity before choosing percenta
 
 | Setting | CLI | Meaning |
 | --- | --- | --- |
-| `usage` | `--usage=95%` | CPU admission target inside the allocation. `full` removes this reserve and `inherit` uses the configured server reserve |
+| `usage` | `--usage=95%` | How full the CPU and the memory of the allocation may be before new requests wait. `full` (100%) removes this limit and `inherit` uses the configured `server.reserve` |
 | `cpu` | `--cpu=1.5` | CPU time in cores, a percentage, or `full` |
 | `cpuSet` | `--cpu-set=0,2-3` | Allowed logical CPUs |
 | `memory` | `--memory=2GiB` | Process tree memory ceiling, percentage, or `full` |
