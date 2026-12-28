@@ -116,6 +116,12 @@ afterAll(() => {
   shared.progress.value = 0
 })
 
+/** A browser that takes no more changes of the history: Safari after 100 in ten seconds, Firefox after 200. */
+const refuse = () =>
+  spyOn(history, 'replaceState').mockImplementation(() => {
+    throw new DOMException('The operation is insecure.', 'SecurityError')
+  })
+
 beforeAll(async () => {
   // As in browsers: the headers say the type of a file. Bun 1.4 forgets it for one that it reads from a stream.
   Response.prototype.blob = async function (this: Response) {
@@ -201,7 +207,12 @@ beforeAll(async () => {
   } as unknown as typeof IntersectionObserver
   // `css.split` on, as its build defines it: the router's stylesheet code runs (the last describe tests it).
   Object.assign(globalThis, { __FYRQO_CSS_SPLIT__: true })
+  // It starts also where the app has just used up what the browser allows. Then the entry gets its note after all.
+  const refused = refuse()
   await import('../../src/dom/router.ts')
+  expect(refused.mock.calls[0]?.[0]).toEqual({ fyrqo: 1, fyrqoIndex: 0 })
+  refused.mockRestore()
+  history.replaceState({ fyrqo: 1, fyrqoIndex: 0 }, '')
 })
 
 describe('client router', () => {
@@ -228,6 +239,22 @@ describe('client router', () => {
     expect(states).toEqual(['after:/a'])
     expect(requests.at(-1)).toEqual({ path: '/a', method: 'GET', nav: '1' })
     expect(document.activeElement?.tagName).toBe('H1')
+  })
+
+  test('a click opens the next page also when the browser refuses to note where this one was', async () => {
+    pages['/refused'] = { html: doc_('Refused', '<h1>Refused</h1>') }
+    const refused = refuse()
+    try {
+      await navigate('/refused')
+      expect([location.pathname, document.title]).toEqual(['/refused', 'Refused'])
+      expect(refused).toHaveBeenCalled()
+    } finally {
+      refused.mockRestore()
+    }
+    const back = ended()
+    history.back()
+    await back
+    expect(location.pathname).toBe('/a')
   })
 
   test('a guard returning false cancels before anything is fetched', async () => {
