@@ -175,6 +175,11 @@ impl Drop for Folder {
 /// A server that is asked both ways.
 struct Twice {
     running: Running,
+    /// Its socket's file. The tables ask a hundred thousand times, each on a connection of its own, and the system
+    /// remembers a TCP connection for two minutes: once its list is full it drops packets, also those of others.
+    #[cfg(unix)]
+    file: PathBuf,
+    asked: AtomicUsize,
     #[cfg(feature = "tls")]
     tls: Option<rustls::RootCertStore>,
 }
@@ -184,11 +189,19 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 
 impl Twice {
     async fn serve(app: fyrqo::app::AppBuilder, options: &str) -> Twice {
-        let options = format!(r#"{{ "shutdown": {{ "signals": false }}, "listen": ["127.0.0.1:0"]{options} }}"#);
+        static SERVERS: AtomicUsize = AtomicUsize::new(0);
+        let name = format!("fyrqo-both-ways-{}-{}.sock", std::process::id(), SERVERS.fetch_add(1, Ordering::SeqCst));
+        let file = std::env::temp_dir().join(name);
+        let listen = if cfg!(unix) { format!(r#", "unix:{}""#, file.display()) } else { String::new() };
+        let options =
+            format!(r#"{{ "shutdown": {{ "signals": false }}, "listen": ["127.0.0.1:0"{listen}]{options} }}"#);
         let options = ServeOptions::from_json(&options).unwrap();
         let running = crate::host::serve(Arc::new(app.build().unwrap()), options, Vec::new()).await.unwrap();
         Twice {
             running,
+            #[cfg(unix)]
+            file,
+            asked: AtomicUsize::new(0),
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -206,6 +219,24 @@ impl Twice {
     async fn dial(&self, protocol: &str) -> Box<dyn Io> {
         let tcp = TcpStream::connect(self.running.addr).await.unwrap();
         tcp.set_nodelay(true).unwrap();
+        self.over(tcp, protocol).await
+    }
+
+    /// One of 16 pairs comes over TCP, the others over the socket's file, which has no TLS.
+    async fn dial_for_pair(&self) -> Box<dyn Io> {
+        #[cfg(feature = "tls")]
+        let plain = self.tls.is_none();
+        #[cfg(not(feature = "tls"))]
+        let plain = true;
+        #[cfg(unix)]
+        if plain && !self.asked.load(Ordering::SeqCst).is_multiple_of(16) {
+            let socket = tokio::net::UnixStream::connect(&self.file).await.unwrap();
+            return self.over(socket, "http/1.1").await;
+        }
+        self.dial("http/1.1").await
+    }
+
+    async fn over(&self, io: impl Io + 'static, protocol: &str) -> Box<dyn Io> {
         #[cfg(feature = "tls")]
         if let Some(roots) = &self.tls {
             let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -213,16 +244,16 @@ impl Twice {
             let mut config = config.unwrap().with_root_certificates(roots.clone()).with_no_client_auth();
             config.alpn_protocols = vec![protocol.as_bytes().to_vec()];
             let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-            return Box::new(tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.unwrap());
+            return Box::new(tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, io).await.unwrap());
         }
         let _ = protocol;
-        Box::new(tcp)
+        Box::new(io)
     }
 
     /// Everything that comes for `request`, and for one after it that ends the connection: it says whether the first
     /// one left that open.
     async fn raw(&self, request: &str) -> String {
-        let mut socket = self.dial("http/1.1").await;
+        let mut socket = self.dial_for_pair().await;
         let request = format!("{request}GET /plain HTTP/1.1\r\nhost: next.test\r\nconnection: close\r\n\r\n");
         // A letter above ASCII is one byte, as an old client sends it.
         let request: Vec<u8> = request.chars().map(|letter| u8::try_from(letter).unwrap()).collect();
@@ -238,6 +269,7 @@ impl Twice {
 
     /// Asks both ways, and compares.
     async fn same(&self, request: &str) -> String {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.turn(false);
         let straight = self.raw(request).await;
         self.turn(true);
