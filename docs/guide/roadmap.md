@@ -101,7 +101,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
 | [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
 | [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 3 of 3 |
-| [0048 One app in several forms](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0048-one-app-in-several-forms.md) | One app built as a site, a desktop app and an extension, from one source and one set of options | 0 of 1 |
+| [0048 One app in several forms](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0048-one-app-in-several-forms.md) | One app built as a site, a desktop app and an extension, from one source and one set of options | 1 of 1 |
 
 ### Every feature
 
@@ -388,7 +388,7 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0048: One app in several forms
 
-- Forms of an app: one name, one source, a build for each, and a constant that tells code its form
+- ✅ Forms of an app: one name, one source, a build for each, and a constant that tells code its form ([cf8f9f2](https://github.com/fyrqo/fyrqo/commit/cf8f9f2), 2026-12-28)
 
 <!-- tracker:end -->
 

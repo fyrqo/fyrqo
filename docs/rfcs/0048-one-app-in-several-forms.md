@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-28
 - Author(s): axxra
-- Status: accepted by the founder on 2026-12-28, see the [tracker](tracker.json)
+- Status: implemented (2026-12-28; accepted by the founder on 2026-12-28)
 
 ## Summary
 
