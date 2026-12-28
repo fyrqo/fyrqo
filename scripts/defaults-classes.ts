@@ -328,6 +328,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
   ENV_SUPERVISOR: fixed('Goes from a server to the workers it starts, and is read by them alone.'),
+  BUN_FETCHES_ENV: fixed(
+    "Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`.",
+  ),
+  BUN_FETCHES: option('the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS`'),
+  LISTEN_BACKLOG: fixed(
+    "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",
+  ),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",

@@ -11,9 +11,6 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 /// Copies of a value, one for each processor. The value is made of handles: a copy shares what they lead to.
 pub struct Near<T>(Box<[Arc<T>]>);
 
-/// More processors than this share the copies.
-const MOST: usize = 64;
-
 thread_local! {
     static PLACE: usize = {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -31,7 +28,7 @@ pub fn place() -> usize {
 /// numbers in between.
 #[doc(hidden)]
 pub fn copies() -> usize {
-    std::thread::available_parallelism().map_or(1, |all| all.get() * 2).clamp(1, MOST)
+    std::thread::available_parallelism().map_or(1, |all| all.get() * 2)
 }
 
 impl<T: Clone> Near<T> {

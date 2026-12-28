@@ -18,6 +18,7 @@ import {
   type Socket,
 } from 'node:net'
 import { LIMIT_UNREAD_BYTES, SHUTDOWN_LOOK } from '#config/defaults'
+import { LISTEN_BACKLOG } from '#config/defaults-hosts'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -158,7 +159,7 @@ export async function listenOn(server: Server, address: Address): Promise<void> 
       address.kind === 'unix'
         ? { path: address.path }
         : { port: address.port, host: address.host, ipv6Only: address.v6Only ?? false }
-    server.listen(options, () => {
+    server.listen({ ...options, backlog: LISTEN_BACKLOG }, () => {
       server.off('error', failed)
       resolve()
     })

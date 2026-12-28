@@ -172,8 +172,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
 | `server.fetch.redirects` | `number` | `5` | Redirects one call follows; one more makes it throw. |
-| `server.fetch.connectionsPerHost` | `number` | `64` | Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own. |
-| `server.fetch.idlePerHost` | `number` | `16` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
+| `server.fetch.connectionsPerHost` | `number` | `0` | Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. `0`: no limit. Not on Cloudflare, which sets its own. |
+| `server.fetch.idlePerHost` | `number` | `65535` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
@@ -697,6 +697,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_USER_AGENT` | `"fyrqo"` | a call's own `User-Agent` header (`fetch(url, { headers })`) |
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
+| `BUN_FETCHES` | `65336` | the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS` |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
 | `PRERENDER_ORIGIN` | `"http://localhost"` | `i18n.site`, `og.site`, `staticAdapter({ origin })` |
@@ -814,6 +815,8 @@ These can't be changed, and this is why.
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
+| `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
+| `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

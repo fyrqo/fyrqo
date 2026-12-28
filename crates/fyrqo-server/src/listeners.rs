@@ -166,8 +166,23 @@ fn tcp(addr: SocketAddr, v6_only: bool) -> std::io::Result<tokio::net::TcpListen
     socket.set_reuse_address(true)?;
     socket.set_nonblocking(true)?;
     socket.bind(&addr.into())?;
-    socket.listen(1024)?;
+    socket.listen(WAITING)?;
     tokio::net::TcpListener::from_std(socket.into())
+}
+
+/// New connections that may wait until the server takes them. The system has a limit of its own (`net.core.somaxconn` on
+/// Linux) and takes the smaller of the two.
+const WAITING: i32 = i32::MAX;
+
+/// A listener on a Unix socket. With tokio's `bind` 128 connections wait, and one more fails at once.
+#[cfg(unix)]
+fn unix(path: &str) -> std::io::Result<tokio::net::UnixListener> {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&SockAddr::unix(path)?)?;
+    socket.listen(WAITING)?;
+    tokio::net::UnixListener::from_std(socket.into())
 }
 
 /// Opens `address`. The error names it.
@@ -187,7 +202,7 @@ pub async fn bind(address: &Address) -> std::io::Result<Bound> {
         #[cfg(unix)]
         Address::Unix(path) => {
             clear_socket_file(path).await;
-            let listener = tokio::net::UnixListener::bind(path).map_err(named)?;
+            let listener = unix(path).map_err(named)?;
             Ok(Bound::Unix(listener, path.clone(), socket_file(path)))
         }
         #[cfg(not(unix))]
@@ -221,4 +236,19 @@ async fn preview_uses_a_different_port_only_when_allowed() {
     assert!(bind_preview(&address, 1).await.is_err());
     let opened = bind_preview(&address, 20).await.unwrap();
     assert_ne!(opened.local_addr().unwrap().port(), port);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn many_new_connections_wait_for_a_server_that_takes_none_yet() {
+    let path = std::env::temp_dir().join(format!("fyrqo-waiting-{}.sock", std::process::id()));
+    let address = Address::Unix(path.to_string_lossy().into());
+    let opened = bind(&address).await.unwrap();
+    let allowed: usize = std::fs::read_to_string("/proc/sys/net/core/somaxconn").unwrap().trim().parse().unwrap();
+    let mut open = Vec::new();
+    for _ in 0..allowed.min(600) {
+        open.push(tokio::net::UnixStream::connect(&path).await.unwrap());
+    }
+    drop((open, opened));
+    let _ = std::fs::remove_file(&path);
 }

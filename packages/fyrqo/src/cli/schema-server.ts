@@ -274,7 +274,7 @@ export const serverSpec: Spec = {
         ),
         redirects: num('Redirects one call follows; one more makes it throw.', d.FETCH_REDIRECTS),
         connectionsPerHost: num(
-          'Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own.',
+          'Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. `0`: no limit. Not on Cloudflare, which sets its own.',
           d.FETCH_CONNECTIONS_PER_HOST,
         ),
         idlePerHost: num(

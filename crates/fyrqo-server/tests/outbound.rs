@@ -343,7 +343,10 @@ async fn limits_time_size_and_failures() {
 #[tokio::test]
 async fn calls_run_at_once_and_share_connections() {
     // An upstream that counts its connections.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    // `bind` alone lets 128 wait: the others would try again a second later.
+    let listener = socket.listen(1024).unwrap();
     let port = listener.local_addr().unwrap().port();
     let accepted = Arc::new(AtomicUsize::new(0));
     let counter = accepted.clone();
@@ -364,27 +367,41 @@ async fn calls_run_at_once_and_share_connections() {
     let (p, _) = platform(Client::new(None));
     let limits = Limits::default();
     let url = format!("http://127.0.0.1:{port}/");
-    let started = Instant::now();
-    let calls: Vec<fyrqo::BoxFuture<'_, fyrqo::Result<Value>>> = (0..8)
-        .map(|_| {
-            let (p, limits, url) = (p.clone(), limits.clone(), url.clone());
-            Box::pin(async move {
-                let res = fetch_on(p, &limits, &Value::str(url), &Value::Undefined, &Value::Undefined).await?;
-                fyrqo::fetch::text(&res).await
-            }) as fyrqo::BoxFuture<'_, fyrqo::Result<Value>>
-        })
-        .collect();
-    let all = fyrqo::js::all(calls).await.unwrap();
-    // Eight calls of 200 ms, at once.
-    assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
-    assert_eq!(all.length().to_number(), 8.0);
-    let opened = accepted.load(Ordering::SeqCst);
+    // A call may find a free connection while its own is still being opened: that one is kept as well.
+    let settled = async || {
+        let mut before = 0;
+        while before != accepted.load(Ordering::SeqCst) {
+            before = accepted.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        before
+    };
+    // Many calls of 200 ms, at once, and then again: each finds a connection of the first time.
+    const CALLS: usize = 200;
+    let mut opened = Vec::new();
+    for _ in 0..2 {
+        let started = Instant::now();
+        let calls: Vec<fyrqo::BoxFuture<'_, fyrqo::Result<Value>>> = (0..CALLS)
+            .map(|_| {
+                let (p, limits, url) = (p.clone(), limits.clone(), url.clone());
+                Box::pin(async move {
+                    let res = fetch_on(p, &limits, &Value::str(url), &Value::Undefined, &Value::Undefined).await?;
+                    fyrqo::fetch::text(&res).await
+                }) as fyrqo::BoxFuture<'_, fyrqo::Result<Value>>
+            })
+            .collect();
+        let all = fyrqo::js::all(calls).await.unwrap();
+        assert!(started.elapsed() < Duration::from_millis(2000), "{:?}", started.elapsed());
+        assert_eq!(all.length().to_number(), CALLS as f64);
+        opened.push(settled().await);
+    }
+    assert_eq!(opened[0], opened[1]);
     // Then one after another: the pool's idle connections, no new ones.
     for _ in 0..4 {
         let res = call(&p, &limits, &url, Value::Undefined).await.unwrap();
         fyrqo::fetch::text(&res).await.unwrap();
     }
-    assert_eq!(accepted.load(Ordering::SeqCst), opened);
+    assert_eq!(settled().await, opened[0]);
 
     // `connectionsPerHost: 1`: the calls wait their turn, inside their deadline.
     let options = fyrqo::spec::FetchOptions { connections_per_host: Some(1), ..Default::default() };

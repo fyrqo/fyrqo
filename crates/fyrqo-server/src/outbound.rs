@@ -132,7 +132,8 @@ mod native {
 
     pub(super) struct Inner {
         pool: Pool<Https, Full<Bytes>>,
-        per_host: usize,
+        /// `None`: no limit.
+        per_host: Option<usize>,
         /// Each origin's turns: an entry only while a call to it is in flight or waiting.
         pub(super) turns: Mutex<HashMap<String, Arc<Semaphore>>>,
     }
@@ -169,13 +170,14 @@ mod native {
                 .pool_idle_timeout(Duration::from_millis(idle_ms))
                 .pool_max_idle_per_host(setting(options.and_then(|o| o.idle_per_host), d::FETCH_IDLE_PER_HOST))
                 .build(https);
-            let per_host = setting(options.and_then(|o| o.connections_per_host), d::FETCH_CONNECTIONS_PER_HOST).max(1);
+            let per_host = setting(options.and_then(|o| o.connections_per_host), d::FETCH_CONNECTIONS_PER_HOST);
+            let per_host = (per_host > 0).then_some(per_host.min(Semaphore::MAX_PERMITS));
             Inner { pool, per_host, turns: Mutex::new(HashMap::new()) }
         }
 
-        fn semaphore(&self, origin: &str) -> Arc<Semaphore> {
+        fn semaphore(&self, origin: &str, per_host: usize) -> Arc<Semaphore> {
             let mut turns = self.turns.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            turns.entry(origin.to_string()).or_insert_with(|| Arc::new(Semaphore::new(self.per_host))).clone()
+            turns.entry(origin.to_string()).or_insert_with(|| Arc::new(Semaphore::new(per_host))).clone()
         }
     }
 
@@ -199,12 +201,15 @@ mod native {
 
     pub(super) fn send(inner: Arc<Inner>, request: Request) -> fyrqo::BoxFuture<'static, Result<Exchange, String>> {
         Box::pin(async move {
-            let origin = request.url.origin().ascii_serialization();
-            // The turn first, then the wait for it (dropped before the turn, which counts the semaphore's
-            // holders): a call that gives up while waiting still lets the origin's entry go.
-            let mut turn = Turn { inner: inner.clone(), origin, permit: None };
-            let waiting = inner.semaphore(&turn.origin).acquire_owned();
-            turn.permit = Some(waiting.await.map_err(|e| e.to_string())?);
+            let mut turn = None;
+            if let Some(per_host) = inner.per_host {
+                let origin = request.url.origin().ascii_serialization();
+                // The turn first, then the wait for it (dropped before the turn, which counts the semaphore's
+                // holders): a call that gives up while waiting still lets the origin's entry go.
+                let turn = turn.insert(Turn { inner: inner.clone(), origin, permit: None });
+                let waiting = inner.semaphore(&turn.origin, per_host).acquire_owned();
+                turn.permit = Some(waiting.await.map_err(|e| e.to_string())?);
+            }
             let body = request.body.unwrap_or_default();
             // Fetch says so for a method that means to send something: without it some servers answer 411.
             let nothing = body.is_empty()

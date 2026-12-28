@@ -169,10 +169,10 @@ export const FETCH_TIMEOUT = 10_000
 export const FETCH_RESPONSE_BYTES = 5 * 1024 * 1024
 /** Redirects one call follows; one more fails it. */
 export const FETCH_REDIRECTS = 5
-/** Calls to one origin at a time (on HTTP/1.1, a connection each); further calls wait their turn. */
-export const FETCH_CONNECTIONS_PER_HOST = 64
-/** Idle connections to one origin the Rust server keeps for reuse. */
-export const FETCH_IDLE_PER_HOST = 16
+/** Calls to one origin at a time (on HTTP/1.1, a connection each); further calls wait their turn. `0`: no limit. */
+export const FETCH_CONNECTIONS_PER_HOST = 0
+/** Idle connections to one origin the Rust server keeps for reuse: one for each port there is, so all that were used. */
+export const FETCH_IDLE_PER_HOST = 65_535
 /** Milliseconds the Rust server keeps an idle connection. */
 export const FETCH_IDLE_MS = 90_000
 /** `User-Agent` of the Rust server's calls that set none (Bun, Node and Deno send their own). */
