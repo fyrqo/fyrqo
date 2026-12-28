@@ -25,6 +25,8 @@ export class Arrival {
   readonly plain: string | undefined
   /** What a trusted proxy says of the visitor, in place of the connection. */
   private visitor: { ip: string | undefined } | undefined
+  /** What the app put in the place of its visitor's address, for whoever it passes the platform on to. */
+  shown: { clientAddress: string | undefined } | undefined
 
   constructor(request: Request, connection: Connection | undefined, started: number) {
     this.request = request

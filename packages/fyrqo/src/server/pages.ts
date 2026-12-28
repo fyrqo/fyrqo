@@ -4,7 +4,8 @@ import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import { type Maybe, whenHere } from '#config/maybe'
 import type { TrailingSlash } from '#config/paths'
-import { currentScope, isThenable, type JSX, Suspense } from '#core'
+import { readLate } from '#config/read-late'
+import { currentScope, isThenable, type JSX, Suspense, type SuspenseProps } from '#core'
 import {
   type Boundary,
   type ErrorProps,
@@ -344,6 +345,15 @@ async function runAction(
   return { form: promises.hear(dataOf(outcome.value)), status: 200 }
 }
 
+/** The `+loading` page is rendered only if the page actually waits. */
+const whileLoading = readLate<
+  { loading: LoadingModule; shown: () => unknown },
+  Required<SuspenseProps>
+>({
+  fallback: ({ loading }) => loading.default() as JSX.Element,
+  children: ({ shown }) => shown as JSX.Element,
+})
+
 /** Runs the page's action for a post, then renders it. */
 function answerPage(
   pages: PageContext,
@@ -377,17 +387,7 @@ function answerPage(
       const shown = (): unknown => c(page.default, { ...props, 'client:load': true } as never)
       // With a `+loading` page, a page that waits for data streams: layouts and the
       // loading page first, the page when its data arrives.
-      return loading
-        ? Suspense({
-            // Rendered only if the page actually waits.
-            get fallback() {
-              return loading.default() as JSX.Element
-            },
-            get children() {
-              return shown as JSX.Element
-            },
-          })
-        : shown()
+      return loading ? Suspense(whileLoading({}, { loading, shown })) : shown()
     }
   const render = ({ form, status }: { form: unknown; status: number }): Maybe<Response> =>
     renderTree(

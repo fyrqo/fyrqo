@@ -148,6 +148,13 @@ function template(parts: readonly string[], values: readonly string[]): string {
 
 const propKey = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : jsLiteral(name))
 
+/** A property of a component: its value, or, `late`, what gives it when it is read. */
+interface Prop {
+  name: string
+  code: string
+  late?: boolean
+}
+
 /** Wraps an expression in an arrow function; object literals need parentheses (`() => ({ a: 1 })`). */
 function thunk(code: string): string {
   return /^\s*\{/.test(code) ? `() => (${code})` : `() => ${code}`
@@ -252,10 +259,10 @@ class Transformer {
 
   componentProps(attributes: JSXAttributeItem[], children: JSXChild[]): string {
     const groups: string[] = []
-    let current: string[] = []
+    let current: Prop[] = []
     let merge = 'mergeProps'
     const flush = (): void => {
-      if (current.length) groups.push(`{ ${current.join(', ')} }`)
+      if (current.length) groups.push(this.propsObject(current))
       current = []
     }
     for (const attr of attributes) {
@@ -282,9 +289,7 @@ class Transformer {
         kids.length === 1 &&
         single?.node.type === 'JSXExpressionContainer' &&
         ['ArrowFunctionExpression', 'FunctionExpression'].includes(single.node.expression.type)
-      current.push(
-        lazy && !isRenderFn ? `get children() { return ${value} }` : `children: ${value}`,
-      )
+      current.push({ name: 'children', code: value, late: lazy && !isRenderFn })
     }
     flush()
     if (groups.length === 0) return '{}'
@@ -292,14 +297,28 @@ class Transformer {
     return `${this.helper(merge)}(${groups.join(', ')})`
   }
 
-  propEntry(name: string, value: AnyNode | null): string {
-    const key = propKey(name)
-    if (value === null) return `${key}: true`
-    if (value.type === 'Literal') return `${key}: ${jsLiteral(decodeEntities(String(value.value)))}`
+  propEntry(name: string, value: AnyNode | null): Prop {
+    if (value === null) return { name, code: 'true' }
+    if (value.type === 'Literal')
+      return { name, code: jsLiteral(decodeEntities(String(value.value))) }
     const expr = value.type === 'JSXExpressionContainer' ? (value.expression as AnyNode) : value
-    if (expr.type === 'JSXEmptyExpression') return `${key}: undefined`
-    const code = this.code(expr)
-    return isDynamic(expr) ? `get ${key}() { return ${code} }` : `${key}: ${code}`
+    if (expr.type === 'JSXEmptyExpression') return { name, code: 'undefined' }
+    return { name, code: this.code(expr), late: isDynamic(expr) }
+  }
+
+  /** The object of a component's properties. Those that may change are read late: see `server/props.ts`. */
+  private propsObject(props: readonly Prop[]): string {
+    const late = props.some((p) => p.late)
+    const fields = props.map(({ name, code, late }) => {
+      const key = propKey(name)
+      if (!late) return `${key}: ${code}`
+      return this.mode === 'ssr' ? `${key}: ${thunk(code)}` : `get ${key}() { return ${code} }`
+    })
+    const object = `{ ${fields.join(', ')} }`
+    if (!late || this.mode !== 'ssr') return object
+    // A name that comes twice has its last value, in its first place.
+    const names = new Map(props.map((p) => [p.name, p.late ? `*${p.name}` : p.name]))
+    return `${this.helper('props')}(${jsLiteral([...names.values()].join(' '))}, ${object})`
   }
 
   // ---------------------------------------------------------------- dom mode

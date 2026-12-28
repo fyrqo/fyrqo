@@ -4,8 +4,8 @@
  */
 import { MADE_KEY } from './keys-server.ts'
 
-/** The file it is made of, or `true` for anything else that is all there: a text, bytes, a form, nothing. */
-type Made = Blob | true
+/** The file or the text it is made of, or `true` for anything else that is all there: bytes, a form, nothing. */
+type Made = Blob | string | true
 
 /** The type the standard gives a text, for a process whose answers another server sends (`noteResponses`). */
 export const standardText = (): string => 'text/plain;charset=UTF-8'
@@ -17,6 +17,12 @@ interface Noted extends Pick<Response, 'headers'> {
 /** What the body of `response` is made of, when all of it is there. A stream, and what `fetch` gave, say nothing. */
 export const madeOf = (response: Noted): Made | undefined => response[MADE_KEY]
 
+/** A body that comes bit by bit: a stream, or (on Node and Bun) what a generator makes. */
+const comesLater = (body: unknown): boolean =>
+  typeof body === 'object' &&
+  body !== null &&
+  (body instanceof ReadableStream || Symbol.asyncIterator in body)
+
 /**
  * Notes it from now on. Called before the app's modules load, since one of their classes may extend `Response`. The
  * instances are the host's own, as before. `typeOf`: the `Content-Type` of a text that has none, on a host that does not
@@ -26,8 +32,8 @@ export function noteResponses(typeOf?: (text: string) => string | undefined): ()
   const Native = globalThis.Response
   if (MADE_KEY in Native && !typeOf) return () => {}
   const note = <R extends Noted>(response: R, body: unknown): R => {
-    if (body instanceof ReadableStream) return response
-    response[MADE_KEY] = body instanceof Blob ? body : true
+    if (comesLater(body)) return response
+    response[MADE_KEY] = body instanceof Blob || (typeof body === 'string' && body) ? body : true
     if (typeOf && typeof body === 'string' && !response.headers.has('content-type')) {
       const type = typeOf(body)
       if (type) response.headers.set('content-type', type)

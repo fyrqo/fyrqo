@@ -1,4 +1,5 @@
 /** The context of a request, for the server's handler and for a route in JavaScript beside a Rust server. */
+import { readLate } from '#config/read-late'
 import type { Jobs } from '#jobs'
 import type { ServerChannels } from '#realtime/senders'
 import {
@@ -41,58 +42,60 @@ export interface ContextParts {
   jobs?: (() => Jobs) | undefined
 }
 
+type Late = Pick<HookContext, 'url' | 'path' | 'platform' | 'cookies' | 'requestId'>
+/** Made when used: routing goes by the path alone. */
+const withLate = readLate<ContextParts, Late>(
+  {
+    url: (of) => of.url,
+    path: (of) => of.path(),
+    // Whatever the host passed (or nothing); its shape is the generated `Platform`.
+    platform: (of) => hostPlatform(of.shownPlatform),
+    cookies: (of) => of.cookies(),
+    requestId: (of) => of.requestId(),
+  },
+  {
+    url(of, url) {
+      of.url = url
+    },
+    platform(of, platform) {
+      of.shownPlatform = platform
+    },
+  },
+)
+/** A request that never touches its session makes none, and the same goes for `ctx.jobs`. */
+const withSession = readLate<() => Session, { session: Session }>({ session: (made) => made() })
+const withJobs = readLate<() => Jobs, { jobs: Jobs }>({ jobs: (made) => made() })
+
 /** `ctx` before its route is known. */
 export function requestContext(
   of: ContextParts,
   stores: ContextStores,
   channels: ServerChannels,
 ): HookContext {
-  const ctx: HookContext = {
-    request: of.request,
-    // Made when used, like the parts below: routing goes by the path alone.
-    get url() {
-      return of.url
+  const ctx = withLate(
+    {
+      request: of.request,
+      tls: platformTls(of.platform),
+      locals: of.locals,
+      route: NO_ROUTE,
+      audit: (event: string, details?: Record<string, unknown>) => of.audit(event, details),
+      defer: (task: Parameters<HookContext['defer']>[0]) => of.defer(task),
+      setHeader: headerSetter(of.headers),
+      kv: stores.kv,
+      db: stores.db,
+      files: stores.files,
+      kvs: stores.kvs,
+      dbs: stores.dbs,
+      channels,
+      locale: of.locale as Locale,
+      session: noSession,
+      jobs: noJobs,
     },
-    set url(url) {
-      of.url = url
-    },
-    get path() {
-      return of.path()
-    },
-    // Whatever the host passed (or nothing); its shape is the generated `Platform`.
-    get platform() {
-      return hostPlatform(of.shownPlatform)
-    },
-    set platform(platform) {
-      of.shownPlatform = platform
-    },
-    tls: platformTls(of.platform),
-    locals: of.locals,
-    route: NO_ROUTE,
-    audit: (event, details) => of.audit(event, details),
-    defer: (task) => of.defer(task),
-    setHeader: headerSetter(of.headers),
-    kv: stores.kv,
-    db: stores.db,
-    files: stores.files,
-    kvs: stores.kvs,
-    dbs: stores.dbs,
-    channels,
-    locale: of.locale as Locale,
-    get cookies() {
-      return of.cookies()
-    },
-    session: noSession,
-    get requestId() {
-      return of.requestId()
-    },
-    jobs: noJobs,
-  }
-  // Read when used: a request that never touches its session makes none.
+    of,
+  )
   const { session, jobs } = of
-  if (session)
-    Object.defineProperty(ctx, 'session', { configurable: true, enumerable: true, get: session })
-  if (jobs) Object.defineProperty(ctx, 'jobs', { configurable: true, enumerable: true, get: jobs })
+  if (session) withSession(ctx, session)
+  if (jobs) withJobs(ctx, jobs)
   return ctx
 }
 

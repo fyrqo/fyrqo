@@ -543,7 +543,7 @@ class Call implements Program {
   async #atHand(response: Response): Promise<ArrayBuffer | number | undefined> {
     const of = madeOf(response)
     if (!of || !response.body) return undefined
-    return of === true || of.size <= WITH_HEAD ? response.arrayBuffer() : of.size
+    return of instanceof Blob && of.size > WITH_HEAD ? of.size : response.arrayBuffer()
   }
 
   #responds(

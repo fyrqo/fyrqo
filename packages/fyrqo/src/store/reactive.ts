@@ -9,6 +9,7 @@
  */
 import { trust } from '#config/guards'
 import { batch, computed, createRoot, type Signal, signal, untrack } from '#core'
+import { Settable } from './settable.ts'
 import { alike, FIELDS, isPlainObject, keyOf, putField, UNDO, type Undo } from './shape.ts'
 
 /** What reads which keys an object has (or how many entries a collection has) depends on. */
@@ -697,16 +698,8 @@ export function reactive<T extends object>(value: T): T {
   const proxy = proxyOf(part)
   if (!FIELDS.has(proxy)) {
     // In a root of its own: the field outlives the island that made the object.
-    const snapshot = createRoot(() => computed(() => plain(proxy, new Map())))
-    FIELDS.set(proxy, {
-      get value() {
-        return snapshot.value
-      },
-      set value(next: unknown) {
-        set(proxy, next)
-      },
-      peek: () => snapshot.peek(),
-    })
+    const read = createRoot(() => computed(() => plain(proxy, new Map())))
+    FIELDS.set(proxy, new Settable<unknown>(read, (next) => set(proxy, next)))
   }
   // The proxy of a copy of a `T` reads as one.
   return trust<T>(proxy) ? proxy : value

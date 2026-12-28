@@ -3,6 +3,7 @@
  * `source` changes. The selected item resets when the list's filter changes; until then, a selection sticks.
  */
 import { computed, type ReadonlySignal, signal, untrack } from '#core'
+import { Settable } from './settable.ts'
 import type { Writable } from './update.ts'
 
 /** A `linked` value: read and written like a signal. */
@@ -39,17 +40,10 @@ export function linked<S, T>(
     const next = () => compute(s, before && { ...before, value: since(before) })
     return { source: s, value: untrack(next) }
   })
-  const read = computed(() => since(base.value))
-  return {
-    get value() {
-      return read.value
-    },
-    set value(value: T) {
+  return new Settable(
+    computed(() => since(base.value)),
+    (value) => {
       written.value = { at: base.peek(), value }
     },
-    peek: () => read.peek(),
-    update(fn) {
-      this.value = fn(read.peek())
-    },
-  }
+  )
 }

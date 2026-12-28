@@ -1,5 +1,6 @@
 /** What a server passes to its app with each request (`ctx.platform`). */
 import { PLAIN_KEY } from '#config/keys-server'
+import { readLate } from '#config/read-late'
 import type { Arrival } from './arrival.ts'
 import type { ExecutionContext, Platform } from './types.ts'
 
@@ -9,6 +10,16 @@ export interface HostPart
     Pick<Platform, 'writeLine' | 'watchBody'> {}
 
 const passThroughOnException = (): void => {}
+
+/** An app may put another address in its place. */
+const withAddress = readLate<Arrival, Pick<Platform, 'clientAddress'>>(
+  { clientAddress: (arrival) => (arrival.shown ?? arrival).clientAddress },
+  {
+    clientAddress(arrival, ip) {
+      arrival.shown = { clientAddress: ip }
+    },
+  },
+)
 
 /**
  * The platform of a request to a Fyrqo app. Most requests read little of it, so each part is found when it is read: the
@@ -74,17 +85,7 @@ export class RequestPlatform implements Platform {
   [PLAIN_KEY](): Platform {
     const { ctx, requestId, trace, observe, tls, upgradeWebSocket, arrival } = this
     const { env, waitUntil, timer, host, watchBody, writeLine, jsonLog } = this.server
-    return {
-      env,
-      ctx,
-      waitUntil,
-      timer,
-      get clientAddress() {
-        return arrival.clientAddress
-      },
-      set clientAddress(value) {
-        Object.defineProperty(this, 'clientAddress', { value, writable: true })
-      },
+    return Object.assign(withAddress({ env, ctx, waitUntil, timer }, arrival), {
       requestId,
       trace,
       host,
@@ -94,6 +95,6 @@ export class RequestPlatform implements Platform {
       jsonLog,
       ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
       ...(tls ? { tls } : {}),
-    }
+    })
   }
 }

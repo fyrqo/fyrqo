@@ -60,6 +60,10 @@ const EXPORTS = app(`{
     return new Response(body)
   },
   '/text': () => new Response('a,b', { headers: { 'content-type': 'text/csv' } }),
+  '/generated': () => new Response((async function* () {
+    yield new TextEncoder().encode('first')
+    await sleep(60_000)
+  })()),
 }`)
 
 describe.each([...RUNTIMES])("an endpoint's own stream on %s", (runtime) => {
@@ -80,10 +84,18 @@ describe.each([...RUNTIMES])("an endpoint's own stream on %s", (runtime) => {
     expect(await until(() => server.log().includes('the visitor left'), 5000)).toBe(true)
     expect(heard(server)).toEqual([`heard stream 200 /export ${id} Error: the database is gone`])
     expect(server.log()).toContain(`[fyrqo] an answer broke off half-way (request ${id}): Error: `)
-    // A text is as it was: on Bun and Deno it says how long it is.
+    // A text says how long it is.
     const text = await fetch(`${server.url}/text`)
-    expect(text.headers.get('content-length')).toBe(runtime === 'node' ? null : '3')
+    expect(text.headers.get('content-length')).toBe('3')
     expect(await text.text()).toBe('a,b')
+    // What a generator makes goes out as it is made, never first when all of it is there.
+    const leaving = new AbortController()
+    const generated = await fetch(`${server.url}/generated`, {
+      signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(5000)]),
+    })
+    const first = await generated.body?.getReader().read()
+    expect(new TextDecoder().decode(first?.value)).toBe('first')
+    leaving.abort()
   }, 30_000)
 })
 

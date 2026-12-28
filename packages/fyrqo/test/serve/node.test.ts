@@ -1,0 +1,33 @@
+/** What only real Node shows of its server: `bun test` runs `node:http` as Bun has it. */
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+const inNode = async (file: string): Promise<void> => {
+  const built = await Bun.build({
+    target: 'node',
+    entrypoints: [join(import.meta.dir, file)],
+  })
+  const [bundle] = built.outputs
+  if (!bundle || !built.success) throw new Error(built.logs.join('\n'))
+  const command = [Bun.which('node') ?? 'node', '--expose-gc', '--input-type=module']
+  const node = Bun.spawn(command, {
+    stdin: bundle,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: 30_000,
+  })
+  const said = await new Response(node.stderr).text()
+  expect(await node.exited, said).toBe(0)
+}
+
+test(
+  'HTTP/2 sends gRPC DATA followed by status trailers or a trailers-only error',
+  () => inNode('rpc-node.ts'),
+  30_000,
+)
+
+test(
+  'an answer says its length, a request leaves the memory, a visitor who leaves is heard',
+  () => inNode('requests-node.ts'),
+  30_000,
+)

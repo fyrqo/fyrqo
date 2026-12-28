@@ -13,6 +13,7 @@ import {
 } from '#config/defaults'
 import { isForbiddenMethod } from '#config/http'
 import { logError } from '#config/log'
+import { madeOf, noteResponses } from '#config/made'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
 import { watchBody } from '../failures.ts'
@@ -57,6 +58,7 @@ import {
 } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { type RequestBody, requestBody } from './request-body.ts'
+import { visitorRequest } from './visitor-request.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
 export type NodeRequest = Readable & {
@@ -108,7 +110,10 @@ export type NodeResponse = Writable & {
  * Bytes that go into an HTTP/2 stream at once. Node counts what waits there against the 10 MB of its connection, and
  * refuses every other request of a connection that is over them.
  */
-const HTTP2_PIECE = 64 * 1024
+const PIECE = 64 * 1024
+
+// Before the app's modules load: one of their classes may extend `Response`.
+noteResponses()
 
 /** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
 const HTTP1_ONLY = new Set([
@@ -162,12 +167,12 @@ export function toRequest(
   })
   const body =
     req.method !== 'GET' && req.method !== 'HEAD' ? requestBody(req, controller) : undefined
-  const request = new Request(url, {
+  const init = {
     method: req.method ?? 'GET',
     headers,
-    signal: controller.signal,
     ...(body ? { body: body.stream, duplex: 'half' } : {}),
-  } as RequestInit)
+  }
+  const request = visitorRequest(url, init, controller)
   return { request, body }
 }
 
@@ -186,7 +191,7 @@ const over = (res: NodeResponse): boolean => (res.stream ?? res).destroyed
 
 /**
  * Waits until the client has taken what was written. One that takes nothing for `limit` milliseconds (0: no limit)
- * loses its connection, over HTTP/2 the stream. Node counts from the last byte that went out, also within one piece.
+ * loses its connection, over HTTP/2 the stream.
  */
 function taken(res: NodeResponse, limit: number): Promise<void> {
   return new Promise((resolve) => {
@@ -208,6 +213,25 @@ function taken(res: NodeResponse, limit: number): Promise<void> {
     res.once('drain', proceed).once('close', proceed)
     if (limit > 0) line?.setTimeout(limit, stuck)
   })
+}
+
+/**
+ * Writes a part of a body, and waits until the client has taken it. In pieces on Bun too: its `node:http` counts the
+ * time limit from the last write, where Node counts from the last byte, so one large write would end a slow download.
+ */
+async function writePiece(res: NodeResponse, value: Uint8Array, limit: number): Promise<void> {
+  const piece = res.stream || 'Bun' in globalThis ? PIECE : value.length
+  for (let at = 0; at < value.length && !over(res); at += piece)
+    if (!res.write(value.subarray(at, at + piece))) await taken(res, limit)
+}
+
+/** The body of an answer that was made of a text or of bytes, which goes out without a stream. */
+function wholeOf(response: Response): string | undefined | Promise<Uint8Array> {
+  const of = madeOf(response)
+  // A file goes in pieces: it may be large. A body that was read or taken has to fail as any other.
+  if (!of || of instanceof Blob || !response.body || response.bodyUsed || response.body.locked)
+    return undefined
+  return typeof of === 'string' ? of : response.arrayBuffer().then((data) => new Uint8Array(data))
 }
 
 /** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves or stops reading. */
@@ -247,11 +271,23 @@ export async function writeResponse(
       http2.respond({ ...out, ':status': response.status }, { endStream: true })
     return
   }
+  const whole = await wholeOf(response)
+  if (whole !== undefined) out['content-length'] ??= String(Buffer.byteLength(whole))
   res.writeHead(response.status, response.statusText || undefined, out)
   if (trailers['grpc-status'] !== undefined) res.addTrailers?.(trailers)
   if (!response.body || head) {
     res.end()
     await response.body?.cancel().catch(() => {})
+    return
+  }
+  if (whole !== undefined) {
+    // A small one goes out with its headers, in one piece.
+    if (whole.length <= PIECE) res.end(whole)
+    else {
+      await writePiece(res, typeof whole === 'string' ? Buffer.from(whole) : whole, limit)
+      if (!over(res)) res.end()
+    }
+    if (res.writableLength > 0) void taken(res, limit)
     return
   }
   // Each chunk goes out as soon as it exists (streamed pages, SSE).
@@ -266,9 +302,7 @@ export async function writeResponse(
       if (over(res)) break
       const { done, value } = await reader.read()
       if (done || over(res)) break
-      const piece = http2 ? HTTP2_PIECE : value.length
-      for (let at = 0; at < value.length && !over(res); at += piece)
-        if (!res.write(value.subarray(at, at + piece))) await taken(res, limit)
+      await writePiece(res, value, limit)
     }
     if (over(res)) await reader.cancel()
     else {

@@ -25,6 +25,7 @@ import {
   SESSION_STORE,
 } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
+import { readLate } from '#config/read-late'
 import { base64url, unbase64url } from '#config/text'
 import { inMemory, type KvStore, memoryKv, paced } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
@@ -563,6 +564,18 @@ async function setCookie(
   return serializeCookie(config.cookie, value, { ...COOKIE, maxAge: left })
 }
 
+const withId = readLate<() => string, Pick<Session, 'id'>>({ id: (idOf) => idOf() })
+/** Who reads the session has used it. */
+const withSession = readLate<
+  { session: Session; known: { used: boolean } | undefined },
+  Pick<LoadedSession, 'session'>
+>({
+  session({ session, known }) {
+    if (known) known.used = true
+    return session
+  },
+})
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -592,10 +605,7 @@ function sessionOf(
   const idOf = (): string => (state.i ||= newId())
   let dirty = false
   let destroyed = false
-  const session: Session = {
-    get id() {
-      return idOf()
-    },
+  const own: Omit<Session, 'id'> = {
     isNew: !payload,
     get: (key) => read(state.d, key),
     has: (key) => Object.hasOwn(state.d, key),
@@ -632,6 +642,7 @@ function sessionOf(
     },
     authAge: () => (state.r === undefined ? undefined : now() - state.r),
   }
+  const session: Session = withId(own, idOf)
   // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
   const stale = () => now() - state.a >= Math.floor(config.idle / 4)
   // Synchronous when there is nothing to write, the common case: no promise for the response to wait on.
@@ -654,11 +665,7 @@ function sessionOf(
     return null
   }
   const known = payload ? { used: false } : undefined
-  return {
-    get session() {
-      if (known) known.used = true
-      return session
-    },
+  const loaded: Omit<LoadedSession, 'session'> = {
     known,
     peek: () => ({ id: idOf(), isNew: !payload, data: state.d, signedIn: state.r }),
     commit() {
@@ -681,6 +688,7 @@ function sessionOf(
       return prolonged(store, keyedWrite(store, own.id, update))
     },
   }
+  return withSession(loaded, { session, known })
 }
 
 /** The session was read as it is, so the request goes on when keeping it alive fails. The next one tries again. */

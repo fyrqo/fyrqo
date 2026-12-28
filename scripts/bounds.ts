@@ -54,6 +54,8 @@ export const BOUNDS: Record<string, Bound> = {
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),
   'core/reactive.ts:queue': emptied('The effects a batch scheduled, run and dropped when it ends.'),
+  'server/props.ts:getters': keys('One for each name that the app’s components give a property.'),
+  'server/props.ts:calls': keys('One for each list of such names in the app’s code.'),
   'server/runtime.ts:outers': emptied(
     'One for each value that is read inside another, as deep as the page.',
   ),

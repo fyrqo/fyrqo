@@ -8,6 +8,7 @@ import {
   REALTIME_MAX_QUEUED_BYTES,
   REALTIME_MESSAGE_COST,
 } from '#config/defaults'
+import { readLate } from '#config/read-late'
 import { SharedRun, shared } from '#config/shared-run'
 import { resolveSchema } from '#openapi'
 import type { Platform } from '#router'
@@ -71,6 +72,8 @@ export const outward = (
     broadcast: (e, d) => kept(hub.toAll(emitted(comparison, e, d))),
   }
 }
+
+const withData = readLate<Session, Pick<Conn, 'data'>>({ data: (s) => s.data })
 
 /** @internal One connection. Exported for the Durable Object host (`./cloudflare.ts`). */
 export class Session {
@@ -194,29 +197,26 @@ export class Session {
   }
 
   conn(): Conn {
-    const s = this
     // Made for the first handler: they are the same for each.
-    s.out ??= outward(s.hub, s.options.comparison, s.options.keep)
-    const { to, broadcast } = s.out
-    return {
-      id: s.id,
-      locals: s.locals,
-      url: s.url,
-      platform: s.platform,
-      get data() {
-        return s.data
-      },
-      emit: (e, d) => s.send(emitted(s.options.comparison, e, d)),
-      join: (room) => s.hub.join(s, room),
-      leave: (room) => s.hub.leave(s, room),
+    this.out ??= outward(this.hub, this.options.comparison, this.options.keep)
+    const { to, broadcast } = this.out
+    const own: Omit<Conn, 'data'> = {
+      id: this.id,
+      locals: this.locals,
+      url: this.url,
+      platform: this.platform,
+      emit: (e, d) => this.send(emitted(this.options.comparison, e, d)),
+      join: (room) => this.hub.join(this, room),
+      leave: (room) => this.hub.leave(this, room),
       to,
       broadcast,
-      close: (why) => s.refuse(problemOf(why.status, why.message), JSON.stringify(closing(why))),
-      presence: (room) => s.hub.presence(room),
+      close: (why) => this.refuse(problemOf(why.status, why.message), JSON.stringify(closing(why))),
+      presence: (room) => this.hub.presence(room),
       set: (data) => {
-        s.data = data ?? null
+        this.data = data ?? null
       },
     }
+    return withData(own, this)
   }
 
   /**
