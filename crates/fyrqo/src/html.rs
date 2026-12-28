@@ -313,6 +313,19 @@ mod tests {
     }
 
     #[test]
+    fn a_value_written_into_a_page_is_its_escaped_text() {
+        let list = Value::array(vec![Value::str("<a>"), Value::Null, Value::from(2)]);
+        for v in [list, Value::str("a & \"b\""), Value::from(-0.0), Value::from(1e21), Value::from(0.5), Value::Null] {
+            let mut out = "x".to_string();
+            string_into(&mut out, &v);
+            assert_eq!(out, format!("x{}", escape(&v.to_js_string())));
+            let mut out = "x".to_string();
+            attr_into(&mut out, "title", &v);
+            assert_eq!(out, format!("x{}", attr("title", &v)));
+        }
+    }
+
+    #[test]
     #[cfg(feature = "etag")]
     fn etags_match_the_ts_runtime() {
         // Values computed with packages/fyrqo/src/server/handler.ts `etag`.

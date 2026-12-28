@@ -201,6 +201,23 @@ mod tests {
     }
 
     #[test]
+    fn a_member_that_is_lent_is_the_one_that_is_read() {
+        let object = Value::object([("a", Value::from(1)), ("length", Value::str("own")), ("none", Value::Undefined)]);
+        let list = Value::array(vec![Value::from(1), Value::from(2)]);
+        for v in [object, list, Value::str("é😀"), Value::from(5), Value::from(true), Value::Null, Value::Undefined]
+        {
+            for name in ["a", "length", "none", "0", "1", "other", "toString"] {
+                let (mut made, read) = (Value::Undefined, v.read(name));
+                let lent = v.lend(name, &mut made).map(Value::to_json);
+                match (lent, read) {
+                    (Ok(lent), Ok(read)) => assert_eq!(lent, read.to_json(), "{name}"),
+                    (lent, read) => assert_eq!(lent.unwrap_err().to_string(), read.unwrap_err().to_string()),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_method_belongs_to_its_kinds() {
         let text = Value::str("a");
         assert!(text.on(kind::TEXT | kind::LIST, "a.slice").is_ok());

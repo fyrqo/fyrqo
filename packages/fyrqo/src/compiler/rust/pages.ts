@@ -328,6 +328,52 @@ export function component(em: PageEmitter, node: Node, scope: Scope): Value {
   return em.fail(node, COMPONENTS.unknown(name))
 }
 
+/** `<For>`: each row as a value of a list, or written into the page one after the other. */
+function rows(
+  em: PageEmitter,
+  node: Node,
+  scope: Scope,
+  fallback: (() => Value) | undefined,
+): Value {
+  const each = attrOf(node, 'each')
+  if (!each) em.fail(node, COMPONENTS.forEach())
+  const render = renderFn(em, node)
+  if (!render) em.fail(node, COMPONENTS.forRender())
+  const inner = scope.child()
+  const arr = em.uid('__arr')
+  const out = em.uid('__out')
+  const i = em.uid('__i')
+  const item = em.uid('__item')
+  // With `key`, the browser matches rows by key and passes the item and the position as accessors
+  // (RFC 0016): on the server each row renders once, so an accessor is its value, read by calling it.
+  // The key itself only matters to the browser.
+  const keyed = attrOf(node, 'key') !== undefined
+  const param = (p: Node | undefined, value: Value, about: About = {}): Step[] => {
+    if (!p || !keyed) return em.bind(p, value, inner, about)
+    if (p.type !== 'Identifier') em.fail(p, COMPONENTS.forNames())
+    const place = variable(ident(p.name))
+    inner.set(p.name, { kind: 'accessor', variable: place.name })
+    return [{ op: 'let', place, changes: false, value, at: p.start }]
+  }
+  const bind = taking([
+    ...param(render.params[0], itemOf(item)),
+    ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
+  ])
+  const row = em.fnBodyValue(render, inner)
+  const list = `let ${arr} = fyrqo::js::rows(${em.expr(each, scope)});`
+  const loop = (inside: string): string =>
+    `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
+  const none = fallback?.()
+  const write = (value: Value): string => written(value, 'fyrqo::html::esc_into')
+  const all = `fyrqo::Value::array(${out})`
+  const isEmpty = `if ${arr}.items().is_empty()`
+  return {
+    op: 'rust',
+    code: `{ ${list} let mut ${out} = Vec::with_capacity(${arr}.items().len()); ${loop(`${out}.push(${rust(row)});`)} ${none ? `${isEmpty} { ${rust(none)} } else { ${all} }` : all} }`,
+    writes: `${list} ${loop(write(row))}${none ? ` ${isEmpty} { ${write(none)} }` : ''}`,
+  }
+}
+
 export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): Value {
   const kids = children(node.children)
   const childrenValue = (s: Scope): Value => {
@@ -410,45 +456,8 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): V
           `{ let ${w} = ${test}; if ${w}.truthy() { ${bind} ${give(then)} } else { ${give(otherwise)} } }`,
       )
     }
-    case 'For': {
-      const each = attrOf(node, 'each')
-      if (!each) em.fail(node, COMPONENTS.forEach())
-      const render = renderFn(em, node)
-      if (!render) em.fail(node, COMPONENTS.forRender())
-      const inner = scope.child()
-      const arr = em.uid('__arr')
-      const out = em.uid('__out')
-      const i = em.uid('__i')
-      const item = em.uid('__item')
-      // With `key`, the browser matches rows by key and passes the item and the position as accessors
-      // (RFC 0016): on the server each row renders once, so an accessor is its value, read by calling it.
-      // The key itself only matters to the browser.
-      const keyed = attrOf(node, 'key') !== undefined
-      const param = (p: Node | undefined, value: Value, about: About = {}): Step[] => {
-        if (!p || !keyed) return em.bind(p, value, inner, about)
-        if (p.type !== 'Identifier') em.fail(p, COMPONENTS.forNames())
-        const place = variable(ident(p.name))
-        inner.set(p.name, { kind: 'accessor', variable: place.name })
-        return [{ op: 'let', place, changes: false, value, at: p.start }]
-      }
-      const bind = taking([
-        ...param(render.params[0], itemOf(item)),
-        ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
-      ])
-      const row = em.fnBodyValue(render, inner)
-      const list = `let ${arr} = fyrqo::js::rows(${em.expr(each, scope)});`
-      const loop = (inside: string): string =>
-        `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
-      const none = fallback(scope)
-      const write = (value: Value): string => written(value, 'fyrqo::html::esc_into')
-      const all = `fyrqo::Value::array(${out})`
-      const isEmpty = `if ${arr}.items().is_empty()`
-      return {
-        op: 'rust',
-        code: `{ ${list} let mut ${out} = Vec::with_capacity(${arr}.items().len()); ${loop(`${out}.push(${rust(row)});`)} ${fallbackNode ? `${isEmpty} { ${rust(none)} } else { ${all} }` : all} }`,
-        writes: `${list} ${loop(write(row))}${fallbackNode ? ` ${isEmpty} { ${write(none)} }` : ''}`,
-      }
-    }
+    case 'For':
+      return rows(em, node, scope, fallbackNode ? () => fallback(scope) : undefined)
     case 'ErrorBoundary': {
       const f = fallbackNode ? unwrapTs(fallbackNode) : undefined
       const shown = (): string => {

@@ -2297,6 +2297,9 @@ mod tests {
             Item::Many(Value::array(vec![Value::from(1), Value::from(2)])),
         ]);
         assert_eq!(arr.to_json().unwrap(), "[0,1,2]");
+        // A list that something else has keeps its items.
+        let copy = spread_array(vec![Item::Many(arr.clone())]);
+        assert_eq!((copy.to_json(), arr.items().len()), (arr.to_json(), 3));
         assert_eq!(entries(&a).to_json().unwrap(), r#"[["x",1],["y",2]]"#);
     }
 
