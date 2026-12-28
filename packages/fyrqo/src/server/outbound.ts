@@ -119,7 +119,13 @@ export function allowedHost(url: URL, allow: readonly string[] | undefined): boo
 
 /** An address without a user name or a password, as Fetch wants it: Bun would send them, and Node's error names them. */
 function addressOf(href: string): URL {
-  const url = new URL(href)
+  let url: URL
+  try {
+    url = new URL(href)
+  } catch {
+    // The message the Rust runtime gives, not the platform's own (Bun's names no URL).
+    throw new TypeError(`fetch: ${href} is not a valid URL`)
+  }
   if (url.username || url.password)
     throw new TypeError(
       'fetch: an address cannot have a user name or a password in it: send an `authorization` header',
@@ -128,8 +134,7 @@ function addressOf(href: string): URL {
 }
 
 /** The target of one exchange: http or https, and a host `allow` lets through. */
-function target(href: string, at: Limits): URL {
-  const url = addressOf(href)
+function target(url: URL, at: Limits): URL {
   if (url.protocol !== 'http:' && url.protocol !== 'https:')
     throw new TypeError(`fetch: ${url.protocol} URLs are not supported in server code`)
   if (!allowedHost(url, at.allow))
@@ -153,21 +158,22 @@ class Call {
   constructor(
     timeoutMs: number,
     private readonly perHost: number,
-    caller: AbortSignal | null,
+    private readonly caller: AbortSignal | null,
     private readonly send: Send,
   ) {
     const own = new AbortController()
-    const reason = new DOMException(
-      `fetch: no answer within ${timeoutMs} ms (server.fetch.timeoutMs)`,
-      'TimeoutError',
-    )
-    this.timer = setTimeout(() => own.abort(reason), timeoutMs)
+    this.timer = setTimeout(() => {
+      // Made now: with its stack it takes longer than all else that a call needs.
+      const late = `fetch: no answer within ${timeoutMs} ms (server.fetch.timeoutMs)`
+      own.abort(new DOMException(late, 'TimeoutError'))
+      this.end()
+    }, timeoutMs)
     // A call whose body is never read must not keep a process alive until its deadline (Node and Bun's timers).
     const t: unknown = this.timer
     if (typeof t === 'object' && t !== null && 'unref' in t && typeof t.unref === 'function')
       t.unref()
     this.signal = caller ? AbortSignal.any([caller, own.signal]) : own.signal
-    this.signal.addEventListener('abort', () => this.end(), { once: true })
+    if (caller) this.signal.addEventListener('abort', this.stop, { once: true })
   }
 
   /**
@@ -202,9 +208,12 @@ class Call {
     this.origin = undefined
   }
 
+  private readonly stop = (): void => this.end()
+
   end(): void {
     if (this.ended) return
     this.ended = true
+    if (this.caller) this.signal.removeEventListener('abort', this.stop)
     clearTimeout(this.timer)
     this.free()
   }
@@ -283,8 +292,15 @@ function follow(
   return { url, method: m, headers: next, body: b }
 }
 
+class OverLimit extends TypeError {}
 const tooLarge = (max: number): TypeError =>
-  new TypeError(`fetch: the response is over ${max} bytes (server.fetch.responseBytes)`)
+  new OverLimit(`fetch: the response is over ${max} bytes (server.fetch.responseBytes)`)
+
+/** What a read that failed ends with: the call's own reason, a limit, or `fetch failed` with the platform's error. */
+function failure(e: unknown, call: Call): unknown {
+  if (call.signal.aborted) return call.signal.reason
+  return e instanceof OverLimit ? e : new TypeError('fetch failed', { cause: e })
+}
 
 /** `readBounded` for a body of a known `length`: refused before reading when over `max`. */
 async function readKnown(
@@ -300,11 +316,35 @@ async function readKnown(
     }
     const bytes = new Uint8Array(
       await Response.prototype.arrayBuffer.call(res).catch((e: unknown) => {
-        throw call.signal.aborted ? call.signal.reason : new TypeError('fetch failed', { cause: e })
+        throw failure(e, call)
       }),
     )
     if (bytes.byteLength > max) throw tooLarge(max)
     return bytes
+  } finally {
+    call.end()
+  }
+}
+
+/** The length `res` states, when the platform decodes no coding: its own read is then bounded, and the quickest. */
+function knownLength(res: Response): number | undefined {
+  const length = Number(res.headers.get('content-length') ?? Number.NaN)
+  return Number.isSafeInteger(length) && !res.headers.has('content-encoding') ? length : undefined
+}
+
+/** `res`'s body as text, within the same limits. */
+async function readText(res: Response, max: number, call: Call): Promise<string> {
+  const length = res.bodyUsed ? undefined : knownLength(res)
+  if (length === undefined || length > max)
+    return new TextDecoder().decode(await readBounded(res, max, call))
+  try {
+    const text = await Response.prototype.text.call(res)
+    // An answer that was made, not received, may state another length. A character takes three bytes at most.
+    if (text.length * 3 > max && new TextEncoder().encode(text).byteLength > max)
+      throw tooLarge(max)
+    return text
+  } catch (e) {
+    throw failure(e, call)
   } finally {
     call.end()
   }
@@ -317,10 +357,8 @@ async function readBounded(
   call: Call,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (res.bodyUsed) throw new TypeError('fetch: the body has already been read')
-  // A length known up front (and no coding the platform decodes): the platform's own read, at its speed.
-  const length = Number(res.headers.get('content-length') ?? Number.NaN)
-  if (Number.isSafeInteger(length) && !res.headers.has('content-encoding'))
-    return readKnown(res, length, max, call)
+  const length = knownLength(res)
+  if (length !== undefined) return readKnown(res, length, max, call)
   const body = res.body
   if (!body) {
     call.end()
@@ -332,7 +370,7 @@ async function readBounded(
   try {
     for (;;) {
       const step = await reader.read().catch((e: unknown) => {
-        throw call.signal.aborted ? call.signal.reason : new TypeError('fetch failed', { cause: e })
+        throw failure(e, call)
       })
       if (step.done) break
       size += step.value.byteLength
@@ -359,7 +397,7 @@ function bounded(res: Response, redirected: boolean, call: Call, max: number): R
   if (redirected) Object.defineProperty(res, 'redirected', { value: true })
   if (!res.body) call.end()
   const bytes = (): Promise<Uint8Array<ArrayBuffer>> => readBounded(res, max, call)
-  const text = async (): Promise<string> => new TextDecoder().decode(await bytes())
+  const text = (): Promise<string> => readText(res, max, call)
   const own = (name: string, value: () => Promise<unknown>): void => {
     Object.defineProperty(res, name, { value, configurable: true })
   }
@@ -401,6 +439,46 @@ async function intact(res: Response, integrity: string): Promise<Response> {
   return whole
 }
 
+/** What a call without headers of its own sends. Never changed: a redirect gets a copy (`follow`). */
+let standard: Headers | undefined
+
+/** The call's own headers, not those of a `Request` made from it: they name the type of its body, whose boundary the
+    next one's differs from. */
+function headersOf(input: RequestInfo | URL, init: RequestInit | undefined, body: Body): Headers {
+  const given = init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  if (!given && typeof body !== 'string') {
+    standard ??= new Headers({ 'user-agent': d.FETCH_USER_AGENT })
+    return standard
+  }
+  const headers = new Headers(given)
+  for (const h of CONNECTION_HEADERS) headers.delete(h)
+  // Fetch's type for a text body, which some platforms leave out.
+  if (typeof body === 'string' && !headers.has('content-type'))
+    headers.set('content-type', 'text/plain;charset=UTF-8')
+  // One `User-Agent` on every runtime, unless the call sets its own.
+  if (!headers.has('user-agent')) headers.set('user-agent', d.FETCH_USER_AGENT)
+  return headers
+}
+
+/** The methods Fetch takes as they are written. */
+const PLAIN_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+
+/** Whether a call says no more than a method, headers, a text body and a signal: nothing a `Request` must check. */
+function isPlain(input: RequestInfo | URL, init: RequestInit | undefined): boolean {
+  if (input instanceof Request) return false
+  if (!init) return true
+  if (Object.getPrototypeOf(init) !== Object.prototype) return false
+  for (const name of Object.keys(init)) {
+    const value: unknown = Reflect.get(init, name)
+    if (value === undefined || name === 'headers') continue
+    if (name === 'method' && typeof value === 'string' && PLAIN_METHODS.has(value)) continue
+    if (name === 'body' && (value === null || typeof value === 'string')) continue
+    if (name === 'signal' && (value === null || value instanceof AbortSignal)) continue
+    return false
+  }
+  return true
+}
+
 /** The method as Fetch normalizes it, refusing the ones it forbids. */
 function methodOf(request: Request): string {
   const m = request.method
@@ -419,31 +497,22 @@ export async function fetchWith(
   init?: RequestInit,
 ): Promise<Response> {
   const at = limits
-  const href = input instanceof Request ? input.url : String(input)
-  // The message the Rust runtime gives, not the platform's own (Bun's names no URL).
-  if (!URL.canParse(href)) throw new TypeError(`fetch: ${href} is not a valid URL`)
-  addressOf(href)
+  const address = addressOf(input instanceof Request ? input.url : String(input))
   // The platform checks the options here. This request itself goes out when its body is read once, and for a `Request`,
   // which may hold what cannot be read from it (Node's `dispatcher`).
-  const first = new Request(input, init)
-  let method = methodOf(first)
+  const plain = isPlain(input, init)
+  const first = plain ? undefined : new Request(input, init)
+  let method = first ? methodOf(first) : (init?.method ?? 'GET')
   let body = source(input, init)
   if (body !== null && (method === 'GET' || method === 'HEAD'))
     throw new TypeError(`fetch: a ${method} request cannot have a body`)
-  // The call's own headers, not `first`'s: those name the type of its body, whose boundary the next one's differs from.
-  let headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-  for (const h of CONNECTION_HEADERS) headers.delete(h)
-  // Fetch's type for a text body, which some platforms leave out.
-  if (typeof body === 'string' && !headers.has('content-type'))
-    headers.set('content-type', 'text/plain;charset=UTF-8')
-  // One `User-Agent` on every runtime, unless the call sets its own.
-  if (!headers.has('user-agent')) headers.set('user-agent', d.FETCH_USER_AGENT)
-  const options = optionsOf(input, init)
-  const follows = first.redirect === 'follow'
+  let headers = headersOf(input, init, body)
+  const options = first ? optionsOf(input, init) : {}
+  const follows = !first || first.redirect === 'follow'
   options.redirect = follows ? 'manual' : first.redirect
   // Checked here, on the last answer (`intact`). Bun's `Request` forgets it.
-  const integrity = first.integrity || init?.integrity
-  if (first.integrity) options.integrity = ''
+  const integrity = first?.integrity || init?.integrity
+  if (first?.integrity) options.integrity = ''
   const own = init?.signal
   const call = new Call(
     at.timeoutMs,
@@ -452,17 +521,18 @@ export async function fetchWith(
     send,
   )
   try {
-    let url = target(first.url, at)
+    let url = target(address, at)
     for (let hops = 0; ; hops++) {
       // A body that is read once goes in the caller's own request; a 307 or 308 then fails (`follow`).
       const res =
-        body === ONCE || (hops === 0 && input instanceof Request && body === null)
-          ? await call.exchange(url, first, { ...options, headers })
+        body === ONCE || (first && hops === 0 && input instanceof Request && body === null)
+          ? await call.exchange(url, first ?? url, { ...options, headers })
           : await call.exchange(url, url, { ...options, method, headers, body })
       // The answer is here: the origin's next call may go.
       call.free()
-      const location = locationOf(res.headers)
-      if (!follows || !REDIRECT_STATUSES.has(res.status) || location === null) {
+      const moved = follows && REDIRECT_STATUSES.has(res.status)
+      const location = moved ? locationOf(res.headers) : null
+      if (location === null) {
         const answer = bounded(res, hops > 0, call, at.responseBytes)
         return integrity ? await intact(answer, integrity) : answer
       }
@@ -472,7 +542,7 @@ export async function fetchWith(
       const next = follow(res.status, url, location, method, headers, body)
       // A socket is the first origin's (Bun).
       if (next.url.origin !== url.origin) Reflect.deleteProperty(options, 'unix')
-      url = target(next.url.href, at)
+      url = target(addressOf(next.url.href), at)
       ;({ method, headers, body } = next)
     }
   } catch (e) {

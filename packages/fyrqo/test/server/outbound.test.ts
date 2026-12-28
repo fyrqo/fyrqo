@@ -119,6 +119,18 @@ test('the request carries method, headers, body and the defaults', async () => {
   )
 })
 
+test('a text body gets its type, and a GET has none', async () => {
+  for (const body of ['b', '']) {
+    const got = (await (await fetch(`${base}/echo`, { method: 'POST', body })).json()) as object
+    expect(got).toMatchObject({ type: 'text/plain;charset=UTF-8', body })
+  }
+  for (const method of ['GET', 'HEAD'])
+    expect(await thrown(fetch(`${base}/echo`, { method, body: 'b' }))).toEqual({
+      name: 'TypeError',
+      message: `fetch: a ${method} request cannot have a body`,
+    })
+})
+
 test('an empty POST, a joined answer, and an address with a password', async () => {
   for (const method of ['POST', 'PUT', 'PATCH'])
     expect([method, await (await fetch(`${base}/length`, { method })).text()]).toEqual([
@@ -428,5 +440,52 @@ test('no retry by default (RFC 0031 §9): a failure the app sees is the only try
   } finally {
     busy.stop(true)
     closing.close()
+  }
+})
+
+test('text and JSON are read as the standard says, within the limit, whatever length is stated', async () => {
+  const real = globalThis.fetch
+  const answers = async (body: BodyInit, headers: Record<string, string> = {}) => {
+    globalThis.fetch = Object.assign(async () => new Response(body, { headers }), {
+      preconnect: () => {},
+    })
+    return fetch('http://made.test/')
+  }
+  const known = (length: number) => ({ 'content-length': String(length) })
+  try {
+    const marked = new TextEncoder().encode('\ufeff{"a":"ü"}')
+    for (const headers of [{}, known(marked.byteLength)]) {
+      expect(await (await answers(marked, headers)).json()).toEqual({ a: 'ü' })
+      const twice = await answers(marked, headers)
+      expect(await twice.text()).toBe('{"a":"ü"}')
+      expect(await thrown(twice.text())).toEqual({
+        name: 'TypeError',
+        message: 'fetch: the body has already been read',
+      })
+      expect((await thrown((await answers('no json', headers)).json())).name).toBe('SyntaxError')
+    }
+    configureFetch({ responseBytes: 9 })
+    // An answer that was made can state a length it does not have: the bytes count, not the characters.
+    for (const text of ['x'.repeat(10), 'ü'.repeat(5), '€€€€'])
+      expect(await thrown((await answers(text, known(1))).text()), text).toEqual({
+        name: 'TypeError',
+        message: 'fetch: the response is over 9 bytes (server.fetch.responseBytes)',
+      })
+    expect(await (await answers('€€€', known(9))).text()).toBe('€€€')
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test('a redirect to another origin leaves the headers of later calls as they are', async () => {
+  const other = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('there') })
+  try {
+    expect(await (await fetch(`${base}/to?302&http://127.0.0.1:${other.port}/`)).text()).toBe(
+      'there',
+    )
+    const after = (await (await fetch(`${base}/echo`)).json()) as { agent: string; type: unknown }
+    expect(after).toMatchObject({ agent: expect.stringMatching(/^fyrqo/i), type: null })
+  } finally {
+    other.stop(true)
   }
 })
