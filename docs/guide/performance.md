@@ -38,7 +38,7 @@ Bad numbers are here too. The tables are made from the [results in the repositor
 | Asks another server | Calls a server on the same machine that takes some milliseconds, and passes its JSON on |
 | Stays JavaScript | An endpoint with code that neither the Rust nor the Duoryn build can compile. Both pass the request on to the JavaScript beside them |
 
-- **The app has no options**, but for the adapter of Node and Deno. So Bun, Node, Deno and Rust leave a tenth of the processors free ([the reserve](/docs/deployment#capacity)). The bare servers and Duoryn use all of them. The processor time for a request does not depend on that.
+- **The app has no options**, but for the adapter of Node and Deno. So each of them leaves a tenth of the processors free ([the reserve](/docs/deployment#capacity)): new requests wait while the server uses more. The bare servers use all of them. The processor time for a request does not depend on that.
 - **The bare servers** are `Bun.serve`, `node:http`, `deno serve`, hyper on tokio, and `serveHttp` of Duoryn. They read the file from the disk for each request, and check the body by hand or with the JSON reader of the language. They have no other routes, headers or limits, so no framework reaches them in everything.
 - **All servers give the same answers.** Before it measures, the script compares the status, the body and the content type of every route, and stops when one differs. While it measures, an answer with another body counts as an error.
 - **The load** comes from the same machine, on processors of its own. Each connection sends its next request when it has the answer. So the times are those of a busy server, not of a single visitor.

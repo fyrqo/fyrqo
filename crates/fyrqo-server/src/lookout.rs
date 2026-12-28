@@ -227,7 +227,8 @@ mod tests {
     async fn a_route_that_waits_with_its_thread_needs_no_place() {
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
         tokio::spawn(async move {
-            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(20)));
+            // Long beside the time that it waits for a processor afterwards: another test keeps all of them busy.
+            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(500)));
             assert!(!computes(&usual) && usual.load(Relaxed) == WAITS);
             // It still leaves its thread to the others.
             let other = tokio::spawn(async {});
