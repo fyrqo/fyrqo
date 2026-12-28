@@ -6,7 +6,7 @@
  * It is a `Request` to an app (`instanceof`, every field and method). Only Node's own functions look inside of one:
  * `fetch` and `new Request` get the one that Node made (`takeLate`).
  */
-import { READDRESS_KEY } from '#config/keys-server'
+import { BODY_ERRORS_KEY, HEADER_KEY, READDRESS_KEY } from '#config/keys-server'
 import type { RequestBody } from './request-body.ts'
 import { standIn, takePlace } from './stand-in.ts'
 import { visitorRequest } from './visitor-request.ts'
@@ -17,9 +17,17 @@ const Native = globalThis.Request
 interface Source {
   readonly method: string
   readonly headers: () => Headers
+  /** One header as the client sent it, `null` for none, `undefined` where only `headers` can tell. */
+  readonly header: (name: string) => string | null | undefined
   readonly body: RequestBody | undefined
   /** Aborts when the visitor leaves. */
   readonly visitor: AbortController
+}
+
+/** What a failed read of the body is told as. */
+interface BodyErrors {
+  json(e: unknown): unknown
+  formData(e: unknown, request: Request, read: boolean): unknown
 }
 
 const isRequest = (value: unknown): value is Request => value instanceof Native
@@ -31,6 +39,7 @@ class LateRequest {
   #made: Request | undefined
   /** The whole body was read from the connection. */
   #read = false
+  #errors: BodyErrors | undefined
 
   constructor(url: string, source: Source) {
     this.#url = url
@@ -98,7 +107,27 @@ class LateRequest {
     return this.#text()
   }
   async json(): Promise<unknown> {
-    return JSON.parse(await this.#text())
+    try {
+      return JSON.parse(await this.#text())
+    } catch (e) {
+      throw this.#errors ? this.#errors.json(e) : e
+    }
+  }
+  async formData(): Promise<FormData> {
+    const read = this.bodyUsed
+    try {
+      return await this.#native().formData()
+    } catch (e) {
+      throw this.#errors ? this.#errors.formData(e, shown(this), read) : e
+    }
+  }
+  [BODY_ERRORS_KEY](errors: BodyErrors): void {
+    this.#errors = errors
+  }
+  /** The app may change `headers`, so they count from when they are there. */
+  [HEADER_KEY](name: string): string | null {
+    const sent = this.#headers ? undefined : this.#source.header(name)
+    return sent === undefined ? this.headers.get(name) : sent
   }
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
     return new Uint8Array(await this.#buffer())
@@ -112,7 +141,13 @@ class LateRequest {
     if (this.#made || this.#read) return new Native(url, this.#native())
     const source = this.#source
     this.#source = { ...source, body: undefined }
-    return shown(new LateRequest(url, { ...source, headers: () => new Headers(this.headers) }))
+    return shown(
+      new LateRequest(url, {
+        ...source,
+        headers: () => new Headers(this.headers),
+        header: (name) => this[HEADER_KEY](name),
+      }),
+    )
   }
 }
 

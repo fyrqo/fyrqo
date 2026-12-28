@@ -6,7 +6,7 @@
 
 import { lifecycleHeaders } from '#config/api'
 import { SCHEMA_LARGE_BODY } from '#config/defaults-schema'
-import { invalidJson, problemJson, statusTitle } from '#config/http'
+import { invalidJson, problemJson, sentHeader, statusTitle } from '#config/http'
 import { given, type Maybe, whenHere } from '#config/maybe'
 import {
   type After,
@@ -304,7 +304,7 @@ const codedBody = (coded: BodyRead, request: Request): ReadBody =>
       : { value: undefined, strings: false, unsupported: coded.unsupported }
 
 function builtIn(request: Request, schema: Resolved): Promise<ReadBody> {
-  const form = FORM.exec(request.headers.get('content-type') ?? '')
+  const form = FORM.exec(sentHeader(request, 'content-type') ?? '')
   if (!form) return request.text().then(jsonBody)
   return form[1]
     ? multipart(request, uploads(schema.json), schema.json).then((read) => ({

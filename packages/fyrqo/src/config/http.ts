@@ -5,6 +5,7 @@
  */
 
 import type { CookieOptions } from '#router'
+import { HEADER_KEY } from './keys-server.ts'
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
@@ -247,4 +248,15 @@ export function negotiate(accept: string | null | undefined, offered: readonly s
     }
   }
   return best
+}
+
+/**
+ * What `request.headers.get(name)` gives; `name` in small letters. The Node host makes the `Headers` of a request in
+ * JavaScript, each line of them checked again, and most requests are answered after a look at one or two.
+ */
+export function sentHeader(request: Request, name: string): string | null {
+  const own: unknown = Reflect.get(request, HEADER_KEY)
+  if (typeof own !== 'function') return request.headers.get(name)
+  const value: unknown = Reflect.apply(own, request, [name])
+  return typeof value === 'string' ? value : null
 }
