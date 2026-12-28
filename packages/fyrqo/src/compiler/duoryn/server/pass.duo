@@ -286,6 +286,11 @@ private fn returned(id: Int, keep: Bool) uses connect {
     let _ = if keep { keepConnection(id) } else { closeConnection(id) }
 }
 
+/// Begins an answer that is sent in parts: the visitor learns its length where the head says one.
+private fn begunStream(head: Head) -> Bool uses net {
+    return if head.chunked || head.length < 0 { startStream(head.status, head.kind) } else { startStream(head.status, head.kind, head.length) }
+}
+
 /// The answer whose head has come. An error in it closes the connection.
 private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Response> uses net, connect {
     var data = one.data
@@ -323,8 +328,7 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     if request.method == "HEAD" {
         returned(one.id, head.keep && one.whole)
         // Its length is told, and no byte of it is sent.
-        if !head.chunked && head.length >= 0 && head.length <= DUORYN_WHOLE { return Ok(Response { status: head.status, contentType: head.kind, body: bytes(head.length) }) }
-        let _ = startStream(head.status, head.kind)
+        let _ = begunStream(head)
         return Ok(Response { status: head.status, body: "" })
     }
     if !head.chunked && head.length <= DUORYN_WHOLE {
@@ -332,7 +336,7 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
         returned(one.id, head.keep && one.whole)
         return Ok(Response { status: head.status, contentType: head.kind, body: body })
     }
-    if !startStream(head.status, head.kind) { return Err(GONE) }
+    if !begunStream(head) { return Err(GONE) }
     match parts(one.id, first, head.length, head.chunked, DUORYN_LONGEST) {
         Ok(_done) { returned(one.id, head.keep && one.whole) }
         Err(reason) {
