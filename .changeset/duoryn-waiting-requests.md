@@ -24,3 +24,5 @@ request. Before, it got the common ones and those whose names stood in the code 
 
 Changes (Servers): with `--runtime duoryn`, the headers of one answer take up to 32 KB, where it was 8 KB. The 502 for an
 answer with more has none of them. Before, it could have some, cookies included.
+
+Changes (Servers): with `--runtime duoryn`, `server.limits.bodyBytes` counts up to 1 GB. It was 256 MB at most.

@@ -42,7 +42,7 @@ An app without a `duo:` import needs no compiler, and its build is the same as b
 
 ## The compiler
 
-Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. A [server in Duoryn](#a-server-in-duoryn) needs 0.16.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
+Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. A [server in Duoryn](#a-server-in-duoryn) needs 0.17.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
 
 1. `duoryn.compiler` in the config, a path from the project's folder
 2. the environment variable `FYRQO_DUORYN`
@@ -232,9 +232,9 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **When something fails.** A compiled endpoint that crashes stops one process of the program, and the others go on. The visitor gets a 500. One that never ends is stopped after `server.limits.requestTimeout`, with a 504. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
-**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the memory that the server may use: a quarter of it, which is about 1,990 requests for each GB, at least 256 and at most 6,371. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. WebSockets and event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes about 90 to 115 KB beside what the app needs for it. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
+**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the machine or the container: as many as fit into a quarter of the memory, which is about 1,990 requests for each GB, and into half of the processes that the system allows (`ulimit -u`, the `pids` limit of a container), and at least 256. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes none of these places, only two of the files that the system lets the server open (`ulimit -n`). An eighth of those stays free for requests, and the next WebSocket gets a 503. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set, up to 512. When long calculations hold all of these places, other processes stand in for them, a few more each time. With 32 workers and 64 calculations that never end, other requests waited half a second once. With 256 of them at the same moment some waited 13 seconds. Each such calculation ends when its time is over. More workers answer more short requests beside many long calculations. Fewer answer more evenly when all processors are busy, as they share them.
+`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. When long calculations hold all of these places, other processes stand in for them, a few more each time. With 32 workers and 64 calculations that never end, other requests waited half a second once. With 256 of them at the same moment some waited 13 seconds. Each such calculation ends when its time is over. More workers answer more short requests beside many long calculations. Fewer answer more evenly when all processors are busy, as they share them.
 
 Requests a second for small JSON with 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time:
 
@@ -252,7 +252,7 @@ The [workers](/docs/deployment#capacity) of the server are the processes with th
 
 - An event stream ends after a day at the latest.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
-- The headers of one answer take up to 32 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
+- The headers of one answer take up to 32 KB, its cookies included, and a request body up to 1 GB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
 - `server.limits.connections` counts nothing here.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
