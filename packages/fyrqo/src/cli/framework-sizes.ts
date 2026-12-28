@@ -67,7 +67,9 @@ export const BUDGETS = {
   // +46 B, 6,673 → 6,719 B.
   // 6.57 KB until an `ErrorBoundary` took the errors of expressions that stand beside another child: +55 B,
   // 6,692 → 6,747 B.
-  runtime: 6.59 * 1024,
+  // 6.59 KB until a component was made once wherever it stands, and what changes in it followed apart from the place
+  // around it: +103 B, 6,747 → 6,850 B.
+  runtime: 6.7 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.

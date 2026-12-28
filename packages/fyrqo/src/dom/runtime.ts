@@ -10,6 +10,7 @@ import {
   runWithOwner,
   untrack,
 } from '#core'
+import { changes, parts } from '#core/flow'
 import { trustedHTML } from './trusted.ts'
 
 type Value = unknown
@@ -483,7 +484,7 @@ export function insert(
   /** What follows an empty place. */
   let after: Node | null = null
   const here = (n?: Node | null): n is Node => n?.parentNode === parent
-  const run = (): void => {
+  const draw = (value: Value): void => {
     const outer = left
     left = own
     try {
@@ -522,8 +523,25 @@ export function insert(
       own = null
     }
   }
-  if (reactive(value) || Array.isArray(value)) effect(run)
-  else run()
+  /** What changes in there is drawn again by itself, and makes nothing around it anew. */
+  const show = (value: Value): void => {
+    const all = parts(value)
+    if (changes(all)) effect(() => draw(all))
+    else draw(all)
+  }
+  if (reactive(value))
+    effect(() => {
+      const outer = left
+      left = own
+      let now: Value
+      try {
+        now = typeof value === 'function' ? value() : value.value
+      } finally {
+        left = outer
+      }
+      show(now)
+    })
+  else show(value)
 }
 
 const classValue = (v: Value): Value =>
