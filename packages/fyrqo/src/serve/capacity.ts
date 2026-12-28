@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers'
-import { CAPACITY_LATE, CAPACITY_TURN, LOOP_TURN } from '#config/defaults'
+import { CAPACITY_LATE, CAPACITY_TURN, LOOP_TURN, SERVER_QUEUE } from '#config/defaults'
 import { errorJson } from '#config/http'
 
 /** A request in the queue. */
@@ -39,6 +39,12 @@ export class Capacity {
   #starting = false
   /** When the loop has its next pause, while `#slow`. */
   #pause = 0
+  /** How many start in a row, while `#slow`, and when the last one that has ended did. */
+  #batch = 1
+  #ended = 0
+  /** Requests that started since the last measurement, and when that was. */
+  #started = 0
+  #measured = performance.now()
   /** The part of the time in which requests start: below 1, new ones wait in between. */
   #work = 1
   /** Since when they start. */
@@ -53,20 +59,24 @@ export class Capacity {
   /** The server has stopped: nobody waits any more. */
   #closed = false
   readonly target: number
-  readonly queue: number
+  /** Requests that may wait at once. */
+  #room: number
+  readonly #grows: boolean
   /** `server.limits.requests`; `Infinity` without. */
   readonly most: number
   /** How long (ms) one waits at most. */
   readonly patience: number
 
+  /** Without a `queue`, as many may wait as have their turn within `patience`, and at least `SERVER_QUEUE`. */
   constructor(
     reserve: number,
-    queue: number,
+    queue?: number,
     most = Number.POSITIVE_INFINITY,
     patience = Number.POSITIVE_INFINITY,
   ) {
     this.target = 1 - reserve
-    this.queue = queue
+    this.#room = queue ?? SERVER_QUEUE
+    this.#grows = queue === undefined
     this.most = most
     this.#limit = most
     this.patience = patience
@@ -78,6 +88,10 @@ export class Capacity {
   /** Whether new requests may have to wait. */
   get holds(): boolean {
     return this.#work < 1 || this.#slow || this.limit < this.most
+  }
+  /** Requests that may wait at once. */
+  get queue(): number {
+    return this.#room
   }
   get running(): number {
     return this.#running
@@ -94,11 +108,12 @@ export class Capacity {
     const free = !(this.#work < 1 && this.#pauses()) && this.#running < this.limit
     if (free && !this.#slow) {
       this.#running++
+      this.#started++
       return true
     }
     // The next one to start waits for no slot.
     const next = this.#slow && free ? 1 : 0
-    if (this.#closed || this.#waiting.size >= Math.max(this.queue, next)) return false
+    if (this.#closed || this.#waiting.size >= Math.max(this.#room, next)) return false
     return new Promise<boolean>((answer) => {
       const waiting: Waiting = { request, since: performance.now(), answer }
       this.#waiting.add(waiting)
@@ -146,6 +161,7 @@ export class Capacity {
   /** A request that `admit` let in has finished. */
   release(): void {
     this.#running--
+    if (this.#slow) this.#ended = performance.now()
     this.#wake()
   }
 
@@ -169,6 +185,7 @@ export class Capacity {
    * whatever `thread` says. When it is late all the same, they are too much for it once they run, and half as many may.
    */
   adjust(share: number, thread = 0, late = 0): void {
+    this.#measure()
     // Late says it by itself: beside other programs a thread that never rests has less than its core.
     const slow = late > CAPACITY_LATE
     const busy = slow || thread > this.target
@@ -212,6 +229,15 @@ export class Capacity {
     this.#wake()
   }
 
+  /** By how many have started lately: so many have their turn before their time is over. */
+  #measure(): void {
+    const now = performance.now()
+    const each = this.#started / Math.max(1, now - this.#measured)
+    if (this.#grows) this.#room = Math.max(SERVER_QUEUE, Math.floor(each * this.patience))
+    this.#started = 0
+    this.#measured = now
+  }
+
   /**
    * Whether new ones wait now: after `CAPACITY_TURN` milliseconds with its part of work, for as long as the share asks
    * for. Requests that computed for longer than that are followed by a longer pause.
@@ -243,19 +269,36 @@ export class Capacity {
     const [next] = this.#waiting
     if (!next) return false
     this.#running++
+    this.#started++
     this.#tell(next, true)
     return true
   }
 
-  /** Lets in one after the other, `LOOP_TURN` milliseconds of them in a row, then the event loop has a pause. */
+  /**
+   * Lets in a few in a row, `LOOP_TURN` milliseconds of them, then the event loop has a pause. It begins with one, and
+   * twice as many follow while they take little: a turn of the loop looks at all connections, which can take longer than
+   * many quick requests.
+   */
   #startSlowly(): void {
     if (this.#starting) return
     this.#starting = true
     const start = (): void => {
       this.#starting = false
-      if (this.#start()) this.#startSlowly()
+      const [from, running] = [performance.now(), this.#running]
+      let started = 0
+      while (started < this.#batch && this.#start()) started++
+      if (started === 0) return
+      this.#starting = true
+      // What they compute comes before the next turn: only then the time tells whether more fit.
+      setImmediate(() => {
+        this.#starting = false
+        const took = (this.#running > running ? performance.now() : this.#ended) - from
+        if (took > LOOP_TURN) this.#batch = 1
+        else if (took < LOOP_TURN / 4 && started === this.#batch) this.#batch *= 2
+        this.#startSlowly()
+      })
     }
-    // What the last one computes comes before the next turn: only then the time tells whether another one fits.
+    // What came before has its turn first.
     setImmediate(() => {
       if (performance.now() < this.#pause) start()
       // Not a turn only: Deno's loop needs several to take a connection and read from it.

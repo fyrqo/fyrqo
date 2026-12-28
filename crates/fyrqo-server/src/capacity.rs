@@ -187,7 +187,9 @@ pub struct Capacity {
     /// Requests that are starting, while `slow`; at most `workers`.
     starting: AtomicUsize,
     workers: AtomicUsize,
-    queue: usize,
+    /// Requests that may wait at once. It `grows` without a `server.queue`: as many as have their turn within `patience`.
+    queue: AtomicUsize,
+    grows: bool,
     /// How long one waits at most (`server.queueTime`).
     patience: Duration,
     target: f64,
@@ -251,7 +253,8 @@ impl Capacity {
             ended: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),
             workers: AtomicUsize::new(1),
-            queue,
+            queue: AtomicUsize::new(queue),
+            grows: false,
             patience: Duration::MAX,
             target: 1.0 - reserve,
         }
@@ -272,8 +275,11 @@ impl Capacity {
             most => usize::try_from(most).unwrap_or(usize::MAX),
         };
         let patience = Duration::from_millis(options.queue_time.unwrap_or(d::SERVER_QUEUE_TIME).max(1));
-        (reserve > 0.0 || most < usize::MAX)
-            .then(|| Capacity { patience, ..Capacity::new(reserve, queue).with_most(most) })
+        (reserve > 0.0 || most < usize::MAX).then(|| Capacity {
+            patience,
+            grows: options.queue.is_none(),
+            ..Capacity::new(reserve, queue).with_most(most)
+        })
     }
 
     pub fn limit(&self) -> usize {
@@ -298,14 +304,14 @@ impl Capacity {
             }
             let free = self.starts.load(Ordering::SeqCst) > 0 && self.running() < self.limit();
             // Who has left keeps nobody out of the queue. All of them go at once, so that few requests look through it.
-            if q.len() >= self.queue && self.left.swap(0, Ordering::SeqCst) > 0 {
+            if q.len() >= self.queue.load(Ordering::SeqCst) && self.left.swap(0, Ordering::SeqCst) > 0 {
                 q.retain(|tx| !tx.is_closed());
             }
             // The next one to start waits for no slot.
             if self.closed.load(Ordering::SeqCst) {
                 return None;
             }
-            if q.len() >= self.queue.max(usize::from(free)) {
+            if q.len() >= self.queue.load(Ordering::SeqCst).max(usize::from(free)) {
                 return None;
             }
             let (tx, rx) = oneshot::channel();
@@ -345,6 +351,14 @@ impl Capacity {
     /// Takes a free slot, unless requests start slowly.
     fn start_at_once(&self) -> bool {
         !self.slow.load(Ordering::SeqCst) && self.begin(self.limit())
+    }
+
+    /// So many requests have their turn in a second.
+    fn turns(&self, each_second: f64) {
+        if self.grows {
+            let all = each_second * self.patience.as_secs_f64();
+            self.queue.store((all as usize).max(d::SERVER_QUEUE as usize), Ordering::SeqCst);
+        }
     }
 
     /// How many requests have started of the `given` ones.
@@ -644,6 +658,19 @@ mod tests {
         assert!(c.admit().now_or_never().flatten().is_some(), "who has gone is in nobody's way");
         drop(held);
         assert_eq!(c.running(), 0);
+    }
+
+    #[tokio::test]
+    async fn as_many_wait_as_have_their_turn_in_time_unless_the_app_says_how_many() {
+        let own = ServeOptions { queue: Some(5), ..Default::default() };
+        let queues = [ServeOptions::default(), own].map(|options| {
+            let c = Capacity::from_options(&options).unwrap();
+            [100_000.0, 1.0].map(|each_second| {
+                c.turns(each_second);
+                c.queue.load(Ordering::SeqCst)
+            })
+        });
+        assert_eq!(queues, [[500_000, 1024], [5, 5]]);
     }
 
     #[tokio::test]

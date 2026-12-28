@@ -27,7 +27,6 @@ import {
   PROFILE_TOKEN_ENV,
   READY_PATH,
   REQUEST_ID_HEADER,
-  SERVER_QUEUE,
   SERVER_QUEUE_TIME,
   SERVER_RESERVE,
   SHUTDOWN_TIMEOUT,
@@ -293,7 +292,7 @@ export function serverWith(
     (requests > 0 || (reserve > 0 && internals.cpu)
       ? new Capacity(
           reserve,
-          options.queue ?? SERVER_QUEUE,
+          options.queue,
           requests || undefined,
           options.queueTime ?? SERVER_QUEUE_TIME,
         )

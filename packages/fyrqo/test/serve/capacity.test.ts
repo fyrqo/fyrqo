@@ -201,6 +201,51 @@ describe('admission (RFC 0026)', () => {
     expect(await late).toBe(true)
   })
 
+  test('without `queue` as many may wait as have their turn in time, and with it so many', async () => {
+    const sizes = async (queue?: number) => {
+      const c = new Capacity(0.1, queue, undefined, 5000)
+      for (let i = 0; i < 5000; i++) {
+        c.admit()
+        c.release()
+      }
+      await Bun.sleep(10)
+      c.adjust(0.5)
+      const quick = c.queue
+      await Bun.sleep(10)
+      c.adjust(0.5)
+      return [quick, c.queue]
+    }
+    const [quick = 0, idle] = await sizes()
+    expect(quick).toBeGreaterThan(5000)
+    expect(idle).toBe(1024)
+    expect(await sizes(5)).toEqual([5, 5])
+  })
+
+  test('a late server starts more in a row the quicker they are, and one that computes for long alone', async () => {
+    const turns = async (each: number): Promise<number[]> => {
+      const c = new Capacity(0.1, 1000)
+      c.adjust(0.1, 1, 1500)
+      let row = 0
+      const rows: number[] = []
+      const all = Array.from({ length: 40 }, async () => {
+        await c.admit()
+        row++
+        const from = performance.now()
+        while (performance.now() - from < each);
+        c.release()
+        setImmediate(() => {
+          if (row > 0) rows.push(row)
+          row = 0
+        })
+      })
+      await Promise.all(all)
+      await Bun.sleep(5)
+      return rows
+    }
+    expect(Math.max(...(await turns(0)))).toBeGreaterThan(8)
+    expect(Math.max(...(await turns(12)))).toBe(1)
+  })
+
   test('memory: above the limit fewer run the fuller it is, and nobody waits when it has room again', async () => {
     const c = new Capacity(0.1, 100)
     for (let i = 0; i < 40; i++) c.admit()

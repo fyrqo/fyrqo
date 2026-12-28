@@ -63,6 +63,11 @@ impl Pace {
         self.rate = self.all * beside(others, self.target);
     }
 
+    /// How many requests there is time for in a second, by what one costs.
+    pub fn each_second(&self) -> f64 {
+        self.rate * self.started / self.spent.max(f64::MIN_POSITIVE)
+    }
+
     /// `used` seconds of CPU time in the last `wall`, in which so many requests started.
     pub fn look(&mut self, used: f64, wall: Duration, started: i64) -> Step {
         // The next moment is about as long as this one: the system's timer says how long.
@@ -78,7 +83,7 @@ impl Pace {
             self.rest = 0.0;
             return Step::Open;
         }
-        let room = (part - self.debt) * self.started / self.spent.max(f64::MIN_POSITIVE) + self.rest;
+        let room = (part - self.debt) / self.rate * self.each_second() + self.rest;
         let starts = room.floor().max(0.0);
         self.rest = (room - starts).clamp(0.0, 1.0);
         Step::Starts(starts as i64)
