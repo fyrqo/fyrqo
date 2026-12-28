@@ -38,17 +38,19 @@ async function upstream(res: ServerResponse): Promise<void> {
 
 const failed = (res: ServerResponse) => (): void => send(res, 502, JSON_TYPE, '"failed"')
 
-const routes: Record<string, (req: IncomingMessage, res: ServerResponse) => unknown> = {
-  '/hello': (_, res) => send(res, 200, JSON_TYPE, hello('world')),
-  '/orders': posted,
-  '/rows': (_, res) => send(res, 200, HTML_TYPE, rows()),
-  '/notes.txt': (_, res) => send(res, 200, TEXT_TYPE, notes()),
-  '/upstream': (_, res) => upstream(res).catch(failed(res)),
-  '/script': (_, res) => send(res, 200, JSON_TYPE, hello('script')),
-}
+const routes = new Map<string, (req: IncomingMessage, res: ServerResponse) => unknown>(
+  Object.entries({
+    '/hello': (_, res) => send(res, 200, JSON_TYPE, hello('world')),
+    '/orders': posted,
+    '/rows': (_, res) => send(res, 200, HTML_TYPE, rows()),
+    '/notes.txt': (_, res) => send(res, 200, TEXT_TYPE, notes()),
+    '/upstream': (_, res) => upstream(res).catch(failed(res)),
+    '/script': (_, res) => send(res, 200, JSON_TYPE, hello('script')),
+  }),
+)
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
-  const route = routes[req.url ?? '']
+  const route = routes.get(req.url ?? '')
   if (route) route(req, res)
   else send(res, 404, JSON_TYPE, '{}')
 }
