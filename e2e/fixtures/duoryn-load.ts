@@ -120,7 +120,6 @@ export function loadTests<S extends Started>(
     const streams = visits(server.url, 1000, '/api/open')
     await until(() => streams.every(({ got }) => got().includes('data: open')), 'all are open')
     expect(await small(server.url)).toBeLessThan(500)
-    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
     expect(processes(program)).toBeGreaterThan(1000)
     for (const { socket } of streams) socket.destroy()
     // It ends what it needs no more by and by.
@@ -161,11 +160,14 @@ export function loadTests<S extends Started>(
     const endless = visits(server.url, 2 * WORKERS, '/api/endless')
     await Bun.sleep(1000)
     expect(await small(server.url)).toBeLessThan(1000)
-    // The first requests of a route: only its first answer says that it is quick.
-    const first = await Promise.all(visits(server.url, 20, '/api/new').map(({ whole }) => whole))
-    for (const { text, ms } of first) {
-      expect(text).toStartWith('HTTP/1.1 200')
-      expect(ms).toBeLessThan(1000)
+    // No first request waits behind them: neither those of a route that is new to the program, whose first answer says that
+    // it is quick, nor those that the JavaScript answers.
+    for (const path of ['/api/new', '/api/who']) {
+      const first = await Promise.all(visits(server.url, 20, path).map(({ whole }) => whole))
+      for (const { text, ms } of first) {
+        expect(text).toStartWith('HTTP/1.1 200')
+        expect(ms).toBeLessThan(1000)
+      }
     }
     expect((await fetch(`${server.url}/api/deep`)).status).toBe(500)
     expect((await fetch(`${server.url}/api/who`)).status).toBe(200)

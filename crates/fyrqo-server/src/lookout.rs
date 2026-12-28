@@ -101,32 +101,34 @@ pub(crate) fn computes(usual: &AtomicU32) -> bool {
     time == 0 || time > micros(SLOW) && time != WAITS
 }
 
-/// Runs a piece of a route's work. `usual`: the microseconds that it takes as a rule, 0 for a new one. Another thread takes
-/// the place of one that takes long, or that is new, and `clocks` counts what it uses.
+/// Runs a piece of a route's work. `usual`: the microseconds that it computes as a rule, 0 for a new one. Another thread
+/// takes the place of one that takes long, or that is new, and `clocks` counts what it uses.
 ///
-/// Each piece moves the time by an eighth, so one that was only interrupted makes no quick route slow.
+/// Each piece moves the time by an eighth. That of a quick one is measured by the clock, though other threads and programs
+/// may have had the processor meanwhile: it leads to `SLOW` at most, where the next piece is measured exactly.
 pub(crate) fn compute(usual: &AtomicU32, clocks: &Clocks, call: &mut dyn FnMut()) {
-    let before = usual.load(Relaxed);
-    let over = (before == 0 || before > micros(SLOW)) && has_others();
+    let (before, slow) = (usual.load(Relaxed), micros(SLOW));
+    let over = (before == 0 || before >= slow) && has_others();
     let started = Instant::now();
-    let awake = if over { tokio::task::block_in_place(|| clocks.count(call)) } else { call_and(call) };
+    let exact = if over { tokio::task::block_in_place(|| clocks.count(call)) } else { call_and(call) };
     let took = started.elapsed();
-    let time = micros(awake.unwrap_or(took));
+    let time = micros(exact.map_or(took, |(used, _)| used));
     let next = match before {
-        _ if took > SLOW && awake.is_some_and(|awake| awake < took / 8) => WAITS,
-        // One that waited may only have been interrupted: a quick piece says so.
+        _ if took > SLOW && exact.is_some_and(|(used, waited)| used + waited < took / 8) => WAITS,
         0 | WAITS => time.max(1),
+        _ if before == slow && exact.is_some() => time.max(1),
         _ if time > before => before + before / 8 + 1,
         _ => (before - before / 8).max(1),
     };
+    let next = if over || next == WAITS { next } else { next.min(slow) };
     // Every worker reads it: a quick answer of a quick route writes nothing.
-    if before == 0 || before.max(time) > micros(SLOW) / 4 {
+    if before == 0 || before.max(time) > slow / 4 {
         usual.store(next, Relaxed);
     }
 }
 
 /// Without a clock of its own.
-fn call_and(call: &mut dyn FnMut()) -> Option<Duration> {
+fn call_and(call: &mut dyn FnMut()) -> Option<(Duration, Duration)> {
     call();
     None
 }
@@ -188,6 +190,10 @@ mod tests {
                 compute(&usual, &clocks, &mut || spin(2));
             }
             assert!(computes(&usual));
+            // It has waited often, and hardly computed.
+            let new = AtomicU32::new(micros(SLOW));
+            compute(&new, &clocks, &mut || ());
+            assert!(new.load(Relaxed) < 100);
         })
         .await
         .unwrap();
@@ -209,8 +215,8 @@ mod tests {
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
-                    let (start, awake) = (Instant::now(), clocks.count(|| spin(200)).unwrap());
-                    assert!(awake > start.elapsed() / 2, "{awake:?}");
+                    let (start, (used, waited)) = (Instant::now(), clocks.count(|| spin(200)).unwrap());
+                    assert!(used + waited > start.elapsed() / 2, "{used:?} {waited:?}");
                 });
             }
         });

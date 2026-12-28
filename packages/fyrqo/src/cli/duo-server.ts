@@ -405,6 +405,7 @@ export function serverMain(
   const matched = sorted.map(partsOf)
   const runners: string[] = []
   const lasts = lastingIn(code)
+  const mine: string[] = []
   const cases = sorted.flatMap((pattern, i) => {
     const file = routes.find((route) => route.pattern === pattern)?.file
     const methods = endpoints
@@ -416,13 +417,13 @@ export function serverMain(
         const all = isRecord(schemas) ? schemas : {}
         const time = { timeout, lasts: lasts(endpoint.name) }
         runners.push(runner(name, endpoint, all, roots, sure, uses, time))
-        return `${text(method)}${method === 'GET' ? ', "HEAD"' : ''} { return Ok(Some(${name}(asked, request)?)) }`
+        const asks = method === 'GET' ? '"GET", "HEAD"' : text(method)
+        return { asks, call: `${asks} { return Ok(Some(${name}(asked, request)?)) }` }
       })
-    return methods.length
-      ? [
-          `        ${i} { match request.method { ${methods.join(' ')} else { return Ok(None<Answer>()) } } }`,
-        ]
-      : []
+    if (!methods.length) return []
+    mine.push(`${i} { [${methods.map(({ asks }) => asks).join(', ')}].contains(method) }`)
+    const calls = methods.map(({ call }) => call).join(' ')
+    return [`        ${i} { match request.method { ${calls} else { return Ok(None<Answer>()) } } }`]
   })
   const titles = Object.entries(STATUS_TITLES).map(
     ([status, title]) => `${status} { ${text(title)} }`,
@@ -453,6 +454,9 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
     return failure(status, title(status), detail).response
 }
 
+/// Whether an endpoint in this program answers. The JavaScript has the others.
+private fn isMine(route: Int, method: Text) -> Bool { return match route { ${mine.join(' ')} else { false } } }
+
 /// The answer of an endpoint in this program, or none where the JavaScript has it.
 private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
     match route {
@@ -465,14 +469,14 @@ ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
+    if !isMine(route, request.method) { return inTurn(request) }
     var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
-    let awake = if TARGET > 0 { awakeBefore(route) } else { 0 }
+    let since = if TARGET > 0 { awakeBefore(route) } else { emptyList<Int>() }
     let made = called(route, asked, request)
-    let ran = match made { Ok(one) { one.isSome() } Err(_reason) { true } }
-    if TARGET > 0 { hasTaken(route, slow, begun, awake, ran) }
+    if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
         Ok(one) { match one { Some(response) { return own(request, response) } None { return inTurn(request) } } }
         // A cut may go through a character, and only the JavaScript has halves of one.

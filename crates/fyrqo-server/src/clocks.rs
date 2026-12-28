@@ -65,9 +65,9 @@ impl Clocks {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `call` on this thread, and counts what it uses. Gives that and the time it waited for a processor: all but
-    /// what it slept. `None` where the system does not say it.
-    pub fn count(&self, call: impl FnOnce()) -> Option<Duration> {
+    /// Runs `call` on this thread, and counts what it uses. Gives that, and the time it waited for a processor: the rest
+    /// it slept. `None` where the system does not say it.
+    pub fn count(&self, call: impl FnOnce()) -> Option<(Duration, Duration)> {
         let Some((clock, begun)) = thread::this().and_then(|clock| Some((clock, thread::seconds(clock)?))) else {
             call();
             return None;
@@ -78,7 +78,8 @@ impl Clocks {
         call();
         drop(ends);
         let used = Duration::from_secs_f64((thread::seconds(clock)? - begun).max(0.0));
-        Some(used + thread::waited().zip(waited).map_or(Duration::ZERO, |(now, before)| now.saturating_sub(before)))
+        let waited = thread::waited().zip(waited).map_or(Duration::ZERO, |(now, before)| now.saturating_sub(before));
+        Some((used, waited))
     }
 
     /// The seconds that all of them have used until now.
