@@ -178,8 +178,11 @@ export type Value =
   | SetCookie
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
-  /** Code that has no operation here yet: the Rust of it. `waits`: where it waits for something. */
-  | { op: 'rust'; code: string; waits?: number }
+  /**
+   * Code that has no operation here yet: the Rust of it. `waits`: where it waits for something. `writes`: of HTML, the
+   * statements that write it into the page that it is in (`rust/markup.ts`).
+   */
+  | { op: 'rust'; code: string; waits?: number; writes?: string }
 
 /** The parts of a request. `path` and `method` have no name. */
 export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'method'

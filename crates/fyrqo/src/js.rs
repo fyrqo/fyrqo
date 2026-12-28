@@ -18,6 +18,7 @@ mod items;
 mod json;
 mod keyed;
 mod module;
+mod number;
 mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
@@ -30,10 +31,12 @@ pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use fields::{Fields, Key};
 pub use items::Items;
-pub(crate) use json::{as_it_is, read_body, write_json_string, write_number};
+pub(crate) use json::{as_it_is, read_body, write_json_string};
 pub use json::{from_json, from_json_with, json_parse, parse};
 pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};
+pub use number::number_to_string;
+pub(crate) use number::write_number;
 pub use part::Str;
 #[cfg(any(feature = "patterns", test))]
 pub use pattern::{Pattern, Replacing, groups};
@@ -227,6 +230,16 @@ impl Value {
             Value::Error(e) => e.to_string(),
             Value::Url(u) => u.href(),
             Value::Children(c) => c.value.to_js_string(),
+        }
+    }
+
+    /// ToString at the end of `out`, which most values need no text of their own for.
+    #[inline]
+    pub(crate) fn write_text(&self, out: &mut String) {
+        match self {
+            Value::Number(n) => write_number(out, *n),
+            Value::String(s) | Value::Html(s) => out.push_str(s),
+            other => out.push_str(&other.to_js_string()),
         }
     }
 
@@ -466,20 +479,6 @@ impl<T: Into<Value>> From<Vec<T>> for Value {
 /// `Number.isSafeInteger`: whole, and no other whole number has the same `f64`.
 pub fn is_safe_integer(n: f64) -> bool {
     n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0
-}
-
-/// `Number.prototype.toString()` (ECMAScript Number::toString).
-pub fn number_to_string(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".into();
-    }
-    if n.is_infinite() {
-        return if n > 0.0 { "Infinity".into() } else { "-Infinity".into() };
-    }
-    if n == 0.0 {
-        return "0".into();
-    }
-    ryu_js::Buffer::new().format(n).to_string()
 }
 
 /// StringToNumber: trims whitespace; `''` → 0; hex/octal/binary prefixes; otherwise decimal.
@@ -760,12 +759,13 @@ pub fn nullish(a: Value, b: impl FnOnce() -> Value) -> Value {
 
 /// Template literal: `` `a${x}b` ``.
 pub fn template(parts: &[&str], values: &[Value]) -> Value {
-    let mut s = String::from(parts.first().copied().unwrap_or(""));
-    for (i, v) in values.iter().enumerate() {
-        s.push_str(&v.to_js_string());
-        s.push_str(parts.get(i + 1).copied().unwrap_or(""));
-    }
-    Value::str(s)
+    text::drafted(|s| {
+        s.push_str(parts.first().copied().unwrap_or(""));
+        for (i, v) in values.iter().enumerate() {
+            v.write_text(s);
+            s.push_str(parts.get(i + 1).copied().unwrap_or(""));
+        }
+    })
 }
 
 /* ---------------------------------------------------------------- methods */
@@ -1427,7 +1427,7 @@ pub enum Item {
 pub fn iterable(v: &Value) -> crate::Result<Value> {
     match v {
         Value::Array(_) => Ok(v.clone()),
-        Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::String(s) => Ok(Value::array(s.chars().map(text::of_char).collect())),
         Value::Children(c) => iterable(&c.value),
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(thrown("TypeError", format!("{} is not iterable", v.to_js_string())))
@@ -1450,8 +1450,14 @@ pub fn spread_array(items: Vec<Item>) -> Value {
     for item in items {
         match item {
             Item::One(v) => out.push(v),
-            Item::Many(Value::String(s)) => out.extend(s.chars().map(|c| Value::str(c.to_string()))),
-            Item::Many(v) => out.extend(v.items().iter().cloned()),
+            Item::Many(Value::String(s)) => out.extend(s.chars().map(text::of_char)),
+            Item::Many(Value::Array(list)) => match Arc::try_unwrap(list) {
+                // Made for this spread, as the letters of a text are: nobody else has it.
+                Ok(mut list) if out.is_empty() => out = std::mem::take(&mut *list),
+                Ok(mut list) => out.append(&mut list),
+                Err(list) => out.extend(list.iter().cloned()),
+            },
+            Item::Many(_) => {}
         }
     }
     Value::array(out)
@@ -1935,23 +1941,6 @@ mod tests {
             assert_eq!(n, text.parse::<f64>().unwrap(), "{text}");
         }
         assert_eq!(number_to_string(parse("123456789012345680000").unwrap().to_number()), "123456789012345680000");
-    }
-
-    #[test]
-    fn numbers_print_like_js() {
-        for (n, s) in [
-            (1.0, "1"),
-            (-0.0, "0"),
-            (0.1 + 0.2, "0.30000000000000004"),
-            (1e21, "1e+21"),
-            (1e-7, "1e-7"),
-            (123_456_789.0, "123456789"),
-            (f64::NAN, "NaN"),
-            (f64::NEG_INFINITY, "-Infinity"),
-            (2.5, "2.5"),
-        ] {
-            assert_eq!(number_to_string(n), s);
-        }
     }
 
     #[test]

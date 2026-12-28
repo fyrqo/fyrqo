@@ -670,7 +670,7 @@ export class Emitter {
         return this.call(e, scope)
       case 'JSXElement':
       case 'JSXFragment':
-        return leaf(jsx(this, e, scope))
+        return jsx(this, e, scope)
       case 'AwaitExpression':
         return this.awaitExpr(e, scope)
       case 'NewExpression': {

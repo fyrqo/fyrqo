@@ -36,8 +36,8 @@ test('a custom element gets its data from the HTML', () => {
   const code = emit(
     'export default function P(props: { rows: number[]; t: string }) { return <x-table rows={props.rows}><b title={props.t} /></x-table> }',
   )
-  expect(code).toContain('r.attr("rows", &')
-  expect(code).toContain('fyrqo::html::attr("title", &')
+  expect(code).toContain('r.attr_into(&mut __h, "rows", v_props.lend_of("rows", ')
+  expect(code).toContain('fyrqo::html::attr_into(&mut __h, "title", ')
 })
 
 test('expressions use JS semantics', () => {
@@ -54,7 +54,7 @@ test('raw text elements hold no hydration markers', () => {
   const code = emit(
     'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
   )
-  expect(code).toContain('fyrqo::html::text_into(&mut __h, &v_props')
+  expect(code).toContain('fyrqo::html::text_into(&mut __h, v_props')
   expect(code).not.toContain('r.hole(')
 })
 

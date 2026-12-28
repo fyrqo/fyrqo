@@ -180,27 +180,6 @@ pub(crate) fn write_json_string(out: &mut String, mut s: &str) {
     out.push('"');
 }
 
-/// A finite number as JavaScript writes it, without a text of its own in between.
-pub(crate) fn write_number(out: &mut String, n: f64) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
-    let small = n as u32;
-    if f64::from(small) != n {
-        out.push_str(ryu_js::Buffer::new().format(n));
-        return;
-    }
-    // Most are small whole ones. `-0` is `0` here, as in JavaScript.
-    let (mut digits, mut at, mut left) = ([0; 10], 10, small);
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
-    }
-    out.extend(digits[at..].iter().map(|&digit| char::from(digit)));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,16 +206,6 @@ mod tests {
                 write_json_string(&mut out, &text);
                 assert_eq!(out, format!("\"{}\"", text.chars().map(letter).collect::<String>()), "{text:?}");
             }
-        }
-    }
-
-    #[test]
-    fn a_number_is_written_as_javascript_does() {
-        let whole = [0.0, -0.0, 1.0, 9.0, 10.0, 99.0, 100.0, 4_294_967_295.0, 4_294_967_296.0, -1.0, 1e21];
-        for n in whole.into_iter().chain([0.5, -2.5, 1e-7, 5e-324, f64::MAX, 9_007_199_254_740_991.0]) {
-            let mut out = String::new();
-            write_number(&mut out, n);
-            assert_eq!(out, crate::js::number_to_string(n));
         }
     }
 

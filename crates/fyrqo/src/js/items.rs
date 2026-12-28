@@ -4,7 +4,7 @@ use super::{Constant, Fault, Value};
 use std::sync::{Arc, OnceLock};
 
 /// What a read of an item that is not there gives.
-const NOTHING: &Value = &Value::Undefined;
+pub(super) const NOTHING: &Value = &Value::Undefined;
 
 /// The text of one ASCII letter: a loop over a text makes none of its own.
 #[inline]

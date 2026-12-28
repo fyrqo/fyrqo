@@ -86,6 +86,25 @@ impl Value {
         if self.is_nullish() { Err(no_member(self, name)) } else { Ok(self.get(name)) }
     }
 
+    /// The same for code that only looks at it, which needs no copy of what an object has. `made`: holds anything else.
+    ///
+    /// # Errors
+    /// A `TypeError` for `null` and `undefined`.
+    #[inline]
+    pub fn lend<'a>(&'a self, name: &str, made: &'a mut Value) -> Result<&'a Value, Fault> {
+        if self.is_nullish() { Err(no_member(self, name)) } else { Ok(self.lend_of(name, made)) }
+    }
+
+    /// The same of a value that is there.
+    #[inline]
+    pub fn lend_of<'a>(&'a self, name: &str, made: &'a mut Value) -> &'a Value {
+        if let Value::Object(fields) = self {
+            return fields.get(name).unwrap_or(super::items::NOTHING);
+        }
+        *made = self.get(name);
+        made
+    }
+
     /// `v[key]`, of a value that may be missing.
     ///
     /// # Errors

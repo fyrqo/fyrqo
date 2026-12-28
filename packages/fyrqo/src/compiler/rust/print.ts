@@ -249,7 +249,7 @@ export function receiver(value: Value): Receiver {
 
 /**
  * A `&Value` of what `value` gives, without a copy, where something holds it already. It is there as long as the
- * statement it is in: an item that a loop reads, `item ?? 0`, a variable that keeps its value.
+ * statement it is in: an item that a loop reads, `item ?? 0`, a field, a variable that keeps its value.
  */
 export function lent(value: Value): string | undefined {
   if (value.op === 'item' && value.items && hasCounter(value.index))
@@ -257,6 +257,11 @@ export function lent(value: Value): string | undefined {
   if (value.op === 'logical' && value.operator === '??' && value.right.op === 'number') {
     const first = lent(value.left)
     return first && `${first}.or(&${rust(value.right)})`
+  }
+  if (value.op === 'field' && !value.items && !/^(?:searchParams|length)$/.test(value.name)) {
+    const of = lent(value.of)?.replace(/^&/, '') ?? receiver(value.of).code
+    const read = `(${rustStr(value.name)}, &mut ${V}::Undefined)`
+    return value.known ? `${of}.lend_of${read}` : `${of}.lend${read}?`
   }
   const on = value.op === 'name' ? receiver(value) : undefined
   return on?.place ? borrow(on) : undefined
@@ -309,18 +314,31 @@ export function applied(
   return `{ let ${helpers.on} = ${value.place ? borrow(value) : value.code}; ${there} ${lets} ${call({ ...value, code: helpers.on }, helpers.args)} }`
 }
 
-/** Array methods with callbacks become loops: no closures, `.await` works inside. */
-function each({ way, on, helpers, takes, gives, start }: Of<'each'>): string {
-  const { list: arr, out, index: i, item, total } = helpers
+/** The loop that a callback of an array method becomes. `list`: gives the array its name, before the loop. */
+export function going({ way, on, helpers, takes }: Omit<Of<'each'>, 'gives' | 'start'>): {
+  list: string
+  loop: (inside: string) => string
+} {
+  const { list: arr, index: i, item } = helpers
   const value = receiver(on.value)
   // Borrowed or its own, the array stays for the loop. The check borrows it, so the value is named first.
   const named = value.place ? '' : `let ${arr} = ${value.code}; `
   const own = checked(value.place ? value : { ...value, code: arr }, on, METHODS[way])
-  const recv = on.sure && !value.place ? named : `${named}let ${arr} = ${borrow(own)};`
+  const list = on.sure && !value.place ? named : `${named}let ${arr} = ${borrow(own)};`
   const bind = taking(takes)
+  return {
+    list,
+    loop: (inside) =>
+      `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`,
+  }
+}
+
+/** Array methods with callbacks become loops: no closures, `.await` works inside. */
+function each(value: Of<'each'>): string {
+  const { way, helpers, gives, start } = value
+  const { out, index: i, item, total } = helpers
+  const { list: recv, loop } = going(value)
   const body = rust(gives)
-  const loop = (inside: string): string =>
-    `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
   /** A list of what the loop adds. */
   const collect = (inside: string): string =>
     `{ ${recv} let mut ${out} = Vec::new(); ${loop(inside)} ${V}::array(${out}) }`

@@ -317,12 +317,24 @@ impl Render {
     /// Writes a dynamic child of an element (`hole` in the TS runtime). Inside an island it goes
     /// between `<!--[-->` and `<!--]-->`, so the browser can adopt it when hydrating.
     pub fn hole(&self, out: &mut String, v: &Value) {
+        self.open(out);
+        esc_into(out, v);
+        self.close(out);
+    }
+
+    /// Begins such a child, for code that writes it piece by piece.
+    #[inline]
+    pub fn open(&self, out: &mut String) {
         if self.island_depth > 0 {
             out.push_str("<!--[-->");
-            esc_into(out, v);
+        }
+    }
+
+    /// Ends it.
+    #[inline]
+    pub fn close(&self, out: &mut String) {
+        if self.island_depth > 0 {
             out.push_str("<!--]-->");
-        } else {
-            esc_into(out, v);
         }
     }
 
@@ -339,7 +351,14 @@ impl Render {
     /// An attribute of a custom element (`ssrAttr` with `own`). In an island the browser gives it its data. Elsewhere
     /// only the HTML reaches the element, which reads the data from JSON.
     pub fn attr(&self, name: &str, value: &Value) -> String {
-        crate::html::attribute(name, value, self.island_depth == 0)
+        let mut out = String::new();
+        self.attr_into(&mut out, name, value);
+        out
+    }
+
+    /// The same at the end of `out`.
+    pub fn attr_into(&self, out: &mut String, name: &str, value: &Value) {
+        crate::html::attribute(out, name, value, self.island_depth == 0);
     }
 
     /// Intrinsic elements with merged props, special text or form controls.
@@ -652,7 +671,7 @@ mod tests {
                     let kids = own.get("children");
                     let mut out = String::from("<b>");
                     r.hole(&mut out, &kids);
-                    out.push_str(&crate::html::attr("title", &kids));
+                    crate::html::attr_into(&mut out, "title", &kids);
                     crate::html::text_into(&mut out, &kids);
                     Ok(Value::html(out))
                 },

@@ -56,7 +56,7 @@ export default function P() { return <p>{x}{y}{z}</p> }`,
   for (const folder of folders) expect(texts).toContain(`<p>at ${folder}</p>`)
   // Each import is of the file it names.
   const [, dash, line, markup] =
-    /hole\(&mut __h, &super::(\w+)::.*?&super::(\w+)::.*?&super::(\w+)::/.exec(texts) ?? []
+    /hole\(&mut __h, super::(\w+)::.*?, super::(\w+)::.*?, super::(\w+)::/.exec(texts) ?? []
   expect(
     [dash, line, markup].map((m) => /str\("(\w+)"\)/.exec(modules.get(m ?? '') ?? '')?.[1]),
   ).toEqual(['dash', 'line', 'markup'])
