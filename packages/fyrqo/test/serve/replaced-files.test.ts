@@ -184,7 +184,8 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
         ask({ 'if-none-match': '"none"' }),
         ask({ 'if-modified-since': new Date(0).toUTCString() }),
       ]
-      for (let v = 1; v <= 1200; v++) {
+      // A slow machine gets the time it needs for enough answers.
+      for (let v = 1; v <= 1200 || (answers <= 500 && v <= 20_000); v++) {
         write(name, v, size)
         await Bun.sleep(1)
       }

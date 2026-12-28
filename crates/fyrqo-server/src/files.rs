@@ -679,40 +679,48 @@ mod tests {
             write(0);
             let ends = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let options = StaticOptions { dir: Some(dir.to_string_lossy().into_owned()), ..Default::default() };
-            let asks = [("", ""), ("range", "bytes=3-8"), ("if-none-match", "\"none\""), ("accept", "a")].map(
-                |(key, value)| {
-                    let (ends, options) = (Arc::clone(&ends), options.clone());
-                    let mut headers = HeaderMap::new();
-                    if !key.is_empty() {
-                        headers.insert(key, HeaderValue::from_static(value));
-                    }
-                    tokio::spawn(async move {
-                        let (mut answers, mut wrong) = (0, Vec::new());
-                        while !ends.load(std::sync::atomic::Ordering::Relaxed) {
-                            let path = format!("/{name}");
-                            let r = serve_static(&Method::GET, &path, "", &headers, &options, &|_| true).await.unwrap();
-                            let said = r.headers().clone();
-                            let of = |k: &str| said.get(k).map(|v| v.to_str().unwrap().to_string());
-                            let v = parse_http_date(&of("last-modified").unwrap()).unwrap() - FIRST;
-                            let whole = content(v, size);
-                            let wants = if r.status() == 206 { &whole[3..9] } else { &whole[..] };
-                            let (length, range) = (of("content-length"), of("content-range"));
-                            let bytes = r.into_body().bytes(None).await.unwrap();
-                            answers += 1;
-                            if bytes != wants
-                                || length != Some(wants.len().to_string())
-                                || range.is_some_and(|range| range != format!("bytes 3-8/{}", whole.len()))
-                            {
-                                wrong.push(format!("{v}: {} of {:?}", bytes.len(), bytes.first()));
-                            }
+            let asks = [("", ""), ("range", "bytes=3-8"), ("if-none-match", "\"none\""), ("accept", "a")];
+            let counts = Arc::new(asks.map(|_| std::sync::atomic::AtomicUsize::new(0)));
+            let mut nth = 0..asks.len();
+            let asks = asks.map(|(key, value)| {
+                let (ends, options) = (Arc::clone(&ends), options.clone());
+                let (counts, nth) = (Arc::clone(&counts), nth.next().unwrap());
+                let mut headers = HeaderMap::new();
+                if !key.is_empty() {
+                    headers.insert(key, HeaderValue::from_static(value));
+                }
+                tokio::spawn(async move {
+                    let (mut answers, mut wrong) = (0, Vec::new());
+                    while !ends.load(std::sync::atomic::Ordering::Relaxed) {
+                        let path = format!("/{name}");
+                        let r = serve_static(&Method::GET, &path, "", &headers, &options, &|_| true).await.unwrap();
+                        let said = r.headers().clone();
+                        let of = |k: &str| said.get(k).map(|v| v.to_str().unwrap().to_string());
+                        let v = parse_http_date(&of("last-modified").unwrap()).unwrap() - FIRST;
+                        let whole = content(v, size);
+                        let wants = if r.status() == 206 { &whole[3..9] } else { &whole[..] };
+                        let (length, range) = (of("content-length"), of("content-range"));
+                        let bytes = r.into_body().bytes(None).await.unwrap();
+                        answers += 1;
+                        counts[nth].store(answers, std::sync::atomic::Ordering::Relaxed);
+                        if bytes != wants
+                            || length != Some(wants.len().to_string())
+                            || range.is_some_and(|range| range != format!("bytes 3-8/{}", whole.len()))
+                        {
+                            wrong.push(format!("{v}: {} of {:?}", bytes.len(), bytes.first()));
                         }
-                        (answers, wrong)
-                    })
-                },
-            );
+                    }
+                    (answers, wrong)
+                })
+            });
             tokio::task::spawn_blocking(move || {
-                for v in 1..=1200 {
+                // A slow machine gets the time it needs until each of them has seen enough.
+                let enough = || counts.iter().all(|n| n.load(std::sync::atomic::Ordering::Relaxed) > 100);
+                let since = std::time::Instant::now();
+                let mut v = 1;
+                while v <= 1200 || !enough() && since.elapsed().as_secs() < 60 {
                     write(v);
+                    v += 1;
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             })
