@@ -57,7 +57,8 @@ import {
   limitSession,
   listenOn,
   makeFront,
-  netFront,
+  openFront,
+  refuseTaken,
 } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { type RequestBody, requestBody } from './request-body.ts'
@@ -594,20 +595,17 @@ async function openAll(
   const shared = opts.proxyProtocol ? front() : undefined
   if (shared) fronts.push(shared)
   for (const address of opts.addresses) {
-    let socket: NetServer
-    if (shared) {
-      socket = await netFront(shared, address, opts.limits?.headersTimeout ?? HEADERS_TIMEOUT)
-      limit?.watch(socket)
-    } else if (bunIgnoresV6Only(address)) {
-      const f = front()
-      fronts.push(f)
-      socket = await netFront(f, address, undefined)
-    } else {
-      const f = front()
-      fronts.push(f)
-      socket = f.http
-      await listenOn(socket, address)
-    }
+    const f = shared ?? front()
+    if (!shared) fronts.push(f)
+    const wait = shared && (opts.limits?.headersTimeout ?? HEADERS_TIMEOUT)
+    const sockets = await openFront(
+      f,
+      address,
+      wait,
+      shared !== undefined || bunIgnoresV6Only(address),
+    )
+    if (shared) for (const socket of sockets) limit?.watch(socket)
+    const [socket = f.http] = sockets
     bound.push(boundText(socket, address))
     const info = socket.address()
     if (!port && info !== null && typeof info === 'object') port = info.port
@@ -644,10 +642,12 @@ export async function serveNode(
   if (role.role === 'primary') {
     // Before any worker looks: a slow one could take the socket of a faster one for the file that was left.
     await clearSocketFiles(opts.addresses)
+    await refuseTaken(opts)
     const { running, ready } = supervise(role.count, opts)
     await ready
     return running
   }
+  if (first) await refuseTaken(opts)
   const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',

@@ -24,6 +24,15 @@ export const BUN_FETCHES_ENV = 'BUN_CONFIG_MAX_HTTP_REQUESTS'
 export const BUN_FETCHES = 65_336
 /** New connections the system keeps for a server that has not taken them yet: as many as the system itself allows. */
 export const LISTEN_BACKLOG = 2_147_483_647
+
+/**
+ * Sockets that each Node process opens for a port, on Linux. It takes one new connection from each in a turn of its event
+ * loop. With 3,000 visitors at once, the slowest 1% waited 3 seconds with one socket, 0.5 with 32 and 0.4 with 128.
+ */
+export const LISTEN_SOCKETS = 128
+
+/** The first Node whose servers can share a port by themselves (`reusePort`). */
+export const LISTEN_SOCKETS_NODE = '23.1'
 /** Milliseconds a worker waits for the others to take in what it tells them (a page was revalidated). */
 export const WORKER_TELL_TIMEOUT = 1000
 /** Milliseconds from one message about an `app` store to the next, between the workers of one machine. */

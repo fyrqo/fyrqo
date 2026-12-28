@@ -313,6 +313,8 @@ each a count (`--workers 2`), or a container CPU limit. Processes need memory ea
 TypeScript worker); threads on Rust don't. Bun spreads a shared port over processes on Linux only, and Deno serves
 on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. Deno shares a port
 between threads only when it is started with `--unstable-net`: without it one thread serves, and the start says so.
+On Linux use Node 23.1 or later: each process then takes new connections from several sockets of its own. With an older
+one, new visitors of a busy server wait longer for their first answer.
 `fyrqo preview` on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
 **Deno's notice about `request.signal`.** Deno prints "request.signal aborts on successful responses (legacy behavior)" once

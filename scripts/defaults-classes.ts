@@ -338,6 +338,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   LISTEN_BACKLOG: fixed(
     "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",
   ),
+  LISTEN_SOCKETS: fixed(
+    'It costs an idle server nothing in a turn, and more of them make no difference that was measured.',
+  ),
+  LISTEN_SOCKETS_NODE: fixed("Node's: the version that brought `reusePort`."),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",

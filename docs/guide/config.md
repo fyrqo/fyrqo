@@ -820,6 +820,8 @@ These can't be changed, and this is why.
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
 | `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
 | `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
+| `LISTEN_SOCKETS` | `128` | It costs an idle server nothing in a turn, and more of them make no difference that was measured. |
+| `LISTEN_SOCKETS_NODE` | `"23.1"` | Node's: the version that brought `reusePort`. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

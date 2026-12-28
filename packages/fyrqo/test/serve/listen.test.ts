@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { connect, createServer as createNetServer, type Server as NetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { LISTEN_SOCKETS, LISTEN_SOCKETS_NODE } from '#config/defaults-hosts'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
 import {
@@ -448,3 +449,24 @@ test.each(RUNTIMES)(
   },
   20_000,
 )
+
+// An older Node passes the connections on from its supervisor.
+const ownSockets =
+  process.platform === 'linux' &&
+  RUNTIMES.includes('node') &&
+  Bun.semver.satisfies(
+    Bun.spawnSync(['node', '--version']).stdout.toString().trim().slice(1),
+    `>=${LISTEN_SOCKETS_NODE}.0`,
+  )
+
+test.if(ownSockets)('each worker on node has sockets of its own for the port', async () => {
+  const app = 'async () => new Response(String(process.pid))'
+  const server = await serveProcess('node', app, { workers: 3 })
+  expect((await server.pids(3)).size).toBe(3)
+  const port = server.port.toString(16).toUpperCase().padStart(4, '0')
+  // 0A: it listens.
+  const listening = new RegExp(`:${port} [0-9A-F]+:0000 0A `, 'g')
+  expect([...readFileSync('/proc/net/tcp', 'utf8').matchAll(listening)]).toHaveLength(
+    3 * LISTEN_SOCKETS,
+  )
+})

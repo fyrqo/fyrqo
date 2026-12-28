@@ -84,7 +84,8 @@ Below the limit nothing waits: the check is a few comparisons per request.
 ### The TypeScript server
 
 - `fyrqo preview` and the Bun and Node adapters start `workers` processes that share the port (`reusePort` on Bun,
-  `node:cluster` on Node, Deno's own parallel serving). One process supervises: it restarts a worker that
+  `node:cluster` on Node, Deno's own parallel serving). On Linux each Node process opens several sockets for the port
+  (`reusePort`, Node 23.1): Node takes one new connection from each in a turn of its event loop. One process supervises: it restarts a worker that
   dies and stops them together on a signal.
 - Where the platform doesn't spread connections over processes that share a port (Bun on macOS and Windows
   today), `'auto'` is `1` and a number above 1 is
