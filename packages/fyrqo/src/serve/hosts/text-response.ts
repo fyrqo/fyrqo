@@ -1,11 +1,12 @@
 /**
- * The `Response` of a text on the Node host. Node makes its own in JavaScript, with a stream for each body, and most
- * texts go out without the stream being read: that took longer than the rest of the answer. This one has its status, its
- * headers and its text at hand, and Node's own is made when something reads the body.
+ * The `Response` of a text on Node and Deno. They make their own in JavaScript, Node's with a stream for each body, and
+ * most texts go out without the stream being read: that took longer than the rest of the answer. This one has its status,
+ * its headers and its text at hand, and the host's own is made when something reads the body.
  *
- * It is a `Response` to an app (`instanceof`, every field and method). No function of Node's looks inside of one that it
- * gets: `new Response(response.body, response)` reads the fields.
+ * It is a `Response` to an app (`instanceof`, every field and method). `new Response(response.body, response)` reads the
+ * fields. `Deno.serve` looks inside of the one that it gets: `hostResponse` gives it Deno's own.
  */
+import { lateHeaders, plainPairs } from './late-headers.ts'
 import { standIn } from './stand-in.ts'
 
 const Native = globalThis.Response
@@ -16,7 +17,7 @@ class TextResponse {
   readonly #text: string
   readonly #status: number
   readonly #headers: Headers
-  /** Node's own, from when something has asked for its stream. */
+  /** The host's own, from when something has asked for its stream. */
   #made: Response | undefined
 
   constructor(text: string, status: number, headers: Headers) {
@@ -31,6 +32,15 @@ class TextResponse {
   }
   static native(of: unknown): object {
     return typeof of === 'object' && of !== null && #text in of ? of.#native() : Object(of)
+  }
+  /** `response` as one of the host's own. */
+  static host(response: Response): Response {
+    if (!(#text in response)) return response
+    const headers = plainPairs(response.#headers)?.map(([k, v]): [string, string] => [k, v])
+    return new Native(response.#made ? response.#made.body : response.#text, {
+      status: response.#status,
+      headers: headers ?? response.#headers,
+    })
   }
 
   #native(): Response {
@@ -60,9 +70,9 @@ class TextResponse {
     return new Native(this.#native().clone().body, { status: this.#status, headers: this.#headers })
   }
 }
-standIn(TextResponse.prototype, Native.prototype, TextResponse.native)
+standIn(TextResponse.prototype, Native.prototype, TextResponse.native, new Native())
 
-/** Whether Node would take the status for an answer with a body. */
+/** Whether the host would take the status for an answer with a body. */
 const takes = (status: number): boolean =>
   Number.isInteger(status) &&
   status >= 200 &&
@@ -73,7 +83,7 @@ const takes = (status: number): boolean =>
 
 /**
  * A `Response` of `text`, whose type is `type` where `init` names none. Nothing for one that is an error, is empty or has
- * a reason of its own: that is Node's to make.
+ * a reason of its own: that is the host's to make.
  */
 export function textResponse(
   text: string,
@@ -82,7 +92,7 @@ export function textResponse(
 ): Response | undefined {
   const status = init?.status ?? 200
   if (text === '' || !takes(status) || init?.statusText) return undefined
-  const headers = new Headers(init?.headers)
+  const headers = lateHeaders(init?.headers)
   if (!headers.has('content-type')) headers.set('content-type', type)
   const made = new TextResponse(text, status, headers)
   if (!isResponse(made)) throw new TypeError('A response of a text is a Response')
@@ -91,3 +101,5 @@ export function textResponse(
 
 /** The text of an answer whose body nobody has touched. */
 export const untouchedText = TextResponse.untouched
+/** An answer as the host's own class has it. */
+export const hostResponse = TextResponse.host
