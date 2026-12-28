@@ -27,6 +27,20 @@ const open = (env: unknown): { v: unknown; d: Record<string, unknown> } | null =
 }
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
+/**
+ * `ms` later, when what the tabs have told each other by then has arrived, too: messages arrive in their order, so all
+ * are there when this one is. A process that a busy machine stops for a while has its timers first.
+ */
+const heard = async (ms: number): Promise<void> => {
+  await tick(ms)
+  const [from, to] = [new BroadcastChannel('heard'), new BroadcastChannel('heard')]
+  await new Promise((r) => {
+    to.onmessage = r
+    from.postMessage(null)
+  })
+  from.close()
+  to.close()
+}
 let n = 0
 const uid = (name: string) => `${name}-${n++}`
 
@@ -619,7 +633,7 @@ describe('persistence: edits that cross', () => {
     )
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
     otherTab.postMessage({ v: 1, t: Date.now(), d: { title: 'Elsewhere' } })
-    await tick(20)
+    await heard(20)
     resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
     await store.$ready
     expect(store.$snapshot()).toEqual({ title: 'Elsewhere', region: 'eu' })
@@ -633,7 +647,7 @@ describe('persistence: edits that cross', () => {
     a.units.value = 'imperial'
     await tick(10)
     b.language.value = 'fr'
-    await tick(120)
+    await heard(120)
     expect(a.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
     expect(b.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
     expect(saved(key)).toEqual({ units: 'imperial', language: 'fr' })
@@ -648,7 +662,7 @@ describe('persistence: edits that cross', () => {
     // Both writes leave before either tab hears of the other's.
     a.units.value = 'imperial'
     b.language.value = 'fr'
-    await tick(60)
+    await heard(60)
     expect(a.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
     expect(b.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
     expect(saved(key)).toEqual({ units: 'imperial', language: 'fr' })
@@ -666,7 +680,7 @@ describe('persistence: edits that cross', () => {
       a.units.value = 'imperial'
       if (gap) await tick(gap)
       b.units.value = 'nautical'
-      await tick(120)
+      await heard(120)
       const winner = a.units.value
       expect(['imperial', 'nautical']).toContain(winner)
       expect(b.units.value).toBe(winner)
@@ -695,20 +709,20 @@ describe('persistence: edits that cross', () => {
     expect(next.amount.value).toBe(1000)
     // The older tab saves 25 dollars: the newer one does not take 25 as cents.
     older.amount.value = 25
-    await tick(20)
+    await heard(20)
     expect(next.amount.value).toBe(1000)
     // The saved copy is the older tab's, and a newer tab that loads it migrates it.
     expect(useStore(newer()).amount.value).toBe(2500)
     // The other way: the newer tab's cents are not taken as dollars, and its note doesn't arrive alone either.
     next.amount.value = 4000
     next.note.value = 'paid'
-    await tick(20)
+    await heard(20)
     expect(older.$snapshot()).toEqual({ amount: 25, note: '' })
     // Edits from both tabs: each keeps its own, and same-version tabs still sync.
     const twin = useStore(newer())
     older.note.value = 'old tab'
     next.note.value = 'new tab'
-    await tick(20)
+    await heard(20)
     expect(older.note.value).toBe('old tab')
     expect(twin.note.value).toBe('new tab')
   })
@@ -721,10 +735,10 @@ describe('persistence: edits that cross', () => {
     otherTab.onmessage = (e) => received.push(e.data)
     const future = Date.now() + 1e9
     otherTab.postMessage({ v: 2, t: future, d: { count: 99 } })
-    await tick(20)
+    await heard(20)
     expect(store.count.value).toBe(0)
     store.inc()
-    await tick(20)
+    await heard(20)
     // Its own next change is stamped with its own time, not after the rejected one's.
     expect(received.length).toBe(1)
     expect(received[0]?.t ?? future).toBeLessThan(future)
@@ -741,7 +755,7 @@ describe('persistence: edits that cross', () => {
     tabs[0].a.value = 1
     tabs[1].b.value = 2
     tabs[2].c.value = 3
-    await tick(60)
+    await heard(60)
     for (const tab of tabs) expect(tab.$snapshot()).toEqual({ a: 1, b: 2, c: 3 })
     expect(saved(key)).toEqual({ a: 1, b: 2, c: 3 })
   })
