@@ -8,6 +8,7 @@
  */
 import { READDRESS_KEY } from '#config/keys-server'
 import type { RequestBody } from './request-body.ts'
+import { standIn } from './stand-in.ts'
 import { visitorRequest } from './visitor-request.ts'
 
 const Native = globalThis.Request
@@ -24,15 +25,13 @@ interface Source {
 const isRequest = (value: unknown): value is Request => value instanceof Native
 
 class LateRequest {
-  readonly url: string
-  readonly method: string
+  readonly #url: string
   #source: Source
   #headers: Headers | undefined
   #made: Request | undefined
 
   constructor(url: string, source: Source) {
-    this.url = url
-    this.method = source.method
+    this.#url = url
     this.#source = source
   }
 
@@ -55,6 +54,12 @@ class LateRequest {
     return this.#made
   }
 
+  get url(): string {
+    return this.#url
+  }
+  get method(): string {
+    return this.#source.method
+  }
   get headers(): Headers {
     this.#headers ??= this.#source.headers()
     return this.#headers
@@ -78,32 +83,7 @@ class LateRequest {
   }
 }
 
-/** All else that Node's own has, on Node's own. */
-for (const name of Reflect.ownKeys(Native.prototype)) {
-  const { get, value } = Object.getOwnPropertyDescriptor(Native.prototype, name) ?? {}
-  if (name === 'constructor' || Object.hasOwn(LateRequest.prototype, name)) continue
-  if (name === 'url' || name === 'method' || (!get && typeof value !== 'function')) continue
-  const own = (of: unknown): object => Object(LateRequest.native(of))
-  Object.defineProperty(LateRequest.prototype, name, {
-    configurable: true,
-    enumerable: true,
-    ...(get
-      ? {
-          get() {
-            return Reflect.get(own(this), name)
-          },
-        }
-      : {
-          writable: true,
-          value(...args: unknown[]) {
-            const made = own(this)
-            return Reflect.apply(Reflect.get(made, name), made, args)
-          },
-        }),
-  })
-}
-Reflect.deleteProperty(LateRequest.prototype, 'constructor')
-Object.setPrototypeOf(LateRequest.prototype, Native.prototype)
+standIn(LateRequest.prototype, Native.prototype, (of) => Object(LateRequest.native(of)))
 
 function shown(late: LateRequest): Request {
   if (!isRequest(late)) throw new TypeError('A late request is a Request')

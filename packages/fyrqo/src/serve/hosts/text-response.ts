@@ -1,78 +1,93 @@
 /**
- * A `Response` of a text on the Node host. Node makes a stream for each body, and most texts go out without one being
- * read: the stream took longer than the rest of the answer. Here it is made when something asks for it. All else is
- * Node's own: to anything that takes a `Response` it is one.
+ * The `Response` of a text on the Node host. Node makes its own in JavaScript, with a stream for each body, and most
+ * texts go out without the stream being read: that took longer than the rest of the answer. This one has its status, its
+ * headers and its text at hand, and Node's own is made when something reads the body.
+ *
+ * It is a `Response` to an app (`instanceof`, every field and method). No function of Node's looks inside of one that it
+ * gets: `new Response(response.body, response)` reads the fields.
  */
+import { standIn } from './stand-in.ts'
 
 const Native = globalThis.Response
 
-/** With these a body is an error, which Node finds. */
-const NO_BODY = new Set([101, 204, 205, 304])
+const isResponse = (value: unknown): value is Response => value instanceof Native
 
-class TextResponse extends Native {
+class TextResponse {
   readonly #text: string
-  /** The same with a stream, from when something has asked for it. */
-  #streamed: Response | undefined
+  readonly #status: number
+  readonly #headers: Headers
+  /** Node's own, from when something has asked for its stream. */
+  #made: Response | undefined
 
-  constructor(text: string, init: ResponseInit | undefined, type: string) {
-    super(null, init)
+  constructor(text: string, status: number, headers: Headers) {
     this.#text = text
-    if (!this.headers.has('content-type')) this.headers.set('content-type', type)
+    this.#status = status
+    this.#headers = headers
   }
 
   /** The text, while nobody has asked for its stream. */
   static untouched(response: Response): string | undefined {
-    return #text in response && !response.#streamed ? response.#text : undefined
+    return #text in response && !response.#made ? response.#text : undefined
+  }
+  static native(of: unknown): object {
+    return typeof of === 'object' && of !== null && #text in of ? of.#native() : Object(of)
   }
 
-  #real(): Response {
-    this.#streamed ??= new Native(this.#text)
+  #native(): Response {
+    this.#made ??= new Native(this.#text)
     // `blob` and `formData` go by the type that the answer has now.
-    const type = this.headers.get('content-type')
-    if (type === null) this.#streamed.headers.delete('content-type')
-    else this.#streamed.headers.set('content-type', type)
-    return this.#streamed
+    const type = this.#headers.get('content-type')
+    if (type === null) this.#made.headers.delete('content-type')
+    else this.#made.headers.set('content-type', type)
+    return this.#made
   }
-  override get body(): Response['body'] {
-    return this.#real().body
+  get status(): number {
+    return this.#status
   }
-  override get bodyUsed(): boolean {
-    return this.#streamed?.bodyUsed ?? false
+  get ok(): boolean {
+    return this.#status < 300
   }
-  override arrayBuffer(): Promise<ArrayBuffer> {
-    return this.#real().arrayBuffer()
+  get statusText(): string {
+    return ''
   }
-  override blob(): Promise<Blob> {
-    return this.#real().blob()
+  get headers(): Headers {
+    return this.#headers
   }
-  override bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return this.#real().bytes()
+  get bodyUsed(): boolean {
+    return this.#made?.bodyUsed ?? false
   }
-  override formData(): Promise<FormData> {
-    return this.#real().formData()
-  }
-  override json(): Promise<unknown> {
-    return this.#real().json()
-  }
-  override text(): Promise<string> {
-    return this.#real().text()
-  }
-  override clone(): Response {
-    return new Native(this.#real().clone().body, this)
+  clone(): Response {
+    return new Native(this.#native().clone().body, { status: this.#status, headers: this.#headers })
   }
 }
-// An app sees the class that it knows, which `Response` names (`noteResponses`).
-Reflect.deleteProperty(TextResponse.prototype, 'constructor')
+standIn(TextResponse.prototype, Native.prototype, TextResponse.native)
 
-/** A `Response` of `text`, whose type is `type` where `init` names none. */
-export const textResponse = (
+/** Whether Node would take the status for an answer with a body. */
+const takes = (status: number): boolean =>
+  Number.isInteger(status) &&
+  status >= 200 &&
+  status < 600 &&
+  status !== 204 &&
+  status !== 205 &&
+  status !== 304
+
+/**
+ * A `Response` of `text`, whose type is `type` where `init` names none. Nothing for one that is an error, is empty or has
+ * a reason of its own: that is Node's to make.
+ */
+export function textResponse(
   text: string,
   init: ResponseInit | undefined,
   type: string,
-): Response =>
-  text === '' || NO_BODY.has(init?.status ?? 200)
-    ? new Native(text, init)
-    : new TextResponse(text, init, type)
+): Response | undefined {
+  const status = init?.status ?? 200
+  if (text === '' || !takes(status) || init?.statusText) return undefined
+  const headers = new Headers(init?.headers)
+  if (!headers.has('content-type')) headers.set('content-type', type)
+  const made = new TextResponse(text, status, headers)
+  if (!isResponse(made)) throw new TypeError('A response of a text is a Response')
+  return made
+}
 
 /** The text of an answer whose body nobody has touched. */
 export const untouchedText = TextResponse.untouched

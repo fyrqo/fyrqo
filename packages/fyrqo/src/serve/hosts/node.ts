@@ -139,7 +139,7 @@ function requestHref(req: NodeRequest): string | null {
   // HTTP/2 names the host in `:authority`; HTTP/1.1 in `Host`.
   const authority = req.headers[':authority']
   const host = req.headers.host ?? (typeof authority === 'string' ? authority : 'localhost')
-  if (!validHost(host)) return null
+  if (!validHost(host) || severalHosts(req)) return null
   const origin = `${isSecure(req) ? 'https' : 'http'}://${host}`
   // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
   // `*` (OPTIONS) is `/`.
@@ -155,6 +155,14 @@ function requestHref(req: NodeRequest): string | null {
 }
 
 const pathOf = (u: URL): string => u.pathname + u.search
+
+/** Two lines of `Host` (RFC 9112 §3.2), of which Node takes the first. */
+function severalHosts({ rawHeaders }: NodeRequest): boolean {
+  let lines = 0
+  for (let i = 0; i < rawHeaders.length; i += 2)
+    if (rawHeaders[i]?.length === 4 && rawHeaders[i]?.toLowerCase() === 'host') lines++
+  return lines > 1
+}
 
 /** A Node request → WinterTC `Request`, aborted when the client goes away. `null`: a bad `Host`. */
 export function toRequest(
@@ -620,6 +628,8 @@ export async function serveNode(
   const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
+    // `requestHref` refuses the others.
+    oneHost: true,
     memory: nodeMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,

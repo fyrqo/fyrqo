@@ -14,8 +14,8 @@ const TEXT = 'text/plain;charset=UTF-8'
 export interface HostResponses {
   /** The `Content-Type` of a text that has none, on a host that does not keep it in the headers. */
   typeOf?: ((text: string) => string | undefined) | undefined
-  /** Makes one of a text, whose type is `type` where `init` names none, on a host that has a quicker way. */
-  ofText?: (text: string, init: ResponseInit | undefined, type: string) => Response
+  /** Makes one of a text, whose type is `type` where `init` names none, on a host that has a quicker way for it. */
+  ofText?: (text: string, init: ResponseInit | undefined, type: string) => Response | undefined
 }
 
 /** For a process whose answers another server sends. */
@@ -53,20 +53,18 @@ export function noteResponses({ typeOf, ofText }: HostResponses = {}): () => voi
   // A function and no `Proxy`, which takes as long as the rest of a small answer.
   function Response(body?: BodyInit | null, init?: ResponseInit): unknown {
     if (new.target === undefined) throw new TypeError("Response is a class: call it with 'new'")
-    if (new.target === Response)
-      return note(
-        ofText && typeof body === 'string' ? ofText(body, init, TEXT) : new Native(body, init),
-        body,
-      )
+    if (new.target === Response) {
+      const quick = ofText && typeof body === 'string' ? ofText(body, init, TEXT) : undefined
+      return note(quick ?? new Native(body, init), body)
+    }
     const own: unknown = Reflect.construct(Native, [body, init], new.target)
     return own instanceof Native ? note(own, body) : own
   }
   const json = (data: unknown, init?: ResponseInit) => {
     // Nothing for what JSON can't say (a function, `undefined`), which is the host's error to throw.
     const text: string | undefined = ofText && JSON.stringify(data)
-    return ofText && text !== undefined
-      ? note(ofText(text, init, 'application/json'), text)
-      : note(Native.json(data, init), null)
+    const quick = text === undefined ? undefined : ofText?.(text, init, 'application/json')
+    return quick ? note(quick, text) : note(Native.json(data, init), null)
   }
   Object.setPrototypeOf(Response, Native)
   Object.defineProperties(Response, {
