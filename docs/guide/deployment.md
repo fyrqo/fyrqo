@@ -350,8 +350,9 @@ of the reserve is gone. The log says once that the memory passed the limit. On m
 Rust server knows what other programs use on Linux only.
 
 *What it costs.* Holding back a server that could use everything takes 10% of the processors away from it, and some more
-for the waiting itself. Measured with 64 connections on four processors, small answers came 13% less often on Rust, 15%
-on Bun, 18% on Node and 21% on Deno than with `reserve: 0`. A server that is not at its limit loses nothing.
+for the waiting itself. Measured with 64 connections on four processors against `reserve: 0`, small JSON came 17% less
+often on Rust, 18% on Node and Deno, 23% on Duoryn and 24% on Bun. Answers with 50 rows, which take longer, came 6%
+(Duoryn) to 15% (Bun) less often. A server that is not at its limit loses nothing.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
