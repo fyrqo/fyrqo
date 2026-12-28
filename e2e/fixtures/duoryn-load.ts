@@ -6,7 +6,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { availableParallelism } from 'node:os'
-import { DUORYN_WAITING } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
+import { DUORYN_KEPT, DUORYN_WAITING } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
 import { availableCpu } from '../../packages/fyrqo/src/serve/hosts/allowance.ts'
 import { frontWorkers } from '../../packages/fyrqo/src/serve/hosts/duoryn.ts'
 
@@ -91,7 +91,9 @@ export function loadTests<S extends Started>(
     const more = visits(url, DUORYN_WAITING + 4 * WORKERS, '/api/slow?long')
     await Bun.sleep(1500)
     expect(await small(url)).toBeLessThan(1000)
-    expect(processes(programOf(server))).toBeLessThanOrEqual(DUORYN_WAITING + 4 * WORKERS)
+    // What `waitLimit` allows, and the workers.
+    const most = DUORYN_WAITING + DUORYN_WAITING / DUORYN_KEPT + 3 * WORKERS
+    expect(processes(programOf(server))).toBeLessThanOrEqual(most)
     const answers = await Promise.all(more.map(({ whole }) => whole))
     const refused = answers.filter(({ text }) => text.startsWith('HTTP/1.1 503'))
     expect(refused.length).toBeGreaterThanOrEqual(2 * WORKERS)

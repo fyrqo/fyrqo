@@ -77,10 +77,12 @@ private fn asked(request: Request) -> Bytes uses net {
     return if request.body.len > 0 { out + request.body } else { out }
 }
 
-private record Begun { id: Int, data: Bytes, end: Int }
+/// `whole` says that all of the request went out: a connection on which some of it is missing takes no other.
+private record Begun { id: Int, data: Bytes, end: Int, whole: Bool }
 
 /// Why a request got no answer. The text goes to the log.
 private const GONE = "the visitor has left"
+private const ENDLESS = "the head of the answer has no end"
 
 /// Whether nobody waits for the answer any more, which is no error.
 fn hasLeft(reason: Text) -> Bool { return reason == GONE }
@@ -130,26 +132,71 @@ private fn opened(places: List<Text>, from: Int) -> Result<Int> uses connect, cl
     }
 }
 
+/// What came back while the request went out, whether all of it did, and whether the connection still stands.
+private record Sent { data: Bytes, whole: Bool, open: Bool }
+
+/// Sends the request, a large one in pieces. The app may refuse it before it has read all and then reads no further: with
+/// the head of such an answer the rest stays here. Any other answer may begin while the app still reads. What comes of it
+/// meanwhile is kept, up to twice the size of the request, and the sending goes on.
+private fn sent(id: Int, message: Bytes, millis: Int) -> Result<Sent> uses net, connect {
+    var data = bytes(0)
+    if message.len <= PIECE {
+        sendData(id, message, millis)?
+        return Ok(Sent { data: data, whole: true, open: true })
+    }
+    var at = 0
+    var left = millis
+    var begins = false
+    while at < message.len {
+        let listens = if data.len < 2 * message.len { [id] } else { emptyList<Int>() }
+        if waitConnections(listens, [id], 1000).len == 0 {
+            if clientGone() { return Err(GONE) }
+            left -= 1000
+            if left <= 0 { return Err("the request was not read in " + intText(millis) + " ms") }
+            continue
+        }
+        left = millis
+        if listens.len == 0 || waitConnections(listens, emptyList<Int>(), 0).len == 0 {
+            sendData(id, message.slice(at, min(at + PIECE, message.len)), millis)?
+            at += PIECE
+            continue
+        }
+        let more = receiveData(id, PIECE, 1000)?
+        if more.len == 0 { return Ok(Sent { data: data, whole: false, open: begins }) }
+        data += more
+        while !begins {
+            let end = headEnd(data)
+            if end == 0 {
+                if data.len > 2 * PIECE { return Err(ENDLESS) }
+                break
+            }
+            let status = headOf(data.slice(0, end))?.status
+            if status >= 400 { return Ok(Sent { data: data, whole: false, open: true }) }
+            // 100 and 103 come before the answer.
+            if status >= 200 || status == 101 { begins = true } else { data = data.slice(end) }
+        }
+    }
+    return Ok(Sent { data: data, whole: true, open: true })
+}
+
 /// Sends the request and waits for the head of its answer.
 private fn begun(places: List<Text>, from: Int, message: Bytes, again: Bool, millis: Int) -> Result<Begun> uses net, connect, clock {
     var id = standing(nameOf(places[from]))?
     var fresh = id == 0
     while true {
         if fresh { id = opened(places, from)? }
-        var data = bytes(0)
+        var now = Sent { data: bytes(0), whole: true, open: false }
         var reason = "the connection ended before the answer"
-        var open = true
-        match sendData(id, message, millis) { Ok(_sent) { } Err(why) { reason = why open = false } }
-        while open {
+        match sent(id, message, millis) { Ok(all) { now = all } Err(why) { reason = why } }
+        while now.open {
+            let end = headEnd(now.data)
+            if end > 0 { return Ok(Begun { id: id, data: now.data, end: end, whole: now.whole }) }
+            if now.data.len > PIECE {
+                reason = ENDLESS
+                break
+            }
             match next(id, millis, HEAD) {
-                Ok(more) {
-                    if more.len == 0 { open = false } else {
-                        data = if data.len == 0 { more } else { data + more }
-                        let end = headEnd(data)
-                        if end > 0 { return Ok(Begun { id: id, data: data, end: end }) }
-                        if data.len > PIECE { reason = "the head of the answer has no end" open = false }
-                    }
-                }
+                Ok(more) { if more.len == 0 { now.open = false } else { now.data = if now.data.len == 0 { more } else { now.data + more } } }
                 Err(why) {
                     let _ = closeConnection(id)
                     return Err(why)
@@ -158,7 +205,7 @@ private fn begun(places: List<Text>, from: Int, message: Bytes, again: Bool, mil
         }
         let _ = closeConnection(id)
         // Only what may run twice is asked again, and only when a kept connection ended meanwhile.
-        if fresh || !again || data.len > 0 { return Err(reason) }
+        if fresh || !again || now.data.len > 0 { return Err(reason) }
         fresh = true
     }
 }
@@ -268,11 +315,11 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     responseHeaderLines(head.lines)?
     let first = data.slice(end)
     if head.status == 204 || head.status == 304 {
-        returned(one.id, head.keep)
+        returned(one.id, head.keep && one.whole)
         return Ok(Response { status: head.status, contentType: head.kind, body: "" })
     }
     if request.method == "HEAD" {
-        returned(one.id, head.keep)
+        returned(one.id, head.keep && one.whole)
         // Its length is told, and no byte of it is sent.
         if !head.chunked && head.length >= 0 && head.length <= WHOLE { return Ok(Response { status: head.status, contentType: head.kind, body: bytes(head.length) }) }
         let _ = startStream(head.status, head.kind)
@@ -280,12 +327,12 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
     }
     if !head.chunked && head.length <= WHOLE {
         let body = rest(one.id, first, head.length, millis)?
-        returned(one.id, head.keep)
+        returned(one.id, head.keep && one.whole)
         return Ok(Response { status: head.status, contentType: head.kind, body: body })
     }
     if !startStream(head.status, head.kind) { return Err(GONE) }
     match parts(one.id, first, head.length, head.chunked, LONGEST) {
-        Ok(_done) { returned(one.id, head.keep) }
+        Ok(_done) { returned(one.id, head.keep && one.whole) }
         Err(reason) {
             let _ = closeConnection(one.id)
             // Whoever reads it must not take it for a whole answer: without a worker the connection ends.
