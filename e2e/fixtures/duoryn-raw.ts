@@ -26,14 +26,15 @@ export const POST = ({ request }) => answer(request)\n`,
   return new Response(url.searchParams.has('parts') ? new Blob([bytes]).stream() : bytes)
 }\n`,
   // Every line is another one, in parts smaller than any buffer.
-  'src/routes/api/lines/+server.ts': `export const GET = () => {
-  let n = 0
+  'src/routes/api/lines/+server.ts': `const text = Array.from({ length: 400_000 }, (_, i) => 'line ' + i + '\\n').join('')
+const bytes = new TextEncoder().encode(text)
+export const GET = ({ url }) => {
+  if (url.searchParams.has('whole')) return new Response(bytes)
+  let at = 0
   return new Response(new ReadableStream({
     pull(c) {
-      let part = ''
-      while (part.length < 20_000) part += 'line ' + n++ + '\\n'
-      c.enqueue(new TextEncoder().encode(part))
-      if (n > 1_000_000) c.close()
+      c.enqueue(bytes.slice(at, (at += 16_000)))
+      if (at >= bytes.length) c.close()
     },
   }))
 }\n`,
@@ -78,14 +79,30 @@ function sent(
 const END = 'connection: close\r\n\r\n'
 const statusOf = (text: string): string => text.slice(9, 12)
 const bodyOf = (text: string): string => text.slice(text.lastIndexOf('\r\n\r\n') + 4)
-/** The body of an answer that came in chunks. */
-function inOne(answer: Buffer): Buffer {
+/**
+ * Takes an answer slowly through a small buffer, which must be set before the connection opens: `node:net` cannot. The
+ * server then has to wait in the middle of a part, again and again.
+ */
+const SLOW = `import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(sys.argv[2]))
+s.connect(('127.0.0.1', int(sys.argv[1])))
+s.sendall(b'GET ' + sys.argv[3].encode() + b' HTTP/1.1\\r\\nhost: a\\r\\nconnection: close\\r\\n\\r\\n')
+size = 0
+while data := s.recv(65536):
+    sys.stdout.buffer.write(data)
+    size += len(data)
+    if size % 7 == 0: time.sleep(0.01)
+`
+
+/** What a body in chunks says. */
+function inOne(body: Buffer): Buffer {
   const parts: Buffer[] = []
-  for (let at = answer.indexOf('\r\n\r\n') + 4; at < answer.length; ) {
-    const end = answer.indexOf('\r\n', at)
-    const size = Number.parseInt(answer.toString('latin1', at, end), 16)
+  for (let at = 0; at < body.length; ) {
+    const end = body.indexOf('\r\n', at)
+    const size = Number.parseInt(body.toString('latin1', at, end), 16)
     if (!(size > 0)) break
-    parts.push(answer.subarray(end + 2, end + 2 + size))
+    parts.push(body.subarray(end + 2, end + 2 + size))
     at = end + 4 + size
   }
   return Buffer.concat(parts)
@@ -262,25 +279,23 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     expect(got).toContain('/api/echo/after')
   }, 30_000)
 
-  test('visitors who read slowly get every byte of an answer in parts as it was sent', async () => {
-    const { duo, alone } = servers()
-    const want = Buffer.from(await (await fetch(`${alone.url}/api/lines`)).arrayBuffer())
-    expect(want.length).toBeGreaterThan(10_000_000)
-    const read = (): Promise<Buffer> =>
-      new Promise((done, failed) => {
-        const socket = createConnection(Number(new URL(duo.url).port), '127.0.0.1')
-        const got: Buffer[] = []
-        socket.on('data', (data) => {
-          got.push(data)
-          // The program finds its buffer full, over and over.
-          socket.pause()
-          setTimeout(() => socket.resume(), 10)
-        })
-        socket.on('error', failed)
-        socket.on('close', () => done(inOne(Buffer.concat(got))))
-        socket.write(`GET /api/lines HTTP/1.1\r\nhost: a\r\n${END}`)
-      })
-    const all = await Promise.all(Array.from({ length: 16 }, read))
-    expect(all.map((got) => got.equals(want))).toEqual(all.map(() => true))
-  }, 60_000)
+  test.each(['/api/lines', '/api/lines?whole'])(
+    'visitors who read %s slowly get every byte as it was sent',
+    async (path) => {
+      const { duo, alone } = servers()
+      const want = Buffer.from(await (await fetch(`${alone.url}${path}`)).arrayBuffer())
+      // Longer than what the program passes on at once.
+      expect(want.length).toBeGreaterThan(4 * 1024 * 1024)
+      const port = new URL(duo.url).port
+      const read = async (_: unknown, i: number): Promise<boolean> => {
+        const client = Bun.spawn(['python3', '-I', '-c', SLOW, port, `${2048 << (i % 4)}`, path])
+        const answer = Buffer.from(await new Response(client.stdout).arrayBuffer())
+        const body = answer.subarray(answer.indexOf('\r\n\r\n') + 4)
+        return (path.endsWith('whole') ? body : inOne(body)).equals(want)
+      }
+      const all = await Promise.all(Array.from({ length: 12 }, read))
+      expect(all).toEqual(all.map(() => true))
+    },
+    60_000,
+  )
 }
