@@ -617,6 +617,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   DUORYN_WAITING_PART: option('`duoryn.waiting`'),
   DUORYN_WAITING_PROCESSES: option('`duoryn.waiting`'),
+  DUORYN_WAITING_MOST: fixed('More than these Duoryn does not let wait.'),
   DUORYN_WAITING_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.waiting`.'),
   DUORYN_WHOLE: fixed('Bounds memory only. A longer answer is passed on while it comes.'),
   DUORYN_PIECE: fixed('What a buffer of a local socket holds: more at once is no faster.'),
