@@ -8,7 +8,16 @@ import { join } from 'node:path'
 import { chromium, type Page } from 'playwright-core'
 import { isRecord } from '../../../packages/fyrqo/src/config/guards.ts'
 import { chromePlaces, firefoxPlaces } from './places.ts'
-import { type Browser, LIMIT, middle, type Send, type Tab, text, until } from './view.ts'
+import {
+  type Browser,
+  conversation,
+  listed,
+  middle,
+  type Send,
+  type Tab,
+  text,
+  until,
+} from './view.ts'
 
 const CHROME = process.env.CHROME_PATH ?? '/usr/bin/google-chrome'
 const FIREFOX = process.env.FIREFOX_PATH ?? '/usr/bin/firefox'
@@ -90,8 +99,7 @@ export async function chrome(folder: string): Promise<Browser> {
       const own = `chrome.developerPrivate.getExtensionInfo(${JSON.stringify(id)}).then((i) =>
         JSON.stringify([...i.manifestErrors, ...i.runtimeErrors, ...i.installWarnings]
           .map((e) => e.message ?? e)))`
-      const listed: unknown = JSON.parse(String(await list.evaluate(own)))
-      return [...errors, ...(Array.isArray(listed) ? listed.map(String) : ['no list of errors'])]
+      return [...errors, ...listed(String(await list.evaluate(own)))]
     },
     async close() {
       await context.close()
@@ -106,26 +114,10 @@ async function bidi(address: string): Promise<Send> {
   const { promise: opened, resolve: open, reject: fail } = Promise.withResolvers<void>()
   socket.onopen = () => open()
   socket.onerror = () => fail(new Error(`no connection to ${address}`))
-  const waiting = new Map<number, (answer: Record<string, unknown>) => void>()
-  socket.onmessage = ({ data }) => {
-    const answer: unknown = JSON.parse(String(data))
-    if (isRecord(answer) && typeof answer.id === 'number') waiting.get(answer.id)?.(answer)
-  }
+  const { ask, take } = conversation((message) => socket.send(message))
+  socket.onmessage = ({ data }) => take(String(data))
   await opened
-  let last = 0
-  return (method, params) => {
-    const { promise, resolve, reject } = Promise.withResolvers<unknown>()
-    const id = ++last
-    const late = setTimeout(() => reject(new Error(`${method}: no answer`)), LIMIT)
-    waiting.set(id, (answer) => {
-      clearTimeout(late)
-      waiting.delete(id)
-      if (answer.type === 'error') reject(new Error(`${method}: ${String(answer.message)}`))
-      else resolve(answer.result)
-    })
-    socket.send(JSON.stringify({ id, method, params }))
-    return promise
-  }
+  return ask
 }
 
 /** The address of the BiDi server, which Firefox writes when it is ready. The rest of its output is read and dropped. */
@@ -245,8 +237,7 @@ export async function firefox(zip: string, id: string, newTab = ''): Promise<Bro
         ...WebExtensionPolicy.getByID(${JSON.stringify(id)}).extension.warnings,
         ...Services.console.getMessageArray().map(String).filter((m) => m.includes(${JSON.stringify(base)})),
       ])`
-      const found: unknown = JSON.parse(text(await evaluate(window, all), ['value']))
-      return Array.isArray(found) ? found.map(String) : []
+      return listed(text(await evaluate(window, all), ['value']))
     },
     async close() {
       await send('browser.close', {}).catch(() => {})

@@ -79,3 +79,48 @@ export const text = (value: unknown, path: readonly string[]): string => {
   if (typeof at !== 'string') throw new Error(`no ${path.join('.')} in ${JSON.stringify(value)}`)
   return at
 }
+
+/** The texts of a list that a browser wrote as JSON. */
+export function listed(json: string): string[] {
+  const list: unknown = JSON.parse(json)
+  if (!Array.isArray(list)) throw new Error(`no list: ${json}`)
+  return list.map(String)
+}
+
+type Question = ReturnType<typeof Promise.withResolvers<Record<string, unknown>>>
+
+/**
+ * Questions and answers over a connection that carries texts, as both protocols number them: `ask` sends a question
+ * with `post`, and `take` is given every text that comes.
+ */
+export function conversation(post: (message: string) => unknown): {
+  ask: Send
+  take: (message: string) => void
+} {
+  const waiting = new Map<number, Question>()
+  let last = 0
+  return {
+    async ask(method, params) {
+      const id = ++last
+      const question: Question = Promise.withResolvers()
+      const late = setTimeout(() => question.reject(new Error(`${method}: no answer`)), LIMIT)
+      waiting.set(id, question)
+      try {
+        const [answer] = await Promise.all([
+          question.promise,
+          post(JSON.stringify({ id, method, params })),
+        ])
+        if (answer.error)
+          throw new Error(`${method}: ${JSON.stringify([answer.error, answer.message])}`)
+        return answer.result
+      } finally {
+        clearTimeout(late)
+        waiting.delete(id)
+      }
+    },
+    take(message) {
+      const answer: unknown = JSON.parse(message)
+      if (isRecord(answer)) waiting.get(Number(answer.id))?.resolve(answer)
+    },
+  }
+}

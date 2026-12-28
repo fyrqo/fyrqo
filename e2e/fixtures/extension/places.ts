@@ -4,7 +4,17 @@
  */
 import type { BrowserContext, CDPSession } from 'playwright-core'
 import { isRecord } from '../../../packages/fyrqo/src/config/guards.ts'
-import { type Browser, LIMIT, middle, type Send, text, until, type View } from './view.ts'
+import {
+  type Browser,
+  conversation,
+  LIMIT,
+  listed,
+  middle,
+  type Send,
+  text,
+  until,
+  type View,
+} from './view.ts'
 
 type Places = Pick<Browser, 'popup' | 'sidePanel' | 'devtools'>
 
@@ -12,23 +22,12 @@ type Places = Pick<Browser, 'popup' | 'sidePanel' | 'devtools'>
 async function targetView(session: CDPSession, send: Send, targetId: string): Promise<View> {
   const attached = await send('Target.attachToTarget', { targetId, flatten: false })
   const sessionId = text(attached, ['sessionId'])
-  const waiting = new Map<number, (answer: Record<string, unknown>) => void>()
+  const { ask, take } = conversation((message) =>
+    send('Target.sendMessageToTarget', { sessionId, message }),
+  )
   session.on('Target.receivedMessageFromTarget', (event) => {
-    const answer: unknown = event.sessionId === sessionId ? JSON.parse(event.message) : undefined
-    if (isRecord(answer) && typeof answer.id === 'number') waiting.get(answer.id)?.(answer)
+    if (event.sessionId === sessionId) take(event.message)
   })
-  let last = 0
-  const ask = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
-    const { promise, resolve } = Promise.withResolvers<Record<string, unknown>>()
-    const id = ++last
-    waiting.set(id, resolve)
-    const message = JSON.stringify({ id, method, params })
-    await send('Target.sendMessageToTarget', { sessionId, message })
-    const answer = await promise
-    waiting.delete(id)
-    if (answer.error) throw new Error(`${method}: ${JSON.stringify(answer.error)}`)
-    return answer.result
-  }
   const read = async (expression: string): Promise<string> => {
     const answer = await ask('Runtime.evaluate', {
       expression: `(async () => String(await (${expression})))()`,
@@ -194,10 +193,13 @@ export function firefoxPlaces(
         gBrowser.selectedTab = gBrowser.addTrustedTab('about:blank')
         globalThis.fyrqoToolbox = await gDevTools.showToolboxForTab(gBrowser.selectedTab)
       })()`)
-      const tool = `fyrqoToolbox.getAdditionalTools().find((t) => t.label === ${JSON.stringify(title)})`
-      await until(`the panel ${title}`, async () =>
-        text(await run(`String(Boolean(${tool}))`), ['value']) === 'true' ? true : undefined,
-      )
+      const tools = 'fyrqoToolbox.getAdditionalTools()'
+      const at = await until(`the panel ${title}`, async () => {
+        const labels = await run(`JSON.stringify(${tools}.map((t) => t.label))`)
+        const found = listed(text(labels, ['value'])).indexOf(title)
+        return found < 0 ? undefined : found
+      })
+      const tool = `${tools}[${at}]`
       await run(`fyrqoToolbox.selectTool(${tool}.id).then(() => {})`)
       const frame = `fyrqoToolbox.doc.getElementById('toolbox-panel-iframe-' + ${tool}.id)`
       return page(`${frame}?.contentDocument.getElementById('webext-panels-browser')`, file)
