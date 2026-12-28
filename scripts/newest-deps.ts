@@ -1,13 +1,15 @@
 /**
- * The npm packages that `fyrqo` and `create-fyrqo` install stay at their newest version:
+ * The npm packages that `fyrqo` and `create-fyrqo` install, and those that a new app gets, stay at their newest version:
  *
  *   bun scripts/newest-deps.ts   fails when one of them has had a newer version for longer than `WAIT_DAYS`
  *
  * The Release workflow runs it before it prepares the next version, never while it publishes one. Dependabot proposes
- * a new version a day after it came out (`.github/dependabot.yml`), so there is time to merge it before this fails.
+ * a new version a day after it came out (`.github/dependabot.yml`), so there is time to merge it before this fails. It
+ * does not know the versions in the starters (`starterPackages`).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { starterPackages } from '../packages/create-fyrqo/src/scaffold.ts'
 import { record } from '../packages/fyrqo/src/config/guards.ts'
 import { packages } from './publish.ts'
 import { answerOf } from './registries.ts'
@@ -23,19 +25,19 @@ export interface Published {
   time: Record<string, unknown>
 }
 
-/** Why `version` of `name` holds up a release at `now`; `undefined` when it does not. */
+/** Why `version` of `name`, or a range, holds up a release at `now`; `undefined` when it does not. */
 export function behind(
   name: string,
   version: string,
   { latest, time }: Published,
   now: number,
 ): string | undefined {
-  if (version === latest) return undefined
+  if (Bun.semver.satisfies(latest, version)) return undefined
   const out = Date.parse(String(time[latest]))
   if (Number.isNaN(out)) return `${name}: npm does not say when ${latest} came out`
   const days = Math.floor((now - out) / DAY)
   if (days < WAIT_DAYS) return undefined
-  return `${name} ${version}: ${latest} is out for ${days} days. Update it (\`bun add --exact\`) and run the tests`
+  return `${name} ${version}: ${latest} is out for ${days} days. Update it and run the tests`
 }
 
 /** The npm packages that the published packages install, with the version each asks for. */
@@ -63,10 +65,12 @@ async function published(name: string): Promise<Published> {
 if (import.meta.main) {
   const now = Date.now()
   const found = await Promise.all(
-    installed().map(async ([name, version]) => behind(name, version, await published(name), now)),
+    [...installed(), ...starterPackages()].map(async ([name, version]) =>
+      behind(name, version, await published(name), now),
+    ),
   )
   const problems = found.filter((problem) => problem !== undefined)
   for (const problem of problems) console.error(problem)
   if (problems.length > 0) process.exit(1)
-  console.log('The packages that fyrqo installs are at their newest version.')
+  console.log('The packages that fyrqo and new apps install are at their newest version.')
 }
