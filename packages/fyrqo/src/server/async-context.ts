@@ -14,10 +14,12 @@ export interface AsyncContext<T> {
  */
 export function asyncContext<T>(): AsyncContext<T> | null {
   try {
-    const own = (globalThis as { [ASYNC_CONTEXT_KEY]?: () => AsyncContext<T> })[ASYNC_CONTEXT_KEY]
+    const { [ASYNC_CONTEXT_KEY]: own, process } = globalThis as {
+      [ASYNC_CONTEXT_KEY]?: () => AsyncContext<T>
+      process?: { getBuiltinModule?: (id: string) => unknown }
+    }
     if (own) return own()
-    const p = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process
-    const hooks = p?.getBuiltinModule?.('node:async_hooks') as
+    const hooks = process?.getBuiltinModule?.('node:async_hooks') as
       | { AsyncLocalStorage: new () => AsyncContext<T> }
       | undefined
     return hooks ? new hooks.AsyncLocalStorage() : null
