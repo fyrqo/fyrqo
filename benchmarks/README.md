@@ -41,7 +41,7 @@ one out with `--runtimes`. Let nothing else run on the machine.
 | `--quick` | | One round of half a second each, about two minutes after the builds |
 | `--runtimes bun,rust`, `--routes hello,rows` | all | Only a part |
 | `--rounds`, `--seconds`, `--warm-up` | 5, 4, 5 | How often and how long. Node and Bun need about five seconds until they are at their speed |
-| `--connections` | 64 | Four times as many for the route that asks another server |
+| `--connections` | 64 | Eight times as many for the route that asks another server: with fewer, the time of that server is the limit |
 | `--server-cpus 0-3`, `--upstream-cpus 4,5`, `--load-cpus 6-11` | a third, a sixth, the rest | Which processors each part gets. Two that share a core disturb each other: name others where the machine has such pairs (`lscpu -e`) |
 | `--open 1000,10000` | 1000,10000 | How many further connections are open beside the load, at the servers that pass `/script` on. `--open ""` leaves that part out |
 | `--machine "my server"` | as in the last results | What the page calls the machine. On another kind of machine it is `a computer` |

@@ -64,7 +64,7 @@ const EXPECTED = join(ROOT, 'benchmarks', 'runtimes', '.fyrqo', 'expected')
 /** All workers of a server listen after the first one answers. */
 const SETTLE_MS = 400
 /** So many connections ask for `/upstream` for each one elsewhere: these requests mostly wait. */
-const UPSTREAM_TIMES = 4
+const UPSTREAM_TIMES = 8
 const UPSTREAM_DELAY_MS = 5
 /** A server closes a connection that says nothing for five seconds, so the further ones ask for something before. */
 const OPEN_EVERY_MS = 4000
