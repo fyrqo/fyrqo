@@ -178,7 +178,7 @@ export const LANGUAGE = {
     '`import.meta`',
     'const here = [import.meta]',
     () =>
-      '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines.',
+      '`import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines.',
   ),
   bigint: refused('BigInt', 'const big = 1n', () => 'BigInt is not portable.'),
   literal: internal('a literal of another kind', () => 'This literal is not portable.'),

@@ -9,10 +9,12 @@ export interface EnvOptions {
   /** The public variables set at build time. One that is not here is inlined as `undefined`. */
   values: Readonly<Record<string, string>>
   /**
-   * The stage, where no bundler defines the build's own two reads (`builtInEnv`): the Rust translator's
+   * The stage, where no bundler defines the build's own reads (`builtInEnv`): the Rust translator's
    * sources. They are then inlined here, with the values the bundle of that stage has.
    */
   dev?: boolean
+  /** The form of the app that is built (`import.meta.env.FORM`), where `dev` is set. */
+  form?: string | undefined
 }
 
 /** One `import.meta.env.NAME` or `process.env.NAME` in a module. */
@@ -24,12 +26,13 @@ export interface EnvRead {
 }
 
 /**
- * The two reads Fyrqo's own build defines in every module, server and browser, and their source text for a
+ * The reads Fyrqo's own build defines in every module, server and browser, and their source text for a
  * stage: the `define` of both bundles, and what the Rust translator's sources get in their place.
  */
-export function builtInEnv(dev: boolean): Record<string, string> {
+export function builtInEnv(dev: boolean, form?: string): Record<string, string> {
   return {
     'import.meta.env.DEV': String(dev),
+    'import.meta.env.FORM': form === undefined ? 'undefined' : JSON.stringify(form),
     'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
   }
 }
@@ -115,7 +118,7 @@ export function inlineEnv(
   const s = new SourceEdits(source)
   const serverOnly = new Set<string>()
   // The values of this stage either way: which reads are the build's own does not depend on it.
-  const builtIn = builtInEnv(options.dev ?? false)
+  const builtIn = builtInEnv(options.dev ?? false, options.form)
   let changed = false
   for (const read of envReads(program)) {
     const text = `${read.object}.${read.name}`

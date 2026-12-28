@@ -3418,13 +3418,15 @@ Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, 
 built-in keys and those of the plugins listed here.
 
 ```ts
-function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: Omit<FyrqoConfig, 'rules'> & {
+function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>, const F extends Record<string, FormConfig> = Record<string, FormConfig>>(config: Omit<FyrqoConfig, 'rules'> & {
     plugins?: P;
     services?: S;
+    forms?: F;
     rules?: Record<string, BuiltinRules & PluginRules<P[number]>>;
 }): FyrqoConfig & {
     plugins?: P;
     services?: S;
+    forms?: F;
 }
 ```
 
@@ -3516,6 +3518,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `CssOptions` | How the stylesheets are written. |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `DuorynOptions` | The functions in an app's own `.duo` files (RFC 0046). |
+| `FormConfig` | One form of an app. |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
 | `Isolation` | What the isolation check does when a service imports another service's runtime code. |
@@ -3694,6 +3697,14 @@ The functions in an app's own `.duo` files (RFC 0046).
 | `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
 | `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 
+#### `FormConfig`
+
+One form of an app: any option of a named app but the source, which all its forms share.
+
+```ts
+type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+```
+
 #### `FyrqoConfig`
 
 | Member | Type | What it is |
@@ -3750,6 +3761,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
+| `forms?` | `Record<string, FormConfig>` | The forms this app is built in, by name: a site, a desktop app, an extension. Each has the options of this config with its own over them, and is a named app: `fyrqo build` writes `dist/<form>/` for each. With `services`, write `forms` in the app that has them. Default: none. |
 | `defaultService?` | `string` | Named app to select for dev, preview and build when no name is given. Use --all for the workspace. |
 | `isolation?` | `Isolation` | Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks. |
 | `dev?` | `{ /** * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains. */ hosts?: string[]; /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev`. |
@@ -3988,7 +4000,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `inherit?` | `false \| Partial<Record<Exclude<keyof FyrqoConfig, 'services' \| 'defaultService' \| 'srcDir' \| 'outDir' \| 'workDir' \| 'dev' \| 'types' \| 'isolation' \| 'port' \| 'portAttempts'>, false>>` | Use project options by default. Disable all inherited app settings or selected option groups. |
+| `inherit?` | `false \| Partial<Record<Exclude<keyof FyrqoConfig, 'services' \| 'forms' \| 'defaultService' \| 'srcDir' \| 'outDir' \| 'workDir' \| 'dev' \| 'types' \| 'isolation' \| 'port' \| 'portAttempts'>, false>>` | Use project options by default. Disable all inherited app settings or selected option groups. |
 | `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
@@ -4000,6 +4012,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
+| `forms?` | `Record<string, FormConfig>` | The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its own over them, and is built, started and deployed as `<app>-<form>`. |
 
 #### `ServiceOptions`
 

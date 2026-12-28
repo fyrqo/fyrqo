@@ -142,7 +142,7 @@ export async function buildBeside(
       minify: true,
       sourcemap: config.sourcemap === false ? 'none' : 'linked',
       metafile: true,
-      define: builtInEnv(false),
+      define: builtInEnv(false, config.service?.form?.name),
       plugins: [
         frameworkResolver(config.root),
         program?.plugin() ?? new DuoFiles(config).plugin({ kind: 'file' }),

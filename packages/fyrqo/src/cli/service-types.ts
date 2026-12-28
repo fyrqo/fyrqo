@@ -16,6 +16,7 @@ export interface ServiceConfig
   extends Omit<
     FyrqoConfig,
     | 'services'
+    | 'forms'
     | 'defaultService'
     | 'isolation'
     | 'dev'
@@ -35,6 +36,7 @@ export interface ServiceConfig
           Exclude<
             keyof FyrqoConfig,
             | 'services'
+            | 'forms'
             | 'defaultService'
             | 'srcDir'
             | 'outDir'
@@ -73,11 +75,20 @@ export interface ServiceConfig
   hosts?: string[]
   /** This service's isolation check, over the config's `isolation`. */
   isolation?: Isolation
+  /**
+   * The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its
+   * own over them, and is built, started and deployed as `<app>-<form>`.
+   */
+  forms?: Record<string, FormConfig>
 }
+
+/** One form of an app: any option of a named app but the source, which all its forms share. */
+export type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
 
 /** The config keys a start file can't set: they are the repository's, or the config entry's. */
 export type AppOnly =
   | 'services'
+  | 'forms'
   | 'defaultService'
   | 'isolation'
   | 'dev'

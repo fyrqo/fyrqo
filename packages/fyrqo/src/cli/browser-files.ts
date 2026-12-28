@@ -61,7 +61,7 @@ export function browserFiles(
         splitting: false,
         minify: true,
         metafile: true,
-        define: { ...builtInEnv(false), ...BROWSER_DEFINE },
+        define: { ...builtInEnv(false, config.service?.form?.name), ...BROWSER_DEFINE },
         plugins: [
           testKitGuard(config.root),
           frameworkResolver(config.root),

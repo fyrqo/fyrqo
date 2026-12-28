@@ -15,6 +15,7 @@ import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.
 import { type CrateInfo, findCrates } from './crates.ts'
 import { writeElementTypes } from './element-types.ts'
 import { writeEnvTypes } from './env.ts'
+import { formNames, pluginPaths } from './forms.ts'
 import { jobFiles } from './jobs-build.ts'
 import { servedChannels } from './modules.ts'
 import { dataForTypes } from './native-data.ts'
@@ -154,13 +155,24 @@ function writeRegistry(
     app.root,
     services.flatMap((s) => s.plugins),
     services.flatMap((s) => (s.service?.entry ? [s.service.entry] : [])),
-    services.flatMap((s) => (s.service ? [s.service.name] : [])),
+    // The forms of an app share its list.
+    [
+      ...new Map(
+        services
+          .flatMap((s) => (s.service ? pluginPaths(s.service) : []))
+          .map((path) => [path?.join('/'), path]),
+      ).values(),
+    ],
     app.service?.pluginSelection,
   )
-  writeEnvTypes(app.workDir, {
-    ...app.env,
-    public: Object.assign({}, app.env.public, ...services.map((s) => s.env.public)),
-  })
+  writeEnvTypes(
+    app.workDir,
+    {
+      ...app.env,
+      public: Object.assign({}, app.env.public, ...services.map((s) => s.env.public)),
+    },
+    formNames(app),
+  )
   if (app.routes.types) {
     const parts = services.map((s, i) => {
       const hooksFile = hooksModule(s.hooksFile)

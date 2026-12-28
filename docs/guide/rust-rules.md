@@ -63,7 +63,7 @@ Not compiled:
 | Calling a function without a name | `(() => 1)()` | This call is not portable: give the function a name, `const f = () => …`, and call `f()`. |
 | An assignment used as a value | `let a = 0; const b = [(a = 1)]` | Assignments are only portable as statements (`x = y;`, `x++;`). |
 | The comma operator | `const a = (n, 2)` | Comma expressions are not portable. |
-| `import.meta` | `const here = [import.meta]` | `import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines. |
+| `import.meta` | `const here = [import.meta]` | `import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines. |
 | BigInt | `const big = 1n` | BigInt is not portable. |
 | `process` | `const p = [process]` | `process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`. |
 | `process.env` | `const key = process.env.KEY` | `process.env.KEY` is not portable: read a server variable as `ctx.platform.env.KEY`, which is the host's environment on the TS runtime too. |

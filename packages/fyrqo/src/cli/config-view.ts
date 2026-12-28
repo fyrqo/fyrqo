@@ -3,6 +3,7 @@ import { isPlainObject } from '#config/guards'
 import type { Plugin } from '#server'
 import { builtinOptions, pluginNames } from './builtins.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
+import { appNames } from './forms.ts'
 import { budget, hostCapacity } from './resource-host.ts'
 import { resourceArgs } from './resource-options.ts'
 
@@ -37,7 +38,7 @@ function layer(out: View, input: object, source: string, base = '') {
   for (const [name, v] of Object.entries(input)) {
     if (
       !base &&
-      ['services', 'defaultService', 'types', 'inherit', 'excludePlugins'].includes(name)
+      ['services', 'forms', 'defaultService', 'types', 'inherit', 'excludePlugins'].includes(name)
     )
       continue
     if (v === undefined) continue
@@ -159,8 +160,8 @@ export async function inspectCommand(
     throw new Error('Use config show [names] or config diff <first> <second>')
   if (operation === 'diff' && names.length !== 2)
     throw new Error('config diff needs two service names')
-  const workspace = await loadConfig(root)
-  const requested = names.length ? names : Object.keys(workspace.services)
+  const { services } = await loadConfig(root)
+  const requested = names.length ? appNames(services, names) : Object.keys(services)
   const selected = requested.length ? requested : [undefined]
   const views: Record<string, View> = Object.create(null)
   const resources: Record<string, unknown> = Object.create(null)

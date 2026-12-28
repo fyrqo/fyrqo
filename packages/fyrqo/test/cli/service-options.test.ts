@@ -63,7 +63,7 @@ test('nested defaults, plugin replacement, selective reset, generated modules an
   const gen = join(a.workDir, 'gen')
   writePluginsModule(root, gen, {
     entry: a.service?.entry,
-    service: 'a',
+    own: [['services', 'a', 'plugins']],
     selection: a.service?.pluginSelection,
   })
   const actual = await import(join(gen, 'plugins.ts'))

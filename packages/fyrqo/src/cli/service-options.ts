@@ -24,9 +24,10 @@ export function selectPlugins(
   file: readonly Plugin[] = [],
   named: readonly Plugin[] = [],
   exclude: readonly string[] = [],
+  form?: readonly Plugin[],
 ) {
   const removed = new Set(exclude)
-  const layers = [root, file, named]
+  const layers = [root, file, named, ...(form ? [form] : [])]
   const owner = new Map<string, number>()
   for (const [layer, plugins] of layers.entries()) {
     for (const p of plugins) {
@@ -37,7 +38,7 @@ export function selectPlugins(
     }
   }
   for (const name of removed) {
-    if (!owner.has(name) || owner.get(name) === 2)
+    if (!owner.has(name) || owner.get(name) === layers.length - 1)
       throw new Error(`excludePlugins: "${name}" must name an inherited plugin`)
   }
   const plugins: Plugin[] = []
@@ -60,7 +61,7 @@ export function inheritedOptions(app: FyrqoConfig, entry: ServiceConfig): FyrqoC
   const policy = entry.inherit
   const result: FyrqoConfig = {}
   for (const [key, value] of Object.entries(app)) {
-    if (['services', 'defaultService', 'isolation', 'dev', 'types'].includes(key)) continue
+    if (['services', 'forms', 'defaultService', 'isolation', 'dev', 'types'].includes(key)) continue
     if (
       !['workDir', 'outDir', 'srcDir'].includes(key) &&
       (policy === false || (policy && Reflect.get(policy, key) === false))
@@ -112,8 +113,13 @@ function merge(base: unknown, value: unknown, key: string): unknown {
 }
 
 /** Assemble independent plain options. Adapters, executable drivers and plugins are opaque. */
-export function overlay(base: FyrqoConfig, local: FyrqoConfig): FyrqoConfig {
-  const result: FyrqoConfig = {}
+export function overlay(base: FyrqoConfig, local: FyrqoConfig): FyrqoConfig
+export function overlay(base: ServiceConfig, local: ServiceConfig): ServiceConfig
+export function overlay(
+  base: FyrqoConfig | ServiceConfig,
+  local: FyrqoConfig | ServiceConfig,
+): FyrqoConfig & ServiceConfig {
+  const result: FyrqoConfig & ServiceConfig = {}
   for (const key of new Set([...Object.keys(base), ...Object.keys(local)])) {
     if (key === 'plugins') continue
     const before: unknown = Object.hasOwn(base, key) ? Reflect.get(base, key) : undefined

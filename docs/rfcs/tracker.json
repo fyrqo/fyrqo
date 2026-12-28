@@ -113,6 +113,9 @@
     },
     "0047": {
       "adds": "Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts"
+    },
+    "0048": {
+      "adds": "One app built as a site, a desktop app and an extension, from one source and one set of options"
     }
   },
   "features": [
@@ -1478,18 +1481,30 @@
       "rfc": "0047",
       "id": "extension-pages",
       "feature": "Browser extension pages for Chrome and Firefox: popup, options, side panel, new tab and developer tools",
-      "status": "todo"
+      "status": "done",
+      "commit": "7206e30",
+      "date": "2026-12-28"
     },
     {
       "rfc": "0047",
       "id": "extension-scripts",
       "feature": "Background and content scripts of an extension, with components on the pages of other sites",
-      "status": "todo"
+      "status": "done",
+      "commit": "7206e30",
+      "date": "2026-12-28"
     },
     {
       "rfc": "0047",
       "id": "extension-packages",
       "feature": "A manifest and a store-ready zip for each browser",
+      "status": "done",
+      "commit": "7206e30",
+      "date": "2026-12-28"
+    },
+    {
+      "rfc": "0048",
+      "id": "app-forms",
+      "feature": "Forms of an app: one name, one source, a build for each, and a constant that tells code its form",
       "status": "todo"
     }
   ]

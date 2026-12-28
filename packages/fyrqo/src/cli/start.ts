@@ -19,6 +19,7 @@ import {
 } from './addresses.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor } from './env.ts'
+import { appNames } from './forms.ts'
 import { runLimited } from './resource-host.ts'
 import { resourceArgs, resourceFlags } from './resource-options.ts'
 import { builtOptions, builtSchedules, start, startBuild } from './run-build.ts'
@@ -142,7 +143,7 @@ export async function startCommand(
   const services = Object.keys(config.services)
   const given = without(argv, ['--root'])
   const flags = without(given, LIMITS)
-  const selected = names.length ? names : services
+  const selected = names.length ? appNames(config.services, names) : services
   let env: Record<string, string> = {}
   if (selected.length <= 1) {
     const name = selected[0]
@@ -159,8 +160,6 @@ export async function startCommand(
       flags.push(`--workers=${resources.workers}`)
   }
   if (services.length === 0) {
-    if (names.length > 0)
-      throw new Error(`[fyrqo] No service "${names[0]}": the config has no \`services\`.`)
     const running = await startBuild(
       config.outDir,
       { runtime: config.backend.runtime, binary: config.rust.binary },
@@ -169,14 +168,10 @@ export async function startCommand(
     if (!cluster.isWorker) console.log(`\n  fyrqo start at ${running.url}\n`)
     return
   }
-  for (const name of names)
-    if (!services.includes(name))
-      throw new Error(`[fyrqo] No service "${name}": the config has ${services.join(', ')}.`)
-  const wanted = names.length > 0 ? names : services
   if (!cluster.isWorker && process.env[START_PARENT_ENV] !== '1')
-    saySchedules(config.outDir, wanted, flags)
-  const [only] = wanted
-  if (wanted.length === 1 && only !== undefined) {
+    saySchedules(config.outDir, selected, flags)
+  const [only] = selected
+  if (selected.length === 1 && only !== undefined) {
     const running = await start(only, { dist: config.outDir, argv: [...flags, ...own], env })
     // Each worker process (`server.workers`) runs this too: the line is said once.
     if (cluster.isWorker) return
@@ -184,5 +179,5 @@ export async function startCommand(
     if (process.env[START_PARENT_ENV] === '1') stopWithParent(running)
     return
   }
-  return startTogether(config, wanted, given, own)
+  return startTogether(config, selected, given, own)
 }

@@ -271,7 +271,7 @@ export default function Home(props: { data: ReturnType<typeof loader> }) {
       '`process.env.DATABASE_URL` is not portable: read a server variable as `ctx.platform.env.DATABASE_URL`',
     )
     expect(await problem('import.meta.env.MODE')).toContain(
-      '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables',
+      '`import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables',
     )
   })
 })

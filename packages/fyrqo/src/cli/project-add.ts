@@ -18,6 +18,7 @@ import { loadConfig, type ResolvedConfig } from './config.ts'
 import { ConfigEdit } from './config-edit.ts'
 import { ADAPTERS, EXTRAS } from './create-options.ts'
 import { cssHeader } from './css-bundle.ts'
+import { writtenName } from './forms.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { planFiles, projectTarget } from './project.ts'
 import { current, type ProjectFile, writePlan } from './project-files.ts'
@@ -320,7 +321,7 @@ export async function addProject(
   const before = current(root, file)
   const edit = new ConfigEdit(
     before ?? 'export default {}\n',
-    config.service?.entry ? undefined : config.service?.name,
+    config.service?.entry ? undefined : writtenName(config.service),
   )
   const parts = await starterParts()
   const name = value ?? ''

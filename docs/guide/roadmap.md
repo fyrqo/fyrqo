@@ -100,7 +100,8 @@ For production deployments, see [named services](/docs/services) and the
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
 | [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
-| [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 0 of 3 |
+| [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 3 of 3 |
+| [0048 One app in several forms](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0048-one-app-in-several-forms.md) | One app built as a site, a desktop app and an extension, from one source and one set of options | 0 of 1 |
 
 ### Every feature
 
@@ -381,9 +382,13 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0047: Browser extensions for Chrome and Firefox
 
-- Browser extension pages for Chrome and Firefox: popup, options, side panel, new tab and developer tools
-- Background and content scripts of an extension, with components on the pages of other sites
-- A manifest and a store-ready zip for each browser
+- ✅ Browser extension pages for Chrome and Firefox: popup, options, side panel, new tab and developer tools ([7206e30](https://github.com/fyrqo/fyrqo/commit/7206e30), 2026-12-28)
+- ✅ Background and content scripts of an extension, with components on the pages of other sites ([7206e30](https://github.com/fyrqo/fyrqo/commit/7206e30), 2026-12-28)
+- ✅ A manifest and a store-ready zip for each browser ([7206e30](https://github.com/fyrqo/fyrqo/commit/7206e30), 2026-12-28)
+
+#### RFC 0048: One app in several forms
+
+- Forms of an app: one name, one source, a build for each, and a constant that tells code its form
 
 <!-- tracker:end -->
 

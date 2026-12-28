@@ -6,6 +6,7 @@ import { createClient, type ServiceApi, type Services } from 'fyrqo/client'
 import {
   type ServiceOptions as ConfigServiceOptions,
   defineConfig,
+  type FormConfig,
   type FyrqoConfig,
   type Isolation,
   type ServiceConfig,
@@ -203,3 +204,18 @@ import { type DeploymentEvent, type DeploymentReport, defineDeploymentPeer } fro
 expectTypeOf<DeploymentEvent['slot']>().toEqualTypeOf<'blue' | 'green'>()
 expectTypeOf<DeploymentReport['sequence']>().toEqualTypeOf<number | undefined>()
 expectTypeOf(defineDeploymentPeer).returns.toEqualTypeOf<(request: Request) => Promise<Response>>()
+
+// The forms of an app: the options of a named app over the app's own, but no source of their own.
+const desktop: FormConfig = { runtime: 'rust', routes: { exclude: ['/admin'] }, plugins: [stamp] }
+expectTypeOf<FormConfig>().toExtend<ServiceConfig>()
+expectTypeOf<ServiceConfig['forms']>().toEqualTypeOf<Record<string, FormConfig> | undefined>()
+expectTypeOf(
+  defineConfig({ services: { store: { srcDir: 'src/store', forms: { web: {}, desktop } } } }),
+).toExtend<FyrqoConfig>()
+// Their plugins keep their own types too, for `fyrqo sync`.
+const formed = defineConfig({ forms: { web: { plugins: [stamp] } } })
+expectTypeOf<NonNullable<typeof formed.forms>['web']['plugins'][0]>().toEqualTypeOf<typeof stamp>()
+// @ts-expect-error a form has the source of its app
+defineConfig({ forms: { web: { srcDir: 'src/web' } } })
+// @ts-expect-error a form has no forms
+defineConfig({ services: { store: { forms: { web: { forms: {} } } } } })
