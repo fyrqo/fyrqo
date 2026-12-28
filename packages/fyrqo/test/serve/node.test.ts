@@ -45,6 +45,12 @@ test(
 )
 
 test(
+  'a request that names its host twice, or none that is one, is refused',
+  () => inNode('hosts-node.ts'),
+  30_000,
+)
+
+test(
   'an HTTP/2 upload has as much on its way as the config says',
   () => inNode('uploads-node.ts'),
   30_000,
