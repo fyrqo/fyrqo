@@ -338,7 +338,7 @@ pub async fn call(
         }
         let _ = to.send(done);
     };
-    platform.apart(library.processes, Box::new(work)).await.map_err(|most| function.full(most, library.settings))?;
+    platform.apart(library.processes, Box::new(work)).await;
     let done = done.await.map_err(|_| crate::other(format!("{} was ended with the server", function.name)))?;
     ended(done, function, library, limit)
 }

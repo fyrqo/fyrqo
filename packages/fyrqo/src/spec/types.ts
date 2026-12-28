@@ -584,6 +584,8 @@ export interface LimitOptions {
   requestTimeout?: number
   /** Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds. */
   keepAliveTimeout?: number
+  /** Bytes one HTTP/2 or HTTP/3 connection may send before the app has read them. Default 8 MiB. */
+  unreadBytes?: number
   /** Requests that run at once; more wait in `queue`. Default 0, no limit. */
   requests?: number
   /** Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit. */

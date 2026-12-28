@@ -83,8 +83,8 @@ impl Platform for Host {
     fn program(&self, function: Function, _request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
         Box::pin(async move { Err(carried(function.name)) })
     }
-    fn apart(&self, _most: Option<usize>, _work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
-        Box::pin(async { Err(7) })
+    fn apart(&self, _most: Option<usize>, _work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
     }
 }
 
@@ -377,13 +377,20 @@ fn a_copy_cached_for_everyone_is_rendered_for_nobody_in_particular() {
 #[test]
 fn a_copy_cached_for_everyone_reaches_all_that_the_host_runs() {
     let answer = |ctx: Arc<Ctx>| async move {
+        let ran = Arc::new(AtomicUsize::new(0));
+        let runs = ran.clone();
+        // This host takes the work and never does it, unlike the default of the trait.
+        let work = move || {
+            runs.fetch_add(1, Relaxed);
+        };
+        ctx.platform.apart(None, Box::new(work)).await;
         let function =
             Function { name: "slug", unit: "slug", language: "Duoryn", error: "DuorynError", takes: 0, library: None };
         let told = [
             fyrqo::beside::call("a.ts#slug", Vec::new()).await.err().map(|e| e.to_string()),
             fyrqo::beside::endpoint("r.ts#GET", ctx.clone()).await.err().map(|e| e.to_string()),
             fyrqo::program::call(function, &[]).await.err().map(|e| e.to_string()),
-            ctx.platform.apart(None, Box::new(|| ())).await.err().map(|most| most.to_string()),
+            Some(ran.load(Relaxed).to_string()),
         ];
         Ok(fyrqo::text(told.map(Option::unwrap_or_default).join(", "), 200))
     };
@@ -395,7 +402,7 @@ fn a_copy_cached_for_everyone_reaches_all_that_the_host_runs() {
     let mut route = Route::new("/copy");
     route.endpoint = Some(endpoint);
     let app = App::builder().route(route).build().unwrap();
-    let expected = "the host carries a.ts#slug, the host carries r.ts#GET, the host carries slug, 7";
+    let expected = "the host carries a.ts#slug, the host carries r.ts#GET, the host carries slug, 0";
     assert_eq!(block_on(get(&app, "/copy", &host("ada"))), expected);
 }
 

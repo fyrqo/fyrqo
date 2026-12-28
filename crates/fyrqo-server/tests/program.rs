@@ -232,22 +232,21 @@ async fn a_call_whose_request_is_gone_before_its_turn_is_not_made() {
 }
 
 #[tokio::test]
-async fn calls_that_wait_have_a_limit_and_those_whose_request_is_gone_do_not_count() {
+async fn all_calls_that_wait_are_answered_and_those_whose_request_is_gone_are_not_made() {
     let folder = Folder::new("queue", &script());
     let server = serve(Program { processes: Some(1), ..folder.program() }).await.unwrap();
     let busy = tokio::spawn(call(&server, "slow", vec![1500.into()]));
     tokio::time::sleep(Duration::from_millis(50)).await;
     let gone: Vec<_> = (0..1000).map(|_| tokio::spawn(call(&server, "echo", vec![]))).collect();
+    let wait: Vec<_> = (0..3000).map(|i| tokio::spawn(call(&server, "echo", vec![i.into()]))).collect();
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let refused = call(&server, "echo", vec![]).await.unwrap_err();
-    let wanted =
-        "echo: 1000 calls of Duoryn functions wait already, with at most 1 at the same time (`duoryn.processes`)";
-    assert_eq!(refused, wanted);
     for call in gone {
         call.abort();
         let _ = call.await;
     }
-    assert_eq!(json(call(&server, "echo", vec![2.into()]).await), "[2]");
+    for (i, call) in wait.into_iter().enumerate() {
+        assert_eq!(json(call.await.unwrap()), format!("[{i}]"));
+    }
     busy.await.unwrap().unwrap();
     server.stop().await;
 }

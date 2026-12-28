@@ -72,6 +72,44 @@ async fn over_tls(port: u16, trusted: &CertificateDer<'static>, alpn: &[u8]) -> 
     (status, alt, body, chosen)
 }
 
+/// What an HTTP/2 client may send on one request and on all of its connection, as the server says it first.
+async fn windows(port: u16, trusted: &CertificateDer<'static>) -> (u32, u32) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config(trusted, b"h2")));
+    let mut tls = connector.connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap();
+    // The greeting of a client, and its settings: none.
+    tls.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0").await.unwrap();
+    let number = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+    let (mut request, mut connection) = (65_535, 65_535);
+    while request == 65_535 || connection == 65_535 {
+        let mut head = [0; 9];
+        tls.read_exact(&mut head).await.unwrap();
+        let mut body = vec![0; number(&[0, head[0], head[1], head[2]]) as usize];
+        tls.read_exact(&mut body).await.unwrap();
+        match (head[3], head[4]) {
+            (4, 0) => {
+                if let Some(one) = body.chunks(6).find(|one| one[..2] == [0, 4]) {
+                    request = number(&one[2..]);
+                }
+            }
+            (8, _) => connection += number(&body),
+            _ => {}
+        }
+    }
+    (request, connection)
+}
+
+#[tokio::test]
+async fn an_http2_upload_has_as_much_on_its_way_as_the_config_says() {
+    for (limits, bytes) in [("{}", 8_388_608), (r#"{ "unreadBytes": 1000000 }"#, 1_000_000)] {
+        let (running, der) = http3_server("windows", echo(), limits).await;
+        let said = tokio::time::timeout(std::time::Duration::from_secs(5), windows(running.addr.port(), &der)).await;
+        assert_eq!(said, Ok((bytes, bytes)));
+        running.stop().await;
+    }
+}
+
 /// A QUIC connection to the server, for HTTP/3.
 async fn quic(port: u16, der: &CertificateDer<'static>) -> (quinn::Endpoint, quinn::Connection) {
     let mut quic = client_config(der, b"h3");

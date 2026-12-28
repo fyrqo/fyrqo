@@ -38,7 +38,6 @@ import {
   DUORYN_IDLE,
   DUORYN_LONGEST,
   DUORYN_MAIN,
-  DUORYN_QUEUE,
   DUORYN_START_TIMEOUT,
   DUORYN_TAKE_BACK,
 } from '#config/defaults-duoryn'
@@ -233,14 +232,6 @@ export class Program {
       if (this.closed) return fail(this.over())
       const lane = this.free.pop() ?? this.behind(job)
       if (lane) return this.send(lane, job)
-      if (this.waiting.length >= DUORYN_QUEUE) {
-        const { language, settings } = this.options
-        return fail(
-          new Error(
-            `${name}: ${DUORYN_QUEUE} calls of ${language} functions wait already, with at most ${this.most} at the same time (\`${settings}.processes\`)`,
-          ),
-        )
-      }
       this.waiting.push(job)
       this.grow()
     })

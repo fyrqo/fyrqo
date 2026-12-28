@@ -139,6 +139,9 @@ pub struct LimitOptions {
     /// Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.
     #[serde(rename = "keepAliveTimeout", default, skip_serializing_if = "Option::is_none")]
     pub keep_alive_timeout: Option<u64>,
+    /// Bytes one HTTP/2 or HTTP/3 connection may send before the app has read them. Default 8 MiB.
+    #[serde(rename = "unreadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub unread_bytes: Option<u64>,
     /// Requests that run at once; more wait in `queue`. Default 0, no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requests: Option<u64>,

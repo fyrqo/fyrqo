@@ -54,17 +54,6 @@ impl Function {
         let limit = limit.as_millis();
         crate::other(format!("{} did not end within {limit} ms, and was stopped (`{settings}.timeLimit`)", self.name))
     }
-
-    /// The error of a call that does not even wait, with `most` at the same time.
-    #[must_use]
-    pub fn full(&self, most: usize, settings: &str) -> Error {
-        crate::other(format!(
-            "{}: {} calls of {} functions wait already, with at most {most} at the same time (`{settings}.processes`)",
-            self.name,
-            d::DUORYN_QUEUE,
-            self.language
-        ))
-    }
 }
 
 /// The first byte of an answer that is the function's result. Else it is the reason of its error.

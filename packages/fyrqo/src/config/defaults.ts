@@ -107,8 +107,8 @@ export const CONNECTION_RUNS = 200
 export const HTTP3_HEADER_BYTES = 65_536
 /** Rust, HTTP/3: header blocks the server reads at once from one connection. The others wait, in `HEADERS_TIMEOUT`. */
 export const HTTP3_HEADERS_AT_ONCE = 8
-/** Rust, HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
-export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
+/** HTTP/2 and HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
+export const LIMIT_UNREAD_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
 /** The same where `limits.connections` holds: longer than the 60 seconds that proxies keep theirs. */

@@ -133,9 +133,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   HTTP3_HEADERS_AT_ONCE: fixed(
     'Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short.',
   ),
-  HTTP3_RECEIVE_BYTES: fixed(
-    'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
-  ),
   HTTP3_SILENCE: fixed(
     'QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives.',
   ),
@@ -567,9 +564,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   DUORYN_IDLE: fixed(
     'A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice.',
-  ),
-  DUORYN_QUEUE: fixed(
-    'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
   ),
   DUORYN_MOMENT: fixed(
     'Ten times what a thread takes to begin such a call, so little is lost by one that begins again, and other requests of the thread wait for no more than that.',

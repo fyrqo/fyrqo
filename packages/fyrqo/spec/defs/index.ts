@@ -1301,6 +1301,11 @@ const LimitOptions = s
       .describe(
         'Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.',
       ),
+    unreadBytes: u64()
+      .optional()
+      .describe(
+        'Bytes one HTTP/2 or HTTP/3 connection may send before the app has read them. Default 8 MiB.',
+      ),
     requests: u64()
       .optional()
       .describe('Requests that run at once; more wait in `queue`. Default 0, no limit.'),

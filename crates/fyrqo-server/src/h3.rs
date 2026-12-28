@@ -16,14 +16,14 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-/// A QUIC endpoint on `addr` that speaks HTTP/3 with this TLS config.
-pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig) -> Result<quinn::Endpoint, String> {
+/// A QUIC endpoint on `addr` that speaks HTTP/3 with this TLS config. `unread`: `server.limits.unreadBytes`.
+pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig, unread: u32) -> Result<quinn::Endpoint, String> {
     tls.alpn_protocols = vec![b"h3".to_vec()];
     tls.max_early_data_size = 0;
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).map_err(|e| format!("[fyrqo] HTTP/3: {e}"))?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();
-    transport.receive_window(quinn::VarInt::from_u64(d::HTTP3_RECEIVE_BYTES).unwrap_or(quinn::VarInt::MAX));
+    transport.receive_window(unread.into()).stream_receive_window(unread.into());
     config.transport_config(Arc::new(transport));
     quinn::Endpoint::server(config, addr).map_err(|e| format!("[fyrqo] HTTP/3 on UDP {addr}: {e}"))
 }
@@ -121,7 +121,7 @@ async fn connection(
         let (turns, runs) = (turns.clone(), runs.clone());
         requests.spawn(async move {
             // A header block is in memory as a whole before its size is known, so a connection has few of them there
-            // at once. What its other requests have sent waits in the transport, within `HTTP3_RECEIVE_BYTES`.
+            // at once. What its other requests have sent waits in the transport, within `unreadBytes`.
             let headers = async {
                 let _turn = turns.acquire().await.ok()?;
                 resolver.resolve_request().await.ok()
