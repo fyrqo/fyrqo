@@ -233,6 +233,32 @@ async fn workers_that_are_late_all_the_same_let_half_as_many_run() {
     assert_eq!(c.limit(), usize::MAX);
 }
 
+#[tokio::test]
+async fn those_that_compute_for_long_take_no_slot_of_the_others() {
+    let c = Arc::new(Capacity::new(0.1, 100));
+    c.set_limit(2);
+    let mut held = vec![c.admit().await, c.admit().await];
+    let mut next = Box::pin(c.admit());
+    assert!((&mut next).now_or_never().is_none());
+    // One of the two computes now: who waits has its slot.
+    let aside = c.aside();
+    held.push((&mut next).now_or_never().unwrap());
+    assert_eq!((c.running(), c.short(), c.limit()), (3, 2, 3));
+    // It is done with that: all the same nobody goes, and nobody comes until there is room.
+    drop(aside);
+    assert_eq!((c.running(), c.limit()), (3, 2));
+    let mut last = Box::pin(c.admit());
+    held.pop();
+    assert!((&mut last).now_or_never().is_none());
+    held.pop();
+    assert!(last.now_or_never().is_some());
+    // `server.limits.requests` counts all.
+    let c = Arc::new(Capacity::new(0.0, 0).with_most(1));
+    let _held = c.admit().await;
+    let _aside = c.aside();
+    assert!(c.admit().await.is_none());
+}
+
 #[test]
 fn fractional_and_unlimited_quota() {
     assert_eq!(cpu_limit(4.0, "25000 100000"), 0.25);

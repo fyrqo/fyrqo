@@ -170,6 +170,9 @@ pub struct Capacity {
     /// The server has done what it could before its stop: nobody waits any more.
     closed: AtomicBool,
     running: AtomicUsize,
+    /// Those of `running` that compute for long, or wait for a place to: they have places of their own (`places`), and
+    /// the limit is for the others.
+    aside: AtomicUsize,
     /// Those that wait for a slot or for their turn, oldest first. `true` tells one that it starts slowly.
     waiting: Mutex<VecDeque<oneshot::Sender<bool>>>,
     /// About how many of `waiting` belong to visitors who have left.
@@ -202,6 +205,15 @@ pub struct Permit<'a>(&'a Capacity);
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
         self.0.release();
+    }
+}
+
+/// A request that computes for long now. Dropped, it is one of the others again.
+pub(crate) struct Aside(Arc<Capacity>);
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        self.0.aside.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -244,6 +256,7 @@ impl Capacity {
             most: usize::MAX,
             closed: AtomicBool::new(false),
             running: AtomicUsize::new(0),
+            aside: AtomicUsize::new(0),
             waiting: Mutex::new(VecDeque::new()),
             left: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
@@ -284,7 +297,23 @@ impl Capacity {
     }
 
     pub fn limit(&self) -> usize {
-        self.limit.load(Ordering::SeqCst).min(self.fits.load(Ordering::SeqCst))
+        self.with_aside(self.limit.load(Ordering::SeqCst)).min(self.fits.load(Ordering::SeqCst))
+    }
+    /// The limit on all that run, of one on those that compute for no long time.
+    fn with_aside(&self, limit: usize) -> usize {
+        limit.saturating_add(self.aside.load(Ordering::SeqCst)).min(self.most)
+    }
+    /// A request that runs computes for long from now on: another one has its slot.
+    pub(crate) fn aside(self: &Arc<Self>) -> Aside {
+        self.aside.fetch_add(1, Ordering::SeqCst);
+        if self.waiting() > 0 {
+            self.wake();
+        }
+        Aside(self.clone())
+    }
+    /// Those that run and do not compute for long.
+    fn short(&self) -> usize {
+        self.running().saturating_sub(self.aside.load(Ordering::SeqCst))
     }
     pub fn running(&self) -> usize {
         self.running.load(Ordering::SeqCst)
@@ -341,6 +370,7 @@ impl Capacity {
     /// Lets a request in that has nothing to wait for.
     pub(crate) fn at_once(self: &Arc<Self>) -> Option<Permit<'_>> {
         let limit = self.limit.load(Ordering::Relaxed).min(self.fits.load(Ordering::Relaxed));
+        // A `most` counts all of them, as does the memory: no limit at all is needed for this way.
         if limit == usize::MAX && !self.slow.load(Ordering::Relaxed) && self.starts() {
             self.running.fetch_add(1, Ordering::SeqCst);
             return Some(Permit(self));
@@ -485,8 +515,9 @@ impl Capacity {
         let waiting = self.waiting() > 0;
         if share > self.target || (slow && self.slow.load(Ordering::SeqCst)) {
             // Where some wait, the limit is what runs. The count of one moment is too rough for a small one.
-            let running = if waiting { f64::INFINITY } else { self.running().max(1) as f64 };
-            let base = if limit.is_finite() { limit.min(running) } else { self.running().max(1) as f64 };
+            let short = self.short().max(1) as f64;
+            let running = if waiting { f64::INFINITY } else { short };
+            let base = if limit.is_finite() { limit.min(running) } else { short };
             self.set(base * (self.target / share).min(if slow { 0.5 } else { 1.0 }));
         } else if !waiting && !busy {
             self.limit.store(self.most, Ordering::SeqCst);
@@ -523,7 +554,7 @@ impl Capacity {
             limit = limit.saturating_add(owed / WHOLE);
             self.owed.store(owed % WHOLE, Ordering::SeqCst);
         }
-        limit = limit.min(self.fits.load(Ordering::SeqCst));
+        limit = self.with_aside(limit).min(self.fits.load(Ordering::SeqCst));
         while !q.is_empty()
             && !(slow && self.starting.load(Ordering::SeqCst) >= self.workers.load(Ordering::SeqCst))
             && self.begin(limit)

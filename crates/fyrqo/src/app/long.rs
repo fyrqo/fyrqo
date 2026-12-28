@@ -13,8 +13,8 @@ use std::task::{Poll, ready};
 /// What the server knows of a route.
 #[derive(Default)]
 pub(super) struct Long {
-    /// For the host: whether its answers have been quick.
-    calls: AtomicU32,
+    /// For the host: how long it usually computes.
+    usual: AtomicU32,
 }
 
 impl Long {
@@ -24,7 +24,7 @@ impl Long {
         let mut asked: Option<BoxFuture<'static, Place>> = None;
         std::future::poll_fn(|cx| {
             if asked.is_none() {
-                asked = platform.place(&self.calls);
+                asked = platform.place(&self.usual);
             }
             let place = match &mut asked {
                 Some(place) => Some(ready!(place.as_mut().poll(cx))),
@@ -32,7 +32,7 @@ impl Long {
             };
             asked = None;
             let mut out = Poll::Pending;
-            platform.block(&self.calls, &mut || out = work.as_mut().poll(cx));
+            platform.compute(&self.usual, &mut || out = work.as_mut().poll(cx));
             drop(place);
             out
         })
@@ -70,7 +70,7 @@ mod tests {
         fn sleep(&self, _: u64) -> BoxFuture<'static, ()> {
             Box::pin(pending())
         }
-        fn block(&self, _: &AtomicU32, call: &mut dyn FnMut()) {
+        fn compute(&self, _: &AtomicU32, call: &mut dyn FnMut()) {
             assert!(self.0.load(SeqCst), "it has a place");
             *self.1.lock().unwrap() += 1;
             call();

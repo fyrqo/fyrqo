@@ -1,7 +1,8 @@
-//! The processor time of the threads that compute for long (`lookout::block`), while they do: the reserve must not take it
+//! The processor time of the threads that compute for long (`lookout::compute`), while they do: the reserve must not take it
 //! for that of the short requests beside them (RFC 0026).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// The time on one thread's own clock, and which clock that is.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -54,22 +55,17 @@ impl Clocks {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `call` on this thread, and counts what it uses.
-    pub fn count(&self, call: impl FnOnce()) {
+    /// Runs `call` on this thread, and counts what it uses. `None` where the system does not say it.
+    pub fn count(&self, call: impl FnOnce()) -> Option<Duration> {
         let Some((clock, begun)) = thread::this().and_then(|clock| Some((clock, thread::seconds(clock)?))) else {
-            return call();
+            call();
+            return None;
         };
-        {
-            let mut times = self.times();
-            // A slow function in a slow route is counted with it.
-            if times.at_work.iter().any(|(other, _)| *other == clock) {
-                drop(times);
-                return call();
-            }
-            times.at_work.push((clock, begun));
-        }
-        let _ends = Ends(self, clock);
+        self.times().at_work.push((clock, begun));
+        let ends = Ends(self, clock);
         call();
+        drop(ends);
+        thread::seconds(clock).map(|now| Duration::from_secs_f64((now - begun).max(0.0)))
     }
 
     /// The seconds that all of them have used until now.
@@ -96,7 +92,7 @@ impl Drop for Ends<'_> {
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[test]
     fn a_thread_that_computes_counts_while_it_does_and_one_that_waits_does_not() {
@@ -108,7 +104,7 @@ mod tests {
             }
         };
         std::thread::scope(|s| {
-            s.spawn(|| clocks.count(|| clocks.count(spin)));
+            s.spawn(|| clocks.count(spin));
             s.spawn(|| clocks.count(|| std::thread::sleep(Duration::from_millis(60))));
             std::thread::sleep(Duration::from_millis(40));
             assert!(clocks.seconds() > 0.0);

@@ -75,10 +75,16 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = quick;
         call();
     }
-    /// A place for work that computes for long, when what `quick` counts does so as a rule. It has to be dropped once the
-    /// work computes no more. `None`: it needs none.
-    fn place(&self, quick: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
-        let _ = quick;
+    /// Runs a piece of a route's work. A host that has other requests on this thread lets them go on when it takes long.
+    /// `usual` is for the host, one number for each route.
+    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
+        let _ = usual;
+        call();
+    }
+    /// The place that a route needs for its next [`Platform::compute`], when it computes for long as a rule. It has to be
+    /// dropped after it. `None`: it needs none.
+    fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
+        let _ = usual;
         None
     }
     /// Sends one request of a `fetch` call (RFC 0025): no redirect followed, the body left for the code to read.

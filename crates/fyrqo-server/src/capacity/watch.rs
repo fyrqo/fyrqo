@@ -71,7 +71,7 @@ impl Watch {
         }
         // Those that run, or as many as there are processors for.
         if capacity.limit.load(Ordering::SeqCst) == capacity.most {
-            capacity.set((capacity.running() as f64).max(self.cores * capacity.target));
+            capacity.set((capacity.short() as f64).max(self.cores * capacity.target));
         }
         self.keeps = Keeps::Limit(self.limited);
         self.limited = (2 * self.limited).min(LONGEST_LIMIT);
@@ -104,7 +104,7 @@ impl Watch {
             return;
         }
         let part = |used: f64, of: f64| used / (wall.as_secs_f64() * of);
-        let used = (now.cpu - last.cpu).max(0.0);
+        let used = now.cpu - last.cpu;
         self.long = part(now.long - last.long, self.cores).max(0.0);
         let own = part(used, self.cores);
         self.places(capacity.target, own);
@@ -162,10 +162,16 @@ pub(crate) fn watch(capacity: &Arc<Capacity>, every: Duration, apart: &Arc<Apart
     let threads = tokio::runtime::Handle::current().metrics();
     let workers = threads.num_workers().max(1);
     let clocks = apart.clone();
-    let seen = move || {
+    let mut highest = 0.0_f64;
+    let mut seen = move || {
         let work = (0..workers).map(|w| threads.worker_total_busy_duration(w)).sum();
         let long = clocks.clocks.seconds();
-        cpu_seconds().map(|cpu| Seen { cpu: cpu - long, long, work, at: Instant::now() })
+        cpu_seconds().map(|cpu| {
+            // The two clocks are read one after the other. What is too little at one look is in the next one: without that
+            // each error would count as work.
+            highest = highest.max(cpu - long);
+            Seen { cpu: highest, long, work, at: Instant::now() }
+        })
     };
     let Some(first) = seen() else {
         eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
@@ -197,7 +203,7 @@ pub(crate) fn watch(capacity: &Arc<Capacity>, every: Duration, apart: &Arc<Apart
                 tokio::time::sleep(every).await;
                 continue;
             };
-            near = watch.moment(&capacity, (now.cpu - looked.cpu).max(0.0), now.at.duration_since(looked.at));
+            near = watch.moment(&capacity, now.cpu - looked.cpu, now.at.duration_since(looked.at));
             looked = now;
             if now.at.duration_since(measured.at) >= every {
                 let load = machine.look();

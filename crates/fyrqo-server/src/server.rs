@@ -469,6 +469,7 @@ impl Server {
             beside: self.beside.clone(),
             program: self.program.clone(),
             apart: self.apart.clone(),
+            capacity: self.capacity.clone(),
             ..crate::platform::Host::new(self.env.clone(), self.tasks.clone(), self.outbound.clone())
         };
         self.hosts.get_or_init(|| fyrqo::near::Near::new(host())).get()
