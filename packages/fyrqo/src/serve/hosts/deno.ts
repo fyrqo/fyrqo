@@ -28,12 +28,13 @@ import { loadTls } from './certs.ts'
 import { startNotes } from './connections.ts'
 import { useDenoContext } from './deno-context.ts'
 import { inspectorProfiler } from './inspector.ts'
-import { plainPairs } from './late-headers.ts'
+import { plainPairs, takeHeaders } from './late-headers.ts'
 import { clearSocketFiles } from './listeners.ts'
 import { hostResponse, textResponse } from './text-response.ts'
 
 // Before the app's modules load: a class of theirs may extend `Response`, and they make their storages.
 noteResponses({ ofText: textResponse })
+takeHeaders()
 useDenoContext()
 
 interface DenoServer {

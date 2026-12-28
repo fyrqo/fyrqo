@@ -3,7 +3,7 @@
  * as other work of a small answer: these keep plain names and values in a list. The host's own are made when something
  * asks for more than that list can say, and take its place from then on.
  */
-import { standIn } from './stand-in.ts'
+import { standIn, takePlace } from './stand-in.ts'
 
 const Native = globalThis.Headers
 
@@ -99,6 +99,19 @@ export function lateHeaders(init: HeadersInit | undefined): Headers {
   const pairs = pairsOf(init)
   const made = pairs && new LateHeaders(pairs)
   return made && isHeaders(made) ? made : new Native(init)
+}
+
+const isInit = (value: unknown): value is HeadersInit | undefined =>
+  value === undefined || value instanceof Object
+
+/**
+ * Lets `new Headers` make these, on a host whose own are slow (Deno). Called before the app's modules load: one of their
+ * classes may extend it.
+ */
+export function takeHeaders(): void {
+  takePlace('Headers', Native, (given) =>
+    isInit(given[0]) ? lateHeaders(given[0]) : Reflect.construct(Native, given),
+  )
 }
 
 /** What `headers` hold, while it is only names and values that every HTTP message can hold; none is `Set-Cookie`. */

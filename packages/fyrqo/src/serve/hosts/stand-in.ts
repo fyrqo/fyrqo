@@ -49,3 +49,31 @@ export function standIn(
   Reflect.deleteProperty(late, 'constructor')
   Object.setPrototypeOf(late, native)
 }
+
+/** A class of the host's, by its name on `globalThis`. */
+type HostClass = new (...given: never[]) => object
+
+/**
+ * Puts a function in the place of the host's class `name`: `new` calls `make`, and a class that extends it gets the
+ * host's own, whose arguments `given` may change. Called before the app's modules load. To an app nothing else differs.
+ */
+export function takePlace(
+  name: 'Headers' | 'Request',
+  native: HostClass,
+  make: (given: unknown[]) => object,
+  given: (args: unknown[]) => unknown[] = (args) => args,
+): void {
+  // A function and no `Proxy`, as for `Response` (`#config/made`).
+  function Late(...args: unknown[]): unknown {
+    if (new.target === undefined) throw new TypeError(`${name} is a class: call it with 'new'`)
+    return new.target === Late ? make(args) : Reflect.construct(native, given(args), new.target)
+  }
+  Object.setPrototypeOf(Late, native)
+  Object.defineProperties(Late, {
+    prototype: { value: native.prototype },
+    name: { value: name, configurable: true },
+  })
+  const own = { writable: true, configurable: true, value: Late }
+  Object.defineProperty(native.prototype, 'constructor', own)
+  Object.defineProperty(globalThis, name, own)
+}

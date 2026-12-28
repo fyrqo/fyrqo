@@ -1,6 +1,8 @@
 // Runs in real Node and Deno: the light headers of their hosts say and do what the host's own `Headers` do.
 import assert from 'node:assert/strict'
-import { lateHeaders, plainPairs } from '../../src/serve/hosts/late-headers.ts'
+import { lateHeaders, plainPairs, takeHeaders } from '../../src/serve/hosts/late-headers.ts'
+
+const Native = globalThis.Headers
 
 /** What `run` gives or throws, as something that can be compared. */
 function told(run: () => unknown): unknown {
@@ -84,7 +86,7 @@ const INITS: (() => HeadersInit | undefined)[] = [
 
 for (let round = 0; round < 6000; round++) {
   const init = pick(INITS)
-  const [late, own] = [told(() => lateHeaders(init())), told(() => new Headers(init()))]
+  const [late, own] = [told(() => lateHeaders(init())), told(() => new Native(init()))]
   if (!(late instanceof Headers) || !(own instanceof Headers)) {
     assert.deepEqual(late, own)
     continue
@@ -113,6 +115,30 @@ assert.deepEqual(plainPairs(light), [
   ['x-a', '1'],
 ])
 assert.deepEqual(plainPairs(copy), [['cache-control', 'no-cache']])
-assert.equal(plainPairs(new Headers()), undefined)
+assert.equal(plainPairs(new Native()), undefined)
 light.set('x-b', 'a\u0001')
 assert.equal(plainPairs(light), undefined)
+
+// In the place of the host's class: an app sees the same.
+takeHeaders()
+assert.notEqual(Headers, Native)
+assert.deepEqual(plainPairs(new Headers({ 'x-a': '1' })), [['x-a', '1']])
+for (const own of [new Headers(), new Native(), new Response('x').headers])
+  assert.deepEqual(
+    [own instanceof Headers, own instanceof Native, own.constructor],
+    [true, true, Headers],
+  )
+assert.deepEqual([Headers.name, Headers.length], [Native.name, Native.length])
+assert.throws(() => Reflect.apply(Headers, undefined, []), { name: 'TypeError' })
+for (const wrong of [null, 5, 'x-a: 1'])
+  assert.deepEqual(
+    told(() => [...Reflect.construct(Headers, [wrong])]),
+    told(() => [...Reflect.construct(Native, [wrong])]),
+  )
+class Own extends Headers {
+  more(): string {
+    return `${this.get('x-a')}!`
+  }
+}
+const own = new Own({ 'X-A': '1' })
+assert.deepEqual([own.more(), own instanceof Own, [...own]], ['1!', true, [['x-a', '1']]])
