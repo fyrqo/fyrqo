@@ -1,0 +1,24 @@
+[package]
+name = "benchmark-runtimes"
+description = "The bare server in Rust, the server that the apps ask, and the load tool of the runtime comparison"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+# As a build of Fyrqo for Rust has it.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+
+[workspace]
