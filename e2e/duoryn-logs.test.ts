@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
-import { ASKED, LOG_APPS, LOG_FILES } from './fixtures/duoryn-logs.ts'
+import { ASKED, LOG_APPS, LOG_FILES, LOG_HOOKS } from './fixtures/duoryn-logs.ts'
 
 const UUID = /[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}/g
 
@@ -31,7 +31,8 @@ for (const [name, config] of Object.entries(LOG_APPS))
     let both: Both
     const wrong: unknown[] = []
     beforeAll(async () => {
-      app = bothServers('duoryn-logs', LOG_FILES)
+      const hooks = config.includes('requestId(') && LOG_HOOKS
+      app = bothServers('duoryn-logs', { ...LOG_FILES, ...hooks })
       both = await app.serve('logs', config)
       for (const [path, init] of ASKED) {
         const [duo, alone] = [await got(both.duo, path, init), await got(both.alone, path, init)]

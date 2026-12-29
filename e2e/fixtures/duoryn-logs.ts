@@ -21,6 +21,18 @@ export default ({ data }: { data: { id: string } }) => <h1>{data.id}</h1>\n`,
 export const GET: EndpointHandler = ({ request }) => Response.json([...request.headers.keys()].length > 0)\n`,
 }
 
+/** Hooks around the routes of that app, which leave something for each other. */
+export const LOG_HOOKS = {
+  'src/hooks.ts': `import type { After, HookRequestContext } from 'fyrqo/server'
+const known = ({ url }: HookRequestContext) => ({ locals: { long: url.pathname.length } })
+const say: After = ({ ctx, response }) => {
+  response.headers.set('x-long', ctx.locals.long > 9 ? 'yes' : 'no')
+  return response
+}
+export const before = [known]
+export const after = [say]\n`,
+}
+
 export const ASKED: readonly (readonly [string, RequestInit?])[] = [
   ['/'],
   ['/about'],

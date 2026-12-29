@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type Both, bothServers, got, hasDuoryn, hasRust } from './fixtures/duoryn-both.ts'
-import { ASKED, LOG_FILES } from './fixtures/duoryn-logs.ts'
+import { ASKED, LOG_FILES, LOG_HOOKS } from './fixtures/duoryn-logs.ts'
 
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736'
 const from = (traceparent: string): RequestInit => ({ headers: { traceparent } })
@@ -119,7 +119,11 @@ for (const beside of ['ts', 'rust'] as const)
       const to = collector()
       const names = ['alone', 'duo'] as const
       beforeAll(async () => {
-        app = bothServers(`duoryn-traces-${beside}`, LOG_FILES, beside)
+        app = bothServers(
+          `duoryn-traces-${beside}`,
+          { ...LOG_FILES, ...(beside === 'ts' && LOG_HOOKS) },
+          beside,
+        )
         let builds = 0
         const config = () =>
           `server: { trustProxy: 1, forwardedHost: true }, plugins: [logs(), profile({ slow: 0.0001 }), telemetry({ endpoint: '${to.url}/${names[builds++]}', interval: 200 })]`

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { freePort } from '../scripts/local-server.ts'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
-import { ASKED, LOG_FILES } from './fixtures/duoryn-logs.ts'
+import { ASKED, LOG_FILES, LOG_HOOKS } from './fixtures/duoryn-logs.ts'
 
 const PATH = '/_fyrqo/metrics'
 
@@ -49,7 +49,7 @@ for (const [name, config] of Object.entries(APPS))
       return (await fetch(`${admin ? own : both[which]}${at}`)).text()
     }
     beforeAll(async () => {
-      app = bothServers('duoryn-metrics', LOG_FILES)
+      app = bothServers('duoryn-metrics', { ...LOG_FILES, ...LOG_HOOKS })
       both = await app.serve('metrics', configure, { FYRQO_WORKERS: '2' })
       for (const [path, init] of ASKED) {
         await got(both.duo, path, init)

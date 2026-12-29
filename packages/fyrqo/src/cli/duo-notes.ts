@@ -75,7 +75,7 @@ private fn tell() uses ${uses} { tellCounts(COUNTS_FILE, BOUNDS, PATTERNS, 0) }\
     : '',
 ]
 
-/** The constants of what is noted, and the function in front of `answered`, which has all answers. */
+/** The constants of what is noted, and the function in front of `unnoted`, which has all answers. */
 export function notesCode(notes: Notes, uses: string): string {
   const id = notes.id ? 'currentId()' : '""'
   const seen = 'request.method, target, made.status, nanos'
@@ -95,7 +95,7 @@ export function notesCode(notes: Notes, uses: string): string {
     `begins(${notes.id ? `idFor(${text(notes.id)}, TRUST)` : '""'})`,
     notes.counts && 'if COUNTED[0] != "" { countRunning(1) }',
     notes.traces && 'if TRACES[0] != "" { traced(SAMPLE) }',
-    'let made = answered(request)',
+    'let made = unnoted(request)',
     'if isElsewhereAnswered() { return made }',
     timed && 'let nanos = monotonicNanos() - since',
     seenIn && 'let sent = requestTarget()',

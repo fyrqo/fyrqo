@@ -469,7 +469,7 @@ private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request
 /// Whether it brings a form, or what may be one, to an endpoint that reads none itself.
 private fn isOtherForm(route: Int, request: Request) -> Bool uses net { return request.body.len > 0 && isForm(request.method) && !takesForm(route, request.method) }
 
-${notes ? `${notesCode(notes, uses)}\n\nprivate fn answered` : 'fn answer'}(request: Request) -> Response uses ${uses} {
+${notes ? `${notesCode(notes, uses)}\n\nprivate fn unnoted` : 'fn answer'}(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
