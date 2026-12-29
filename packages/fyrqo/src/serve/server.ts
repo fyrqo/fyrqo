@@ -193,8 +193,9 @@ export function serverWith(
   const files = options.static?.dir && !reader.has ? listed(reader, options.static.dir) : reader
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
-  // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
-  const env = { ...processEnv(), ...options.env }
+  // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust, and
+  // over both those of the app's config (RFC 0051).
+  const env = { ...processEnv(), ...options.env, ...app.bindings }
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
   let toldHost = false

@@ -338,6 +338,47 @@ The [workers](/docs/deployment#capacity) of the server are the processes with th
 - With [`metrics()`](/docs/deployment#health-readiness-and-metrics) the program counts what it answers itself, and a scrape has the counts of both. More than 500 `buckets` leave all routes to the JavaScript.
 - With [`telemetry()`](/docs/deployment#tracing-opentelemetry) the program makes the span of each answer of its own, and the server that starts it sends them and the counts to the collector. An app that reads `platform.trace` in a route keeps that route in the JavaScript.
 
+### Objects of packages
+
+An object from a package, such as the client of a database, is JavaScript, and so is each route that uses it. A package can bring the same object in Duoryn as well. Then the program calls it itself, without the JavaScript and without a request between them. In your app nothing changes: write `await ctx.platform.env.DB.collection('users').get(id)` with [`bindings`](/docs/server-and-browser-code#objects-in-ctxplatformenv) in the config, or import the object from the package or from a file of yours that makes it.
+
+The package says so in its `package.json`:
+
+```json title="node_modules/shelf/package.json"
+{
+  "name": "shelf",
+  "fyrqo": {
+    "native": {
+      "duoryn": "./native/shelf.duo",
+      "exports": ["DB"],
+      "parts": ["collection"],
+      "asks": ["collection.get"]
+    }
+  }
+}
+```
+
+- `exports`: what the package exports of the object. A function that gives the object when it is called without arguments counts too: `export const DB = shelf<Schema>()`.
+- `parts`: the methods that give a part of the object at once. Everything else gives a promise.
+- `asks`: the methods that change nothing. Only after these the JavaScript may do the request again when the program can't go on.
+
+The file has one function, which gets the path of the method and the arguments of each call as JSON, here `collection.get` and `[["notes"],["first"]]`:
+
+```duoryn title="node_modules/shelf/native/shelf.duo"
+fn call(path: Text, given: Text) -> Result<Text> uses files {
+    let args = fromJson<List<List<Text>>>(given)?
+    let file = "data/" + args[0][0] + "-" + args[1][0] + ".json"
+    if path == "collection.get" { return Ok(readText(file).getOr("")) }
+    return Err("there is no " + path)
+}
+```
+
+- `Ok` has the result as JSON, and an empty text for `undefined`. `Err` has the message of the error that your code catches.
+- An empty `Err` leaves the request to the JavaScript for a method in `asks`. After any other method it is an error, since the change may be made already.
+- The types of the package decide the shape of the result, and the program checks it. `json(user)` sends all that came.
+- The calls of one `Promise.all()` run one after the other, and all of them run, also when one fails.
+- These leave a route to the JavaScript: the object as a value, `error.code` of a caught error, an argument that JSON can't hold such as a `Date`, and the JSON of what a function of yours returns, `json(await userOf(id))`. So does a file that needs a newer Duoryn than the one of your app. The build names each.
+
 ## When it is worth it
 
 Not for speed alone. The arguments and the result cross as JSON, and one call after the other is faster in JavaScript in all of these. Milliseconds for one call:

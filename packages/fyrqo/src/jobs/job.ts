@@ -15,7 +15,7 @@ import {
 import { duration } from '#config/duration'
 import { type InferSource, resolveSchema, type SchemaSource, type TypeOnly } from '#openapi'
 import type { ServerChannels } from '#realtime/senders'
-import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs, Platform } from '#router'
+import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs, AppPlatform } from '#router'
 import type { Backoff, JobSpec } from '#spec'
 import { CronError, parseCron } from './cron.ts'
 import { knownZone } from './zone.ts'
@@ -100,7 +100,7 @@ export interface JobContext {
   /** The request that sent it, for logs and error reports; the job's id for a scheduled run. */
   requestId: string
   /** Host bindings (Cloudflare `env`, the server's `env`). */
-  platform: Platform
+  platform: AppPlatform
   /** The stores loaders get (`ctx.kv`, `ctx.db`…), typed as theirs. */
   kv: AppKv
   db: AppDatabase

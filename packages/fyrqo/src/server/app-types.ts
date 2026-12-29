@@ -241,6 +241,8 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   jobs?: JobsHost
   /** Ends the connections to the app's channels, each with its `leave`. Servers call it when they stop. */
   closeChannels?(): Promise<void>
+  /** `bindings` of the config: servers have them in their `env`. */
+  bindings?: Readonly<Record<string, unknown>>
   /** With several workers on one machine: the server gives the app its line to the others, before it listens. */
   workers?(line: WorkerLine): Promise<void>
   /**

@@ -413,6 +413,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `types.inputs` | `string[]` | — | Input files relative to the root. A change reruns the generators during development. Leave out generated outputs. |
 | `elements` | `object of string \| function \| object` | — | Register custom elements on pages where their tags appear. Give a module path or an object with load and when. Relative imports start at the project root. |
 | `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
+| `bindings` | `object of string` | — | Objects in `ctx.platform.env`, by name (`{ DB: "./src/db.ts" }`): each is the export of that name of a package or of a file of the app. `fyrqo sync` types them. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
 | `api.implements` | `string[]` | — | Contract packages or local OpenAPI files checked at build time, even when the API document is private. A breaking change fails the build. |

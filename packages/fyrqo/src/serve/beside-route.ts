@@ -68,8 +68,12 @@ const current = (): Call | undefined => {
   return scope && calls.get(scope)
 }
 
+/** `bindings` of the config: objects for `ctx.platform.env`. */
+type Bindings = Readonly<Record<string, unknown>>
+
 /** The part of `serveBeside` for routes: the build's `beside.js` passes it when some stay. */
-export function besideRoutes(handlers: Handlers): RouteCalls {
+export function besideRoutes(handlers: Handlers, bindings?: Bindings): RouteCalls {
+  const env = bindings ? { ...process.env, ...bindings } : process.env
   // The copies of pages are the program's.
   tellWorkers(async (what, name) => {
     const ask = what === 'path' ? 'revalidatePath' : 'revalidateTag'
@@ -105,7 +109,7 @@ export function besideRoutes(handlers: Handlers): RouteCalls {
       refuse(answers, number, e)
       return
     }
-    const begun = new Call(number, head, answers, () => open.delete(number))
+    const begun = new Call(number, head, env, answers, () => open.delete(number))
     open.set(number, begun)
     void begun.run(known.get(head.id))
   }
@@ -162,7 +166,13 @@ class Call implements Program {
   #unwanted = false
   #stop: (() => void) | undefined
 
-  constructor(number: number, head: Head, answers: Answers, close: () => void) {
+  constructor(
+    number: number,
+    head: Head,
+    readonly env: object,
+    answers: Answers,
+    close: () => void,
+  ) {
     this.#number = number
     this.#head = head
     this.#name = nameOf(head.id)

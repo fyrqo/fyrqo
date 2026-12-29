@@ -18,6 +18,7 @@ import {
   unclear,
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
+import { boundCall } from './bound.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
 import { callsIn } from './deeds.ts'
@@ -27,7 +28,7 @@ import { iterated } from './items.ts'
 import { change } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
-import { keptOutside } from './outside.ts'
+import { eachTogether, keptOutside } from './outside.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
@@ -101,6 +102,8 @@ function statement(p: Printer, step: Step): string[] {
     case 'let':
       return declared(p, step)
     case 'keep': {
+      const each = eachTogether(p, step)
+      if (each) return each
       const says = step.says === undefined ? undefined : p.around.types.at(step.says)
       const value = p.value(step.value, says)
       const name = p.fresh('part')
@@ -122,6 +125,7 @@ function statement(p: Printer, step: Step): string[] {
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
       if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
+      if (step.value.op === 'bound') return [`let _ = ${boundCall(p, step.value)}`]
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)
@@ -354,10 +358,8 @@ function declared(
   }
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
   const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
-  if (from.op === 'fetch' || from.op === 'received') {
-    const lines = changes ? undefined : keptOutside(p, place.name, from, says)
-    if (lines) return lines
-  }
+  const lines = changes ? undefined : keptOutside(p, place.name, from, says)
+  if (lines) return lines
   const isEmpty = value.op === 'null' || value.op === 'undefined'
   const isComponent =
     says.is === 'unclear' || (says.is === 'maybe' && present(says).is === 'function')
@@ -398,7 +400,7 @@ function declared(
     return [`let ${own} = ${code.code}`]
   }
   const held = value.op === 'helper' || value.op === 'position'
-  if (held && !changes && same(code.type, says)) {
+  if ((held || (code.from && isPlace(value))) && !changes && same(code.type, says)) {
     p.hold(place.name, code)
     return p.units(place.name)
   }

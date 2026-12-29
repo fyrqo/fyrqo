@@ -1,6 +1,7 @@
 /** What a server in Duoryn is compiled from, and what comes out: `duorynServer()` in `module.ts` makes the one of the other. */
 
 import type { EnvOptions } from '../env.ts'
+import type { BoundObject } from '../rust/typed-bound.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Type } from '../targets/types.ts'
 import type { DuoFunction, InputPart } from './endpoint.ts'
@@ -27,6 +28,24 @@ export interface HookFile {
   readonly method?: string | undefined
 }
 
+/** The packages whose objects the program can call itself (RFC 0051). */
+export interface Natives {
+  /** What the app imports as `imported` from `source`. */
+  taken(source: string, imported: string): BoundObject | undefined
+  /** The name of the function that calls each package's own. */
+  readonly calls: ReadonlyMap<string, string>
+}
+
+/** Where they come from. */
+export interface NativeSource {
+  /** The modules of `bindings` by the names in `ctx.platform.env`: a package, or an absolute file of the app. */
+  readonly env: ReadonlyMap<string, string>
+  /** The text of such a file. */
+  text(file: string): string
+  /** Compiles the forms of those of these packages that have one. */
+  open(packages: readonly string[]): Promise<Natives>
+}
+
 /** What the options of an app mean for its compiled code. */
 export interface Asks {
   /** The app limits its calls to one host (`server.fetch.connectionsPerHost`). */
@@ -51,6 +70,8 @@ export interface Asks {
   readonly images?: Images | undefined
   /** The names of the reader preferences that the app declares. */
   readonly preferences?: readonly string[] | undefined
+  /** The objects of packages that the app calls. */
+  readonly natives?: NativeSource | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */

@@ -19,6 +19,7 @@ import {
   LANGUAGES,
   lastingIn,
   listText,
+  type NativeSource,
   NO_SERVER,
   number,
   type PageFile,
@@ -54,13 +55,7 @@ import { checkedByLibrary, onlyInJavaScript } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
 import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
-import {
-  compileDuo,
-  compileDuoProgram,
-  type DuoConfig,
-  type DuoOutput,
-  duoSources,
-} from './duo-compiler.ts'
+import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
 import {
   type AppHooks,
   asksFor,
@@ -71,6 +66,8 @@ import {
 } from './duo-hooks.ts'
 import { limitsCode, type ServedLimits, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
+import { type DuoModules, duoModules } from './duo-modules.ts'
+import { type NativeFile, nativesOf } from './duo-natives.ts'
 import { type Notes, notesCode, notesShared } from './duo-notes.ts'
 import { hasImages, ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
@@ -97,7 +94,7 @@ export interface MainParts {
   readonly routes: readonly ServedRoute[]
   readonly operations: Json
   readonly islands?: ServedIslands | undefined
-  readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
+  readonly duo: DuoModules
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
@@ -503,7 +500,7 @@ use server
 use pass
 use files
 use gate
-${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body, live, images })}
+${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body || duo.code.some((one) => one.includes('boundError(')), live, images })}
 
 ${parts.preferences ? `${preferencesCode(parts.preferences)}\n\n` : ''}${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${
@@ -637,15 +634,21 @@ function pagesIn(
 export type DuoReading = Omit<DuoServer, 'file'>
 
 type ServerParts = Omit<MainParts, 'duo'>
+type ServerConfig = Parameters<typeof nativesOf>[0]
 
 const duoFiles = (config: DuoConfig, names: readonly string[]): Promise<DuoOutput[]> =>
   Promise.all(names.map((name) => compileDuo(config, duoFile(config, name))))
 
 /** What the build of a server would say of the app, without the program. */
-export async function checkDuoServer(config: DuoConfig, parts: ServerParts): Promise<DuoReading> {
+export async function checkDuoServer(
+  config: ServerConfig,
+  parts: ServerParts,
+  log: (message: string) => void,
+): Promise<DuoReading> {
   const { says } = await readDuoServer(
     config.root,
     parts,
+    nativesOf(config, log),
     async (names) => callables(await duoFiles(config, names)).all,
   )
   return says
@@ -655,6 +658,7 @@ export async function checkDuoServer(config: DuoConfig, parts: ServerParts): Pro
 async function readDuoServer(
   root: string,
   { routes, ...parts }: ServerParts,
+  natives: NativeSource,
   called: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
 ): Promise<{ compiled: ServerText; tried: readonly ServedRoute[]; says: DuoReading }> {
   const without = unchecked(parts.operations)
@@ -681,6 +685,7 @@ async function readDuoServer(
         speech: parts.speech,
         preferences: parts.preferences?.declared?.map(({ name }) => name),
         images: parts.images,
+        natives,
         schemas: (file, method) => {
           const route = tried.find((one) => one.file === file)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]
@@ -743,50 +748,48 @@ async function readDuoServer(
   return { compiled: { ...compiled, endpoints }, tried, says }
 }
 
+/** The files of the program beside its main. */
+const PARTS = [
+  ...['server', 'pass', 'files', 'gate', 'calls', 'islands', 'images', 'limits', 'logs', 'counts'],
+  ...['traces', 'locale', 'session', 'tags', 'packed', 'versions'],
+]
+
 /** Compiles the server: the endpoints and pages that have a form in Duoryn, and the way to the JavaScript for the rest. */
-export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Promise<DuoServer> {
+export async function buildDuoServer(
+  config: ServerConfig,
+  parts: ServerParts,
+  log: (message: string) => void,
+): Promise<DuoServer> {
   let files: readonly DuoOutput[] = []
   let code: readonly string[] = []
-  const { compiled, tried, says } = await readDuoServer(config.root, parts, async (names) => {
-    files = await duoFiles(config, names)
-    const made = callables(files)
-    code = made.code
-    return made.all
+  let bound: readonly NativeFile[] = []
+  const natives = nativesOf(config, log, (found) => {
+    bound = found
   })
-  const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
-  const duo = { modules: files.length, code, needs }
+  const { compiled, tried, says } = await readDuoServer(
+    config.root,
+    parts,
+    natives,
+    async (names) => {
+      files = await duoFiles(config, names)
+      const made = callables(files)
+      code = made.code
+      return made.all
+    },
+  )
+  const app = files.map((output) => ({ file: duoFile(config, output.name), output }))
+  const { duo, settings, sources } = duoModules(app, bound, code)
   const main = serverMain(compiled, { ...parts, routes: tried, duo })
   const file = await compileDuoProgram(
     config,
     'server',
     (from) => ({
       'main.duo': main,
-      'server.duo': part('server.duo'),
-      'pass.duo': part('pass.duo'),
-      'files.duo': part('files.duo'),
-      'gate.duo': part('gate.duo'),
-      'calls.duo': part('calls.duo'),
-      'islands.duo': part('islands.duo'),
-      'images.duo': part('images.duo'),
-      'limits.duo': part('limits.duo'),
-      'logs.duo': part('logs.duo'),
-      'counts.duo': part('counts.duo'),
-      'traces.duo': part('traces.duo'),
-      'locale.duo': part('locale.duo'),
-      'session.duo': part('session.duo'),
-      'tags.duo': part('tags.duo'),
-      'packed.duo': part('packed.duo'),
-      'versions.duo': part('versions.duo'),
-      'duoryn.toml': `[dependencies]\n${files
-        .map((file, i) => {
-          const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()
-          const allowed = uses.length ? `, uses = [${uses.map(text).join(', ')}]` : ''
-          return `m${i} = { path = ${text(relative(from, duoFile(config, file.name)).replaceAll('\\', '/'))}${allowed} }\n`
-        })
-        .join('')}`,
+      ...Object.fromEntries(PARTS.map((name) => [`${name}.duo`, part(`${name}.duo`)])),
+      'duoryn.toml': settings(from),
     }),
     'main.duo',
-    new Map(files.flatMap((file) => [...duoSources(duoFile(config, file.name))])),
+    sources,
   )
   return { file, ...says }
 }

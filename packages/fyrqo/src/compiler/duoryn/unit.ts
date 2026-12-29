@@ -16,6 +16,7 @@ import { browserOnly } from '../rust/later.ts'
 import { isMoved, type Written, writtenPattern } from '../rust/matching.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
 import { NotInRust } from '../rust/print.ts'
+import type { EnvBound } from '../rust/typed-bound.ts'
 import { changedCopy } from '../rust/typed-functions.ts'
 import { givenBy, type Stored } from '../rust/typed-stores.ts'
 import type { Types } from '../targets/checker.ts'
@@ -39,12 +40,14 @@ import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
+import { partIn } from './natives.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import { earlierIn, PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
 import { SEARCH, SEARCH_OF } from './search.ts'
+import type { Natives } from './server-text.ts'
 import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
@@ -93,6 +96,10 @@ export interface Serving {
   readonly lang?: string | undefined
   /** The build knows what the app says in its languages. */
   readonly speaks?: boolean
+  /** What the app's own `bindings` put into `ctx.platform.env`. */
+  readonly inEnv?: EnvBound | undefined
+  /** What a name that a file imports from a package is, when the program can call it itself. */
+  readonly natives?: Natives | undefined
   /** The names of the app's reader preferences. */
   readonly preferences?: readonly string[] | undefined
   /** What it is to a page, when the server has the page. */
@@ -168,7 +175,7 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
   if (typeof form !== 'object' || form === null) return out
   const op = 'op' in form ? form.op : undefined
   // A header or an address can hold a character that no answer may have.
-  const outside = op === 'fetch' || op === 'received'
+  const outside = op === 'fetch' || op === 'received' || op === 'bound'
   const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
   const headers =
     op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
@@ -397,6 +404,7 @@ export class Unit {
       typed: true,
       built: env && ((e) => builtValue(e, env)),
       lang: this.serving?.lang,
+      bound: this.serving?.inEnv,
       ran: this.serving && [],
       holds: (at) => this.types.holds(at),
       holdsEach: (at) => this.types.holdsEach(at),
@@ -414,6 +422,11 @@ export class Unit {
       const duo = this.serving?.duo(source, imported)
       if (duo) {
         scope.set(name, { kind: 'fn', async: true, ...duo })
+        continue
+      }
+      const of = this.serving?.natives?.taken(source, imported)
+      if (of) {
+        scope.set(name, { kind: 'bound', part: { of, path: '', args: [] } })
         continue
       }
       const own = BUILTIN_FLOW.has(imported) || (this.serving && COMPONENT_CALLS.has(imported))
@@ -474,6 +487,8 @@ export class Unit {
     const node = this.serving && constants.get(name)?.node
     const format = node && writtenFormat(node, namesOf(found.in))
     if (format) return { kind: 'format', format }
+    const part = this.serving?.natives && partIn(this.serving.natives, found)
+    if (part) return { kind: 'bound', part }
     const chosen = this.serving && this.preference(found)
     if (chosen) return chosen
     const store = constants.has(name) && this.definedAt(found)

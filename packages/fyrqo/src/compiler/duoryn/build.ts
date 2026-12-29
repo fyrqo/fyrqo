@@ -21,6 +21,8 @@ export {
   type EndpointInput,
   type HookFile,
   type MethodHooks,
+  type NativeSource,
+  type Natives,
   NO_HOOKS,
   NO_SERVER,
   type Pages,

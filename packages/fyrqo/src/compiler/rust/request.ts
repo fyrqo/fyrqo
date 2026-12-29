@@ -8,6 +8,7 @@ import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
+import type { EnvBound } from './typed-bound.ts'
 import { spoken } from './typed-speech.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
@@ -47,13 +48,15 @@ const HOLDERS: ReadonlySet<string> = new Set([
  */
 export function bindBehind(
   em: AnswerEmitter & {
+    readonly ctx: { readonly bound?: EnvBound | undefined }
     bind(pat: Node, value: Value, scope: Scope): Step[]
   },
   pat: Node,
   path: string,
   scope: Scope,
 ): Step[] | undefined {
-  if (path !== '' && !HOLDERS.has(path)) return undefined
+  const isBound = em.ctx.bound?.(/^platform\.env\.([\w$]+)$/.exec(path)?.[1] ?? '') !== undefined
+  if (path !== '' && !HOLDERS.has(path) && !isBound) return undefined
   if (pat.type === 'Identifier') {
     scope.set(pat.name, path ? { kind: 'field', name: path } : { kind: 'ctx', variable: 'ctx' })
     return []

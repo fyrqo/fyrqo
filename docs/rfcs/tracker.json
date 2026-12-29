@@ -122,6 +122,9 @@
     },
     "0050": {
       "adds": "A placeholder takes the place of a page only when the next one is slow"
+    },
+    "0051": {
+      "adds": "A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself"
     }
   },
   "features": [
@@ -1531,6 +1534,12 @@
       "rfc": "0050",
       "id": "loading-after",
       "feature": "A +loading page shows only when the next page is slow: navigation.loadingAfter",
+      "status": "todo"
+    },
+    {
+      "rfc": "0051",
+      "id": "package-bindings",
+      "feature": "Bindings of packages: `bindings` in the config, and a package's own form in Duoryn",
       "status": "todo"
     }
   ]

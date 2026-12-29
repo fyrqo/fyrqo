@@ -24,6 +24,7 @@ import {
   typeText,
 } from '../targets/types.ts'
 import { bigLiteral, bigMath, bigOf, bigOrder } from './big.ts'
+import { boundValue } from './bound.ts'
 import { builtin } from './builtins.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
@@ -202,6 +203,7 @@ function worked(
     | 'preference'
     | 'answer'
     | 'fetch'
+    | 'bound'
     | 'together'
     | 'received'
     | 'spoken'
@@ -274,6 +276,8 @@ function worked(
       return together(p, value, want)
     case 'fetch':
       return fetched(p, value)
+    case 'bound':
+      return boundValue(p, value, want)
     case 'received':
       return received(p, value, want)
     case 'spoken':
@@ -691,6 +695,8 @@ export function field(p: Printer, value: Of<'field'>): Code {
   const { of, name, at } = value
   const on = p.value(of)
   p.here = at
+  const place = on.each?.[Number(name)]
+  if (place) return place
   there(p, on)
   const { code, type } = on
   // The text of a caught error is all that there is of it.

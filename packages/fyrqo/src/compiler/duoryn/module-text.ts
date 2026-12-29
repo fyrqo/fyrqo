@@ -361,7 +361,10 @@ export class ModuleText {
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
       outside: this.app.serving && {
         actsIn: (form) => this.app.actsIn(form),
+        changesIn: (form) => this.app.changesIn(form),
+        waitsIn: (form) => this.app.waitsIn(form),
         late: (at) => this.app.late.get(unit)?.has(at) ?? false,
+        bound: (to) => this.app.serving?.natives?.calls.get(to),
         reader: (type, at) => this.takers.reader(type, at),
         picker: (type, at) => this.takers.picker(type, at),
       },

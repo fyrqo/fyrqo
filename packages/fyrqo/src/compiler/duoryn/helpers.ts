@@ -3,6 +3,7 @@
 import { INHERITED } from '../targets/rules/values.ts'
 import { BIG_HELPERS } from './big-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
+import { HALF } from './errors.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
 import { MATH_HELPERS } from './math-helpers.ts'
 import { MIXED_HELPERS } from './mixed-helpers.ts'
@@ -64,6 +65,21 @@ const HELPERS = apart(
     match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(noJson(_again)) } }
 }`,
       needs: ['js_written'],
+    },
+    /** The same of the JSON that an object of `bindings` gave. */
+    js_plainly: {
+      code: `private fn js_plainly(_t: Text) -> Result<Text> {
+    if _t == "" { return Ok("null") }
+    if isPlainJson(_t) { return Ok(_t) }
+    match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(${JSON.stringify(HALF)}) } }
+}`,
+      needs: ['js_written'],
+    },
+    /** What stands for an error that sends a request to the JavaScript, after something that must be done once. */
+    js_done: {
+      code: `private fn js_done<T>(_r: Result<T>) -> Result<T> {
+    match _r { Ok(_v) { return Ok(_v) } Err(_why) { return Err(if _why == ${JSON.stringify(HALF)} { boundError("", false) } else { _why }) } }
+}`,
     },
     /** `JSON.stringify` of JSON that was read. Names that are positions of a list come first, in their order. */
     js_written: {

@@ -4,7 +4,7 @@
  * must be done once.
  */
 
-import { type Deed, deedOf, isOutside } from './outside.ts'
+import { type Deed, deedOf, isOnce, isOutside } from './outside.ts'
 
 /** A place in the function with this path. */
 export interface Place {
@@ -94,9 +94,10 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
     const deed = deedOf(of)
     if (!deed || !isOutside(deed)) return
     const place = { path, at: Number(Reflect.get(of, 'at')) }
-    if (done && deed === 'reads') late.push(place)
+    // A call on an object of `bindings` says itself what went wrong, where nobody can do it again.
+    if (done && (deed === 'reads' || deed === 'gets' || deed === 'changes')) late.push(place)
     else if (done) again ??= place
-    if (deed === 'sends') done = true
+    if (isOnce(deed)) done = true
   }
   follow(start, [])
   return { again, late }

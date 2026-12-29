@@ -28,6 +28,8 @@ export interface JobsRunner {
  * it again after a failure.
  */
 export interface Starts {
+  /** `bindings` of the config, which join the server's `env`. */
+  bindings?: Readonly<Record<string, unknown>>
   init?(env: Record<string, unknown>): unknown
   /** `ready` in `src/hooks.ts`: rejects while the app is not ready. The readiness check asks it. */
   ready?(env: Record<string, unknown>): Promise<void>

@@ -148,6 +148,7 @@ import {
 } from './store.ts'
 import { tableOf } from './tables.ts'
 import { neverOnServer, notOnServers } from './top-level.ts'
+import { boundConst, boundWait, type EnvBound, noBoundValue, type Part } from './typed-bound.ts'
 import { fetchCallOn, fetchMember, fetchWait, together } from './typed-fetch.ts'
 import {
   Body,
@@ -234,6 +235,8 @@ export type Binding =
   | { kind: 'field'; name: string }
   /** A realtime connection (`conn` in `src/channels/*.ts` handlers). */
   | { kind: 'conn'; variable: string }
+  /** For a target with types: an object of a package that has it as well, or a part of one. */
+  | { kind: 'bound'; part: Part }
   | { kind: 'resolve' }
   | { kind: 'response'; variable: string }
   | {
@@ -390,6 +393,8 @@ export interface EmitContext {
   readStates: string[]
   /** Cloudflare bindings by name → kind (`kv`, `d1`, `r2`, `queue`, `var`…), for `platform.env.X`. */
   bindings?: Record<string, string>
+  /** What the app's own `bindings` put into `ctx.platform.env`, for a target with types. */
+  bound?: EnvBound | undefined
   /** The app has `codecs` (RFC 0031 §6): an endpoint that returns data answers with it, written by `Accept`. */
   codecs?: boolean
   /** The object types the module declares, for the fields that hold a posted form. */
@@ -1029,6 +1034,7 @@ export class Emitter {
   private member(e: Node, scope: Scope): Value {
     const built = this.ctx.built?.(e)
     if (built) return built
+    if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed && (requestPart(e, scope, this.ctx.lang) ?? fetchMember(this, e, scope))
     if (part) return part
@@ -1153,6 +1159,7 @@ export class Emitter {
     const applied = this.inlines.call(e, scope) ?? (this.ctx.ran && this.applied(e, callee, scope))
     if (applied) return applied
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
+    if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
       (requestCall(this, e, scope) ?? cookieCall(this, e, scope) ?? fetchCallOn(this, e, scope))
@@ -1624,7 +1631,8 @@ export class Emitter {
     if (!this.fn.async) this.fail(e, LANGUAGE.awaitOutside())
     const arg = unwrapTs(withContextFields(e.argument, scope))
     this.waits(arg)
-    const typed = this.ctx.typed && fetchWait(this, arg, scope)
+    const typed =
+      this.ctx.typed && (boundWait(this, arg, scope, e.start) ?? fetchWait(this, arg, scope))
     if (typed) return typed
     if (this.ctx.typed && isPromiseAll(arg, scope)) return together(this, arg, scope)
     const given = givenWait(this, e, arg, scope)
@@ -1988,6 +1996,7 @@ export class Emitter {
 
   /** Binds a declaration's names to what `init` gives. */
   private declare(id: Node, init: Node, scope: Scope, mutable: boolean): Step[] {
+    if (this.ctx.typed && !mutable && boundConst(this, id, init, scope)) return []
     const path = this.ctx.typed && !mutable ? behindContext(init, scope) : undefined
     const part = path === undefined ? undefined : bindBehind(this, id, path, scope)
     if (part) return part

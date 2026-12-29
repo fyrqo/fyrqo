@@ -6,6 +6,7 @@
 
 import { relative, sep } from 'node:path'
 import { SEVERAL } from '../rust/request.ts'
+import type { EnvBound } from '../rust/typed-bound.ts'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
@@ -22,12 +23,12 @@ import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
 import { holdsAddress } from './origin.ts'
-import { type Deed, isOutside } from './outside.ts'
+import { type Deed, isOnce, isOutside } from './outside.ts'
 import { HEAD } from './page-head.ts'
 import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
-import { type Asks, NO_SERVER, type ServerText } from './server-text.ts'
+import { type Asks, type Natives, NO_SERVER, type ServerText } from './server-text.ts'
 import { isMany } from './speech.ts'
 import { isFixed, saysIn } from './speech-constants.ts'
 import { type Known, LIVE, type Serving, Unit } from './unit.ts'
@@ -99,6 +100,8 @@ export class App {
     readonly duo: ReadonlyMap<string, DuoFunction> = new Map(),
     readonly serving?: Pick<Serving, 'duo'> & {
       readonly asks: Asks
+      readonly natives?: Natives | undefined
+      readonly inEnv?: EnvBound | undefined
       /** What the app says of the values of its sessions (`SessionData`), in one that has them. */
       readonly session?: Type | undefined
       /** Where the browser finds the code of the islands of a file. */
@@ -126,6 +129,8 @@ export class App {
         lang: isMany(serving.asks.speech) ? SEVERAL : serving.asks.lang,
         speaks: serving.asks.speech !== undefined,
         preferences: serving.asks.preferences,
+        natives: serving.natives,
+        inEnv: serving.inEnv,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],
@@ -211,7 +216,7 @@ export class App {
   /** Whether the function at `path` does something besides its result, also through others. */
   acts(path: string): boolean {
     return [path, ...this.called(path)].some(
-      (to) => this.duo.get(to)?.effects || this.deeds(to).has('sends'),
+      (to) => this.duo.get(to)?.effects || [...this.deeds(to)].some(isOnce),
     )
   }
 
@@ -252,6 +257,20 @@ export class App {
     return (
       [...deedsIn(form)].some(isOutside) ||
       [...callsIn(form)].some((to) => this.asks(to) || this.acts(to))
+    )
+  }
+
+  /** Whether `form` does something that must be done once. */
+  changesIn(form: unknown): boolean {
+    return [...deedsIn(form)].some(isOnce) || [...callsIn(form)].some((to) => this.acts(to))
+  }
+
+  /** The same without the objects of `bindings`, whose calls come one after the other. */
+  waitsIn(form: unknown): boolean {
+    const isCall = (deed: Deed): boolean => isOutside(deed) && deed !== 'gets' && deed !== 'changes'
+    return (
+      [...deedsIn(form)].some(isCall) ||
+      [...callsIn(form)].some((to) => this.does(to, isCall) || this.duo.get(to)?.effects === true)
     )
   }
 

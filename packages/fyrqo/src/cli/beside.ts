@@ -7,6 +7,7 @@ import { join, relative } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { builtInEnv, OUTBOUND_IMPORT, OUTBOUND_MODULE, readsGlobalFetch } from '#compiler'
 import { BESIDE_FILE, PortableError, ROUTES, type RustApp, UNITS } from '#compiler/rust'
+import { bindingsEntry } from './bindings.ts'
 import { bundledFiles, fail, frameworkResolver } from './build.ts'
 import type { ResolvedConfig } from './config.ts'
 import { DuoFiles } from './duo.ts'
@@ -83,7 +84,7 @@ const appModules = ({ sources }: Staying): BunPlugin => ({
 })
 
 /** The module that Bun starts with: every piece of the app that stays, and what calls it. */
-function entryOf(config: ResolvedConfig, { units, load, sources }: Staying): string {
+function entryOf(config: ResolvedConfig, dir: string, { units, load, sources }: Staying): string {
   const lines: string[] = []
   const pieces: string[] = []
   const routes: string[] = []
@@ -108,7 +109,11 @@ function entryOf(config: ResolvedConfig, { units, load, sources }: Staying): str
       `import { configureFetch } from '${OUTBOUND_MODULE}'`,
       `configureFetch(${JSON.stringify(limits)})`,
     )
-  const passed = routes.length > 0 ? `, besideRoutes({ ${routes.join(', ')} })` : ''
+  const hasBound = routes.length > 0 && Object.keys(config.bindings).length > 0
+  const bound = hasBound ? bindingsEntry(config.bindings, dir) : undefined
+  lines.push(...(bound?.imports ?? []))
+  const own = bound ? `, ${bound.object}` : ''
+  const passed = routes.length > 0 ? `, besideRoutes({ ${routes.join(', ')} }${own})` : ''
   lines.push(`await serveBeside({ ${pieces.join(', ')} }${passed})`)
   return `${lines.join('\n')}\n`
 }
@@ -131,7 +136,7 @@ export async function buildBeside(
   const entry = join(dir, 'beside-entry.js')
   mkdirSync(dir, { recursive: true })
   mkdirSync(serverDir, { recursive: true })
-  writeFileSync(entry, entryOf(config, staying))
+  writeFileSync(entry, entryOf(config, dir, staying))
   const { server, packages } = await bundleServerPackages(
     {
       entrypoints: [entry],

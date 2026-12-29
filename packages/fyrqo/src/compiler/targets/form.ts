@@ -285,6 +285,7 @@ export type Value =
       at: number
     }
   | Fetch
+  | Bound
   | Together
   | Received
   | Spoken
@@ -436,6 +437,22 @@ export interface Fetch {
   url: Value
   headers: readonly SentHeader[]
   body: Value | undefined
+  at: number
+}
+
+/**
+ * A call on an object that a package has in this target as well: `await env.DB.collection('users').get(id)`. `path`: the
+ * names of the methods, and `args` the arguments of each. `says`: where the checker knows what it gives.
+ */
+export interface Bound {
+  op: 'bound'
+  /** The package. */
+  to: string
+  path: string
+  args: readonly (readonly Value[])[]
+  /** It changes nothing, so it may be done once more. */
+  asks: boolean
+  says: number
   at: number
 }
 

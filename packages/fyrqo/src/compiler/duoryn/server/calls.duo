@@ -232,6 +232,12 @@ fn askedBody(asked: Asked) -> Received {
 fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.body)) }
 
 /// What the text of a body that is no JSON ends with. The JavaScript has the exact words, when it may ask `again`.
+/// The error of a call on an object of a package: an empty text says that JSON can't hold what it gave.
+fn boundError(reason: Text, again: Bool) -> Text {
+    if reason != "" { return PLAIN + reason }
+    return if again { BY_JS } else { PLAIN + "The call was made, and what it gave can not be read here. What it changes may be done already." }
+}
+
 fn noJson(again: Bool) -> Text { return if again { BY_JS } else { PLAIN + "the answer is no JSON" } }
 
 /// Whether `JSON.stringify(JSON.parse(text))` is surely the same text: JSON without blanks, whose numbers and texts are

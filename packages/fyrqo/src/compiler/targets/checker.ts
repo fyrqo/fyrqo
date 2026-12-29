@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Expression, TypeNode } from 'typescript/ast'
+import type { Expression, Node, TypeNode } from 'typescript/ast'
 import type {
   Checker,
   Program,
@@ -52,6 +52,8 @@ export interface Questions {
   readonly unnamed?: number | undefined
   /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
   readonly calls?: readonly { readonly at: number; readonly name: number }[]
+  /** Where each `await` begins, and each call that a `Promise.all()` waits for. What it gives is the type at that place. */
+  readonly waits?: readonly number[]
   /** Where the types of `value as Type` begin. */
   readonly claims?: readonly number[]
 }
@@ -407,6 +409,11 @@ class Reader {
     return of ?? type
   }
 
+  /** What whoever waits for a value of `type` gets. */
+  async given(type: TsType): Promise<Type> {
+    return this.read(await this.awaited(type))
+  }
+
   async signature(of: TsSignature): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
     const read = await Promise.all(params.map((type) => this.read(type)))
@@ -453,12 +460,18 @@ async function writtenIn(checker: Checker, type: TsType): Promise<readonly (stri
   return written.length === all.length ? written : []
 }
 
+/** Whether `node` is a call of which nothing more is read: `DB.get(id)`, and not `DB.collection('users')` in front of it. */
+const isWholeCall = (is: Compiler['is'], node: Node): boolean =>
+  is.isCallExpression(node) &&
+  !is.isPropertyAccessExpression(node.parent) &&
+  !(is.isCallExpression(node.parent) && node.parent.expression === node)
+
 /** What the checker says of one file. */
 async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions, unnamed, calls = [], claims = [] }: Questions,
+  { names, functions, unnamed, calls = [], claims = [], waits = [] }: Questions,
   is: Compiler['is'],
   tokenAt: Compiler['tokenAt'],
 ): Promise<Types> {
@@ -499,7 +512,8 @@ async function answers(
   }
   const given = new Map<number, readonly Type[]>()
   const asked = calls.filter((_, i) => generic[i])
-  const tree = asked.length || claims.length ? await program.getSourceFile(file) : undefined
+  const tree =
+    asked.length || claims.length || waits.length ? await program.getSourceFile(file) : undefined
   for (const { at, name } of tree ? asked : []) {
     let node = tree && tokenAt(tree, name)
     while (node && !is.isCallExpression(node) && !is.isJsxOpeningLikeElement(node))
@@ -508,6 +522,11 @@ async function answers(
     if (!signature) continue
     const found = await checker.getTypeArgumentsForResolvedSignature(signature)
     given.set(at, await Promise.all(found.map((type) => reader.read(type))))
+  }
+  for (const at of tree ? waits : []) {
+    let node = tree && tokenAt(tree, at)
+    while (node && !is.isAwaitExpression(node) && !isWholeCall(is, node)) node = node.parent
+    if (node) types.set(at, await reader.given(await checker.getTypeAtLocation(node)))
   }
   const claimed = new Map<number, Claimed>()
   for (const at of tree ? claims : []) {

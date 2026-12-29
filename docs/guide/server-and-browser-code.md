@@ -174,6 +174,39 @@ export function Search() {
   Read any other variable in a loader, an action or an endpoint, and pass what the page needs as data.
 ```
 
+### Objects in `ctx.platform.env`
+
+On Cloudflare a database or a store is an object in `ctx.platform.env`. `bindings` in the config puts one there on every host, from a package or from a file of your app:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ bindings: { DB: './src/db.ts' } })
+```
+
+```ts title="src/db.ts"
+import { readFile } from 'node:fs/promises'
+
+export const DB = {
+  async user(id: string): Promise<{ name: string } | undefined> {
+    const users = JSON.parse(await readFile('users.json', 'utf8'))
+    return users[id]
+  },
+}
+```
+
+```ts title="src/routes/api/users/[id]/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
+export const GET = async (ctx: RequestContext<'/api/users/[id]'>) =>
+  json((await ctx.platform.env.DB.user(ctx.params.id)) ?? null)
+```
+
+- The name is that of the export: `DB` is `export const DB` of the module. `fyrqo sync` gives `ctx.platform.env.DB` its type.
+- The module loads once in each process of the server. Loaders, endpoints, hooks and jobs all get the same object, and browser code never does.
+- It wins over a variable of the server with the same name. A binding in your `wrangler.jsonc` needs another name.
+- In a [Rust server](/docs/rust-backend) such calls stay JavaScript beside it. A [server in Duoryn](/docs/duoryn#objects-of-packages) calls the object itself when its package has a form in Duoryn.
+
 ### `.env` files
 
 A command reads the `.env` files of the app's folder. A later file wins over an earlier one:

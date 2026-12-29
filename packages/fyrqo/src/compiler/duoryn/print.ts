@@ -426,7 +426,7 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    this.showing = showing && (value.op === 'record' || value.op === 'list')
+    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
     try {
       const before = this.loose
       const found = written(this, value, want)
@@ -447,12 +447,17 @@ export class Printer {
 
   /** What `value` means where nothing but its JSON counts. */
   shown(value: Value): Code {
-    const { showing } = this
-    this.showing = true
+    return this.shows(true, () => this.value(value))
+  }
+
+  /** `write`, in which only the JSON of an object or a list counts, or all of it. */
+  shows<T>(showing: boolean, write: () => T): T {
+    const before = this.showing
+    this.showing = showing
     try {
-      return this.value(value)
+      return write()
     } finally {
-      this.showing = showing
+      this.showing = before
     }
   }
 
@@ -460,7 +465,14 @@ export class Printer {
   inside(value: Value, want?: Type): Code {
     const { showing } = this
     const code = this.value(value, want)
-    return showing && code.from ? { code: code.from, type: JSON_TEXT, made: true, own: true } : code
+    if (!showing || !code.from) return code
+    const { from } = code
+    const is = { made: true, own: true }
+    if (!missing(code.type) || missing(code.type) === 'null')
+      return { code: from, type: JSON_TEXT, ...is }
+    // What is `undefined` is no field at all, which whoever writes the object sees to.
+    const some = this.match(code, () => `Some(${from})`, 'None<Text>()')
+    return { code: some, type: maybe(JSON_TEXT, 'undefined'), ...is }
   }
 
   /** `text[index]` that is compared with what is no half of a character. */

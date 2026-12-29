@@ -3722,6 +3722,7 @@ type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
 | `portable?` | `boolean` | Check that server code translates to Rust. Enabled automatically for the Rust runtime. On the TypeScript runtime, set \`true\` to check compatibility during dev and build. Explicit \`false\` restricts the app to the TypeScript runtime. |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
+| `bindings?` | `Record<string, string>` | Objects in `ctx.platform.env`, by name: each is the export of that name of a package or of a file of the app (`{ DB: './src/db.ts' }`). `fyrqo sync` types them. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `duoryn?` | `DuorynOptions` | Functions in `.duo` files, called with `import { total } from 'duo:lib/prices'` (experimental). |
@@ -3857,6 +3858,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |
 | `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
+| `bindings` | `Record<string, string>` | `bindings`: the module of each, a package or an absolute file. |
 | `rustDrivers?` | `readonly RustDriver[]` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `duoryn?` | `DuorynOptions` |  |
@@ -6024,7 +6026,7 @@ sends the contract's `server` events only, with their data.
 | `id` | `string` | Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may be shown to others (the SSE transport authorizes its POSTs with a separate token). |
 | `locals` | `Record<string, unknown>` | `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. |
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
-| `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
+| `platform` | `AppPlatform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
 | `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
@@ -6274,7 +6276,7 @@ What a job's `run` receives.
 | --- | --- | --- |
 | `job` | `JobInfo` |  |
 | `requestId` | `string` | The request that sent it, for logs and error reports; the job's id for a scheduled run. |
-| `platform` | `Platform` | Host bindings (Cloudflare `env`, the server's `env`). |
+| `platform` | `AppPlatform` | Host bindings (Cloudflare `env`, the server's `env`). |
 | `kv` | `AppKv` | The stores loaders get (`ctx.kv`, `ctx.db`…), typed as theirs. |
 | `db` | `AppDatabase` |  |
 | `files` | `AppFiles` |  |
@@ -7902,9 +7904,11 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `AppFiles` | `ctx.files`. |
 | `AppKv` | `ctx.kv`. |
 | `AppKvs` | `ctx.kvs`. |
+| `AppPlatform` | What an app gets as `ctx.platform`. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
+| `BindingRegistry` | What `bindings` in the config puts into `ctx.platform.env`, by name. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `BuiltinRules` | The built-in rule keys. |
 | `CacheDirectives` | `export const cache` as an object. |
@@ -8042,6 +8046,16 @@ type AppKv = Slot<'kv', KvStore>
 type AppKvs = Named<'kvs', KvStore>
 ```
 
+#### `AppPlatform`
+
+What an app gets as `ctx.platform`: the host's part, whose `env` has the app's own `bindings` too.
+
+```ts
+type AppPlatform = keyof BindingRegistry extends never ? Platform : Platform & {
+    env: BindingRegistry;
+}
+```
+
 #### `AuditEvent`
 
 What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
@@ -8073,6 +8087,16 @@ What a `before` hook returns: nothing to go on, a `Response` or `error()` to ans
 ```ts
 type BeforeResult = undefined | Answer | {
     locals: Partial<Locals>;
+}
+```
+
+#### `BindingRegistry`
+
+What `bindings` in the config puts into `ctx.platform.env`, by name. Empty here; `fyrqo sync` fills it in
+(`.fyrqo/types/bindings.d.ts`).
+
+```ts
+interface BindingRegistry {
 }
 ```
 

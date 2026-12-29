@@ -129,6 +129,7 @@ type TypedOnly =
   | 'sentHeader'
   | 'together'
   | 'fetch'
+  | 'bound'
   | 'received'
   | 'spoken'
 

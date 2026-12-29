@@ -25,6 +25,8 @@ export interface Code {
   readonly own?: boolean
   /** The variable with the JSON that the value was made of, with all that its type says nothing of. */
   readonly from?: string
+  /** The items of a list that is taken apart at once, each with a name of its own. */
+  readonly each?: readonly Code[]
   /** What `catch` gave: the text of the error. */
   readonly error?: true
   /** A text that has only ASCII. */
@@ -135,8 +137,14 @@ export interface Around {
 export interface Outside {
   /** Whether `form` does something that other servers have to do with. */
   actsIn(form: unknown): boolean
+  /** Whether it does something that must be done once. */
+  changesIn(form: unknown): boolean
+  /** Whether it waits for a call that others of a `Promise.all()` could be made beside. */
+  waitsIn(form: unknown): boolean
   /** Whether the place `at` comes after something that must not be done twice, so that JavaScript can't take over. */
   late(at: number): boolean
+  /** The function that calls the one of a package whose object `bindings` or an import names. */
+  bound(to: string): string | undefined
   /** The function that makes a `type` of the text of JSON, or an error where it is another one. */
   reader(type: Type, at: number): string
   /** The same of JSON that was read. */

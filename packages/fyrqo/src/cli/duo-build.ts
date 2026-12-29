@@ -159,7 +159,7 @@ export async function staysInDuoryn(
     serveOptions: config.server,
   })
   const { checkDuoServer } = await import('./duo-server.ts')
-  const says = await checkDuoServer(config, parts)
+  const says = await checkDuoServer(config, parts, () => {})
   const all = [...around, ...(says.around ? [says.around] : [])]
   if (all.length) return all.map((why) => `every route: ${why}`)
   const routes = withoutMade([...stays, ...says.stays], prerendered)
@@ -184,7 +184,7 @@ export async function buildDuoryn(
   const { parts, around, stays, files, made } = await duorynParts(config, serverEntry)
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
-  const server = await buildDuoServer(config, parts)
+  const server = await buildDuoServer(config, parts, log)
   const to = join(dir, rust ? DUORYN_FRONT : DUORYN_PROGRAM)
   copyFileSync(server.file, to)
   const size = (statSync(to).size / 1024).toFixed(0)

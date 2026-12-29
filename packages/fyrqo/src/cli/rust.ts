@@ -31,6 +31,7 @@ import { CLOUDFLARE_WORKER_MAX_GZIP, ENV_RUST_FOUND } from '#config/defaults-hos
 import { record } from '#config/guards'
 import { crateDirs } from './app-crates.ts'
 import { besideNotes, buildBeside, orAlone, staysBeside } from './beside.ts'
+import { cloudflareBindings } from './bindings.ts'
 import { builtinFeatures, builtinUse } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
 import { type BuiltinFeatures, fyrqoDep, withFeatures } from './crate-version.ts'
@@ -227,18 +228,11 @@ async function cargoBuild(
 const cargoOut = (targetDir: string, system: System | undefined): string =>
   system ? join(targetDir, TRIPLES[system]) : targetDir
 
-/**
- * The Cloudflare bindings `fyrqo sync` recorded (`.fyrqo/cloudflare/bindings.json`, name → kind),
- * so compiled `platform.env.X` calls know what X is.
- */
-export function cloudflareBindings(workDir: string): Record<string, string> | undefined {
-  const file = join(workDir, 'cloudflare', 'bindings.json')
-  if (!existsSync(file)) return undefined
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
-  return Object.fromEntries(
-    Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string'),
-  )
+/** The kinds of all that `platform.env` has besides variables: those of a Worker, and the objects of `bindings`. */
+function kindsOfBindings(config: ResolvedConfig): Record<string, string> | undefined {
+  const own = Object.keys(config.bindings).map((name) => [name, 'package'] as const)
+  const others = cloudflareBindings(config.workDir)
+  return own.length ? { ...others, ...Object.fromEntries(own) } : others
 }
 
 /**
@@ -335,7 +329,7 @@ async function writeCrate(
   crates: CrateInfo[],
   program?: ChosenProgram | undefined,
 ): Promise<{ dir: string; app: RustApp }> {
-  const bindings = cloudflareBindings(config.workDir)
+  const bindings = kindsOfBindings(config)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
   const plugins = rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
   const operations = join(config.outDir, 'server', 'operations.json')
@@ -456,7 +450,7 @@ async function appOptions(
   env: BuildEnv,
   dev: boolean,
 ): Promise<RustAppOptions> {
-  const bindings = cloudflareBindings(config.workDir)
+  const bindings = kindsOfBindings(config)
   return {
     beside: staysBeside(config),
     besideProcesses: config.backend.processes,

@@ -4,6 +4,11 @@ import { str } from './schema-fields.ts'
 import { perStage } from './schema-server.ts'
 
 export const apiOptions: Record<string, Spec> = {
+  bindings: {
+    type: 'record',
+    doc: 'Objects in `ctx.platform.env`, by name (`{ DB: "./src/db.ts" }`): each is the export of that name of a package or of a file of the app. `fyrqo sync` types them.',
+    of: { type: 'string', doc: 'A package, or a file from the root (`./src/db.ts`).' },
+  },
   api: {
     type: 'object',
     doc: 'OpenAPI document and API reference page (both off unless enabled).',

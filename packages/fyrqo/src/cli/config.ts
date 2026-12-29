@@ -27,6 +27,7 @@ import type {
   VersionRule,
 } from '#spec'
 import type { DepEquivalent } from './add.ts'
+import { resolveBindings } from './bindings.ts'
 import { noteReferencePages, type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
 import { withAddresses } from './config-paths.ts'
@@ -428,6 +429,11 @@ export interface FyrqoConfig {
    * `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none.
    */
   clients?: Record<string, ClientConfig>
+  /**
+   * Objects in `ctx.platform.env`, by name: each is the export of that name of a package or of a file of the app
+   * (`{ DB: './src/db.ts' }`). `fyrqo sync` types them. Default: none.
+   */
+  bindings?: Record<string, string>
   /** `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). */
   deps?: { map?: Record<string, DepEquivalent> }
   /** Building the Rust runtime (`--runtime rust`). */
@@ -1017,6 +1023,8 @@ export interface ResolvedConfig {
   api: ResolvedApi
   /** `clients`, each with its `cache` file (absolute). */
   clients: Record<string, Required<ClientConfig>>
+  /** `bindings`: the module of each, a package or an absolute file. */
+  bindings: Record<string, string>
   rustDrivers?: readonly RustDriver[]
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   duoryn?: DuorynOptions
@@ -1850,6 +1858,7 @@ async function resolveConfig(
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),
+    bindings: resolveBindings(root, config.bindings),
     ...(config.elements ? { elements: elementDefinitions(config.elements) } : {}),
     ...(rustDrivers ? { rustDrivers } : {}),
     ...(config.duoryn ? { duoryn: config.duoryn } : {}),
@@ -1897,11 +1906,7 @@ async function resolveConfig(
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
     css: resolveCss(config.css),
-    budgets: {
-      ...config.budgets,
-      clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
-      css: config.budgets?.css ?? d.BUDGET_CSS,
-    },
+    budgets: resolveBudgets(config.budgets),
     sourcemap: config.sourcemap ?? d.SOURCEMAP,
     sbom: config.sbom ?? d.SBOM,
     port: config.port ?? d.DEV_PORT,
@@ -1914,6 +1919,12 @@ async function resolveConfig(
   checkOutDir(resolved, resolved.outDir)
   return resolved
 }
+
+const resolveBudgets = (budgets: FyrqoConfig['budgets']): ResolvedConfig['budgets'] => ({
+  ...budgets,
+  clientJs: budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
+  css: budgets?.css ?? d.BUDGET_CSS,
+})
 
 /**
  * `rules`, resolved into the app's options: what both runtimes read. A plugin's key (RFC 0031) names a listed plugin;
