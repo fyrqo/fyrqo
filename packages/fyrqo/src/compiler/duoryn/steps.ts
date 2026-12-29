@@ -15,6 +15,7 @@ import {
 import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
+import { keptOutside } from './outside.ts'
 import {
   type Code,
   type Loop,
@@ -299,6 +300,10 @@ function declared(
   { place, changes, value, at }: Extract<Step, { op: 'let' }>,
 ): string[] {
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  if (value.op === 'fetch' || value.op === 'received') {
+    const lines = changes ? undefined : keptOutside(p, place.name, value, says)
+    if (lines) return lines
+  }
   if (value.op !== 'caught') p.typed(says, at)
   const word = changes ? 'var' : 'let'
   if (value.op === 'undefined' && !missing(says)) {

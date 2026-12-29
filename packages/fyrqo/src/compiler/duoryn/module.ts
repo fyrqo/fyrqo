@@ -9,6 +9,7 @@ import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
+import { deedsIn, orderOf } from './deeds.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
@@ -54,6 +55,10 @@ class App {
   readonly shared = new Map<string, number>()
   /** The functions that may cut through a character, also in one that they call (`HALF`). */
   readonly cuts = new Set<string>()
+  /** What functions do outside of the program, by their path. */
+  private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
+  /** Where JSON of another server is read after something that must be done once, by the unit. */
+  readonly late = new Map<Unit, Set<number>>()
 
   constructor(
     private readonly root: string,
@@ -64,7 +69,9 @@ class App {
     readonly callers: Callers,
     /** The functions of `.duo` files by their path in the form, and whose endpoints a server has. */
     readonly duo: ReadonlyMap<string, DuoFunction> = new Map(),
-    serving?: Pick<Serving, 'duo'> & {
+    readonly serving?: Pick<Serving, 'duo'> & {
+      /** `server.fetch.connectionsPerHost` is set. */
+      readonly perHost: boolean
       readonly files: ReadonlySet<Source>
       readonly pages: ReadonlyMap<string, PageFile>
     },
@@ -141,7 +148,41 @@ class App {
 
   /** Whether the function at `path` does something besides its result, also through others. */
   acts(path: string): boolean {
-    return [...this.called(path)].some((to) => this.duo.get(to)?.effects)
+    return [path, ...this.called(path)].some(
+      (to) => this.duo.get(to)?.effects || this.deeds(to).has('sends'),
+    )
+  }
+
+  /** Whether the function at `path` calls another server, also through others. */
+  asks(path: string): boolean {
+    return [path, ...this.called(path)].some((to) => this.deeds(to).size > 0)
+  }
+
+  private deeds(path: string): ReturnType<typeof deedsIn> {
+    const known = this.done.get(path) ?? deedsIn(this.knownOf(path)?.fn)
+    this.done.set(path, known)
+    return known
+  }
+
+  /** Refuses calls of other servers that JavaScript may have to do once more after something that must be done once. */
+  private outside({ unit, name, layouts }: Wanted): void {
+    const path = unit.path(name)
+    if (this.serving?.perHost && [unit, ...(layouts ?? [])].some((of) => this.asks(of.path(name))))
+      unit.attempt(name, () => unit.refuse(DUORYN.callsPerHost(), unit.known.get(name)?.fn.at ?? 0))
+    // A page that does something has no form at all (`once`).
+    if (layouts) return
+    const { again, late } = orderOf(path, (to) => {
+      const duo = this.duo.get(to)
+      const known = this.knownOf(to)
+      return duo ? { effects: duo.effects === true } : known && { form: known.fn }
+    })
+    for (const { path: of, at } of late) {
+      const to = this.at(of)?.unit
+      if (to) this.late.set(to, (this.late.get(to) ?? new Set()).add(at))
+    }
+    if (!again) return
+    const at = again.path === path ? again.at : (unit.known.get(name)?.fn.at ?? 0)
+    unit.attempt(name, () => unit.refuse(DUORYN.askedAgain(), at))
   }
 
   /** Leaves out the async functions of `unit` that call themselves. */
@@ -227,6 +268,7 @@ class App {
         ),
       ),
     ]
+    for (const one of all) this.outside(one)
     let wanted = all
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
@@ -323,11 +365,14 @@ class ModuleText {
   private readonly helpers = new Set<HelperName>()
   private readonly records: RecordName[] = []
   private readonly code: string[] = []
+  private readonly takers: Takers
 
   constructor(
     private readonly app: App,
     private readonly unit: Unit,
-  ) {}
+  ) {
+    this.takers = new Takers(this.around(unit))
+  }
 
   write(): Pick<DuorynModule, 'code' | 'functions'> | undefined {
     const { exports, functions: all } = this.unit.source.scan
@@ -375,7 +420,7 @@ class ModuleText {
 
   /** The endpoints `wanted` with all that they need, and with what takes their checked input. */
   server(wanted: readonly Wanted[]): Omit<ServerText, 'stays'> | undefined {
-    const takers = new Takers(this.around(this.unit))
+    const { takers } = this
     const endpoints: Endpoint[] = []
     const open = new Set<string>()
     let whole = true
@@ -420,7 +465,11 @@ class ModuleText {
       cuts: () => {
         if (self !== undefined) this.app.cut(self)
       },
-      halves: self !== undefined && this.app.cuts.has(self),
+      halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
+      outside: this.app.serving && {
+        late: (at) => this.app.late.get(unit)?.has(at) ?? false,
+        reader: (type, at) => this.takers.reader(type, at),
+      },
       shares: () => {
         const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
         if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
@@ -435,7 +484,7 @@ class ModuleText {
           const { params, gives, throws } = known
           const own = !this.app.shared.has(path)
           const endpoint = known.inputs !== undefined
-          const acts = endpoint || this.app.acts(path)
+          const acts = endpoint || this.app.acts(path) || this.app.asks(path)
           const name = named('f_', to.name, taken)
           called = { name, params, gives, throws, own, endpoint, acts }
           functions.set(path, called)
@@ -539,13 +588,14 @@ export interface Pages {
 /**
  * The endpoints of the route `files` of the app at `root`, given with their text, and its `pages`, that have a Duoryn
  * form. `callables`: the functions of the `.duo` files with these names, which these or what they import from the app
- * call.
+ * call. `perHost`: the app limits its calls to one host (`server.fetch.connectionsPerHost`).
  */
 export async function duorynServer(
   root: string,
   files: ReadonlyMap<string, string>,
   callables: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
   pages: Pages = { files: new Map(), routes: [] },
+  perHost = false,
 ): Promise<ServerText> {
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
   const all = new Files(root, new Map([...files, ...texts]))
@@ -569,6 +619,7 @@ export async function duorynServer(
   const app = new App(root, typed, [], 'duoryn', duo, {
     files: new Set(wanted),
     pages: pages.files,
+    perHost,
     duo: (from, name) => {
       const path = pathOf(from, name)
       const fn = duo.get(path)

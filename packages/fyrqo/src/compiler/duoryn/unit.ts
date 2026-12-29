@@ -1,6 +1,6 @@
 /** The functions and constants of one file on their way to Duoryn: walked, checked, and why the others stay JavaScript. */
 
-import { asNode } from '../ast.ts'
+import { asNode, unwrapTs } from '../ast.ts'
 import { type Binding, type EmitContext, Emitter, type Node, Scope } from '../rust/emit.ts'
 import { functionOf } from '../rust/functions.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
@@ -52,10 +52,18 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
   if (typeof form !== 'object' || form === null) return out
   const op = 'op' in form ? form.op : undefined
   // A header or an address can hold a character that no answer may have.
+  const outside = op === 'fetch' || op === 'received'
   const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
   const headers =
     op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
-  if (op === 'throw' || op === 'setCookie' || op === 'setHeader' || checked || headers.length)
+  if (
+    outside ||
+    op === 'throw' ||
+    op === 'setCookie' ||
+    op === 'setHeader' ||
+    checked ||
+    headers.length
+  )
     out.throws = true
   if ((op === 'call' || op === 'component') && 'to' in form) out.calls.add(String(form.to))
   // An error in a `try` goes no further than its `catch`.
@@ -67,11 +75,17 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
 
 /**
  * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
- * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives.
+ * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives. Whether JSON of another
+ * server is what `(await answer.json()) as User` says, the program looks at.
  */
 const isSafe = ({ expression, typeAnnotation }: Node): boolean => {
   const name = nameOf(asNode(typeAnnotation)?.typeName)
-  return name === 'const' || (name === 'Error' && asNode(expression)?.type === 'Identifier')
+  const of = asNode(expression)
+  if (name === 'const' || (name === 'Error' && of?.type === 'Identifier')) return true
+  const read = of && unwrapTs(of)
+  const call = read?.type === 'AwaitExpression' ? asNode(read.argument) : undefined
+  const callee = asNode(call?.callee)
+  return callee?.type === 'MemberExpression' && nameOf(callee.property) === 'json'
 }
 
 /** The functions and constants of one file, walked. */

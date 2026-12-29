@@ -26,6 +26,8 @@ export function behindContext(node: Node, scope: Scope): string | undefined {
 const HOLDERS: ReadonlySet<string> = new Set([
   'cookies',
   'params',
+  'platform',
+  'platform.env',
   'request',
   'request.headers',
   'url',
@@ -83,15 +85,16 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['request.method', 'method'],
 ])
 
-/** `ctx.params.id`, `ctx.url.pathname` and `ctx.request.method`. */
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.url.pathname` and `ctx.request.method`. */
 export function requestPart(e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined
   const part = WHOLE.get(path)
   const at = e.property.start
   if (part) return { op: 'request', part, name: '', at }
-  const param = /^params\.(\w+)$/.exec(path)?.[1]
-  return param ? { op: 'request', part: 'param', name: param, at } : undefined
+  const [, of, name] = /^(params|platform\.env)\.(\w+)$/.exec(path) ?? []
+  if (!of || !name) return undefined
+  return { op: 'request', part: of === 'params' ? 'param' : 'env', name, at }
 }
 
 const NAMED: ReadonlyMap<string, RequestPart> = new Map([

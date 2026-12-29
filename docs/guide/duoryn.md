@@ -225,7 +225,27 @@ An answer is `json()`, `new Response()` with a text or without a body, `redirect
 
 **Pages.** A page is compiled with its layouts, and the program sends the same HTML as Bun, to the byte: the `loader`, `head` as an object or a function, your components with their properties and children, lists, conditions, `<For>` and `<Show>`, and `class` and `style` in all their forms. The loader reads what an endpoint reads, and may set cookies and headers. All of a page compiles, or all of it stays JavaScript. That is the case for one with an island, `<Suspense>`, `<ErrorBoundary>`, attributes that are spread or a component of a package, such as `<Link>`, and in an app with [reader preferences](/docs/persistence#reader-preferences-preference). It is the same for a page that also has a `guard`, a `+loading` page or another rule, and for prerendered pages. A form that is sent to a page (`action`) goes to the JavaScript, and so does a page whose code throws, for example `notFound()`: the JavaScript runs it again and makes the error page. A page that calls a `.duo` function with an effect therefore stays JavaScript.
 
-**Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()`, an async function that calls itself and `fetch()` leave the endpoint to the JavaScript.
+**Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()` and an async function that calls itself leave the endpoint to the JavaScript.
+
+**Calls to other servers.** Endpoints and loaders ask other servers with `fetch()`, and read an environment variable with `ctx.platform.env.API_URL`. The rules are those of the other runtimes, from [`server.fetch`](/docs/config): the time limit, the largest answer, the redirects and the hosts that are allowed. A call that waits holds up no other request.
+
+```ts title="src/routes/api/user/+server.ts"
+import { type EndpointHandler, error, json } from 'fyrqo/server'
+
+interface User { name: string; roles: string[] }
+
+export const GET: EndpointHandler = async () => {
+  const answer = await fetch('https://users.example.com/me')
+  if (!answer.ok) throw error(502, 'The user service does not answer.')
+  const user: User = await answer.json()
+  return json({ name: user.name, admin: user.roles.includes('admin') })
+}
+```
+
+- The method and the names of the headers stand in the code. The address, the values and the `body`, a text, may be worked out. Of the answer there are `status`, `ok`, `headers.get('etag')`, `text()` and `json()`.
+- Give the JSON its type to read a part of it, as above or with `as User`. The program checks that the JSON has this type. Where it has not, the JavaScript answers the request, so that the result is the one of the other runtimes. JSON without a type can be passed on: `json(await answer.json())`.
+- Some servers and answers are for the JavaScript, which then runs the endpoint once more: a server without TLS 1.3, an answer that is compressed with Brotli only, a name that is not found, an address in an unusual form. That is only possible as long as nothing was done that must be done once. So after a `POST`, `PUT`, `PATCH` or `DELETE` a second call leaves the endpoint to the JavaScript from the start, and so does reading a part of the JSON of such an answer.
+- A `signal`, `fetchPublic()` and an app with `server.fetch.connectionsPerHost` stay JavaScript.
 
 **Texts** are as in JavaScript, whatever is in them: `length` and the positions in `slice()`, `indexOf()` and `name[0]`, `padStart()` and `padEnd()`, `toUpperCase()` and `toLowerCase()`, `name < other`, and `sort()` of a list of texts. JavaScript counts an emoji as two. Where code cuts one in half, as `slice(0, 1)` does with `🎉`, the program lets the JavaScript answer that request. An endpoint that cuts texts and also calls a `.duo` function with an effect, such as one that sends or writes something, stays JavaScript, so that nothing happens twice.
 

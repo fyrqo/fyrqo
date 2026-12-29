@@ -5,6 +5,7 @@ import type { Comparison, Item, MathOperator, RecordPart, Value } from '../targe
 import {
   type Empty,
   FLAG,
+  JSON_TEXT,
   listOf,
   maybe,
   missing,
@@ -24,6 +25,7 @@ import { component, flow, markup, part } from './markup.ts'
 import { method } from './methods.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
+import { fetched, received } from './outside.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import {
   type Code,
@@ -140,6 +142,10 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return requested(p, value)
     case 'answer':
       return answered(p, value)
+    case 'fetch':
+      return fetched(p, value)
+    case 'received':
+      return received(p, value, want)
     case 'setCookie':
     case 'setHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
@@ -448,12 +454,18 @@ export interface Part {
 }
 
 function list(p: Printer, items: readonly Item[], want: Type | undefined): Code {
+  // Where only the JSON counts, the items need no type in common.
+  if (p.writesJson && !items.some(({ spread }) => spread)) {
+    const each = items.map(({ value }) => json(p, p.inside(value)).code)
+    const code = each.length ? `("[" + ${each.join(' + "," + ')} + "]")` : '"[]"'
+    return { code, type: JSON_TEXT, made: true, own: true }
+  }
   const wanted = want && present(want)
   const of = wanted?.is === 'list' ? wanted.of : undefined
   // Without a type that is wanted, each item is taken for one like those before it.
   let like = of
   const parts = items.map(({ spread, value }): Part => {
-    const code = p.value(value, spread ? like && listOf(like) : like)
+    const code = spread ? p.value(value, like && listOf(like)) : p.inside(value, like)
     const part = { spread, code: spread ? iterated(p, code) : code }
     like ??= itemType(part)
     return part
@@ -550,7 +562,7 @@ function fieldsIn(
   if ('fields' in part) {
     for (const { name, value } of part.fields) {
       const key = fieldKey(p, name)
-      put(key, p.value(value, type?.fields.get(key)))
+      put(key, p.inside(value, type?.fields.get(key)))
     }
     return
   }
@@ -630,6 +642,7 @@ function field(p: Printer, { of, name, at }: Of<'field'>): Code {
   if (type.is === 'text' && isIndex(name))
     return letterOf(p, on, literalNumber(Number(name)), false)
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
+  if (type.is === 'received') p.refuse(DUORYN.fetchAnswer())
   const has = type.is === 'record' ? type.fields.get(name) : undefined
   if (!has) return p.refuse(DUORYN.method(name))
   const read = { code: `${code}.${fieldName(name)}`, type: has, ...originOf(on) }
@@ -741,7 +754,8 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
 function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
   const constant = NUMBERS[name]
   if (constant !== undefined) return { code: number(constant), type: NUMBER }
-  const given = args.map((arg) => p.value(arg))
+  const shows = name === 'JSON.stringify'
+  const given = args.map((arg) => (shows ? p.shown(arg) : p.value(arg)))
   p.here = at
   const [first] = given
   if (name === 'String' || name === 'Boolean') {
@@ -752,7 +766,7 @@ function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
   if (/^(Number\.)?parse(Int|Float)$/.test(name))
     return { code: parsed(p, name, first, args[1]), type: NUMBER }
   if (name === 'Number') return numberOf(p, first)
-  if (name === 'JSON.stringify') return json(p, first)
+  if (shows) return json(p, first)
   if (name === 'encodeURIComponent') return { code: p.js('js_uri', asText(p, first)), type: TEXT }
   if (name === 'JSON.parse') p.refuse(DUORYN.type('`any`'))
   if (name === 'Object.keys') return keysOf(p, there(p, first))

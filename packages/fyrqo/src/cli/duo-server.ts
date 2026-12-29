@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import {
   ANSWER,
+  CALLS,
   type DuoCallable,
   duorynServer,
   ENDPOINT_NEEDS,
@@ -29,6 +30,10 @@ import {
   CACHE_PAGE,
   CAPACITY_RETRY_AFTER,
   CLEAR_PAGES_AHEAD,
+  FETCH_REDIRECTS,
+  FETCH_RESPONSE_BYTES,
+  FETCH_TIMEOUT,
+  FETCH_USER_AGENT,
   SERVER_HOST,
   SERVER_PORT,
   SERVER_QUEUE_TIME,
@@ -57,6 +62,7 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES, statusTitle } from '#config/http'
 import { checkedByLibrary, fields, mayList, onlyList, portableError } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
+import type { FetchOptions } from '#spec'
 import {
   compileDuo,
   compileDuoProgram,
@@ -254,6 +260,8 @@ export interface MainParts {
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
+  /** `server.fetch`. */
+  readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
   readonly workers: number | undefined
   /** `duoryn.waiting`. Without it, what starts the program knows the memory. */
@@ -434,6 +442,10 @@ function callsOf(own: OwnRoutes): string {
     .join('\n')
 }
 
+/** `server.fetch` for `calls.duo`. */
+const callsCode = ({ timeoutMs, responseBytes, redirects, allow }: FetchOptions = {}): string =>
+  `private const ${CALLS}: Calls = Calls { timeout: ${timeoutMs ?? FETCH_TIMEOUT}, most: ${responseBytes ?? FETCH_RESPONSE_BYTES}, hops: ${redirects ?? FETCH_REDIRECTS}, any: ${!allow}, allow: ${listText((allow ?? []).map((host) => host.toLowerCase()))}, agent: ${text(FETCH_USER_AGENT)} }`
+
 /** The functions that answer the routes `sorted`, and which of them answers what. */
 function runnersOf(
   sorted: readonly string[],
@@ -474,17 +486,20 @@ function runnersOf(
   return { own, runners }
 }
 
+/** What the program may do: its own effects and those of the app's `.duo` files. Calls to other servers need `random`. */
+const effectsOf = (needs: readonly string[], asks: boolean): string => {
+  const own = ['clock', 'connect', 'console', 'env', 'files', 'net', 'workspace']
+  return [...new Set([...own, ...needs, ...(asks ? ['random'] : [])])].sort().join(', ')
+}
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints }: Pick<ServerText, 'code' | 'modules' | 'endpoints'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
-  const uses = [
-    ...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', 'workspace', ...duo.needs]),
-  ]
-    .sort()
-    .join(', ')
+  const asks = code.includes(`callOut(${CALLS}, `)
+  const uses = effectsOf(duo.needs, asks)
   const nodes = new Map<string, CheckNode>()
   const { emitted, roots } = checksOf(operations, (name, node) => {
     nodes.set(name, node)
@@ -509,9 +524,9 @@ use server
 use pass
 use files
 use gate
-${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${asks ? 'use calls\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
-${code.replaceAll(ENDPOINT_NEEDS, uses)}
+${asks ? `${callsCode(parts.calls)}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
 
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
@@ -659,7 +674,7 @@ export async function buildDuoServer(
     return made.all
   }
   const { stays, ...compiled } = tried.length
-    ? await duorynServer(root, sources, called, pages)
+    ? await duorynServer(root, sources, called, pages, !!parts.calls?.connectionsPerHost)
     : { code: '', modules: [], endpoints: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
@@ -673,6 +688,7 @@ export async function buildDuoServer(
       'pass.duo': part('pass.duo'),
       'files.duo': part('files.duo'),
       'gate.duo': part('gate.duo'),
+      'calls.duo': part('calls.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

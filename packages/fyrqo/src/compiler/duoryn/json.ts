@@ -52,13 +52,16 @@ export function json(p: Printer, code: Code): Code {
   // What is `undefined` has no JSON, and gives no text.
   const empty = missing(code.type)
   if (empty && empty !== 'null') p.refuse(DUORYN.mayBeMissing('undefined'))
-  if (!made(code)) p.refuse(DUORYN.outsideFields())
+  if (!made(code) && !code.from) p.refuse(DUORYN.outsideFields())
   return { code: jsonOf(p, code, []), type: TEXT }
 }
 
 function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
   const { type } = code
+  if (code.from) return code.from
   switch (type.is) {
+    case 'json':
+      return code.code
     case 'text':
       return `toJson(${code.code})`
     case 'number':

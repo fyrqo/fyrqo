@@ -130,6 +130,7 @@ import {
 } from './store.ts'
 import { tableOf } from './tables.ts'
 import { notOnServers } from './top-level.ts'
+import { fetchCallOn, fetchMember, fetchWait } from './typed-fetch.ts'
 
 export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
@@ -828,7 +829,7 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): Value {
-    const part = this.ctx.typed && requestPart(e, scope)
+    const part = this.ctx.typed && (requestPart(e, scope) ?? fetchMember(this, e, scope))
     if (part) return part
     const stored =
       storeMember(this, e, scope) ??
@@ -921,7 +922,9 @@ export class Emitter {
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
     // that is not a string or an array has no Rust equivalent to look for.
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
-    const part = this.ctx.typed && (requestCall(e, scope) ?? cookieCall(this, e, scope))
+    const part =
+      this.ctx.typed &&
+      (requestCall(e, scope) ?? cookieCall(this, e, scope) ?? fetchCallOn(this, e, scope))
     if (part) return part
     const stored =
       storeCall(this, e, scope) ??
@@ -1293,6 +1296,8 @@ export class Emitter {
     if (!this.fn.async) this.fail(e, LANGUAGE.awaitOutside())
     const arg = unwrapTs(withContextFields(e.argument, scope))
     this.waits(arg)
+    const typed = this.ctx.typed && fetchWait(this, arg, scope)
+    if (typed) return typed
     const given = givenWait(this, e, arg, scope)
     if (given) return { op: 'rust', code: given, waits: e.start }
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined

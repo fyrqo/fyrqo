@@ -648,6 +648,9 @@ fn bodyJson(body: Bytes) -> Result<Json> {
     return readJson(match tryText(data) { Ok(text) { text.asBytes() } Err(_wrong) { lossyText(data).asBytes() } })
 }
 
+/// `ctx.platform.env.NAME`
+fn askedEnv(name: Text) -> Option<Text> uses env { return match environment(name) { Ok(value) { Some(value) } Err(_none) { None } } }
+
 /// The value of a cookie that the request has, as `ctx.cookies.get` reads it: the first of its name.
 fn askedCookie(name: Text) -> Option<Text> uses net {
     for pair in requestHeaders("cookie").map(value => latin(value)).join("; ").split(";") {

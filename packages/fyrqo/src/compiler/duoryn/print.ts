@@ -4,6 +4,7 @@ import type { Types } from '../targets/checker.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import {
+  JSON_TEXT,
   join,
   maybe,
   missing,
@@ -40,6 +41,8 @@ export interface Code {
   readonly made?: boolean
   /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
   readonly own?: boolean
+  /** The variable with the JSON that the value was made of, with all that its type says nothing of. */
+  readonly from?: string
   /** What `catch` gave: the text of the error. */
   readonly error?: true
   /** A text that has only ASCII. */
@@ -61,7 +64,7 @@ export interface Called {
   readonly own: boolean
   /** An endpoint, which has the request as its first parameter. */
   readonly endpoint?: boolean
-  /** It does more than give a result, which its first line has to say. */
+  /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
 }
 
@@ -89,6 +92,15 @@ export interface Around {
   /** It is known to do that, so an error in it can be `HALF`. */
   readonly halves: boolean
   constant(path: string, at: number): Code
+  /** What a function of a server has besides, which may call others. */
+  readonly outside?: Outside | undefined
+}
+
+export interface Outside {
+  /** Whether the place `at` comes after something that must not be done twice, so that JavaScript can't take over. */
+  late(at: number): boolean
+  /** The function that makes a `type` of the text of JSON, or an error where it is another one. */
+  reader(type: Type, at: number): string
 }
 
 /** A value that is always missing is no value in Duoryn: this stands in where one is needed. */
@@ -172,6 +184,8 @@ export class Printer {
   risks = 0
   /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
   sent: string | undefined
+  /** Only the JSON of what is written counts. */
+  private showing = false
   /** The loops around what is written, innermost last. */
   readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
@@ -297,7 +311,38 @@ export class Printer {
   /** What `value` means. `want`: what it should be, for what does not say it itself, such as `[]`. */
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
-    return written(this, value, want)
+    const { showing } = this
+    this.showing = showing && (value.op === 'record' || value.op === 'list')
+    try {
+      const code = written(this, value, want)
+      // JSON without a type is no value that Duoryn could look at: not even whether it is `null`.
+      return code.type.is === 'json' && !showing ? this.refuse(DUORYN.jsonType()) : code
+    } finally {
+      this.showing = showing
+    }
+  }
+
+  /** Whether the object or list that is being written is only for its JSON. */
+  get writesJson(): boolean {
+    return this.showing
+  }
+
+  /** What `value` means where nothing but its JSON counts. */
+  shown(value: Value): Code {
+    const { showing } = this
+    this.showing = true
+    try {
+      return this.value(value)
+    } finally {
+      this.showing = showing
+    }
+  }
+
+  /** A part of an object or a list that is written out: its JSON, when only that counts and the program has it. */
+  inside(value: Value, want?: Type): Code {
+    const { showing } = this
+    const code = this.value(value, want)
+    return showing && code.from ? { code: code.from, type: JSON_TEXT, made: true, own: true } : code
   }
 
   /** `text[index]` that is compared with what is no half of a character. */
@@ -477,6 +522,7 @@ export function typeCode(around: Around, type: Type): string {
   switch (type.is) {
     case 'text':
     case 'markup':
+    case 'json':
       return 'Text'
     case 'number':
       return 'Float'
@@ -486,6 +532,8 @@ export function typeCode(around: Around, type: Type): string {
       return `Option<${typeCode(around, type.of)}>`
     case 'answer':
       return 'Answer'
+    case 'received':
+      return 'Received'
     case 'part':
       return 'Shown'
     case 'record': {

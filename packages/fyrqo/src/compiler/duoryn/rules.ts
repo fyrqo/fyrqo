@@ -4,6 +4,7 @@
  */
 import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
+import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
 import {
   inEndpoint,
@@ -29,7 +30,7 @@ export const DUORYN = {
       'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
     ),
     () =>
-      '`await` has a Duoryn form before a call of a function of the app, and not before `fetch()`, `Promise.all()` or what the server gives.',
+      '`await` has a Duoryn form before a call of a function of the app and, in an endpoint or a page, before `fetch()`. It has none before `Promise.all()` or what the server gives.',
   ),
   asyncCircle: refused(
     'async functions that call themselves',
@@ -123,12 +124,35 @@ export const DUORYN = {
     () => 'A field of a Duoryn record has a fixed name.',
   ),
   cutAgain: refused(
-    'cutting a text in an endpoint that calls a `.duo` function which does something',
+    'cutting a text in an endpoint that changes something, on another server or with a `.duo` function',
     inEndpoint(
       "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
     ),
     () =>
-      'A cut through an emoji is for JavaScript, which then runs the endpoint once more, and the `.duo` function would do its work twice.',
+      'A cut through an emoji is for JavaScript, which then runs the endpoint once more: what the `.duo` function or the other server does would happen twice.',
+  ),
+  askedAgain: refused(
+    'asking another server after something that is done once',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const POST = async () => {\n  const made = await fetch('https://example.com/orders', { method: 'POST' })\n  const list = await fetch('https://example.com/orders')\n  return json([made.status, list.status])\n}",
+    ),
+    () =>
+      'Some servers and answers are for JavaScript alone, which then runs the endpoint once more. After a call that changes something it can not, so such a call has to be the last one here, and its JSON can only be passed on.',
+  ),
+  callsPerHost: refusedElsewhere(
+    'calls to other servers with `server.fetch.connectionsPerHost`',
+    () =>
+      '`server.fetch.connectionsPerHost` counts the calls of the whole server, which the program makes in many processes.',
+  ),
+  fetchForm: FETCH_FORM,
+  fetchAnswer: FETCH_ANSWER,
+  jsonType: refused(
+    'reading a part of the JSON of another server that has no type',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const GET = async () => {\n  const answer = await fetch('https://example.com/user')\n  const user = await answer.json()\n  return json(user.name)\n}",
+    ),
+    () =>
+      'Say what this JSON has: `const user: User = await answer.json()`. Without a type it can only be passed on.',
   ),
   method: refused(
     'other methods of strings and lists',
@@ -334,9 +358,9 @@ export const DUORYN = {
   ),
   pagePart: PAGE_PART,
   pageActs: refusedElsewhere(
-    'a page that calls a `.duo` function with an effect',
+    'a page that changes something, on another server or with a `.duo` function',
     () =>
-      'A function in a `.duo` file that this page calls does more than calculate. When the page then fails, the JavaScript makes the error page and would call it again.',
+      'This page calls a `.duo` function that does more than calculate, or sends another server something else than a `GET`. When the page then fails, the JavaScript makes the error page and would do that again.',
   ),
   pageFunction: refusedElsewhere(
     'a page, a loader or a `head` that another file or a call gives',

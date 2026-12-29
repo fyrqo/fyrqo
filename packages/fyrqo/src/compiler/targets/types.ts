@@ -16,6 +16,10 @@ export type Type =
   | { readonly is: 'part' }
   /** What a page shows, as HTML: `JSX.Element`, of which `null` and `undefined` are a part. */
   | { readonly is: 'markup' }
+  /** JSON that the program has only as its text: what `await answer.json()` gives. */
+  | { readonly is: 'json' }
+  /** What another server answered. */
+  | { readonly is: 'received' }
   /** No value at all: the item of `[]`, and what a function gives that always throws. */
   | { readonly is: 'never' }
   /** A type that no target has. `what` it is, for the message. */
@@ -35,6 +39,8 @@ export const FLAG: Type = { is: 'flag' }
 export const ANSWER: Type = { is: 'answer' }
 export const PART: Type = { is: 'part' }
 export const MARKUP: Type = { is: 'markup' }
+export const JSON_TEXT: Type = { is: 'json' }
+export const RECEIVED: Type = { is: 'received' }
 export const NEVER: Type = { is: 'never' }
 export const unclear = (what: string): Type => ({ is: 'unclear', what })
 export const listOf = (of: Type): Type => ({ is: 'list', of })
@@ -145,6 +151,10 @@ export function typeText(type: Type): string {
       return type.name ?? `{ ${[...type.fields.keys()].join(', ')} }`
     case 'markup':
       return 'JSX.Element'
+    case 'json':
+      return '`any`'
+    case 'received':
+      return 'Response'
     case 'unclear':
       return type.what
     default:

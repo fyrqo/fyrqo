@@ -3,7 +3,7 @@
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
 import type { Value } from '../targets/form.ts'
-import { ANSWER, maybe, TEXT, type Type } from '../targets/types.ts'
+import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
 import type { Code, Printer } from './print.ts'
@@ -18,6 +18,7 @@ const FROM = {
   query: 'askedQuery',
   header: 'askedHeader',
   cookie: 'askedCookie',
+  env: 'askedEnv',
 } as const
 
 export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
@@ -25,12 +26,16 @@ export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
   if (part === 'search') return { code: 'askedSearch()', type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
-  const type: Type = maybe(TEXT, part === 'param' || part === 'cookie' ? 'undefined' : 'null')
+  // What the app says a variable is: one that is no text comes from a host of its own.
+  if (part === 'env' && present(p.around.types.at(at) ?? NEVER).is !== 'text')
+    return p.refuse(DUORYN.builtin(`ctx.platform.env.${name} that is no text`))
+  const absent = part === 'query' || part === 'header' ? 'null' : 'undefined'
+  const type: Type = maybe(TEXT, absent)
   const given = part === 'param' ? `${REQUEST}, ` : ''
   const asked = `${FROM[part]}(${given}${text(name)})`
   const code: Code = { code: part === 'cookie' ? noted(p, asked) : asked, type }
-  // Code may have tested a parameter before, but no call of `get()`.
-  return part === 'param' ? p.narrowed(code, at, false) : code
+  // Code may have tested one of these before, but no call of `get()`.
+  return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
 }
 
 /** The cookie that `asked` gives. An answer that is made after one was found is the visitor's own, which caches are told. */
@@ -129,7 +134,7 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
   }
   const body =
     value.as === 'json' && value.value
-      ? `jsonAnswer(${status}, ${json(p, p.value(value.value)).code})`
+      ? `jsonAnswer(${status}, ${json(p, p.shown(value.value)).code})`
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`

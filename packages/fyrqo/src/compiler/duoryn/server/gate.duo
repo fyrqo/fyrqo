@@ -251,9 +251,10 @@ private fn fullness(used: Int, others: Int, least: Int, target: Int) -> Int { re
 
 /// The time that a route usually takes after one more answer, of which each moves it by an eighth. `exact`: so much was
 /// calculated, -1 when it only waited. Without that there is the time of the clock, in which other processes may have had
-/// the processor: it leads to `DUORYN_QUICK` at most, where the next answer is measured exactly.
+/// the processor, and a route that waits for another server uses none: it leads to `DUORYN_QUICK` at most, where the next
+/// answer is measured exactly, and says nothing new of a route that only waits.
 private fn usual(before: Int, micros: Int, exact: Bool) -> Int {
-    if micros < 0 { return -1 }
+    if micros < 0 || (before < 0 && !exact && micros > DUORYN_QUICK) { return -1 }
     if before <= 0 || (exact && before == DUORYN_QUICK) { return max(1, micros) }
     let next = if micros > before { before + before / 8 + 1 } else { max(1, before - before / 8) }
     return if exact { next } else { min(DUORYN_QUICK, next) }
@@ -581,4 +582,6 @@ test "a route is as slow as most of its answers" {
     for _ in 0..60 { time = usual(time, 9000, false) }
     assert(time == DUORYN_QUICK && usual(time, 200, true) == 200 && usual(time, 9000, true) == 9000)
     assert(usual(9000, 200, true) == 7875 && usual(200, -1, true) == -1 && usual(-1, 50, false) == 50)
+    // Another process has found out that the route only waits, while this one still went by the clock.
+    assert(usual(-1, 9000, false) == -1 && usual(-1, 9000, true) == 9000)
 }

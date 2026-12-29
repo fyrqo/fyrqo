@@ -12,5 +12,6 @@ export {
   type ServerText,
 } from './module.ts'
 export { text } from './names.ts'
+export { CALLS } from './outside.ts'
 export type { PageFile } from './page-part.ts'
 export { ENDPOINT_NEEDS, fieldName } from './print.ts'

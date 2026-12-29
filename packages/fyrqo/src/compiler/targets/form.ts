@@ -178,6 +178,8 @@ export type Value =
   | SetCookie
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
+  | Fetch
+  | Received
   /** HTML: an element with all that is in it, or a fragment. */
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
@@ -237,7 +239,42 @@ export type Piece =
   | { is: 'rust'; code: string }
 
 /** The parts of a request. `path` and `method` have no name. */
-export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'search' | 'method'
+export type RequestPart =
+  | 'param'
+  | 'query'
+  | 'header'
+  | 'cookie'
+  /** A variable of the environment: `ctx.platform.env.NAME`. */
+  | 'env'
+  | 'path'
+  | 'search'
+  | 'method'
+
+/** `await fetch(url, { method, headers, body })`, for a target with types. */
+export interface Fetch {
+  op: 'fetch'
+  method: string
+  url: Value
+  headers: readonly SentHeader[]
+  body: Value | undefined
+  at: number
+}
+
+/** A header of a call, with its name in small letters. `sent`: false for one that only the connection has. */
+export interface SentHeader {
+  readonly name: string
+  readonly value: Value
+  readonly sent: boolean
+}
+
+/** What is read of the answer to a `fetch`. `name`: of a header. */
+export interface Received {
+  op: 'received'
+  of: Value
+  part: 'ok' | 'status' | 'header' | 'text' | 'json'
+  name: string
+  at: number
+}
 
 /** `json(value, init)`, `new Response(text, init)` or `redirect(to, status)`. */
 export interface Answer {

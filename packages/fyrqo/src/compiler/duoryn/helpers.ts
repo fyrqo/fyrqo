@@ -35,6 +35,47 @@ const HELPERS = {
     return _sign + _digits + "0".repeat(_whole - _digits.len)
 }`,
   },
+  /** An answer of another server as `JSON.stringify(await answer.json())` has it. */
+  js_passed: {
+    code: `private fn js_passed(_a: Received, _again: Bool) -> Result<Text> {
+    let _t = receivedText(_a)
+    if isPlainJson(_t) { return Ok(_t) }
+    match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(noJson(_again)) } }
+}`,
+    needs: ['js_written'],
+  },
+  /** `JSON.stringify` of JSON that was read. Names that are positions of a list come first, in their order. */
+  js_written: {
+    code: `private fn js_written(_j: Json) -> Text {
+    match _j {
+        Missing { return "null" }
+        Null { return "null" }
+        Flag(_v) { return js_flag(_v) }
+        Number(_v) { return js_json(_v) }
+        Word(_v) { return toJson(_v) }
+        Items(_v) { return "[" + _v.map(_i => js_written(_i)).join(",") + "]" }
+        Fields(_n, _v) {
+            var _first = emptyList<Int>()
+            var _rest = emptyList<Text>()
+            for _i in 0.._n.len {
+                if js_position(_n[_i]) >= 0 { _first.push(_i) } else { _rest.push(toJson(_n[_i]) + ":" + js_written(_v[_i])) }
+            }
+            let _order = _first.sortedBy(_i => toFloat(js_position(_n[_i]))).map(_i => toJson(_n[_i]) + ":" + js_written(_v[_i]))
+            return "{" + (_order + _rest).join(",") + "}"
+        }
+    }
+}`,
+    needs: ['js_flag', 'js_json', 'js_position'],
+  },
+  /** The position that the name of a field is, or -1. */
+  js_position: {
+    code: `private fn js_position(_t: Text) -> Int {
+    if _t.len == 0 || _t.len > 10 || (_t.len > 1 && _t.startsWith("0")) { return -1 }
+    for _c in _t.asBytes() { if _c < 48 || _c > 57 { return -1 } }
+    let _n = parseInt(_t).getOr(-1)
+    return if _n < 4294967295 { _n } else { -1 }
+}`,
+  },
   js_flag: {
     code: `private fn js_flag(_x: Bool) -> Text { return if _x { "true" } else { "false" } }`,
   },
