@@ -1,7 +1,7 @@
 /** What stands at the top of a TypeScript file: its functions and constants, and what it takes from other files. */
 
 import { type Program, parseSync } from 'oxc-parser'
-import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, isSafeClaim, unwrapTs } from '../ast.ts'
 import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
 import type { Questions } from '../targets/checker.ts'
@@ -21,6 +21,8 @@ export interface Taken {
   readonly source: string
   /** `undefined`: `import * as all`, `export * from`. */
   readonly imported: string | undefined
+  /** Where the name in this file stands, when it has one. */
+  readonly at?: number | undefined
 }
 
 export interface Scan {
@@ -113,7 +115,7 @@ class Scanner implements Scan {
             : nameOf(spec.imported)
       const answer = source === 'fyrqo/server' && /^(error|notFound|redirect)$/.test(imported ?? '')
       if (answer && local === imported) this.answers.add(local)
-      else this.imports.set(local, { source, imported })
+      else this.imports.set(local, { source, imported, at: asNode(spec.local)?.start })
     }
   }
 
@@ -217,14 +219,26 @@ export const isUnnamed = ({ name, at, node }: Item): boolean =>
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
   source: string,
-  { functions, constants }: Scan,
+  { functions, constants, imports }: Scan,
   more: readonly number[] = [],
 ): Questions {
   const names = new Set(more)
+  const calls: { at: number; name: number }[] = []
+  const claims: number[] = []
+  for (const { at } of imports.values()) if (at !== undefined) names.add(at)
   for (const { at, node } of [...functions.values(), ...constants.values()]) {
     names.add(at)
     each(node, (part) => {
       if (part.type === 'Identifier') names.add(part.start)
+      const type = part.type === 'TSAsExpression' ? asNode(part.typeAnnotation) : undefined
+      if (type && !isSafeClaim(part)) claims.push(type.start)
+      const name = asNode(part.type === 'JSXOpeningElement' ? part.name : part.callee)
+      const isCall = part.type === 'JSXOpeningElement' || part.type === 'CallExpression'
+      // What Fyrqo and packages have is never compiled.
+      const called = isCall && name && nameOf(name)
+      if (!called || !(functions.has(called) || imports.has(called))) return
+      if (!imports.get(called)?.source.startsWith('fyrqo'))
+        calls.push({ at: part.start, name: name.start })
     })
   }
   const all = [...functions.values()]
@@ -233,5 +247,7 @@ export function questionsOf(
     names: [...names],
     functions: all.filter((item) => !isUnnamed(item)).map(({ at }) => at),
     unnamed: all.find(isUnnamed)?.at,
+    calls,
+    claims,
   }
 }

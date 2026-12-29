@@ -1,9 +1,9 @@
 /** What an endpoint reads of its request and answers, as operations of the form, for a target that has types. */
 
-import { serializeCookie } from '#config/http'
+import { serializeCookie, statusTitle } from '#config/http'
 import type { CookieOptions } from '#router'
 import { unwrapTs } from '../ast.ts'
-import type { Answer, RequestPart, Step, Value } from '../targets/form.ts'
+import type { Answer, Field, RecordPart, RequestPart, Step, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
@@ -94,6 +94,8 @@ export const CONTEXT_PART = refused(
 )
 
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
+  ['url', 'url'],
+  ['url.searchParams', 'searchParams'],
   ['url.pathname', 'path'],
   ['url.search', 'search'],
   ['url.href', 'href'],
@@ -133,6 +135,7 @@ export function requestPart(e: Node, scope: Scope, lang?: string): Value | undef
 
 const NAMED: ReadonlyMap<string, RequestPart> = new Map([
   ['url.searchParams.get', 'query'],
+  ['url.searchParams.getAll', 'queryAll'],
   ['request.headers.get', 'header'],
   ['cookies.get', 'cookie'],
   ['response.headers.get', 'sent'],
@@ -140,14 +143,18 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
 ])
 
 /** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`, and `has` in the place of `get`. */
-export function requestCall(e: Node, scope: Scope): Value | undefined {
+export function requestCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope) ?? ''
   const part = NAMED.get(path.replace(/\.has$/, '.get'))
   const [name, more] = e.arguments
   if (path === 'session.authAge' && !name)
     return { op: 'request', part: 'sessionAge', name: '', at: e.start }
-  if (!part || more || name?.type !== 'Literal' || typeof name.value !== 'string') return undefined
-  const value: Value = { op: 'request', part, name: name.value, at: e.start }
+  if (!part || more || !name) return undefined
+  const isWritten = name.type === 'Literal' && typeof name.value === 'string'
+  if (!isWritten && (!part.startsWith('query') || name.type === 'SpreadElement')) return undefined
+  const value: Value = isWritten
+    ? { op: 'request', part, name: String(name.value), at: e.start }
+    : { op: 'request', part, name: '', by: em.value(name, scope), at: e.start }
   if (!path.endsWith('.has')) return value
   if (part === 'cookie') return undefined
   // One that is there may be `null`.
@@ -365,6 +372,48 @@ export function answerOf(em: AnswerEmitter, e: Node, scope: Scope): Value {
   if (!data) return em.fail(e, CONTEXT.jsonValue())
   const value = em.value(data, scope)
   return { op: 'answer', as: 'json', value, ...initOf(em, init, scope), at: e.start }
+}
+
+/** `problem(status, details)`. Its title says what the status is, so a choice of two is one of two answers. */
+export function problemOf(em: AnswerEmitter, e: Node, scope: Scope): Value {
+  const [code, details] = e.arguments
+  if (!code) return em.fail(e, ANSWER_INIT())
+  const made = (status: Value): Value => {
+    if (status.op !== 'choice') return problemWith(em, status, details, e, scope)
+    const [then, otherwise] = [made(status.then), made(status.otherwise)]
+    return { ...status, then, otherwise }
+  }
+  return made(em.value(code, scope))
+}
+
+/** The details take the place of what every problem has. */
+function problemWith(
+  em: AnswerEmitter,
+  status: Value,
+  details: Node | undefined,
+  e: Node,
+  scope: Scope,
+): Value {
+  if (status.op !== 'number') return em.fail(e, ANSWER_INIT())
+  const at: number = e.start
+  const title = statusTitle(status.value)
+  const always: readonly [string, Value][] = [
+    ['type', { op: 'text', value: 'about:blank' }],
+    ['title', { op: 'text', value: title }],
+    ['status', status],
+  ]
+  const more = details && em.value(details, scope)
+  const parts: RecordPart[] =
+    more?.op === 'record' ? [...more.parts] : more ? [{ spread: more }] : []
+  // One that the details have is written there, as its value may be of another type.
+  const first = parts[0] && 'fields' in parts[0] ? parts[0].fields : []
+  const own = always.map(
+    ([name, value]): Field => first.find((field) => field.name === name) ?? { name, value },
+  )
+  const others = first.filter((field) => !own.includes(field))
+  const rest = first.length ? [{ fields: others }, ...parts.slice(1)] : parts
+  const value: Value = { op: 'record', parts: [{ fields: own }, ...rest], at }
+  return { op: 'answer', as: 'problem', value, status, headers: [], at }
 }
 
 /** `new Response(text, init)`, or `undefined` for what makes something else. */

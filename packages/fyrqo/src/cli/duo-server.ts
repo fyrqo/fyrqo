@@ -12,22 +12,18 @@ import {
   type DuoCallable,
   duorynServer,
   ENDPOINT_NEEDS,
-  type Endpoint,
-  FLAG,
+  GIVEN,
+  type GivenConstant,
+  givenCode,
   HALF,
   type HookFile,
   lastingIn,
-  listOf,
   listText,
   NO_SERVER,
-  NUMBER,
   number,
   type PageFile,
   type Pages,
-  PLAIN,
   type ServerText,
-  TEXT,
-  type Type,
   text,
 } from '#compiler/duoryn'
 import {
@@ -67,9 +63,10 @@ import {
 } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
-import { checkedByLibrary, portableError } from '#openapi/portable'
+import { checkedByLibrary, onlyInJavaScript } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
 import type { FetchOptions } from '#spec'
+import { callables, type Json } from './duo-callables.ts'
 import {
   compileDuo,
   compileDuoProgram,
@@ -96,68 +93,6 @@ import { checksOf } from './validator-code.ts'
 import { duorynCheck, hasNoCheck } from './validator-duoryn.ts'
 import { SureChecks } from './validator-duoryn-sure.ts'
 import type { CheckNode } from './validator-nodes.ts'
-
-type Json = Record<string, unknown>
-
-/** What `.duo` types are to JavaScript, in the trial: whole numbers, numbers, texts, flags and lists of them. */
-function typeOf(duo: string): Type | undefined {
-  const item = /^List<(.+)>$/.exec(duo)?.[1]
-  if (item) {
-    const of = typeOf(item)
-    return of && listOf(of)
-  }
-  if (duo === 'Int' || duo === 'Float') return NUMBER
-  return duo === 'Text' ? TEXT : duo === 'Bool' ? FLAG : undefined
-}
-
-/** `value` of JavaScript's type as the `.duo` type, which may fail. */
-function into(value: string, duo: string, name: string): string {
-  if (duo === 'Int') return `wholeNumber(${value}, ${text(name)})?`
-  const item = /^List<(.+)>$/.exec(duo)?.[1]
-  return item && /\bInt\b/.test(item) ? `${value}.map(i => ${into('i', item, name)})` : value
-}
-
-/** The other way. */
-function out(value: string, duo: string): string {
-  if (duo === 'Int') return `toFloat(${value})`
-  const item = /^List<(.+)>$/.exec(duo)?.[1]
-  return item && /\bInt\b/.test(item) ? `${value}.map(i => ${out('i', item)})` : value
-}
-
-/** The functions of `.duo` files that endpoints can call, and the code of what calls them. */
-function callables(files: readonly DuoOutput[]): { all: DuoCallable[]; code: string[] } {
-  const all: DuoCallable[] = []
-  const code: string[] = []
-  for (const [m, file] of files.entries())
-    for (const fn of file.functions) {
-      const result = /^Result<(.+)>$/.exec(fn.result)?.[1] ?? fn.result
-      const [params, gives] = [fn.takes.map(typeOf), typeOf(result)]
-      const known = params.flatMap((type) => type ?? [])
-      if (!gives || known.length < params.length) continue
-      const name = `d${m}_${fn.name}`
-      const given = fn.takes.map((duo, i) => into(`a${i}`, duo, fn.parameters[i] ?? '')).join(', ')
-      const types = known.map((type, i) => `a${i}: ${jsType(type)}`).join(', ')
-      const uses = fn.needs.length ? ` uses ${fn.needs.join(', ')}` : ''
-      const call = `m${m}.${fn.name}(${given})`
-      const body =
-        fn.gives === 'result'
-          ? `match ${call} { Ok(value) { return Ok(${out('value', result)}) } Err(reason) { return Err(${text(PLAIN)} + reason) } }`
-          : `return Ok(${out(call, result)})`
-      code.push(`private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${body} }`)
-      const effects = fn.needs.length > 0
-      all.push({ name, params: known, gives, effects, from: `duo:${file.name}`, exported: fn.name })
-    }
-  return { all, code }
-}
-
-const jsType = (type: Type): string =>
-  type.is === 'list'
-    ? `List<${jsType(type.of)}>`
-    : type.is === 'number'
-      ? 'Float'
-      : type.is === 'flag'
-        ? 'Bool'
-        : 'Text'
 
 /** A route's pattern as the parts that `server.duo` matches, and the names of its parameters. */
 export function partsOf(pattern: string): { parts: string; names: string[] } {
@@ -202,6 +137,8 @@ export interface MainParts {
   readonly hooks?: AppHooks | undefined
   /** The app hears of errors (`handleError`), which only its JavaScript can tell it. */
   readonly told?: boolean
+  /** The app's JavaScript runs beside the program, and says what constants are that only it can work out. */
+  readonly gives?: boolean
   /** The app has `init`, which its JavaScript runs: nothing of the app answers before. */
   readonly begins?: boolean
   /** Which answers are compressed (`compression()`). */
@@ -522,13 +459,13 @@ const visitCode = ({ cookie, maxAge, idle }: SessionConfig): string => `    var 
 
 /** The generated main of the server. */
 export function serverMain(
-  { code, modules, endpoints, hooks }: Pick<ServerText, 'code' | 'modules' | 'endpoints' | 'hooks'>,
+  { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
   const asks = code.includes(`callOut(${CALLS}, `)
   const wants = asksFor(code)
-  const uses = effectsOf(duo.needs, asks || wants.id)
+  const uses = effectsOf(duo.needs, asks || wants.id || code.includes('js_uuid()'))
   const lasts = lastingIn(code)
   const elements = routes.some(({ page }) => page?.frame.elements)
   const live = elements || endpoints.some(({ islands }) => islands)
@@ -560,7 +497,7 @@ use server
 use pass
 use files
 use gate
-${parts.versions ? 'use versions\n' : ''}${parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${parts.versions ? 'use versions\n' : ''}${!modules.includes('pattern') && (parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern('))) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
@@ -571,7 +508,7 @@ private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.
 /// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
@@ -637,7 +574,7 @@ ${parts.versions ? VERSION_ROUTE : ''}    let place = PLACES.getOr(sent, -1)
     }
 }
 
-${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : []), ...(parts.session ? [SESSION_KEYS] : [])], parts.begins)}
+${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(given.length ? [GIVEN, ...given.map((one) => one.own)] : []), ...(scripts ? [ISLAND_SCRIPTS] : []), ...(parts.session ? [SESSION_KEYS] : [])], parts.begins)}
 `
 }
 
@@ -658,7 +595,7 @@ function unchecked(operations: Json): Map<string, string> {
       ...said.filter(isRecord).filter((schema) => Object.keys(schema).length),
     ]
     const reason =
-      portableError({ [name]: schemas }) ??
+      onlyInJavaScript({ [name]: schemas }) ??
       (given.every((schema) => roots.has(JSON.stringify(schema)))
         ? undefined
         : 'a schema of it has no check in Duoryn')
@@ -673,10 +610,14 @@ export interface DuoServer {
   readonly file: string
   /** What it answers itself: `GET /users/[id]`. */
   readonly answers: readonly string[]
+  /** The places in the code where the program leaves a request to the JavaScript, and why. */
+  readonly losses: readonly string[]
   /** What of `routes` stays JavaScript, and why. */
   readonly stays: readonly { readonly pattern: string; readonly why: string }[]
   /** Why none of `routes` has a form: a hook, which runs before all of them, has none. */
   readonly around: string | undefined
+  /** What the JavaScript beside it has to say when it starts. */
+  readonly given: readonly GivenConstant[]
 }
 
 /** The pages among the routes, with the text of their files. */
@@ -728,6 +669,7 @@ export async function buildDuoServer(
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
+        gives: parts.gives,
         session: parts.session !== undefined,
         env: parts.env,
         lang: parts.lang,
@@ -775,6 +717,14 @@ export async function buildDuoServer(
   const [first] = around ?? []
   return {
     file,
+    given: compiled.given,
+    losses: [
+      ...new Set(
+        [...compiled.losses]
+          .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line))
+          .map((error) => `${relative(root, error.file)}, line ${error.line}: ${error.reason}`),
+      ),
+    ],
     around:
       first &&
       `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,

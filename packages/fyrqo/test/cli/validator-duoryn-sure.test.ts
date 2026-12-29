@@ -20,6 +20,7 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
     {
       code,
       modules: [],
+      given: [],
       hooks: NO_HOOKS,
       endpoints: [{ file: 'a.ts', method: 'POST', name: 'f_POST', inputs: [input] }],
     },

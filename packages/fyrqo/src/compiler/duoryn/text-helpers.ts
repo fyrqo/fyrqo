@@ -13,6 +13,20 @@ export const TEXT_HELPERS = {
     code: 'private fn js_html(_t: Text) -> Text { return escapeHtml(_t) }',
     uses: 'web',
   },
+  /** What an option without a `value` stands for: `optionText()`. */
+  js_option: {
+    code: `private fn js_option(_html: Text) -> Text {
+    let _parts = _html.split(">")
+    var _t = ""
+    for _i in 0.._parts.len {
+        let _p = _parts[_i]
+        if _i == _parts.len - 1 { _t += _p } else if _p.contains("<") { _t += _p.slice(0, _p.indexOf("<")) } else { _t += _p + ">" }
+    }
+    let _plain = _t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\\"").replace("&#39;", "'").replace("&amp;", "&")
+    let _even = _plain.replace("\\t", " ").replace("\\n", " ").replace("\\u000c", " ").replace("\\r", " ")
+    return _even.split(" ").filter(_w => _w != "").join(" ")
+}`,
+  },
   /** HTML by its author's word. Only the JavaScript can tell an island in it from one of the page. */
   js_raw: {
     code: `private fn js_raw(_t: Text) -> Result<Text> {
@@ -181,6 +195,44 @@ private fn js_units(_t: Text) -> JsUnits {
 }`,
     needs: ['js_units', 'js_within', 'js_stands'],
   },
+  /** `text.lastIndexOf(part)` */
+  js_seek_last: {
+    code: `private fn js_seek_last(_u: JsUnits, _t: Text) -> Int {
+    let _part = js_units(_t)
+    var _at = _u.size - _part.size
+    while _at >= 0 {
+        if js_stands(_u, _part, _at) { return _at }
+        _at -= 1
+    }
+    return -1
+}`,
+    needs: ['js_units', 'js_stands'],
+  },
+  /** `text.at(i)` */
+  js_text_at: {
+    code: `private fn js_text_at(_u: JsUnits, _i: Float) -> Result<Option<Text>> { return js_letter(_u, js_from_end(_i, _u.size)) }`,
+    needs: ['js_letter', 'js_from_end'],
+  },
+  /** `text.charAt(i)` */
+  js_char_at: {
+    code: `private fn js_char_at(_u: JsUnits, _i: Float) -> Result<Text> {
+    if _i <= -1.0 { return Ok("") }
+    match js_text_at(_u, _i) {
+        Ok(_one) { return Ok(_one.getOr("")) }
+        Err(_reason) { return Err(_reason) }
+    }
+}`,
+    needs: ['js_text_at'],
+  },
+  /** `text.substring(a, b)` */
+  js_between: {
+    code: `private fn js_between(_u: JsUnits, _a: Float, _b: Float) -> Result<Text> {
+    let _x = js_within(_a, _u.size)
+    let _y = js_within(_b, _u.size)
+    return js_cut(_u, toFloat(min(_x, _y)), toFloat(max(_x, _y)))
+}`,
+    needs: ['js_cut', 'js_within'],
+  },
   /** `text.startsWith(part, from)` */
   js_starts: {
     code: `private fn js_starts(_u: JsUnits, _t: Text, _from: Float) -> Bool {
@@ -223,6 +275,27 @@ private fn js_units(_t: Text) -> JsUnits {
   js_order: {
     code: `private fn js_order(_a: Text, _b: Text) -> Int { return utf16Compare(_a, _b) }`,
     uses: 'utf16',
+  },
+  /** `text.split(by)`. Without a text to divide it at it gives the units, and Duoryn has no half of a character. */
+  js_split: {
+    code: `private fn js_split(_t: Text, _by: Text) -> Result<List<Text>> {
+    if _by != "" { return Ok(_t.split(_by)) }
+    let _all = _t.chars()
+    if _all.any(_c => _c.asBytes().len > 3) { return Err("\\u0004") }
+    return Ok(_all)
+}`,
+  },
+  /** The second argument of `split`. */
+  js_limited: {
+    code: `private fn js_limited(_all: List<Text>, _n: Float) -> List<Text> {
+    if _n != _n || abs(_n) >= 9007199254740992.0 { return emptyList<Text>() }
+    let _most = bitAnd(toInt(_n), 4294967295)
+    return if _most < _all.len { _all.slice(0, _most) } else { _all }
+}`,
+  },
+  /** What an engine says of a name that only a browser has. */
+  js_absent: {
+    code: 'private fn js_absent(_name: Text) -> Result<Bool> { return Err(_name + " is not defined") }',
   },
   /** `texts.sort()` */
   js_sorted: {

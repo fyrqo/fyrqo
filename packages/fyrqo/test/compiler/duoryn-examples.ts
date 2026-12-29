@@ -16,6 +16,68 @@ export const EXAMPLES = `export function grown(ns: number[]): { all: number[][];
   ns.forEach((n, i) => copy.push(n + i))
   return { all, row, copy, text: \`\${row.length} \${copy.join('-')}\` }
 }
+const PAGES = [['/ico', 'ICO', 'coins'], ['/swap', 'Swap', 'arrows']] as const
+const KINDS = ['x', 'instagram'] as const
+type Pair = [string, string]
+const pairOf = (a: string): Pair => [a, a.toUpperCase()]
+export function tuples(at: number, name: string) {
+  const points: [number, number][] = [[1, 2], [3, 4.5]]
+  const [first, ...others] = KINDS
+  const [, [url, label]] = PAGES
+  const pair = pairOf(name)
+  const [low, high] = pair
+  const some: readonly [string, ...string[]] = [name, ...KINDS]
+  return {
+    links: PAGES.map(([to, text, icon], i) => \`\${i}\${to}\${text}\${icon}\`),
+    icon: PAGES[1][2].length,
+    any: PAGES.find(([to]) => to === name)?.[1] ?? null,
+    is: KINDS.some((kind) => kind === name),
+    sum: points.reduce((n, [x, y]) => n + x * y, 0),
+    point: points[at]?.[1] ?? -1,
+    first, others, url, label, low, high, pair, some, rest: some.slice(1), count: some[0].length + pair.length,
+  }
+}
+const LINKS = [
+  { name: 'X', icon: 'x', href: '/x', label: 'On X' },
+  { name: 'Mail', icon: 'm', href: null },
+  { name: 'Feed', icon: 'f', href: '/feed', more: { all: true } },
+]
+type Shape = { kind: 'round'; radius: number } | { kind: 'box'; width: number; height: number; note?: string }
+const shape = (n: number): Shape =>
+  n < 1 ? { kind: 'round', radius: 2 } : n < 2 ? { kind: 'box', width: 2, height: n } : { kind: 'box', width: 2, height: n, note: 'big' }
+const area = (of: Shape) => (of.kind === 'round' ? of.radius * of.radius * 3 : of.width * of.height)
+export function shapes(n: number, name: string) {
+  const own = [{ id: 1, name }, { id: 2 }, { id: 3, name, last: n }].length
+  const all = [shape(0), shape(n), shape(3)]
+  const picked = n > 1 ? { n } : { n, name }
+  return {
+    own, all, picked, one: shape(n),
+    links: LINKS,
+    labels: LINKS.map(({ label, name: called, href }) => label ?? \`\${called} \${href}\`),
+    more: LINKS.filter((l) => l.more?.all).length,
+    areas: all.map((s) => area(s)),
+    notes: all.map((s) => (s.kind === 'box' ? (s.note ?? 'none') : 'round')),
+  }
+}
+export function newest(ns: number[]) {
+  const rows: { at: number; name: string }[] = []
+  for (const n of ns) rows.push({ at: n, name: \`n\${rows.length}\` })
+  if (rows.length > 3) return rows.sort((a, b) => b.at - a.at).slice(0, 2)
+  return rows.reverse()
+}
+export function ordered(ns: number[]) {
+  const all = ns.map((n) => n * 2)
+  const first = all[0] ?? null
+  all.reverse()
+  const before = all.join()
+  all.sort((a, b) => a - b)
+  if (all.length > 2) all.push(1)
+  return { first, before, all, last: all[all.length - 1] ?? null, sorted: middle(all) }
+}
+function middle(ns: number[]): number {
+  const own = [...ns]
+  return own.sort((a, b) => a - b)[Math.floor(own.length / 2)] ?? -1
+}
 export function grownTry(n: number): string[] {
   const seen: string[] = []
   try {
@@ -452,6 +514,19 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   ties: [[TIES]],
   grown: [[[]], [[1]], [[2, 3]], [[1, 5, 40, 7]], [[0.5, -2, 9, 9, 9]]],
   grownTry: [[0], [1], [2], [20]],
+  newest: [[[]], [[1, 2]], [[3, 1, 2, 9]]],
+  ordered: [[[]], [[1]], [[5, 1, 3]]],
+  tuples: [
+    [0, 'x'],
+    [1, '/swap'],
+    [5, ''],
+    [-1, 'ß'],
+  ],
+  shapes: [
+    [0, 'x'],
+    [1, ''],
+    [2.5, 'ß'],
+  ],
   told: ERRORS,
   looseJson: [
     ['x', 1],

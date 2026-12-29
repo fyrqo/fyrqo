@@ -9,6 +9,7 @@
  */
 
 import { unwrapTs } from '../ast.ts'
+import type { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Binding, FnState, Node, Scope } from './emit.ts'
 import { STORES } from './rules/stores.ts'
@@ -23,6 +24,8 @@ export type StoreMember =
   | { kind: 'action'; fn: string; params: number }
   /** A plain value of the setup, made with the instance: its slot. */
   | { kind: 'const'; slot: number }
+  /** What has no form, in a store of which only that matters which a page reads (`StoreFile.drawn`). */
+  | { kind: 'lost'; why: PortableError }
 
 /** What a use site knows of a store definition. */
 export interface StoreShape {

@@ -13,7 +13,7 @@ import {
   type Value,
 } from '../targets/form.ts'
 import { inComponent, refused } from '../targets/rule.ts'
-import { isCallback } from './callbacks.ts'
+import { forComponent } from './callbacks.ts'
 import type { Binding, Node, Scope } from './emit.ts'
 import { ident, variable } from './names.ts'
 import type { PageEmitter } from './pages.ts'
@@ -72,8 +72,9 @@ function propsOf(
     const expr: Node = written.type === 'JSXExpressionContainer' ? written.expression : written
     if (expr.type === 'JSXEmptyExpression') continue
     if (name === 'ref') continue
-    if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: em.ctx.file })) continue
-    fields.push({ name, value: em.value(expr, scope) })
+    const isOn = /^on[A-Z:]/.test(name)
+    const given = isOn ? forComponent(expr, { scope, file: em.ctx.file }) : expr
+    fields.push({ name, value: em.value(given, scope) })
   }
   const children = parts.children(em, node, scope)
   if (children) fields.push({ name: 'children', value: children })
@@ -100,6 +101,8 @@ export function component(
   if (b?.kind === 'stays' && b.shared) return em.fail(node, b.shared)
   if (b?.kind === 'npm') return em.fail(node, PAGE_PART(`\`<${name}>\` of \`${b.source}\``))
   if (b?.kind === 'closure') return em.fail(node, COMPONENTS.inner(name))
+  // `<Show when={dialog.value}>{(Dialog) => <Dialog />}</Show>`: the browser loads the component later.
+  if (b?.kind === 'value') return { op: 'refused', why: COMPONENTS.unknown(name), at: node.start }
   return em.fail(node, COMPONENTS.unknown(name))
 }
 
@@ -134,16 +137,19 @@ function island(
 /** `<Show>` and `<For>`. */
 export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, parts: Parts): Value {
   const fallbackNode = parts.attrOf(node, 'fallback')
-  const none = (): Value => (fallbackNode ? em.value(fallbackNode, scope) : { op: 'undefined' })
+  const none = (): Value =>
+    fallbackNode ? em.side(() => em.value(fallbackNode, scope)) : { op: 'undefined' }
   if (kind === 'Show') {
     const when = parts.attrOf(node, 'when')
     if (!when) return em.fail(node, COMPONENTS.showWhen())
     const render = parts.renderFn(em, node)
     const test = em.value(when, scope)
     if (!render?.params.length) {
-      const then = render
-        ? em.fnBodyValue(render, scope.child())
-        : (parts.children(em, node, scope) ?? { op: 'undefined' })
+      const then = em.side(() =>
+        render
+          ? em.fnBodyValue(render, scope.child())
+          : (parts.children(em, node, scope) ?? { op: 'undefined' }),
+      )
       return { op: 'choice', test, then, otherwise: none() }
     }
     const inner = scope.child()
@@ -173,7 +179,7 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, pa
     if (p.type !== 'Identifier') return em.fail(p, COMPONENTS.forNames())
     const place = variable(ident(p.name))
     inner.set(p.name, { kind: 'accessor', variable: place.name })
-    return [{ op: 'let', place, changes: false, value, at: p.start }]
+    return [{ op: 'let', place, changes: false, value, at: p.start, accessor: true }]
   }
   const takes = [
     ...param(render.params[0], itemOf(helpers.item)),

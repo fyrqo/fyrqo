@@ -42,9 +42,10 @@ export async function duorynServer(
   const types = await askTypes(
     root,
     new Map([
-      ...sources.map((of) => [of.file, questionsOf(of.text, of.scan, of.changes.names)] as const),
+      ...sources.map((of) => [of.file, questionsOf(of.text, of.scan, of.changes.offsets)] as const),
       ...(asks.session ? [[probe, SESSION_QUESTION] as const] : []),
     ]),
+    { functions: true },
   )
   const pathOf = (from: string, name: string): string => `duo ${from} ${name}`
   const named = sources.flatMap(({ scan }) => [...scan.imports.values()].map((i) => i.source))

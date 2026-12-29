@@ -71,9 +71,7 @@ fn items_of(v: &Value) -> Option<Inside<'_>> {
 fn fields_or_items_of(v: &Value) -> Option<Inside<'_>> {
     match v {
         Value::Object(o) => Some(Box::new(
-            own_properties(o)
-                .filter(|(_, item)| !matches!(item, Value::Undefined))
-                .map(|(key, item)| (Some(key.as_str()), item)),
+            own_properties(o).filter(|(_, item)| !item.is_left_out()).map(|(key, item)| (Some(key.as_str()), item)),
         )),
         _ => items_of(v),
     }

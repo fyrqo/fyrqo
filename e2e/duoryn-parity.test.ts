@@ -30,7 +30,7 @@ test.skipIf(!COMPILER)('functions as an app writes them', async () => {
   const cases = Object.entries(CALLS).map(([name, calls]) => ({ name, calls }))
   const { module, outcomes, differences } = await compare('examples', EXAMPLES, cases)
   expect(differences).toEqual([])
-  expect([...module.stays.keys()]).toEqual([])
+  expect([...module.stays.values()].map(({ message }) => message)).toEqual([])
   expect([...module.functions.keys()].sort()).toEqual(Object.keys(CALLS).sort())
   expect(outcomes.filter((o) => 'error' in o).length).toBeGreaterThan(8)
 })

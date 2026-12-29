@@ -23,12 +23,22 @@ export interface Looks {
   readonly all?: boolean
 }
 
+/** A group. `lacks`: a match can be without it. `empty`: it can have found nothing, which is a text too. */
+export interface Part {
+  readonly lacks: boolean
+  readonly empty: boolean
+}
+
 export interface Translated {
   readonly rust: string
   /** The names of its groups by their number, from 1. */
   readonly groups: readonly (string | undefined)[]
+  /** What each group can be, from 1. */
+  readonly parts: readonly Part[]
   /** Whether it can tell an emoji from its two halves. */
   readonly halves: boolean
+  /** Whether it can find nothing at a place, which is a match too. */
+  readonly empty: boolean
 }
 
 export class Unmatched extends Error {
@@ -231,6 +241,7 @@ class Reader {
   private readonly apart: boolean
   private at = 0
   readonly names: (string | undefined)[] = []
+  readonly parts: Part[] = []
 
   constructor(source: string, flags: string, groups: boolean, apart: boolean) {
     this.source = source
@@ -261,13 +272,24 @@ class Reader {
     return piece
   }
 
+  /** Notes that a match can be without the groups that were read since there were `from` of them. */
+  private lack(from: number): void {
+    this.parts.splice(
+      from,
+      Number.POSITIVE_INFINITY,
+      ...this.parts.slice(from).map((part) => ({ ...part, lacks: true })),
+    )
+  }
+
   private choice(): Piece {
+    const from = this.parts.length
     let all = this.row()
     if (this.source[this.at] === '|') all = { ...all, depth: all.depth + 1, size: all.size + 1 }
     while (this.eat('|')) {
       const way = this.row()
       const sum = joined(all, { ...way, depth: way.depth + 1, size: way.size + 1 })
       all = { ...sum, rust: `${all.rust}|${way.rust}`, unsure: sum.group }
+      this.lack(from)
     }
     return all
   }
@@ -275,11 +297,12 @@ class Reader {
   private row(): Piece {
     let all = NOTHING
     while (this.at < this.source.length && !/[|)]/.test(this.source[this.at] ?? ''))
-      all = followed(all, this.repeated(this.term()))
+      all = followed(all, this.repeated(this.parts.length, this.term()))
     return { ...all, depth: all.depth + 1 }
   }
 
-  private repeated(piece: Piece): Piece {
+  /** `piece` and how often it is there. There were `from` groups before it. */
+  private repeated(from: number, piece: Piece): Piece {
     const m = this.next(/([*+?]|\{(\d+)(?:(,)(\d*))?\})(\??)/)
     if (!m) return piece
     const [written, sign, low, comma, high, lazy] = m
@@ -292,6 +315,7 @@ class Reader {
     if (piece.unsure && most > 1)
       refuse(PATTERNS.syntax('a group that repeats and that not every round has'))
     if (most === 0) refuse(PATTERNS.syntax('a part that is there zero times'))
+    if (least === 0) this.lack(from)
     const times = Math.max(least, open ? least + 1 : most)
     /** `.+`: it takes the second half of an emoji as well as the first. */
     const both = open && piece.one?.all === true
@@ -341,10 +365,15 @@ class Reader {
       )
     if (this.next(/\?[ims-]+:/)) return refuse(PATTERNS.syntax('flags for a part of it'))
     const own = !this.eat('?:')
-    if (own) this.names.push(this.next(/\?<([^>]+)>/)?.[1])
+    const number = this.parts.length
+    if (own) {
+      this.names.push(this.next(/\?<([^>]+)>/)?.[1])
+      this.parts.push({ lacks: false, empty: true })
+    }
     const group = own && this.groups
     const { one: _, ...piece } = this.choice()
     this.eat(')')
+    if (own) this.parts[number] = { lacks: false, empty: piece.empty }
     const inner = { ...piece, depth: piece.depth + 1, size: piece.size + (group ? 2 : 0) }
     if (!group) return { ...inner, rust: `(?:${piece.rust})` }
     const cut = (edge: Edge): Edge => ({ ...edge, cut: edge.inside })
@@ -418,18 +447,20 @@ export function translate(source: string, flags: string, looks: Looks): Translat
   if (!isValid(source, flags)) refuse(PATTERNS.syntax('a mistake'))
   const read = (apart: boolean) => {
     const reader = new Reader(source, flags, looks.groups === true, apart)
-    return { ...reader.all(), names: reader.names }
+    return { ...reader.all(), names: reader.names, parts: reader.parts }
   }
   const piece = read(true)
-  const { names } = piece
+  const { names, parts } = piece
   const named = names.filter((name) => name !== undefined)
   if (new Set(named).size < named.length || named.some((name) => name.includes('\\')))
     refuse(PATTERNS.syntax('a name that two groups have, or one with a `\\`'))
-  if (flags.includes('u')) return { rust: piece.rust, groups: names, halves: false }
+  if (flags.includes('u'))
+    return { rust: piece.rust, groups: names, parts, halves: false, empty: piece.empty }
   /** After it has found nothing at a place, the search goes on inside of an emoji. */
   const enters = looks.all === true && piece.empty && (piece.anywhere || piece.takes)
   const loose = piece.torn || piece.start.loose || piece.end.loose || (enters && piece.takes)
   if ((looks.pieces && loose) || (looks.between && enters)) refuse(PATTERNS.half())
   const halves = piece.halves || enters
-  return { rust: halves ? piece.rust : read(false).rust, groups: names, halves }
+  const rust = halves ? piece.rust : read(false).rust
+  return { rust, groups: names, parts, halves, empty: piece.empty }
 }

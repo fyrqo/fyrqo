@@ -142,6 +142,7 @@ impl Writer {
                 }
             }
             Value::Html(_) | Value::Children(_) => return refused("a rendered element"),
+            Value::Function => return refused("a function"),
             Value::Promise(_) => return refused("a Promise"),
             Value::File(file) if self.1 => self.file(file)?,
             Value::File(_) => return refused("a File"),

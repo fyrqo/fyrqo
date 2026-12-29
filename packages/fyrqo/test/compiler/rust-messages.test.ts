@@ -58,23 +58,6 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const s = new Set(xs); return json([...s])',
     ],
     ['`Object.assign()`', 'return json(Object.assign({}, o))', 'return json({ ...o, c: 3 })'],
-    [
-      '`Object.freeze()`',
-      'return json(FIXED)',
-      'return json(FIXED)',
-      'const FIXED = Object.freeze([1])',
-      'const FIXED = [1] as const',
-    ],
-    [
-      '`Object.fromEntries()`',
-      'return json(Object.fromEntries(Object.entries(o)))',
-      'return json(Object.entries(o).reduce((o, [key, value]) => ({ ...o, [key]: value }), {}))',
-    ],
-    [
-      '`Object.hasOwn()`',
-      "return json(Object.hasOwn(o, 'a'))",
-      "return json(Object.keys(o).includes('a'))",
-    ],
     ['The `in` operator', "return json('a' in o)", 'return json(o.a !== undefined)'],
     [
       'The `instanceof` operator',

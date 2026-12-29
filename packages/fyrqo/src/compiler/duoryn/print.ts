@@ -1,13 +1,16 @@
 /** Writes the form between TypeScript and a target (`targets/form.ts`) as Duoryn, which has a type for every value. */
 
-import type { Types } from '../targets/checker.ts'
-import type { Fn, Step, Value } from '../targets/form.ts'
+import { PortableError } from '../targets/errors.ts'
+import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import {
+  FLAG,
+  type FunctionType,
+  holdsFunction,
   JSON_TEXT,
-  join,
   maybe,
   missing,
+  mix,
   NEVER,
   nothing,
   present,
@@ -18,157 +21,37 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import { leaving } from './after.ts'
+import { type Around, type Called, type Code, type Loop, NOTHING, unread } from './code.ts'
+import { HALF } from './errors.ts'
+import {
+  functionOnce,
+  givesNothing,
+  has,
+  type Mixed,
+  OWN_TAKES,
+  paramTypes,
+} from './function-code.ts'
 import type { HelperName } from './helpers.ts'
-import { goesOn, type Locals } from './hooks.ts'
+import { goesOn } from './hooks.ts'
+import { item } from './items.ts'
 import { asMarkup } from './markup.ts'
-import { named } from './names.ts'
+import { asMixed, onlyKind } from './mixed.ts'
+import { named, text } from './names.ts'
 import { made, own } from './origin.ts'
 import { countedOnce } from './positions.ts'
-import { changesAnswers } from './request.ts'
+import {
+  fieldName,
+  fieldsOf,
+  hasNames,
+  hasNeeded,
+  sameNames,
+  typeCode,
+  widens,
+} from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import { ends, indent, nameIn, statements } from './steps.ts'
-import { condition, item, type Of, written } from './values.ts'
+import { asTable } from './tables.ts'
+import { condition, type Of, written } from './values.ts'
 import { notCounting, wholeNumber } from './whole.ts'
-
-/** An expression in Duoryn and what it always is. */
-export interface Code {
-  readonly code: string
-  readonly type: Type
-  /** The same as an `Int`, for a number that is always whole (`whole.ts`). */
-  readonly whole?: string | undefined
-  /**
-   * Every object in it was made by the compiled code, and so has the fields of its type and no others, in their order.
-   * One from outside may have more, which JSON would show.
-   */
-  readonly made?: boolean
-  /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
-  readonly own?: boolean
-  /** The variable with the JSON that the value was made of, with all that its type says nothing of. */
-  readonly from?: string
-  /** What `catch` gave: the text of the error. */
-  readonly error?: true
-  /** A text that has only ASCII. */
-  readonly plain?: boolean
-  /** The variable with the units of a text that a loop asks for positions. */
-  readonly units?: string
-  /** The unit of a letter that is only compared, so that it needs no text of its own. */
-  readonly unit?: () => string
-}
-
-/** A function of the module, for those that call it. */
-export interface Called {
-  readonly name: string
-  readonly params: readonly Type[]
-  readonly gives: Type
-  /** It gives a `Result`, whose error is what it throws. */
-  readonly throws: boolean
-  /** What it gives is always made for the caller, and nothing that it was given or that it keeps. */
-  readonly own: boolean
-  /** An endpoint, which has the request as its first parameter. */
-  readonly endpoint?: boolean
-  /** It does more than give a result, or asks another server, which its first line has to say. */
-  readonly acts?: boolean
-  /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
-  readonly exact?: boolean | undefined
-}
-
-/** A record of the module, by the type that it stands for. */
-export interface RecordName {
-  readonly type: RecordType
-  readonly name: string
-}
-
-/** What a function has around it. */
-export interface Around {
-  readonly types: Types
-  /** Names that are taken outside of functions. */
-  readonly taken: Set<string>
-  readonly helpers: Set<HelperName>
-  readonly records: RecordName[]
-  refuse(refusal: Refusal, at: number): never
-  called(to: string, at: number): Called
-  /** Whether a call of `to` from here may be part of a recursion. */
-  recurses(to: string): boolean
-  /** The function gives something that it does not have for itself. */
-  shares(): void
-  /** The function may cut through a character, which only JavaScript can do. */
-  cuts(): void
-  /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */
-  exact?(): boolean
-  /** The function draws a part of an island (`LIVE`). */
-  readonly live: boolean
-  /** Whether `value` always shows something. */
-  draws(value: Value): boolean
-  /** Pages of the app may have islands. */
-  readonly islands: boolean
-  /** The function is a page or a layout. */
-  readonly page: boolean
-  /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */
-  readonly compared: ReadonlySet<string> | undefined
-  /** Where the browser finds the code of the islands of a file. */
-  urlOf(file: string): string | undefined
-  /** It is known to do that, so an error in it can be `HALF`. */
-  readonly halves: boolean
-  constant(path: string, at: number): Code
-  /** The code is that of `handle`: what it returns itself has no header that was set on the context. */
-  readonly handle?: boolean
-  /** The code is that of a guard. */
-  readonly guard?: boolean
-  /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
-  readonly locals?: Locals | undefined
-  /** Notes that the code reads this field of them as given. */
-  needs?(name: string): void
-  /** The values of `ctx.session`, in an app with sessions (`SessionData`). */
-  readonly session?: Type | undefined
-  /** What a function of a server has besides, which may call others. */
-  readonly outside?: Outside | undefined
-}
-
-export interface Outside {
-  /** Whether the place `at` comes after something that must not be done twice, so that JavaScript can't take over. */
-  late(at: number): boolean
-  /** The function that makes a `type` of the text of JSON, or an error where it is another one. */
-  reader(type: Type, at: number): string
-  /** The same of JSON that was read. */
-  picker(type: Type, at: number): string
-}
-
-/** A value that is always missing is no value in Duoryn: this stands in where one is needed. */
-export const NOTHING = 'true'
-
-/** What an endpoint may do, in place of what the functions that it calls need. The generated main writes it. */
-export const ENDPOINT_NEEDS = '@needs@'
-
-/** A statement that runs code without its value. None for a name, a word such as `true` and an empty list. */
-export const unread = (code: string): string[] =>
-  /^(\w+|emptyList<\w+>\(\))$/.test(code) ? [] : [`let _ = ${code}`]
-
-/** A `break` or a `continue` of the form. */
-export type Out = Extract<Step, { op: 'stop' | 'next' }>
-
-/** A `try`, whose statements run in a loop that they leave with an error. */
-export interface Tried {
-  /** The variable for the text of the error. */
-  readonly error: string
-  /** The variable for the number of the way out in `outs`. */
-  readonly exit: string
-  /** Where the statements go when they leave a loop around the `try`. */
-  readonly outs: Out[]
-  thrown: boolean
-}
-
-/** A loop of the Duoryn that is being written. */
-export interface Loop {
-  /** Its label in the form, when it is one of the code. */
-  readonly label?: string | undefined
-  /** It is a `forEach`, a turn of which a `return` ends. */
-  readonly callback?: boolean
-  readonly tried?: Tried
-  /** What runs before its next turn. */
-  readonly update?: () => string[]
-  /** An error in it goes to a `try` around it, which a check after the loop goes on with. */
-  passes?: Tried
-}
 
 /** Whether a loop counts its items: `forEach` does, whose callback is its body. */
 const hasIndex = (helpers: unknown): boolean =>
@@ -185,17 +68,28 @@ function changedInside(form: unknown, inside = false, out = new Set<string>()): 
   return out
 }
 
-/** Variables that hold something that was not `made` here, or that is not `own`. */
-interface Mixed {
-  readonly made: Set<string>
-  readonly own: Set<string>
-}
+/** The types of the variables with the request. What a hook does with an answer has none here, as it may change it. */
+const REQUEST_TYPES: Readonly<Record<string, string>> = { _ctx: 'Asked', _locals: 'Locals' }
 
 /** Writes one function, or the value of one constant. */
 export class Printer {
   /** The variables in scope, by their name in the form, and the helper variables. */
   private names = new Map<string, Code>()
-  private readonly taken = new Set<string>()
+  private readonly taken: Set<string>
+  /** The functions that were made of those in it, as code of the module. */
+  readonly lifted: string[]
+  /** What a function that is a value reads of the one around it: the name there, and its own for it. */
+  readonly takes = new Map<
+    string,
+    { readonly from: string; readonly own: string; readonly type: Type }
+  >()
+  private readonly unused = new Map<string, { readonly type: Type; readonly at: number }>()
+  /** The local functions without a form that only code for the browser may use, and why they have none. */
+  private readonly asides = new Map<string, PortableError>()
+  /** Why this function has no form: one that it uses has none. */
+  needsAside: PortableError | undefined
+  /** The function's own name in the form and in the program, when it is one in another function. */
+  self: { readonly name: string; readonly of: string } | undefined
   /** The helper variables of the form that something has read. */
   readonly read = new Set<string>()
   /** The optional chains around what is written, each with the values that its `?.` tested. */
@@ -208,14 +102,24 @@ export class Printer {
   private readonly uneven: ReadonlySet<string>
   /** The variables whose units are counted where they get their value. */
   private readonly counted: ReadonlySet<string>
+  /** It does more than work something out. */
+  private readonly acts: boolean
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
   risks = 0
   /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
   sent: string | undefined
+  /** Whether what may change in the HTML has marks for the browser. */
+  marks: boolean
+  /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */
+  selection: { readonly code: string; readonly sure: boolean } | undefined
+  /** The variables with the request, which a function in this one has to be given. */
+  request: readonly string[] = []
   /** Only the JSON of what is written counts. */
   private showing = false
+  /** How often an object got fewer fields, or another order of them. */
+  private loose = 0
   /** The loops around what is written, innermost last. */
   readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
@@ -230,11 +134,31 @@ export class Printer {
     form: unknown,
     /** The variables that get a value from outside somewhere, which may be behind the place that is written. */
     readonly mixed: Mixed = { made: new Set(), own: new Set() },
+    /** That of the function around one that is a value. */
+    private readonly outer?: Printer,
   ) {
+    this.taken = new Set(outer?.taken)
+    this.lifted = outer?.lifted ?? []
     this.here = at
+    this.marks = around.live
     this.changed = changedInside(form)
     this.uneven = notCounting(form)
     this.counted = countedOnce(form)
+    this.acts = outer?.acts === true || around.outside?.actsIn(form) === true
+  }
+
+  /** What `code` of a function in this one reads of the request, by the names that it has here. */
+  ofRequest(code: string): { from: string; own: string; type: string }[] {
+    return this.request.flatMap((own) => {
+      if (!new RegExp(`\\b${own}\\b`).test(code)) return []
+      const type = REQUEST_TYPES[own] ?? this.refuse(DUORYN.functionActs())
+      return [{ from: own, own, type }]
+    })
+  }
+
+  /** The variable with what the code adds to the answer. A function that is a value would change a copy of it. */
+  answers(): string {
+    return this.sent ?? this.refuse(DUORYN.functionActs())
   }
 
   refuse(refusal: Refusal, at = this.here): never {
@@ -247,6 +171,20 @@ export class Printer {
    */
   needsExact(): void {
     if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
+  }
+
+  /** Whether an object may have fewer fields than in JavaScript, or in another order: what holds it is not `made`. */
+  loosens(): boolean {
+    const may = this.around.loosens()
+    if (may) this.loose++
+    return may
+  }
+
+  /** `from` as a value of the type `to`. */
+  fitted(from: Code, to: Type): Code {
+    const before = this.loose
+    const code = this.fit(from, to)
+    return { ...from, code, type: to, made: made(from) && this.loose === before }
   }
 
   /** The call of a helper in Duoryn. */
@@ -276,9 +214,121 @@ export class Printer {
     this.names.set(name, code)
   }
 
+  /** `let menu: HTMLElement`: a variable that only code for the browser may use, as Duoryn has no type for it. */
+  unusable(name: string, type: Type, at: number): void {
+    this.unused.set(name, { type, at })
+  }
+
+  /**
+   * `const save = () => location.reload()`: a function without a form, which is fine as long as only code for the
+   * browser calls it.
+   */
+  aside(name: string, error: PortableError): void {
+    this.asides.set(name, error)
+  }
+
   held(name: string): Code {
+    const why = this.asides.get(name)
+    const code = this.there(name)
+    if (why && !givesNothing(code.type)) throw why
+    return code
+  }
+
+  /** Notes that the function `name` is called here, and not only given to code that may be the browser's. */
+  calls(name: string): void {
+    const why = this.asides.get(name)
+    if (why) throw why
+    this.needsAside ??= this.asideOf(name)
+  }
+
+  private there(name: string): Code {
+    const apart = this.unused.get(name)
+    if (apart) this.typed(apart.type, apart.at)
     this.read.add(name)
-    return this.names.get(name) ?? this.refuse(DUORYN.unfinished())
+    return this.names.get(name) ?? this.taking(name) ?? this.refuse(DUORYN.unfinished())
+  }
+
+  /** A variable of the function around this one, as a parameter more of this one. */
+  private taking(name: string): Code | undefined {
+    if (!this.outer) return undefined
+    const { code: from, type, made = false, error } = this.outer.there(name)
+    // Whoever calls this function gets there, if anyone on the server does.
+    if (!givesNothing(type)) this.needsAside ??= this.outer.asideOf(name)
+    if (error) return this.refuse(DUORYN.errorValue())
+    if (type.is === 'nothing' || (type.is === 'function' && type.closed))
+      return { code: from, type }
+    const own = this.fresh(name)
+    this.takes.set(name, { from, own, type })
+    const code: Code = { code: own, type, made }
+    this.hold(name, code)
+    return code
+  }
+
+  /** Why the function `name` of this one or one around it has no form. */
+  private asideOf(name: string): PortableError | undefined {
+    return this.asides.get(name) ?? (this.names.has(name) ? undefined : this.outer?.asideOf(name))
+  }
+
+  /** The function `fn` in this one as one of the module, and what stands for it here. `aside`: see there. */
+  lift(
+    fn: Fn,
+    type: FunctionType,
+    own?: string,
+  ): { code: string; aside?: PortableError | undefined } {
+    const { params, gives } = type
+    const name = named('l_', 'made', this.around.taken)
+    const names = params.map((_, i) => this.fresh(`a${i}`))
+    const called: Called = {
+      name,
+      params: paramTypes(
+        fn,
+        fn.params.map((_, i) => params[i] ?? nothing('undefined')),
+      ),
+      gives,
+      throws: true,
+      own: false,
+      acts: true,
+    }
+    const { code, takes, aside } = functionOnce(
+      this.around,
+      fn,
+      called,
+      true,
+      this.mixed,
+      this,
+      own === undefined ? undefined : { name: own, type },
+    )
+    this.lifted.push(code)
+    const given = this.handed(names, params, called.params)
+    const list = names.length === 1 ? names.join('') : `(${names.join(', ')})`
+    return { code: `${list} => ${name}(${[...takes, ...given].join(', ')})`, aside }
+  }
+
+  /** What a function that takes `to` gets when it is given the variables `names`. */
+  private handed(names: readonly string[], params: readonly Type[], to: readonly Type[]): string[] {
+    return to.map((wanted, i) => {
+      const [code, type] = [names[i], params[i]]
+      return code && type ? this.fit({ code, type }, wanted) : NOTHING
+    })
+  }
+
+  /** Lets the code of this function call it: with what it reads of the one around it, which is known at its end. */
+  itself(name: string, type: FunctionType, called: Called): void {
+    this.self = { name, of: called.name }
+    const names = type.params.map((_, i) => this.fresh(`s${i}`))
+    const list = names.length === 1 ? names.join('') : `(${names.join(', ')})`
+    const given = [OWN_TAKES, ...this.handed(names, type.params, called.params)]
+    this.hold(name, { code: `${list} => ${called.name}(${given.join(', ')})`, type })
+  }
+
+  /** The call of this function in itself. */
+  again(given: readonly string[]): string {
+    return `${this.self?.of}(${[OWN_TAKES, ...given].join(', ')})`
+  }
+
+  /** `let name = value`. Nothing else tells Duoryn the type of a function. */
+  bound(name: string, { code, type }: Code): string {
+    return `let ${name}${holdsFunction(type) ? `: ${this.typed(type)}` : ''} = ${code}`
   }
 
   /** The variable `name` of the form gets one in Duoryn. */
@@ -327,7 +377,12 @@ export class Printer {
   }
 
   none(type: Type): string {
-    return `None<${this.typed(present(type))}>()`
+    if (type.is === 'markup') return '""'
+    if (type.is === 'nothing') return NOTHING
+    const of = type.is === 'maybe' ? type.of : type
+    const none = `None<${this.typed(of)}>()`
+    // Duoryn 0.18 does not take it for the value of a block.
+    return of.is === 'function' ? this.block([`let _none = ${none}`], '_none') : none
   }
 
   empty(of: Type): string {
@@ -352,7 +407,11 @@ export class Printer {
     const { showing } = this
     this.showing = showing && (value.op === 'record' || value.op === 'list')
     try {
-      const code = written(this, value, want)
+      const before = this.loose
+      const found = written(this, value, want)
+      const code = this.loose === before ? found : { ...found, made: false }
+      // A number or a text that was made of such an object is none.
+      if (made(code)) this.loose = before
       // JSON without a type is no value that Duoryn could look at: not even whether it is `null`.
       return code.type.is === 'json' && !showing ? this.refuse(DUORYN.jsonType()) : code
     } finally {
@@ -407,9 +466,11 @@ export class Printer {
   fit(from: Code, to: Type, parts = false): string {
     const { code, type } = from
     if (same(type, to)) return code
-    if (type.is === 'never' && to.is !== 'list') return this.after(code, this.never(to))
+    if (type.is === 'never') return this.after(code, this.never(to))
     if (to.is === 'markup') return asMarkup(this, from)
     if (to.is === 'maybe') return this.fitMaybe(from, to, to.of, parts)
+    if (type.is === 'nothing' && to.is === 'nothing' && to.empty === 'either') return code
+    if (to.is === 'mixed' && !missing(type)) return asMixed(this, from, to)
     if (missing(type)) this.refuse(DUORYN.mayBeMissing(typeText(type)))
     if (type.is === 'list' && to.is === 'list') {
       if (type.of.is === 'never') return this.after(code, this.empty(to.of))
@@ -417,16 +478,24 @@ export class Printer {
       return `${code}.map(${item} => ${this.fit({ ...from, code: item, type: type.of }, to.of, parts)})`
     }
     if (type.is === 'record' && to.is === 'record') {
+      if (widens(type, to)) return this.reordered(from, type, to, parts)
       // Nobody sees the order of one from outside: it has no JSON.
       if (parts ? hasNames(type, to) : !made(from) && sameNames(type, to))
         return this.reordered(from, type, to, parts)
+      if (hasNeeded(type, to) && this.loosens()) return this.reordered(from, type, to, true)
       this.refuse(
         sameNames(type, to)
           ? DUORYN.fieldOrder(fieldsOf(to))
           : DUORYN.otherType(fieldsOf(type), fieldsOf(to)),
       )
     }
+    if (to.is === 'table' && (type.is === 'table' || type.is === 'record'))
+      return asTable(this, from, to)
     if (type.is === 'unclear') this.refuse(DUORYN.type(type.what))
+    // Of what is no object, only a signal is one with a `value` to TypeScript.
+    const [held, more] = to.is === 'record' ? [...to.fields] : []
+    if (held?.[0] === 'value' && !more && !/^(record|keyed|function)$/.test(type.is))
+      return `${this.typed(to)} { ${fieldName('value')}: ${this.fit(from, held[1])} }`
     return this.refuse(DUORYN.mixedValue(typeText(type), typeText(to)))
   }
 
@@ -434,8 +503,15 @@ export class Printer {
   private reordered(from: Code, type: RecordType, to: RecordType, parts: boolean): string {
     const all = this.fresh('all')
     const fields = [...to.fields].map(([name, wants]) => {
-      const code = `${all}.${fieldName(name)}`
-      return `${fieldName(name)}: ${this.fit({ ...from, code, type: type.fields.get(name) ?? NEVER }, wants, parts)}`
+      const has = type.fields.get(name)
+      const known = from.known?.fields.get(name)
+      // Of several objects, this is one without the field.
+      const isAway = known?.is === 'nothing' && wants.is === 'nothing'
+      if (!has || isAway) return `${fieldName(name)}: ${this.none(wants)}`
+      const code = { ...from, code: `${all}.${fieldName(name)}`, type: has }
+      const isThere = known && !missing(known) && !missing(wants) && has.is === 'maybe'
+      const one = isThere ? { ...code, code: this.sure(code), type: present(has) } : code
+      return `${fieldName(name)}: ${this.fit({ ...one, known: known?.is === 'record' ? known : undefined }, wants, parts)}`
     })
     return this.block([`let ${all} = ${from.code}`], `${this.typed(to)} { ${fields.join(', ')} }`)
   }
@@ -443,26 +519,58 @@ export class Printer {
   private fitMaybe(from: Code, to: Type, of: Type, parts: boolean): string {
     const { code, type } = from
     const [has, wants] = [missing(type), missing(to)]
-    if (has && has !== wants && wants !== 'either') this.refuse(DUORYN.whichMissing())
+    const isLost = has && has !== wants && wants !== 'either'
+    if (isLost || (type.is === 'nothing' && has === 'either')) this.refuse(DUORYN.whichMissing())
+    // The `null` of what may be both.
+    if (has === 'null' && wants === 'either') return `Some(${this.fit(from, of, parts)})`
     if (type.is === 'nothing') return this.after(code, this.none(to))
     if (type.is !== 'maybe') return `Some(${this.fit(from, of, parts)})`
     if (same(type.of, of)) return code
-    return this.match(from, (value) => `Some(${this.fit(value, of, parts)})`, this.none(to))
+    return this.which(from, (value) => `Some(${this.fit(value, of, parts)})`, this.none(to))
   }
 
-  /** `some` of the value in a `maybe`, or `none`. */
+  /** `some` of the value in a `maybe`, or `none`, whichever of the two is missing. */
   match(from: Code, some: (value: Code) => string, none: string): string {
+    return this.which(this.maybe(from), some, none)
+  }
+
+  /** `none` where the value is what `type.empty` says. One that may be the other of the two as well is still a value. */
+  which(from: Code, some: (value: Code) => string, none: string): string {
     const name = this.fresh('some')
-    const value = { ...from, code: name, type: present(from.type) }
-    return `(match ${from.code} { Some(${name}) { ${some(value)} } None { ${none} } })`
+    const type = from.type.is === 'maybe' ? from.type.of : NEVER
+    return `(match ${from.code} { Some(${name}) { ${some({ ...from, code: name, type })} } None { ${none} } })`
+  }
+
+  /** `from` as an `Option` of the value, for code that treats `null` and `undefined` alike. */
+  maybe(from: Code): Code {
+    if (from.type.is !== 'maybe' || from.type.of.is !== 'maybe') return from
+    const type = maybe(present(from.type), 'undefined')
+    return { ...from, code: this.js('js_either', from.code), type }
+  }
+
+  /** The value of one that is there. */
+  sure(from: Code): string {
+    return from.type.is === 'maybe' ? this.js('js_sure', this.maybe(from).code) : from.code
+  }
+
+  /** `found`, an `Option` of a value of the type `of`: what is not found is `undefined`. */
+  found(found: string, of: Type): Code {
+    const type = maybe(of, 'undefined')
+    this.typed(type)
+    // `undefined` for one that is there, and for one that is not.
+    const isTwice = of.is === 'maybe' && of.empty === 'undefined'
+    return { code: isTwice ? this.js('js_either', found) : found, type }
   }
 
   /** The type that has both, for a value that is one or the other. */
   both(a: Type, b: Type): Type {
-    return join(a, b) ?? this.refuse(DUORYN.mixedValue(typeText(a), typeText(b)))
+    return mix(a, b) ?? this.refuse(DUORYN.mixedValue(typeText(a), typeText(b)))
   }
 
   never(type: Type): string {
+    // As in `js_sure`.
+    if (type.is === 'function')
+      return this.block([`let _none = emptyList<${this.typed(type)}>()`], '_none[0]')
     this.around.helpers.add('js_never')
     return `js_never<${this.typed(type)}>()`
   }
@@ -475,10 +583,16 @@ export class Printer {
     const { code, type } = from
     if (changes && this.unsure.has(code)) return from
     const here = this.around.types.at(at)
-    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return from
+    if (!here || /^(never|unclear)$/.test(here.is)) return from
+    if (type.is === 'record' && here.is === 'record') return { ...from, known: here }
+    if (type.is !== 'maybe') return onlyKind(this, from, here)
     const empty = missing(here)
-    if (!empty) return { ...from, code: this.js('js_sure', code), type: type.of }
-    return changes ? from : { ...from, type: { ...type, empty } }
+    if (!empty) return onlyKind(this, { ...from, code: this.sure(from), type: present(type) }, here)
+    if (changes || empty === 'either') return from
+    if (type.of.is !== 'maybe') return { ...from, type: { ...type, empty } }
+    return empty === 'null'
+      ? { ...from, code: this.js('js_sure', code), type: type.of }
+      : this.maybe(from)
   }
 
   /** A `return` of the function. `isThrown`: an answer that it throws, such as a redirect. */
@@ -544,6 +658,45 @@ export class Printer {
     return code
   }
 
+  /**
+   * What stands on one side of a test, or `lost` in its place when that has no form: JavaScript answers the request that
+   * gets there. Not in a function that has done something by then, which would do it twice.
+   */
+  side<T>(write: () => T, lost: (lines: string[]) => T): T {
+    try {
+      return write()
+    } catch (error) {
+      if (!(error instanceof PortableError)) throw error
+      return lost(this.lost(error))
+    }
+  }
+
+  /** The statements that leave the request to the JavaScript. */
+  lost(error: PortableError): string[] {
+    if (!this.gives || this.gives.is === 'leaving' || !this.around.outside || this.acts) throw error
+    this.around.loses(error)
+    this.around.cuts()
+    if (this.throws) return this.thrown(text(HALF))
+    // It is written once more, as one that throws.
+    this.risks++
+    this.leaves++
+    return ['return']
+  }
+
+  /** The same as a value. */
+  lostValue = (lines: readonly string[]): Code => ({
+    code: this.block([`if true { ${lines.join('; ')} }`], this.never(FLAG)),
+    type: NEVER,
+  })
+
+  /** A function of this type with which the program can't go on (`HALF`). */
+  half({ params }: FunctionType): string {
+    if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
+    this.around.cuts()
+    const names = params.map((_, i) => this.fresh(`a${i}`))
+    return `${names.length === 1 ? names.join('') : `(${names.join(', ')})`} => Err(${text(HALF)})`
+  }
+
   /** Runs `write` for what stands in `loop`. */
   within<T>(loop: Loop, write: () => T): T {
     this.loops.push(loop)
@@ -553,165 +706,4 @@ export class Printer {
       this.loops.pop()
     }
   }
-}
-
-/** The fields of a record, for a message. */
-export const fieldsOf = (type: RecordType): string =>
-  `\`{ ${[...type.fields.keys()].join(', ')} }\``
-
-/** Whether both have the same fields, in any order. */
-export const sameNames = (a: RecordType, b: RecordType): boolean =>
-  a.fields.size === b.fields.size && hasNames(a, b)
-
-/** Whether `a` has all fields of `b`. */
-export const hasNames = (a: RecordType, b: RecordType): boolean =>
-  [...b.fields.keys()].every((name) => a.fields.has(name))
-
-/** The Duoryn of a type that has one. */
-export function typeCode(around: Around, type: Type): string {
-  switch (type.is) {
-    case 'text':
-    case 'markup':
-    case 'json':
-      return 'Text'
-    case 'number':
-      return 'Float'
-    case 'list':
-      return `List<${typeCode(around, type.of)}>`
-    case 'maybe':
-      return `Option<${typeCode(around, type.of)}>`
-    case 'answer':
-    case 'leaving':
-      return 'Answer'
-    case 'received':
-      return 'Received'
-    case 'part':
-      return 'Shown'
-    case 'passed':
-      return 'Passed'
-    case 'record': {
-      const known = around.records.find((r) => same(r.type, type))
-      if (known) return known.name
-      const name = named('R_', type.name ?? 'fields', around.taken)
-      around.records.push({ type, name })
-      return name
-    }
-    default:
-      // What is always missing has the type of `NOTHING`.
-      return 'Bool'
-  }
-}
-
-export const fieldName = (name: string): string => named('f_', name, new Set())
-
-/** The declarations of the records, each with the fields that JSON shows. */
-export function recordCode(around: Around): string[] {
-  const out: string[] = []
-  // The type of a field may be one more record.
-  for (let i = 0; i < around.records.length; i++) {
-    const record = around.records[i]
-    if (!record) continue
-    const fields = [...record.type.fields].map(
-      ([name, type]) => `${fieldName(name)}: ${typeCode(around, type)} as ${JSON.stringify(name)}`,
-    )
-    out.push(`record ${record.name} { ${fields.join(', ')} }`)
-  }
-  return out
-}
-
-/** The parameter `name` of the form when `takes` gives it a default. */
-const hasDefault = (takes: readonly Step[], name: string): boolean =>
-  takes.some(
-    (s) =>
-      s.op === 'keep' &&
-      s.value.op === 'default' &&
-      s.value.value.op === 'helper' &&
-      s.value.value.name === name,
-  )
-
-/** What a function takes when TypeScript says `params`: one with a default may be left out. */
-export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
-  fn.params.map((name, i) => {
-    const type = params[i] ?? NEVER
-    return hasDefault(fn.body.takes, name) ? maybe(type, 'undefined') : type
-  })
-
-/** A function of the app. */
-export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
-  const mixed: Mixed = { made: new Set(), own: new Set() }
-  for (;;) {
-    const before = mixed.made.size + mixed.own.size
-    const code = functionOnce(around, fn, called, isPrivate, mixed)
-    // A loop may read a variable before the place that sets it, so what was learned there counts from the start.
-    if (mixed.made.size + mixed.own.size === before) return code
-  }
-}
-
-/** Whether `form` has a step or an operation of this kind in it. */
-const has = (form: unknown, op: Step['op']): boolean =>
-  typeof form === 'object' &&
-  form !== null &&
-  (Reflect.get(form, 'op') === op || Object.values(form).some((part) => has(part, op)))
-
-function functionOnce(
-  around: Around,
-  fn: Fn,
-  called: Called,
-  isPrivate: boolean,
-  mixed: Mixed,
-): string {
-  const { gives, throws } = called
-  const p = new Printer(around, gives, throws, fn.at, fn, mixed)
-  if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
-  // Before the variables of the code, which may have these names.
-  const adds = has(fn.body, 'give')
-  const first = called.endpoint
-    ? [
-        `${p.fresh('ctx')}: Asked`,
-        ...(around.locals ? [`${p.fresh(adds ? 'given' : 'locals')}: Locals`] : []),
-      ]
-    : []
-  const leaves = gives.is === 'leaving'
-  if (leaves) first.push(`${p.fresh('response')}: Answer`)
-  const params = fn.params.map((name, i) => {
-    const type = called.params[i] ?? NEVER
-    const code = p.fresh(nameIn(fn.body.takes, name, name))
-    p.hold(name, { code, type, made: called.exact === true })
-    return `${code}: ${p.typed(type)}`
-  })
-  params.unshift(...first)
-  const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
-  const { takes, does } = fn.body
-  if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
-  const lines = [
-    ...(leaves ? [`var ${p.fresh('answer')} = _response`] : []),
-    ...(adds ? [`var ${p.fresh('locals')} = _given`] : []),
-    ...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []),
-    ...statements(p, takes),
-  ]
-  if ('gives' in does) lines.push(p.returned(does.gives))
-  else {
-    lines.push(...statements(p, does.steps))
-    const mayEnd = missing(gives) === 'undefined' || /^(never|passed|leaving)$/.test(gives.is)
-    if (!ends(does.steps))
-      lines.push(
-        mayEnd
-          ? p.returned(undefined)
-          : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
-      )
-  }
-  const uses = called.acts ? ` uses ${ENDPOINT_NEEDS}` : ''
-  const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}${uses}`
-  return `${head} {\n${lines.map((line) => `${indent(line)}\n`).join('')}}`
-}
-
-/** A constant of a module, whose value nothing can catch an error of. */
-export function constantCode(
-  around: Around,
-  name: string,
-  { value, type, at, needs }: { value: Value; type: Type; at: number; needs: boolean },
-): string {
-  const p = new Printer(around, undefined, false, at, value)
-  const uses = needs ? ` uses ${ENDPOINT_NEEDS}` : ''
-  return `private const ${name}: ${p.typed(type)}${uses} = ${p.as(value, type)}`
 }

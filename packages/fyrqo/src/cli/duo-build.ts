@@ -18,6 +18,7 @@ import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
+import { sayingGiven } from './duo-given.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
 import { publicEnv } from './env.ts'
 import { duoryn } from './languages/duoryn.ts'
@@ -69,15 +70,15 @@ export async function writeFileTable(outDir: string): Promise<void> {
 
 /**
  * Compiles the program of the app whose server bundle is `serverEntry` and whose pages at `prerendered` are files, and
- * says what it answers. The config's runtime is
- * that of the server behind it.
+ * says what it answers. The config's runtime is that of the server behind it. It gives what makes the app's JavaScript say
+ * the constants that only it can work out.
  */
 export async function buildDuoryn(
   config: ResolvedConfig,
   serverEntry: string,
   prerendered: readonly string[],
   log: (m: string) => void,
-): Promise<void> {
+): Promise<ReturnType<typeof sayingGiven> | undefined> {
   const started = performance.now()
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
@@ -110,6 +111,7 @@ export async function buildDuoryn(
     },
     ...more,
     paged,
+    gives: !rust,
     ahead: paged && pagesAhead(app.options ?? {}),
     workers,
     waiting: waiting && Math.min(waiting, DUORYN_WAITING_MOST),
@@ -135,5 +137,13 @@ export async function buildDuoryn(
     const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
     const own = [...withoutMade(stays, sends ? [...prerendered, ...answers] : []), ...server.stays]
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
+    if (server.losses.length)
+      log(
+        [
+          `Duoryn answers these too, up to what it has no form for. ${rest} answers a request that gets there`,
+          ...server.losses.map((place) => `  ${place}`),
+        ].join('\n'),
+      )
   }
+  return server.given.length ? sayingGiven(server.given) : undefined
 }

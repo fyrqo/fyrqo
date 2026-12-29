@@ -2,12 +2,23 @@
 
 import type { Value } from '../targets/form.ts'
 import { maybe, TEXT } from '../targets/types.ts'
+import type { Code } from './code.ts'
 import { perhaps } from './hooks.ts'
-import type { Code, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
-const METHODS = new Set(['endsWith', 'includes', 'indexOf', 'slice', 'startsWith'])
+const METHODS = new Set([
+  'at',
+  'charAt',
+  'endsWith',
+  'includes',
+  'indexOf',
+  'lastIndexOf',
+  'slice',
+  'startsWith',
+  'substring',
+])
 const LOOPS = new Set(['each', 'loop', 'sort', 'while'])
 
 /** The variable that `form` asks for a position or its length. */

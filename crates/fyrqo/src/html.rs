@@ -69,7 +69,7 @@ pub fn text_into(out: &mut String, v: &Value) {
 
 fn write(out: &mut String, v: &Value, marks: bool) {
     match v {
-        Value::Undefined | Value::Null | Value::Bool(_) => {}
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Function => {}
         // Settled promises render their value; pending ones render nothing (like `esc`).
         Value::Promise(p) => {
             if let Some(Ok(v)) = p.peek() {

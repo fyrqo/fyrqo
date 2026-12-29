@@ -129,13 +129,15 @@ const OF_ONE = [
   'x && 9',
   'Math.max(x)',
   'Number(!x)',
-  'Number(Number.isInteger(x))',
+  ...['Integer', 'SafeInteger', 'Finite', 'NaN'].map((of) => `Number(Number.is${of}(x))`),
+  '~x',
+  '~~x',
   'Number(Boolean(x))',
   '(x ? 1 : 2)',
 ]
 /** What is asked of `i` and `k`, which only count, and of a list. */
 const OF_COUNTERS = [
-  ...['+ 1', '- 65536', '+ 0.5', '% k', '* k', '/ k'].map((o) => `shown(i ${o})`),
+  ...['+ 1', '- 65536', '+ 0.5', '% k', '* k', '/ k', '| k', '>>> k'].map((o) => `shown(i ${o})`),
   'shown(-i)',
   'shown(i % -2)',
   'shown(k % 2.5)',
@@ -158,6 +160,7 @@ const OF_TWO = [
   'x * y',
   'x / y',
   'x % y',
+  ...['&', '|', '^', '<<', '>>', '>>>'].map((o) => `x ${o} y`),
   'Math.max(x, y)',
   'Math.min(x, y)',
   'Math.max(x, y, 0)',
@@ -179,6 +182,8 @@ const TEXT_OF_ONE = [
   't.split(",").length',
   't.replaceAll("a", "")',
   't.replaceAll("aa", "é")',
+  't.replace("a", "")',
+  't.replace("aa", "é")',
   't.repeat(3)',
   'String(t)',
   't || "none"',
@@ -188,6 +193,9 @@ const TEXT_OF_ONE = [
   't.toString()',
 ]
 const TEXT_OF_TWO = [
+  't.replace(u, "-")',
+  't.replaceAll(u, t)',
+  '"a-b-a".replace(t, u)',
   't + u',
   't === u',
   't != u',

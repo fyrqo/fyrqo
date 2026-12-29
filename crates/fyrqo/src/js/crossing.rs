@@ -42,6 +42,7 @@ fn plain(v: &Value, level: usize) -> Result<(), String> {
         Value::Children(c) => plain(&c.value, level),
         Value::Number(n) if !n.is_finite() => Err(format!("is {}", number_to_string(*n))),
         Value::File(_) => Err("is of the class File".into()),
+        Value::Function => Err("is a function".into()),
         Value::Promise(_) => Err("is of the class Promise".into()),
         Value::Response(_) => Err("is of the class Response".into()),
         Value::Error(e) if e.is_response() => Err("is of the class Response".into()),

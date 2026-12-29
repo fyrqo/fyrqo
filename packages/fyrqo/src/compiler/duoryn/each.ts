@@ -1,12 +1,14 @@
 /** The methods of a list that call a function for each item, in Duoryn. */
 
 import type { Step, Value } from '../targets/form.ts'
-import { FLAG, listOf, maybe, missing, type Type } from '../targets/types.ts'
+import { FLAG, listOf, maybe, missing, present, type Type } from '../targets/types.ts'
+import type { Code, Loop } from './code.ts'
+import { iterated } from './items.ts'
 import { itemsOf, originOf } from './origin.ts'
-import type { Code, Loop, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { braces, nameIn, over, passed, statements } from './steps.ts'
-import { iterated, type Of, there } from './values.ts'
+import { type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 /** The type of the parameter that holds the helper `name`, as TypeScript has it. */
@@ -78,7 +80,32 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
   const code = short(p, way, callback) ?? long(p, way, callback)
   if (way === 'map') return { ...code, ...originOf(callback.gives) }
   if (way === 'flatMap') return { ...code, ...itemsOf(callback.gives) }
-  return { ...code, ...(way === 'filter' ? itemsOf(list) : originOf(list)) }
+  if (way !== 'filter') return { ...code, ...originOf(list) }
+  const all = { ...code, ...itemsOf(list) }
+  if (!keepsPresent(takes, gives, type.of)) return all
+  const item = p.fresh('item')
+  const there = `${all.code}.map(${item} => ${p.sure({ code: item, type: type.of })})`
+  return { ...all, code: there, type: listOf(present(type.of)) }
+}
+
+/** Whether a `filter` keeps just what is not missing, as TypeScript finds out as well: `(item) => item !== undefined`. */
+function keepsPresent(takes: readonly Step[], gives: Value, of: Type): boolean {
+  const empty = missing(of)
+  const [take, more] = takes
+  if (!empty || of.is === 'nothing' || take?.op !== 'let' || more) return false
+  const isItem = (value: Value): boolean =>
+    value.op === 'name' && 'name' in value.place && value.place.name === take.place.name
+  if (gives.op === 'unary' && gives.operator === '!' && gives.value.op === 'unary')
+    return (
+      gives.value.operator === '!' &&
+      isItem(gives.value.value) &&
+      /^(record|list|table)$/.test(present(of).is)
+    )
+  if (gives.op !== 'compare') return false
+  const { operator, left, right } = gives
+  const other = isItem(left) ? right : isItem(right) ? left : undefined
+  if (other?.op !== 'undefined' && other?.op !== 'null') return false
+  return operator === '!=' || (operator === '!==' && other.op === empty)
 }
 
 const SHORT: Readonly<Record<string, string>> = { every: 'all', filter: 'filter', some: 'any' }
@@ -120,7 +147,6 @@ function long(p: Printer, way: string, callback: Callback): Code {
     case 'every':
       return search('true', `(!${gives.code})`, 'false', FLAG)
     case 'find': {
-      if (missing(of) === 'null') p.refuse(DUORYN.whichMissing())
       const type = maybe(of, 'undefined')
       if (of.is === 'never') return p.refuse(DUORYN.unfinished())
       return search(p.none(type), gives.code, p.fit({ code: item, type: of }, type), type)

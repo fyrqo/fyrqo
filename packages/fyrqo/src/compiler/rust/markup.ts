@@ -39,6 +39,10 @@ function piece(of: Piece): string {
       return word(of.value)
     case 'attribute':
       return `${of.own ? 'r.attr_into' : 'fyrqo::html::attr_into'}(&mut __h, ${rustStr(of.name)}, ${refer(of.value)});`
+    case 'select':
+    case 'textarea':
+    case 'option':
+      throw new Error(`The walk makes no \`${of.is}\` for Rust`)
     default:
       return written(of.value, WRITERS[of.is])
   }

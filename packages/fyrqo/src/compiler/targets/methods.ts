@@ -30,6 +30,8 @@ const callback = (gives?: Kind, max = 1): Method => ({ on: LIST, max, ...(gives 
 const ITERATOR: Method = { on: LIST, max: 0, iterator: true }
 
 export const METHODS = {
+  at: { on: BOTH, max: 1 },
+  charAt: text(1),
   // `a.concat(b, c)` is `a.concat(b).concat(c)`; with no argument, a copy.
   concat: { on: BOTH, max: Number.POSITIVE_INFINITY, gives: 'same' },
   endsWith: HOLDS,
@@ -38,27 +40,34 @@ export const METHODS = {
   filter: callback('list'),
   find: callback(),
   findIndex: callback('number'),
+  flat: { on: LIST, max: 0, gives: 'list' },
   flatMap: callback('list'),
   includes: { on: BOTH, max: 2, gives: 'boolean' },
   indexOf: { on: BOTH, max: 2, gives: 'number' },
   join: { on: LIST, max: 1, gives: 'text' },
   keys: ITERATOR,
+  lastIndexOf: { on: BOTH, max: 1, gives: 'number' },
   map: callback('list'),
   padEnd: text(2),
   padStart: text(2),
   reduce: callback(undefined, 2),
   repeat: text(1),
+  replace: text(2),
   replaceAll: text(2),
   reverse: { on: LIST, max: 0, gives: 'list', changes: true },
   slice: { on: BOTH, max: 2, gives: 'same' },
   some: callback('boolean'),
   split: { on: TEXT, max: 2, gives: 'list' },
   startsWith: HOLDS,
+  substring: text(2),
   toFixed: { on: ['number'], max: 1, gives: 'text' },
   toLowerCase: text(0),
+  toReversed: { on: LIST, max: 0, gives: 'list' },
   toString: { on: ANY, max: 0, gives: 'text' },
   toUpperCase: text(0),
   trim: text(0),
+  trimEnd: text(0),
+  trimStart: text(0),
   values: ITERATOR,
 } as const satisfies Readonly<Record<string, Method>>
 

@@ -31,6 +31,11 @@ const PACKAGE = /[\\/]node_modules[\\/]/
 /** The ends of a file's name that an import may leave out. */
 const ENDS = ['', '.tsx', '.ts', '/index.tsx', '/index.ts']
 
+/** What an app takes from Fyrqo and compiles like a file of its own: plain functions, without anything of a server. */
+const OWN: ReadonlyMap<string, string> = new Map([
+  ['fyrqo/fmt', resolve(import.meta.dir, '../../fmt/index.ts')],
+])
+
 const CODE = /\.[cm]?[jt]sx?$/
 
 function sourceOf(file: string, text: string): Source {
@@ -91,11 +96,17 @@ export class Files {
   }
 
   private load(from: string, spec: string): Source | Refusal {
-    const file = this.fileOf(from, spec)
-    if (!file || !this.roots.some((root) => file.startsWith(root)) || PACKAGE.test(file))
+    const own = OWN.get(spec)
+    const file = own ?? this.fileOf(from, spec)
+    if (
+      !file ||
+      (!own && (!this.roots.some((root) => file.startsWith(root)) || PACKAGE.test(file)))
+    )
       return DUORYN.fromPackage(spec)
-    const known = this.known.get(file)
+    const isJson = file.endsWith('.json')
+    const known = this.known.get(isJson ? `${file}.ts` : file)
     if (known) return known
+    if (isJson) return this.json(file, spec)
     if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return DUORYN.fromOther(spec)
     try {
       return this.read(file, this.given.get(file) ?? readFileSync(file, 'utf8'))
@@ -104,6 +115,17 @@ export class Files {
       const wrong = DUORYN.fromBroken(spec, error.reason)
       this.known.set(file, wrong)
       return wrong
+    }
+  }
+
+  /** A JSON file as the constant that an import of it is. TypeScript finds the same type for both. */
+  private json(file: string, spec: string): Source | Refusal {
+    const text = this.given.get(file) ?? readFileSync(file, 'utf8')
+    try {
+      return this.read(`${file}.ts`, `const data = ${text.trim()}\nexport { data as default }\n`)
+    } catch (error) {
+      if (error instanceof PortableError) return DUORYN.fromBroken(spec, error.reason)
+      throw error
     }
   }
 

@@ -120,9 +120,13 @@ export function date(value: number | string, pattern = 'YYYY-MM-DD'): string {
     }
     const token = tokens.find(([name]) => pattern.startsWith(name, i))
     if (token) {
-      out += token[1]()
-      i += token[0].length
-    } else out += pattern.charAt(i++)
+      const [name, text] = token
+      out += text()
+      i += name.length
+    } else {
+      out += pattern.charAt(i)
+      i++
+    }
   }
   return out
 }

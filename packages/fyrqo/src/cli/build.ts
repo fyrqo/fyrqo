@@ -271,6 +271,8 @@ export interface BuildResult {
   hookIslands: HookUse[]
   /** npm packages that are next to the server, because a bundle cannot hold them. */
   packages?: ServerPackages
+  /** Bundles the server once more, with `change` made to the compiled code of its modules. */
+  serverAgain?: (change: (file: string, code: string) => string) => Promise<void>
 }
 
 /** The files that the outputs of a build hold code of (absolute paths), without what was read and then dropped. */
@@ -778,6 +780,7 @@ export async function build(
     options.languages,
   )
   const browserOnly = browserElements(config.root)
+  let said = (_file: string, code: string): string => code
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
@@ -804,6 +807,7 @@ export async function build(
         ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
         source: browserOnly.source,
+        output: (file, code) => said(file, code),
         root: config.root,
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
@@ -832,6 +836,11 @@ export async function build(
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs, config.root)
+  const serverAgain = async (change: typeof said): Promise<void> => {
+    said = change
+    const again = await bundleServerPackages(serverConfig, config, { ...options, outDir })
+    if (!again.server.success) fail('Server build', again.server.logs, config.root)
+  }
   const misplaced = host.check(server, entry)
   if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
@@ -1502,6 +1511,7 @@ export async function build(
     ],
     hookIslands,
     ...(packages ? { packages } : {}),
+    serverAgain,
   }
 }
 

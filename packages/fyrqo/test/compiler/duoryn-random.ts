@@ -467,7 +467,7 @@ class Program {
       case 4:
         return `${this.list(this.pick(SCALARS), depth - 1)}.join(${this.pick(['', "', '", "''"])})`
       case 5:
-        return `${one()}.replaceAll(${this.pick(["'a', 'bb'", "' ', ''", "'x', 'é'"])})`
+        return `${one()}.${this.pick(['replace', 'replaceAll'])}(${this.pick(["'a', 'bb'", "' ', ''", "'x', 'é'"])})`
       case 6:
         return `(${this.of('number', depth - 1)}).toFixed(${this.pick(['', '0', '1', '2', '10'])})`
       case 7:

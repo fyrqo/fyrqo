@@ -23,10 +23,16 @@ export const BUILTINS = {
   'Math.sign': 1,
   'Math.sqrt': 1,
   'Math.trunc': 1,
+  'Number.isFinite': 1,
   'Number.isInteger': 1,
+  'Number.isNaN': 1,
+  'Number.isSafeInteger': 1,
   'Number.parseFloat': 1,
   'Number.parseInt': 2,
   'Object.entries': 1,
+  'Object.freeze': 1,
+  'Object.fromEntries': 1,
+  'Object.hasOwn': 2,
   'Object.keys': 1,
   'Object.values': 1,
   'performance.now': 0,
@@ -35,10 +41,21 @@ export const BUILTINS = {
 /** The constants among them. */
 export const CONSTANTS = [
   'Math.E',
+  'Math.LN10',
+  'Math.LN2',
+  'Math.LOG10E',
+  'Math.LOG2E',
   'Math.PI',
+  'Math.SQRT1_2',
+  'Math.SQRT2',
   'Number.EPSILON',
   'Number.MAX_SAFE_INTEGER',
+  'Number.MAX_VALUE',
   'Number.MIN_SAFE_INTEGER',
+  'Number.MIN_VALUE',
+  'Number.NEGATIVE_INFINITY',
+  'Number.NaN',
+  'Number.POSITIVE_INFINITY',
 ] as const
 
 export type BuiltinFunction = keyof typeof BUILTINS

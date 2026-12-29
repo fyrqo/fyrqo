@@ -12,6 +12,7 @@ import {
   CREDENTIALS,
   ELEMENT_CONFIG,
   ELEMENT_FILES,
+  GIVEN_FILES,
   GUARD_ASKS,
   GUARD_FILES,
   HEADER_ASKS,
@@ -32,6 +33,7 @@ import {
   SAID_PATHS,
   SOUND_ASKS,
   SOUND_FILES,
+  STORE_FILES,
   TAG_FILES,
   TAG_PATHS,
   USUAL_ENV,
@@ -41,6 +43,37 @@ import {
   VERSIONS,
 } from './fixtures/duoryn-around.ts'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
+import { BROWSER_FILES, BROWSER_OTHERS, BROWSER_PATHS } from './fixtures/duoryn-browser.ts'
+import { CLAIM_FILES, CLAIM_LIES, CLAIM_PATHS } from './fixtures/duoryn-claims.ts'
+import { FMT_FILES, FMT_PATHS } from './fixtures/duoryn-fmt.ts'
+import { FORMAT_FILES, FORMAT_OTHERS, FORMAT_PATHS } from './fixtures/duoryn-formats.ts'
+import { FORM_FILES, FORM_PATHS } from './fixtures/duoryn-forms.ts'
+import { FUNCTION_FILES, FUNCTION_PATHS } from './fixtures/duoryn-functions.ts'
+import { GENERIC_FILES, GENERIC_PATHS } from './fixtures/duoryn-generics.ts'
+import {
+  HANDLER_DUORYN,
+  HANDLER_FILES,
+  HANDLER_OTHERS,
+  HANDLER_PATHS,
+} from './fixtures/duoryn-handlers.ts'
+import { KEYED_FILES, KEYED_OTHERS, KEYED_PATHS } from './fixtures/duoryn-keyed.ts'
+import { LOOSE_FILES, LOOSE_OTHERS, LOOSE_PATHS } from './fixtures/duoryn-loose.ts'
+import { MIXED_FILES, MIXED_PATHS } from './fixtures/duoryn-mixed.ts'
+import { NUMBER_FILES, NUMBER_OTHERS, NUMBER_PATHS } from './fixtures/duoryn-numbers.ts'
+import { PATTERN_FILES, PATTERN_PATHS } from './fixtures/duoryn-patterns.ts'
+import {
+  BIG_OTHERS,
+  BIG_PATHS,
+  DATE_FILES,
+  DATE_OTHERS,
+  DATE_PATHS,
+  GROW_OTHERS,
+  GROW_PATHS,
+  INHERITED_PATHS,
+  TABLE_FILES,
+  TABLE_PATHS,
+} from './fixtures/duoryn-tables.ts'
+import { EMOJI_PATHS, TEXT_FILES, TEXT_PATHS } from './fixtures/duoryn-texts.ts'
 
 describe.skipIf(!hasDuoryn)('header rules of the config, in a server in Duoryn', () => {
   let app: ReturnType<typeof bothServers>
@@ -98,7 +131,7 @@ describe.skipIf(!hasDuoryn)(
     test('only what the JavaScript counts or keeps stays there', () => {
       const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
       expect(kept.map((line) => line.trim()).sort()).toEqual([
-        '/ahead: a schema of it has no check in Duoryn',
+        '/ahead: only JavaScript checks a pattern of its schema: ^(?=[A-Z])[A-Za-z]+$',
         '/counted: it exports `rateLimit`',
       ])
     })
@@ -276,6 +309,331 @@ describe.skipIf(!hasDuoryn)('what apps do beside their own logic, in a server in
       })
     }, 120_000)
 })
+
+describe.skipIf(!hasDuoryn)('stores of the browser, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('an island is drawn with their first values', async () => {
+    app = bothServers('duoryn-stores', STORE_FILES)
+    const both = await app.serve('stores', '')
+    const alone = await got(both.alone, '/')
+    expect(alone.body).toContain('a &lt;b&gt; &amp;')
+    await both.withoutJavaScript(async () => {
+      expect(await got(both.duo, '/')).toEqual(alone)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('regular expressions, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they find the same in every text', async () => {
+    app = bothServers('duoryn-patterns', PATTERN_FILES)
+    const both = await app.serve('patterns', '')
+    for (const path of PATTERN_PATHS) {
+      const alone = await got(both.alone, path)
+      expect(alone.status, path).toBe(200)
+      expect(await got(both.duo, path), path).toEqual(alone)
+    }
+    // Only an emoji that an expression could cut in two, and a `$` for what was found, need the JavaScript.
+    await both.withoutJavaScript(async () => {
+      for (const path of [
+        '/tests?t=foo',
+        '/parts?t=2.10',
+        '/parts?t=of',
+        '/finds?t=ab12-34%2Ccd',
+        '/uses?t=%C3%89%20%3Cb%3E',
+      ])
+        expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('objects read by any name, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they have the same in the same order', async () => {
+    app = bothServers('duoryn-tables', TABLE_FILES)
+    const both = await app.serve('tables', '')
+    for (const path of [
+      ...TABLE_PATHS,
+      ...INHERITED_PATHS,
+      ...BIG_PATHS,
+      ...BIG_OTHERS,
+      ...GROW_PATHS,
+      ...GROW_OTHERS,
+    ])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of [...TABLE_PATHS, ...BIG_PATHS, ...GROW_PATHS.slice(0, 4)])
+        expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('dates, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they are the same days', async () => {
+    app = bothServers('duoryn-dates', DATE_FILES)
+    const both = await app.serve('dates', '')
+    for (const path of [...DATE_PATHS, ...DATE_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of DATE_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('assertions, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('what is not as they say goes to JavaScript', async () => {
+    app = bothServers('duoryn-claims', CLAIM_FILES)
+    const both = await app.serve('claims', '')
+    for (const path of [...CLAIM_PATHS, ...CLAIM_LIES])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of CLAIM_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('values of several kinds, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they are what they were', async () => {
+    app = bothServers('duoryn-mixed', MIXED_FILES)
+    const both = await app.serve('mixed', '')
+    for (const path of MIXED_PATHS)
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of MIXED_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('objects of another shape, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('nobody sees that they have fewer fields or another order', async () => {
+    app = bothServers('duoryn-loose', LOOSE_FILES)
+    const both = await app.serve('loose', '')
+    for (const path of [...LOOSE_PATHS, ...LOOSE_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of LOOSE_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('numbers for people, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they are written the same way', async () => {
+    app = bothServers('duoryn-numbers', NUMBER_FILES)
+    const both = await app.serve('numbers', '')
+    for (const path of [...NUMBER_PATHS, ...NUMBER_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of NUMBER_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('fyrqo/fmt, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('its functions give the same texts', async () => {
+    app = bothServers('duoryn-fmt', FMT_FILES)
+    const both = await app.serve('fmt', '')
+    for (const path of FMT_PATHS)
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of FMT_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('parts of texts and lists, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('each place gives the same', async () => {
+    app = bothServers('duoryn-texts', TEXT_FILES)
+    const both = await app.serve('texts', '')
+    for (const path of [...TEXT_PATHS, ...EMOJI_PATHS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of TEXT_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('functions for the browser, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('a component sees that it was given one', async () => {
+    app = bothServers('duoryn-handlers', { ...HANDLER_FILES, ...HANDLER_DUORYN })
+    const both = await app.serve('handlers', '')
+    for (const path of HANDLER_OTHERS)
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of HANDLER_PATHS) {
+        const answer = await got(both.duo, path)
+        expect(answer, path).toEqual(await got(both.alone, path))
+        if (/^\/(amounts|given)/.test(path)) expect(answer.body).toContain('Max</button>')
+      }
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('what `Intl` writes, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('numbers, dates and names are as in JavaScript, in every language', async () => {
+    app = bothServers('duoryn-formats', FORMAT_FILES)
+    const both = await app.serve('formats', '')
+    for (const path of [...FORMAT_PATHS, ...FORMAT_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of FORMAT_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('code that asks where it runs, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('no browser is there, and each id is new', async () => {
+    app = bothServers('duoryn-browser', BROWSER_FILES)
+    const both = await app.serve('browser', '')
+    for (const path of [...BROWSER_PATHS, ...BROWSER_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of BROWSER_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+      const id = /[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}/
+      const answers = await Promise.all([1, 2].map(async () => (await got(both.duo, '/ids')).body))
+      for (const answer of answers) {
+        const { id: own, plain, other, same, new: another } = JSON.parse(answer)
+        expect([own, other]).toEqual([
+          expect.stringMatching(new RegExp(`^${id.source}$`)),
+          expect.stringMatching(new RegExp(`^a-${id.source}$`)),
+        ])
+        expect([plain.length, same, another]).toEqual([32, true, true])
+      }
+      expect(answers[0]).not.toBe(answers[1])
+      const made = await got(both.duo, '/ids', { method: 'POST' })
+      expect([made.status, made.body]).toEqual([201, expect.stringMatching(id)])
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('Map and Set, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they have the same in the same order', async () => {
+    app = bothServers('duoryn-keyed', KEYED_FILES)
+    const both = await app.serve('keyed', '')
+    for (const path of [...KEYED_PATHS, ...KEYED_OTHERS])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of KEYED_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('fields with a value, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('the same options are selected', async () => {
+    app = bothServers('duoryn-forms', FORM_FILES)
+    const both = await app.serve('forms', '')
+    for (const path of FORM_PATHS)
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of FORM_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('functions with type parameters, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('there is one for each type', async () => {
+    app = bothServers('duoryn-generics', GENERIC_FILES)
+    const both = await app.serve('generics', '')
+    for (const path of GENERIC_PATHS)
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      for (const path of GENERIC_PATHS) expect((await got(both.duo, path)).status, path).toBe(200)
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('functions that are values, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  test('they draw and work out the same', async () => {
+    app = bothServers('duoryn-functions', FUNCTION_FILES)
+    const both = await app.serve('functions', '')
+    const alone = await Promise.all(FUNCTION_PATHS.map((path) => got(both.alone, path)))
+    expect(alone.every(({ status }) => status === 200)).toBe(true)
+    // A page whose function throws is the page of the error, which the JavaScript makes.
+    const failed = await got(both.alone, '/?n=6')
+    expect([failed.status, await got(both.duo, '/?n=6')]).toEqual([500, failed])
+    await both.withoutJavaScript(async () => {
+      for (const [i, one] of alone.entries()) {
+        const path = FUNCTION_PATHS[i] ?? ''
+        expect(await got(both.duo, path), path).toEqual(one)
+      }
+    })
+  }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)(
+  'constants that only JavaScript works out, in a server in Duoryn',
+  () => {
+    let app: ReturnType<typeof bothServers>
+    let both: Both
+    beforeAll(async () => {
+      app = bothServers('duoryn-given', GIVEN_FILES)
+      both = await app.serve('given', '')
+    }, 600_000)
+    afterAll(() => app?.end())
+
+    test('the program has them from the start', async () => {
+      const paths = ['/', '/api/chain', '/api/empty']
+      const alone = await Promise.all(paths.map((path) => got(both.alone, path)))
+      expect(alone[1]?.body).toContain('"labels":["a","b"]')
+      await both.withoutJavaScript(async () => {
+        expect(await Promise.all(paths.map((path) => got(both.duo, path)))).toEqual(alone)
+      })
+    })
+
+    test('the JavaScript answers what JSON has no text for, and what the app changes', async () => {
+      for (const path of ['/api/odd', '/api/date', '/api/note'])
+        expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+      expect(both.log).toContain('`seen.push()` changes the list')
+    })
+  },
+)
 
 describe.skipIf(!hasDuoryn)('an app with public variables, in a server in Duoryn', () => {
   let app: ReturnType<typeof bothServers>

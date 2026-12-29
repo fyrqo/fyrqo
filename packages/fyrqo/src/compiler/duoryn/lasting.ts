@@ -17,9 +17,9 @@ const LONGEST = 50_000
  */
 const SHORT = new Set(
   `Ok Err Some None emptyList getOr toFloat toInt floor ceil abs max min floatText intText toJson join
-  js_number js_flag js_true js_sure js_never js_fixed js_round js_trunc js_sign js_rest js_max js_min js_integer js_json
+  js_number js_flag js_true js_sure js_either js_never js_fixed js_round js_trunc js_sign js_rest js_max js_min js_integer js_json
   jsonAnswer textAnswer emptyAnswer redirected failure withHeaders madeFor nothingGiven setHeader setCookie thrownFor
-  askedParam askedQuery askedHeader askedCookie wholeNumber sentHeader withHeader withMore withoutHeader inPlaceOf ownOnly
+  askedParam askedQuery askedQueries askedHeader askedCookie wholeNumber sentHeader withHeader withMore withoutHeader inPlaceOf ownOnly
   headerBytes asBytes unixMillis monotonicNanos`.split(/\s+/),
 )
 

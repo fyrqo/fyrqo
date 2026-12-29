@@ -33,32 +33,41 @@ const iterator =
 
 /** The methods without a callback. `print.ts` writes a loop for the others. */
 const PRINT: Readonly<Record<Exclude<MethodName, Way>, Print>> = {
+  at: (v, [at = U]) => `${v}.item_at(&${at})`,
+  charAt: (v, [at = U]) => `${v}.char_at(&${at})`,
   concat: (v, args) =>
     args.length
       ? args.reduce((all, one) => `${all}.concat(&${one})`, v)
       : `${v}.slice(&${U}, &${U})`,
   endsWith: holds('ends_with'),
   entries: iterator('entries'),
+  flat: plain('flat'),
   includes: (v, [what = U, from]) =>
     bool(from ? `${v}.includes_from(&${what}, &${from})` : `${v}.includes(&${what})`),
   indexOf: (v, [what = U, from]) =>
     from ? `${v}.index_of_from(&${what}, &${from})` : `${v}.index_of(&${what})`,
   join: (v, [between = U]) => `${v}.join(&${between})`,
   keys: iterator('keys'),
+  lastIndexOf: (v, [what = U]) => `${v}.last_index_of(&${what})`,
   padEnd: pads('try_pad_end'),
   padStart: pads('try_pad_start'),
   repeat: (v, [times = U]) => `${v}.try_repeat(&${times})?`,
+  replace: (v, [what = U, by = U]) => `${v}.replace_first(&${what}, &${by})`,
   replaceAll: (v, [what = U, by = U]) => `${v}.replace_all(&${what}, &${by})`,
   reverse: plain('reverse'),
   slice: (v, [start = U, end = U]) => `${v}.slice(&${start}, &${end})`,
   // Throws, where JavaScript gives halves of a character, for an empty separator only known when it runs.
   split: (_value, [by = U, limit = U], ref) => `fyrqo::js::split(${ref}, &${by}, &${limit})?`,
   startsWith: holds('starts_with'),
+  substring: (v, [a = U, b = U]) => `${v}.substring(&${a}, &${b})`,
   toFixed: (v, [digits = U]) => `${v}.try_to_fixed(&${digits})?`,
   toLowerCase: plain('to_lower_case'),
+  toReversed: plain('reverse'),
   toString: (_value, _args, ref) => `fyrqo::js::string(${ref})`,
   toUpperCase: plain('to_upper_case'),
   trim: plain('trim'),
+  trimEnd: plain('trim_end'),
+  trimStart: plain('trim_start'),
   values: iterator('values'),
 }
 

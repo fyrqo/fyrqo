@@ -159,3 +159,12 @@ export function isPlain(node: Node, scope: Scope): boolean {
       return false
   }
 }
+
+/** Whether evaluating `node` twice gives the same, for a target whose objects have no getters: `row.kind`. */
+export function isSteady(node: Node, scope: Scope): boolean {
+  const e = unwrapTs(node)
+  if (e.type === 'MemberExpression') return !e.computed && isSteady(e.object, scope)
+  if (e.type === 'TemplateLiteral') return e.expressions.every((n: Node) => isSteady(n, scope))
+  if (e.type === 'BinaryExpression') return isSteady(e.left, scope) && isSteady(e.right, scope)
+  return isPlain(e, scope)
+}

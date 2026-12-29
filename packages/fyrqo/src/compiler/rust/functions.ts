@@ -1,4 +1,6 @@
 /** The Rust functions made of an app's own functions. */
+import { unwrapTs, walk } from '../ast.ts'
+import { patternNames } from '../routes.ts'
 import type { Body, Fn, Step } from '../targets/form.ts'
 import { EXIT } from './answers.ts'
 import { type About, type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
@@ -34,6 +36,28 @@ export function plainFn(
   ]
 }
 
+/** What the code of `fn` gives another value. */
+function assignedIn(fn: Node): ReadonlySet<string> {
+  const names = new Set<string>()
+  walk(fn, (node: Node) => {
+    const to = node.type === 'AssignmentExpression' ? node.left : undefined
+    const target = node.type === 'UpdateExpression' ? node.argument : to
+    if (target) for (const name of patternNames(unwrapTs(target), [])) names.add(name)
+    return true
+  })
+  return names
+}
+
+/** What is known of each parameter of `fn`: one that its code gives another value is like a `let`. */
+export function paramsOf(fn: Node): readonly { param: Node; about: Pick<About, 'mutable'> }[] {
+  const list: Node[] = fn.params
+  const assigned = list.length ? assignedIn(fn) : new Set<string>()
+  return list.map((param) => {
+    const mutable = patternNames(param, []).some((name) => assigned.has(name))
+    return { param, about: mutable ? { mutable } : {} }
+  })
+}
+
 /** What a function of the app means. */
 export function functionOf(
   ctx: EmitContext,
@@ -52,7 +76,9 @@ export function functionOf(
   const inner = scope.child()
   if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx', app: runs.ctx === 'app' })
   const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
-  const takes = list.flatMap((p, i) => em.bind(p, param(`p${i}`), inner, i === 0 ? about : {}))
+  const takes = paramsOf(fn).flatMap((p, i) =>
+    em.bind(p.param, param(`p${i}`), inner, { ...(i === 0 ? about : {}), ...p.about }),
+  )
   return { name, params, body: bodyOf(em, fn, inner, takes), waits: async, at: fn.start }
 }
 

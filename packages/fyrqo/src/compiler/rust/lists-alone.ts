@@ -1,16 +1,20 @@
 /**
- * Lists that grow in place: `const out: string[] = []; for (const row of rows) out.push(line(row))`. A target whose
- * lists are values gives a copy where JavaScript gives the list itself, and a later `push` would show in one of the two.
- * So a list may grow as long as nobody but its own variable has it.
+ * Lists and objects that change in place: `const out: string[] = []; for (const row of rows) out.push(line(row))`, and
+ * `sums[row.kind] = …`. A target whose lists are values gives a copy where JavaScript gives the list itself, and a later
+ * `push` would show in one of the two. So one may change as long as nobody but its own variable has it.
  */
 import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
 import { isMethod } from '../targets/methods.ts'
 import { inModule, refused } from '../targets/rule.ts'
+import { madeBy } from './collections.ts'
+import { CHANGING } from './later.ts'
 import { LOOPS } from './nodes.ts'
 
 /** What adds to a list, and where. */
 export const GROWS: ReadonlySet<string> = new Set(['push', 'unshift'])
+/** What puts the items of a list in another order. */
+export const ORDERS: ReadonlySet<string> = new Set(['reverse', 'sort'])
 /** What changes a list in another way. */
 const CHANGES: ReadonlySet<string> = new Set([
   'copyWithin',
@@ -29,6 +33,15 @@ export const GROWING = refused(
   ),
   (name: string, method: string) =>
     `\`${name}.${method}()\` changes the list for everybody who has it, and here each one has a copy. It works on a list that is made in the same block, as in \`const ${name}: string[] = []\`, as a statement of its own, and before the list is given to something else.`,
+)
+
+export const ENTERING = refused(
+  'changing a `Map` or a `Set` that something else has too',
+  inModule(
+    'export function f(xs: number[]) {\n  const a = new Set(xs)\n  const b = a\n  a.add(1)\n  return a.size + b.size\n}',
+  ),
+  (name: string, method: string) =>
+    `\`${name}.${method}()\` changes what is in it for everybody who has it, and here each one has a copy. It works on one that is made in the same block with \`new\`, as a statement of its own, and before it is given to something else.`,
 )
 
 /** The nodes around a use of a name, the outermost first, and the use as the last one. */
@@ -74,6 +87,91 @@ function methodOn(path: Path): { method: string; call: AnyNode; at: number } | u
   return { method, call, at: path.indexOf(call) }
 }
 
+/** Something that becomes a part of a list or an object, by the name `part` where that is written. */
+interface Given {
+  readonly part: string | undefined
+  readonly value: AnyNode
+}
+
+/** What is in an object literal, or what gives it. */
+function partsOf(init: AnyNode): Given[] {
+  const object = unwrapTs(init)
+  if (object.type !== 'ObjectExpression' || !Array.isArray(object.properties))
+    return [{ part: undefined, value: object }]
+  return object.properties.filter(isNode).map((one) => ({
+    part: one.computed === true ? undefined : partName(one.key),
+    value: asNode(one.value) ?? one,
+  }))
+}
+
+const partName = (key: unknown): string | undefined => {
+  const node = asNode(key)
+  return node?.type === 'Literal' ? String(node.value) : nameOf(node)
+}
+
+/** The name in `sums.all`, or `undefined` for one that is worked out. */
+const partIn = (member: AnyNode): string | undefined =>
+  member.computed === true && asNode(member.property)?.type !== 'Literal'
+    ? undefined
+    : partName(member.property)
+
+/** Whether two names may be the same. */
+const mayBe = (a: string | undefined, b: string | undefined): boolean =>
+  a === undefined || b === undefined || a === b
+
+/** What a use changes in a list or an object. */
+interface Change {
+  readonly node: AnyNode
+  readonly at: number
+  /** The name of the part that it changes, where that is written. */
+  readonly part?: string | undefined
+  /** It changes a list that is in it, which must be there alone as well. */
+  readonly inside?: boolean
+  /** What becomes a part of it. */
+  readonly gives?: AnyNode | undefined
+  /** It gives the list as well, which the function ends with: `return rows.sort(newest)`. */
+  readonly last?: boolean
+}
+
+/** `sums[kind] = 1`, `sums.all += 1`, `(byKind[kind] ??= []).push(row)` and `byKind[kind].push(row)`. */
+function partSet(path: Path): Change | undefined {
+  const outer = path
+    .slice(0, -1)
+    .filter((node) => !isWrapper(node) && node.type !== 'ChainExpression')
+  const [part, parent] = [outer.at(-1), outer.at(-2)]
+  if (part?.type !== 'MemberExpression' || !parent) return undefined
+  const isPart = (node: unknown): boolean => {
+    const of = asNode(node)
+    return !!of && unwrapTs(of) === part
+  }
+  const use = path.at(-1)
+  const object = asNode(part.object)
+  if (!object || unwrapTs(object) !== use) return undefined
+  const sets = parent.type === 'AssignmentExpression' && isPart(parent.left)
+  const node =
+    sets || (parent.type === 'UpdateExpression' && isPart(parent.argument)) ? parent : undefined
+  const gives = sets ? asNode(parent.right) : undefined
+  // The list in it that grows, behind what may have made it.
+  const [member, call] = node ? outer.slice(-4, -2).reverse() : outer.slice(-3, -1).reverse()
+  const grows =
+    member?.type === 'MemberExpression' &&
+    !member.computed &&
+    GROWS.has(nameOf(member.property) ?? '')
+  if (grows && call?.type === 'CallExpression' && asNode(call.callee) === member)
+    return { node: call, at: path.indexOf(call), part: partIn(part), inside: true, gives }
+  return node && { node, at: path.indexOf(node), part: partIn(part), gives }
+}
+
+/** What the use at the end of `path` changes in what it names. */
+function changeOf(path: Path, isKeyed: boolean): Change | undefined {
+  const called = methodOn(path)
+  if (called && (isKeyed ? CHANGING : GROWS).has(called.method))
+    return { node: called.call, at: called.at }
+  if (called && !isKeyed && ORDERS.has(called.method))
+    return { node: called.call, at: called.at, last: ends(path) }
+  return partSet(path)
+}
+
 /** Whether nothing takes the value of the node at `at`: a statement, or all of what `forEach` calls. */
 function isStatement(path: Path, at: number): boolean {
   const [around, above] = [path[at - 1], path[at - 2]]
@@ -113,6 +211,11 @@ function reads(path: Path, grown: readonly AnyNode[]): boolean {
     case 'TemplateLiteral':
     case 'UnaryExpression':
       return true
+    // It has a copy of what is in the other one.
+    case 'NewExpression':
+      return madeBy(parent, { get: () => undefined }) !== undefined && !during(parent)
+    case 'CallExpression':
+      return calledFor(parent) === 'from' && !during(parent)
     case 'BinaryExpression':
       return parent.operator !== '===' && parent.operator !== '!=='
     case 'IfStatement':
@@ -134,6 +237,15 @@ function ends(path: Path): boolean {
   )
 }
 
+/** Whether it asks only how long the list is. */
+function isLength(path: Path): boolean {
+  const [member] = path
+    .slice(0, -1)
+    .filter((node) => !isWrapper(node))
+    .slice(-1)
+  return member?.type === 'MemberExpression' && partIn(member) === 'length'
+}
+
 /** Whether something changes the variable itself, or an item. */
 function isSet(path: Path): boolean {
   const use = path.at(-1)
@@ -144,46 +256,105 @@ function isSet(path: Path): boolean {
   })
 }
 
-/** Whether only its own variable has the list `name` while it grows in `code`, and whether it does. */
-function growsAlone(name: string, code: readonly AnyNode[]): boolean {
+/**
+ * Whether only its own variable, which gets `init` first, has the list or the object `name` while it changes in `code`,
+ * and what does.
+ */
+function growsAlone(
+  name: string,
+  init: AnyNode,
+  code: readonly AnyNode[],
+): readonly Change[] | undefined {
   const uses = usesOf(name, code)
-  if (!uses) return false
+  if (!uses) return undefined
   const grown: AnyNode[] = []
   const others: Path[] = []
+  const changes: Change[] = []
+  const isKeyed = madeBy(init, { get: () => undefined }) !== undefined
   for (const path of uses) {
-    const called = methodOn(path)
-    if (!called || !GROWS.has(called.method)) {
+    const change = changeOf(path, isKeyed)
+    if (!change) {
       others.push(path)
       continue
     }
+    changes.push(change)
     const away = path.some(
       (node, i) => /Function/.test(node.type) && calledFor(path[i - 1]) !== 'forEach',
     )
-    if (away || !isStatement(path, called.at)) return false
-    grown.push(called.call)
+    // Nothing else in what it returns may see the list.
+    const left = change.last ? path.find(({ type }) => type === 'ReturnStatement') : undefined
+    const isOnly = left && uses.every((one) => one === path || !one.includes(left) || isLength(one))
+    if (away || !(isOnly || isStatement(path, change.at))) return undefined
+    grown.push(change.node)
   }
   const last = Math.max(...grown.map(({ end }) => end))
-  return (
+  // A list in it that grows may be nowhere else either: each is made where it is set, and nothing takes one before.
+  const inside = changes.filter((change) => change.inside)
+  const given = [
+    ...changes.flatMap(({ part, gives }) => (gives ? [{ part, value: gives }] : [])),
+    ...partsOf(init),
+  ]
+  const isInside = (part: string | undefined): boolean =>
+    inside.some((one) => mayBe(one.part, part))
+  if (given.some(({ part, value }) => isInside(part) && unwrapTs(value).type !== 'ArrayExpression'))
+    return undefined
+  /** Whether the use takes nothing out of it that a later line changes. */
+  const leaves = (path: Path): boolean => {
+    if (!reads(path, grown)) return false
+    const part = path
+      .slice(0, -1)
+      .filter((node) => !isWrapper(node))
+      .at(-1)
+    if (!inside.length || !part) return true
+    if (part.type !== 'MemberExpression') return false
+    return !isInside(partIn(part)) || reads(path.slice(0, path.indexOf(part) + 1), grown)
+  }
+  const isAlone =
     grown.length > 0 &&
     others.every((path) => {
       if (isSet(path)) return false
-      if (reads(path, grown) || ends(path)) return true
+      if (leaves(path) || ends(path)) return true
       const use = path.at(-1)
       const again = path.some((node) => runsAgain(node) && grown.some((one) => holds(node, one)))
       return !again && !!use && use.start > last
     })
-  )
+  return isAlone ? changes : undefined
 }
 
-/** The declarators of the block `statements` whose list grows and nobody else has meanwhile. */
-export function listsAlone(statements: readonly AnyNode[]): AnyNode[] {
+/** A variable whose list or object changes and nobody else has meanwhile. */
+interface Alone {
+  readonly declarator: AnyNode
+  /** The places that change it. */
+  readonly changes: readonly Change[]
+}
+
+function aloneIn(statements: readonly AnyNode[]): Alone[] {
   return statements.flatMap((s, i) => {
     if (s.type !== 'VariableDeclaration' || !Array.isArray(s.declarations)) return []
     const declarators = s.declarations.filter(isNode)
-    return declarators.filter((d, at) => {
-      const name = isNode(d.id) && d.id.type === 'Identifier' ? nameOf(d.id) : undefined
+    return declarators.flatMap((declarator, at) => {
+      const { id, init } = declarator
+      const name = isNode(id) && id.type === 'Identifier' ? nameOf(id) : undefined
+      if (name === undefined || !isNode(init)) return []
       const after = [...declarators.slice(at + 1), ...statements.slice(i + 1)]
-      return name !== undefined && isNode(d.init) && growsAlone(name, after)
+      const changes = growsAlone(name, init, after)
+      return changes ? [{ declarator, changes }] : []
     })
   })
 }
+
+/** The declarators of the block `statements` whose list or object changes and nobody else has meanwhile. */
+export const listsAlone = (statements: readonly AnyNode[]): AnyNode[] =>
+  aloneIn(statements).map(({ declarator }) => declarator)
+
+/** The calls in the block `statements` that order such a list and give it, as the last that is done with it. */
+export const orderedAlone = (statements: readonly AnyNode[]): AnyNode[] =>
+  aloneIn(statements).flatMap(({ changes }) =>
+    changes.flatMap(({ last, node }) => (last ? [node] : [])),
+  )
+
+/** The calls in the block `statements` that change a list in such an object, which nobody else has either. */
+export const insideAlone = (statements: readonly AnyNode[]): AnyNode[] =>
+  aloneIn(statements).flatMap(({ changes }) =>
+    changes.flatMap(({ inside, node }) => (inside ? [node] : [])),
+  )

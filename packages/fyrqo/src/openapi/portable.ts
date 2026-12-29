@@ -113,6 +113,14 @@ function nonPortableRules(schemas: Record<string, unknown>): string[] {
   )
 }
 
+/** What in these schemas only JavaScript checks, for one line of a build. */
+export function onlyInJavaScript(schemas: Record<string, unknown>): string | undefined {
+  const [rule] = nonPortableRules(schemas)
+  const [pattern] = nonPortablePatterns(schemas)
+  if (rule !== undefined) return `only JavaScript checks a rule of its schema: ${rule}`
+  return pattern && `only JavaScript checks a pattern of its schema: ${pattern.pattern}`
+}
+
 /**
  * The build error for schemas the Rust runtime can't check, keyed by operation, channel or job; `undefined` without
  * one. A TS-only app keeps them: a library checks its own schemas there, and the validator is JavaScript's.

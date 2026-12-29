@@ -246,3 +246,89 @@ export const PUT = (_ctx: Ctx, { body }: { body: Body }) => json({ id: body.id }
   // One that shows a field alone takes whatever else is sent.
   expect(put?.exact).toBeUndefined()
 }, 30_000)
+
+test('a function that is a value has copies of what it reads, and only works something out', async () => {
+  const get = (body: string): string => `export const GET = () => { ${body} }`
+  const made = async (sources: readonly string[]) => {
+    const files = sources.map((source, i): [string, string] => [
+      join(root, `src/routes/api/${i}/+server.ts`),
+      TYPES + SERVER + source,
+    ])
+    return duorynServer(root, new Map(files), async () => [])
+  }
+  const fine = [
+    get('let n = 1; n = 2; const f = (a = 1) => n + a; return json(f() + f(2))'),
+    get('const all: number[] = []; all.push(1); const f = () => all.length; return json(f())'),
+    get('const f = (g: () => number) => g() + 1; return json(f(() => 2))'),
+    get('const f = (n: number): number => n ? f(n - 1) : 0; return json(f(2))'),
+    get('const f = () => m + 1; const m = 2; return json(f())'),
+  ]
+  const good = await made(fine)
+  expect(good.stays).toEqual([])
+  expect(good.endpoints).toHaveLength(fine.length)
+  const bad: [string, RegExp][] = [
+    [get('let n = 1; const f = () => n; n = 2; return json(f())'), /`n` changes after this/],
+    [get('let n = 1; const f = () => { n++ }; f(); return json(n)'), /`n` changes after this/],
+    [
+      get('const all: number[] = []; const f = () => all.length; all.push(1); return json(f())'),
+      /`all.push\(\)` changes the list/,
+    ],
+    ...[
+      'const a = [2, 1]; const b = a; b.sort(); return json(a)',
+      'const a = [2, 1]; return json({ a, b: a.reverse() })',
+      'const a = [2, 1]; const f = () => a[0]; return json([a.reverse(), f()])',
+    ].map((code): [string, RegExp] => [get(code), /of a list that has a name/]),
+    [
+      get('const o = { n: 1 }; const f = () => o.n; o.n = 2; return json(f())'),
+      /changing an object/,
+    ],
+    [get('const f = <T>(a: T): T => a; return json(f(1))'), /one clear type/],
+    [get('const f = (...a: number[]) => a.length; return json(f(1, 2))'), /one clear type|rest/],
+    [
+      get(
+        'const f = (n: number): number => (n ? g(n - 1) : 0); const g = (n: number): number => f(n); return json(f(2))',
+      ),
+      /call each other/,
+    ],
+    [
+      "export const GET = (ctx: Ctx) => { const f = () => { ctx.setHeader('a', 'b'); return 1 }; return json(f()) }",
+      /only work something out/,
+    ],
+    [
+      `export const GET = async () => { const f = async () => { const a = await fetch('https://a.example'); return a.status }; return json(await f()) }`,
+      /one clear type/,
+    ],
+  ]
+  const refused = await made(bad.map(([source]) => source))
+  expect(refused.endpoints).toEqual([])
+  for (const [i, [source, why]] of bad.entries())
+    expect(refused.stays[i]?.reason, source).toMatch(why)
+}, 30_000)
+
+test('a constant that only JavaScript works out is given, unless code of the app may change it', async () => {
+  const chain = `interface Chain { id: number; name: string; tags: string[]; send(to: string): void }
+const made = (): Chain => ({ id: 1, name: 'a', tags: [], send() {} })
+const CHAIN: Chain = [made()].reduce((a) => a)
+`
+  const sources = [
+    'export const GET = () => json({ id: CHAIN.id, name: CHAIN.name })',
+    'export const GET = () => { CHAIN.id = 2; return json({ id: CHAIN.id }) }',
+    'const other = (c: Chain) => { c.id++ }\nother(CHAIN)\nexport const GET = () => json({ id: CHAIN.id })',
+    'const same = CHAIN\nsame.id = 3\nexport const GET = () => json({ id: CHAIN.id })',
+    'const add = (list: string[]) => { list.push("x") }\nadd(CHAIN.tags)\nexport const GET = () => json({ tags: CHAIN.tags })',
+    'const set = (o: { [name: string]: unknown }, k: string) => { o[k] = 1 }\nset(CHAIN as never, "id")\nexport const GET = () => json({ id: CHAIN.id })',
+  ]
+  // Each alone, since a change counts for every constant that has the look of what is changed.
+  for (const [i, source] of sources.entries())
+    for (const gives of [true, false]) {
+      const file = join(root, `src/routes/api/${i}/+server.ts`)
+      const text = TYPES + SERVER + chain + source
+      const made = await duorynServer(root, new Map([[file, text]]), async () => [], undefined, {
+        gives,
+      })
+      expect([i, gives, made.endpoints.length]).toEqual([i, gives, i === 0 && gives ? 1 : 0])
+      expect(made.given.map(({ name, fields }) => [name, ...fields].join('.'))).toEqual(
+        i === 0 && gives ? ['CHAIN.id', 'CHAIN.name'] : [],
+      )
+    }
+}, 60_000)

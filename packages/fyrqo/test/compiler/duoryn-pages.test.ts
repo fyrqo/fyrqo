@@ -153,6 +153,15 @@ test('a page that needs more stays JavaScript, with the line and the reason', as
       'import { Image } from \'fyrqo\'\nexport default () => <Image src="/a.png" alt="" />',
       /^2: /,
     ],
+    'a local function without a form that the page calls through another one': [
+      `export default () => {
+  const less = (t: string): string => (t ? more(t.slice(1)) : '')
+  const more = (t: string): string => less(t)
+  const last = (t: string): string => less(t) + '!'
+  return <b onClick={() => last('b')}>{last('a')}</b>
+}`,
+      /^3: .*functions in another one that call each other/,
+    ],
     'the text of an element': [page('<b title={String(<i>1</i>)}>x</b>'), /^2: /],
     'a redirect that something catches': [
       `import { redirect } from 'fyrqo/server'
@@ -170,6 +179,18 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
 const setting = (name: string, value: string): string =>
   `export const loader = (ctx: RequestContext) => { ctx.setHeader('${name}', '${value}'); return { a: 1 } }
 export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`
+
+test('a local function without a form does not matter when only code for the browser calls it', async () => {
+  const [made] = await pages([
+    `export default () => {
+  const less = (t: string): string => (t ? more(t.slice(1)) : '')
+  const more = (t: string): string => less(t)
+  const last = (t: string): string => less(t) + '!'
+  return <b onClick={() => last('b')}>a</b>
+}`,
+  ])
+  expect(made?.why).toBeUndefined()
+}, 30_000)
 
 test('with `security.report`, only what can change no script and no compared header is compiled', async () => {
   const compared = new Set(['x-frame-options'])

@@ -1,9 +1,11 @@
 /** The checks of `route()` schemas in Duoryn, made from the same description as those in JavaScript and Rust. */
-import { text } from '#compiler/duoryn'
+import { fits, isShort, text } from '#compiler/duoryn'
 import type * as Defaults from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
 import { formats, isData } from '#openapi/portable'
 import { type CheckNode, type Limit, NONE, NOT_ONE, NOTHING } from './validator-nodes.ts'
+
+export { fits }
 
 /** The constant of `server.duo` with this number. It has the name of the default, which `scripts/gen-defaults.ts` checks. */
 const MOST: keyof typeof Defaults = 'SCHEMA_MAX_ISSUES'
@@ -64,23 +66,13 @@ export function patternsOf({ pattern, format }: CheckNode): { source: string; me
   ]
 }
 
-/** That the Text `value` matches. The program prepares a pattern that is written out once. */
-export const fits = (source: string, value: string): string =>
-  `matches(pattern(${text(source)}), ${value})`
-
-/** The most steps that all repetitions of a pattern may come to. Duoryn takes 10,000 of its own kind, some more to a sign. */
-const STEPS = 2000
-
 /**
  * Whether Duoryn's patterns mean the same as JavaScript's with `source`. They do for all that Rust's take too
  * (`patternIssue`), but for what has more steps than they can hold, `(?i:…)`, and halves of a character.
  */
 function isKnown(source: string): boolean {
   if (/\\u[dD][89a-fA-F]|\p{Surrogate}/u.test(source) || /\(\?(?!:|<\w)/.test(source)) return false
-  const times = [...source.matchAll(/\{(\d+)(?:,(\d*))?\}/g)].map(([, least, most]) =>
-    Math.max(1, Number(most || least)),
-  )
-  return times.reduce((all, one) => all * one, source.length) <= STEPS
+  return isShort(source)
 }
 
 /** Whether a schema has no check in Duoryn: one of its parts is a file, or a pattern that Duoryn has not. */

@@ -1,21 +1,38 @@
 /** `JSON.stringify` and the lists of an object's fields in Duoryn, for values whose fields nobody can doubt. */
 
-import { listOf, missing, NEVER, type RecordType, TEXT, type Type } from '../targets/types.ts'
+import {
+  FLAG,
+  listOf,
+  mayLack,
+  missing,
+  NEVER,
+  present,
+  type RecordType,
+  TEXT,
+  type Type,
+  typeText,
+} from '../targets/types.ts'
+import type { Code } from './code.ts'
 import { text } from './names.ts'
-import { made, originOf } from './origin.ts'
-import { type Code, fieldName, type Printer } from './print.ts'
+import { holdsDate, made, originOf } from './origin.ts'
+import type { Printer } from './print.ts'
+import { fieldName } from './record-types.ts'
+import { hrefOf } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { nameText, tableItems, tableKeys } from './tables.ts'
+import { entriesOf } from './tuples.ts'
 import { wholeText } from './whole.ts'
 
 /** An object whose fields are those of its type. */
 function known(p: Printer, code: Code): RecordType {
-  if (code.type.is !== 'record') return p.refuse(DUORYN.builtin('Object.keys()'))
+  if (code.type.is !== 'record' || code.type.tuple) return p.refuse(DUORYN.builtin('Object.keys()'))
   if (!made(code)) p.needsExact()
   return code.type
 }
 
 /** `Object.keys(value)` */
 export function keysOf(p: Printer, code: Code): Code {
+  if (code.type.is === 'table') return tableKeys(p, code)
   const { fields } = known(p, code)
   const names = [...fields].map(([name, type]) => {
     if (missing(type) && missing(type) !== 'null') p.refuse(DUORYN.looseFields(name))
@@ -31,6 +48,12 @@ export function keysOf(p: Printer, code: Code): Code {
 
 /** `Object.values(value)` */
 export function valuesOf(p: Printer, code: Code): Code {
+  if (code.type.is === 'table') {
+    const { of } = code.type
+    const type = listOf(of)
+    p.typed(type)
+    return { code: tableItems(p, code, of, (_, value) => value.code), type, ...originOf(code) }
+  }
   const { fields } = known(p, code)
   keysOf(p, code)
   const of = [...fields.values()].reduce((a, b) => p.both(a, b), NEVER)
@@ -48,13 +71,36 @@ export function valuesOf(p: Printer, code: Code): Code {
   }
 }
 
+/** `Object.hasOwn(value, key)` */
+export function hasName(p: Printer, code: Code, key: Code | undefined): Code {
+  if (!key) return p.refuse(DUORYN.builtin('Object.hasOwn()'))
+  const name = nameText(p, key)
+  const found =
+    code.type.is === 'table'
+      ? `${code.code}.has(${name})`
+      : `${keysOf(p, code).code}.contains(${name})`
+  return { code: found, type: FLAG }
+}
+
+/** `Object.entries(value)` */
+export function entries(p: Printer, code: Code): Code {
+  if (code.type.is === 'table') return entriesOf(p, code, undefined)
+  keysOf(p, code)
+  return entriesOf(p, code, known(p, code))
+}
+
 /** `JSON.stringify(value)` */
 export function json(p: Printer, code: Code): Code {
   // What is `undefined` has no JSON, and gives no text.
   const empty = missing(code.type)
   if (empty && empty !== 'null') p.refuse(DUORYN.mayBeMissing('undefined'))
+  return { code: jsonOfItem(p, code), type: TEXT }
+}
+
+/** The JSON of an item of a list, where `undefined` is `null`. */
+export function jsonOfItem(p: Printer, code: Code): string {
   if (!made(code) && !code.from) p.needsExact()
-  return { code: jsonOf(p, code, []), type: TEXT }
+  return jsonOf(p, code, [])
 }
 
 function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
@@ -69,6 +115,14 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
       return code.whole ? wholeText(code.whole) : p.js('js_json', code.code)
     case 'flag':
       return p.js('js_flag', code.code)
+    case 'address':
+      return `toJson(${hrefOf(code)})`
+    case 'date':
+      return p.js('js_date_json', code.code)
+    case 'mixed':
+      // JavaScript has no JSON for a bigint.
+      if (type.kinds.includes('big')) p.refuse(DUORYN.type(typeText(type)))
+      return p.js('js_mixed_json', code.code)
     case 'nothing':
       return p.after(code.code, '"null"')
     case 'maybe':
@@ -81,6 +135,8 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
     }
     case 'record':
       return jsonRecord(p, code, type, around)
+    case 'table':
+      return jsonTable(p, code, type.of, around)
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     default:
@@ -92,6 +148,14 @@ function jsonRecord(p: Printer, code: Code, type: RecordType, around: readonly T
   // A type that holds itself has no end that could be written out.
   if (around.includes(type)) p.refuse(DUORYN.type('an object that holds others of its own type'))
   const all = p.fresh('all')
+  if (type.tuple) {
+    const items = [...type.fields].map(([name, of]) => {
+      const own: Code = { code: `${all}.${fieldName(name)}`, type: of }
+      // As in a list: `undefined` is `null` there.
+      return jsonOf(p, own, [...around, type])
+    })
+    return p.block([`let ${all} = ${code.code}`], `("[" + ${items.join(' + "," + ')} + "]")`)
+  }
   const fields = [...type.fields].map(([name, of]): [string, Code] => [
     name,
     { code: `${all}.${fieldName(name)}`, type: of },
@@ -99,29 +163,48 @@ function jsonRecord(p: Printer, code: Code, type: RecordType, around: readonly T
   return p.block([`let ${all} = ${code.code}`], jsonFields(p, fields, [...around, type]))
 }
 
+function jsonTable(p: Printer, code: Code, of: Type, around: readonly Type[]): string {
+  const isLoose = mayLack(of)
+  const items = tableItems(p, code, of, (name, own) => {
+    const shown = (value: Code): string => `(toJson(${name}) + ":" + ${jsonOf(p, value, around)})`
+    return isLoose ? p.which(own, shown, '""') : shown(own)
+  })
+  const part = p.fresh('part')
+  const there = isLoose ? `.filter(${part} => ${part} != "")` : ''
+  return `("{" + ${items}${there}.join(",") + "}")`
+}
+
+/** JSON has nothing of a function. */
+const isFunction = (type: Type): boolean =>
+  present(type).is === 'function' && missing(type) !== 'null' && missing(type) !== 'either'
+
 /** The JSON of an object with these fields. */
 function jsonFields(
   p: Printer,
   fields: readonly (readonly [string, Code])[],
   around: readonly Type[],
 ): string {
-  const parts = fields.map(([name, own]) => {
-    const empty = missing(own.type)
-    if (empty === 'either') p.refuse(DUORYN.whichMissing())
+  const shownFields = fields.filter(([, { type }]) => !isFunction(type))
+  const parts = shownFields.map(([name, own]) => {
+    if (own.type.is === 'nothing' && own.type.empty === 'either') p.refuse(DUORYN.whichMissing())
     const shown = (value: Code): string =>
       `(${text(`${JSON.stringify(name)}:`)} + ${jsonOf(p, value, around)})`
-    if (empty !== 'undefined') return shown(own)
-    return own.type.is === 'nothing' ? '""' : p.match(own, shown, '""')
+    if (!mayLack(own.type)) return shown(own)
+    return own.type.is === 'nothing' ? '""' : p.which(own, shown, '""')
   })
-  const loose = fields.some(([, { type }]) => missing(type) === 'undefined')
+  const loose = shownFields.some(([, { type }]) => mayLack(type))
   const part = p.fresh('part')
   const there = loose ? `.filter(${part} => ${part} != "")` : ''
   const list = parts.length ? `[${parts.join(', ')}]${there}.join(",")` : '""'
   return `("{" + ${list} + "}")`
 }
 
-/** The JSON of an object that is nowhere but in its JSON, so that each field may have a type of its own. */
+/** The JSON of the props of an island, so that each field may have a type of its own. */
 export function jsonOfFields(p: Printer, fields: readonly (readonly [string, Code])[]): string {
-  for (const [, code] of fields) if (!made(code) && !code.from) p.needsExact()
+  for (const [, code] of fields) {
+    // The browser gets a `Date` as one, which JSON has none of.
+    if (holdsDate(code.type)) p.refuse(DUORYN.type('a `Date` in the props of an island'))
+    if (!made(code) && !code.from) p.needsExact()
+  }
   return jsonFields(p, fields, [])
 }

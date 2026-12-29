@@ -36,3 +36,6 @@ export const text = (value: string): string =>
 /** A list of Texts. */
 export const listText = (all: readonly string[]): string =>
   all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
+
+/** What an endpoint may do, in place of what the functions that it calls need. The generated main writes it. */
+export const ENDPOINT_NEEDS = '@needs@'

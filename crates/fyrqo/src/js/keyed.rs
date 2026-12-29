@@ -40,7 +40,7 @@ impl Hash for Key {
             Value::Html(text) => return text.hash(to),
             Value::Url(url) => return url.href().hash(to),
             // Told apart by `===` alone.
-            Value::Promise(_) => return,
+            Value::Promise(_) | Value::Function => return,
             Value::Array(of) => Arc::as_ptr(of).cast(),
             Value::Object(of) => Arc::as_ptr(of).cast(),
             Value::File(of) => Arc::as_ptr(of).cast(),

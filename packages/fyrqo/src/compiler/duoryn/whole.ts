@@ -6,8 +6,9 @@
 
 import type { Comparison, MathOperator, Step, Value } from '../targets/form.ts'
 import { NUMBER } from '../targets/types.ts'
+import type { Code } from './code.ts'
 import { number } from './names.ts'
-import type { Code, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 
 /** What code writes down. It leaves room for all that a program can count in years. */
 const LARGEST = 2 ** 32

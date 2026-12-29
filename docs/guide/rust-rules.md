@@ -71,7 +71,6 @@ Not compiled:
 | Functions of a JavaScript engine | `const a = btoa(text)` | `btoa()` is not available in portable code. Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only). |
 | Timers | `setTimeout(() => load(), 5)` | `setTimeout` is not portable: wait with `await sleep(ms)` from `fyrqo/server`, or do the work in a `rust:` function. |
 | `typeof` of a global that only JavaScript servers have | `const node = typeof process` | `typeof process` is not portable: servers that run JavaScript have `process`, and the Rust server does not. To find a browser, ask for `typeof window`. |
-| The bitwise operators and `void` | `const a = n \| 1` | The `\|` operator is not portable. |
 | Labels and other statements | `outer: { n }` | `LabeledStatement` is not portable. |
 | Optional calls, `f?.()` | `const a = twice?.(n)` | `?.()` is not portable: call the function directly, or check the value it belongs to (`value?.method()`). |
 | Spread arguments | `const a = Math.max(...xs)` | Spread arguments are not portable: pass each one, `f(xs[0], xs[1])`. |
@@ -90,7 +89,6 @@ Not compiled:
 | A statement that does nothing | `n > 2` | Expression statements without effects are not portable. |
 | Changing an object or a list | `o.a = 2` | Mutating objects is not portable: build a new object (`{ ...obj, key: value }`). |
 | Destructuring into variables that exist | `let a = 0; [a] = xs` | This assignment is not portable. |
-| The bitwise assignments | `let a = 1; a \|= 2` | `\|=` is not portable. |
 | An assignment to module state that reads it again |  | Use a simple increment or an app store for a read-modify-write operation. |
 | Other assignments to module state |  | `\|=` is not portable on module state. |
 | Updates of module state that call or wait for something |  | Only pure value transforms are portable in a module read-modify-write. Compute other inputs first or use an app store. |
@@ -101,9 +99,6 @@ Not compiled:
 | `Intl` | `const f = new Intl.NumberFormat('en')` | `new Intl.NumberFormat()` is not portable: `number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes. |
 | `Map` | `const m = [new Map()]` | `new Map()` is not portable: use an object, `o[key]`. |
 | `Object.assign` | `const a = Object.assign({}, o)` | `Object.assign()` is not portable: write `{ ...a, ...b }`. |
-| `Object.freeze` | `const a = Object.freeze(o)` | `Object.freeze()` is not portable: leave it out, as portable code never changes an object (`as const` tells the type checker). |
-| `Object.fromEntries` | `const a = Object.fromEntries(pairs)` | `Object.fromEntries()` is not portable: write `pairs.reduce((o, [key, value]) => ({ ...o, [key]: value }), {})`. |
-| `Object.hasOwn` | `const a = Object.hasOwn(o, 'a')` | `Object.hasOwn()` is not portable: ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`. |
 | `Set` | `const s = [new Set(xs)]` | `new Set()` is not portable: use a list, `xs.includes(x)`. |
 | `URL` | `const u = new URL('https://example.com')` | `new URL()` is not portable: read `ctx.url`, or pass the address on as text. |
 | `crypto` | `const id = crypto.randomUUID()` | `crypto` is not defined in portable code: make it in a `rust:` function. |
@@ -183,12 +178,9 @@ Not compiled:
 | Members of a value from Fyrqo that only JavaScript servers have | `const a = ctx.url.hash` | `hash` of a URL is not portable: the Rust runtime has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams.get(name)`. |
 | A computed member of a value from Fyrqo | `const a = ctx.url[text]` | Read this value by the name of its member: a computed one is not portable. |
 | Passing on what a hook gets |  | `app` can't be passed on: use it where you need it, and pass on what its members give. |
-| `.at()` | `const a = xs.at(-1)` | `.at()` is not portable: read an item by its index: `xs[0]`, `xs[xs.length - 1]`. |
-| `.charAt()` | `const a = text.charAt(0)` | `.charAt()` is not portable: read a character by its index: `text[0]`. |
 | `.copyWithin()` | `const a = xs.copyWithin(0, 1)` | `.copyWithin()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...]`. |
 | `.fill()` | `const a = xs.fill(0)` | `.fill()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.map(() => value)`. |
 | `.findLast()` | `const a = xs.findLast((x) => x > 1)` | `.findLast()` is not portable: search the reversed copy: `[...xs].reverse().find(…)`. |
-| `.flat()` | `const a = xs.flat()` | `.flat()` is not portable: use `xs.flatMap((x) => x)`. |
 | `.forEach()` | `const a = xs.forEach((x) => x)` | `.forEach()` is not portable: use `for (const x of xs) { … }`. |
 | `.getAll()` | `const a = (await ctx.request.formData()).getAll('tag')` | `.getAll()` is not portable: the Rust server keeps the first value of each name, so give every field a name of its own. |
 | `.has()` | `const a = xs.has(1)` | `.has()` is not portable: ask for the value: `form.get(name) !== null`, `xs.includes(x)`. |
@@ -196,19 +188,14 @@ Not compiled:
 | `.pop()` | `const a = xs.pop()` | `.pop()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`. |
 | `.push()` | `const a = xs.push(4)` | `.push()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [...xs, item]`. |
 | `.reduceRight()` | `const a = xs.reduceRight((a, b) => a + b, 0)` | `.reduceRight()` is not portable: reduce the reversed copy: `[...xs].reverse().reduce(…)`. |
-| `.replace()` | `const a = text.replace('a', 'b')` | `.replace()` is not portable: use `replaceAll`, or `split` and `slice` for the first match only. |
 | `.shift()` | `const a = xs.shift()` | `.shift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(1)`, and read the first item as `xs[0]`. |
 | `.sort()` | `const a = xs.sort()` | `.sort()` is not portable: sort in the query that reads the data, or in a `rust:` function. |
 | `.splice()` | `const a = xs.splice(0, 1)` | `.splice()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
-| `.substring()` | `const a = text.substring(1)` | `.substring()` is not portable: use `slice`. |
-| `.substr()` | `const a = text.substr(1)` | `.substr()` is not portable: use `slice`. |
+| `.substr()` | `const a = text.substr(1)` | `.substr()` is not portable: use `slice` or `substring`. |
 | `.toLocaleDateString()` | `const a = o.a.toLocaleDateString()` | `.toLocaleDateString()` is not portable: use `date()` of `fyrqo/fmt`. |
 | `.toLocaleString()` | `const a = n.toLocaleString()` | `.toLocaleString()` is not portable: use `number()` or `date()` of `fyrqo/fmt`. |
-| `.toReversed()` | `const a = xs.toReversed()` | `.toReversed()` is not portable: use `[...xs].reverse()`. |
 | `.toSorted()` | `const a = xs.toSorted()` | `.toSorted()` is not portable: sort in the query that reads the data, or in a `rust:` function. |
 | `.toSpliced()` | `const a = xs.toSpliced(0, 1)` | `.toSpliced()` is not portable: use `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
-| `.trimEnd()` | `const a = text.trimEnd()` | `.trimEnd()` is not portable: use `trim`. |
-| `.trimStart()` | `const a = text.trimStart()` | `.trimStart()` is not portable: use `trim`. |
 | `.unshift()` | `const a = xs.unshift(4)` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
 | `.with()` | `const a = xs.with(0, 4)` | `.with()` is not portable: use `xs.map((x, at) => (at === i ? item : x))`. |
 

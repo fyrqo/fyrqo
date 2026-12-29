@@ -55,6 +55,7 @@ import { restartDelay } from '../workers.ts'
 import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
+import { tellGiven } from './duoryn-given.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
 function publicAddress(opts: Deployed): Address {
@@ -265,6 +266,7 @@ export async function serveDuoryn(
   if (cluster.isWorker && path) {
     const folder = dirname(path)
     tellBegun(app, join(folder, DUORYN_BEGUN))
+    tellGiven(folder)
     const { compress } = opts
     const copies = join(folder, DUORYN_COPIES)
     const packs = compress && {

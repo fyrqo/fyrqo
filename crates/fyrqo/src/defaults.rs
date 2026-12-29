@@ -191,6 +191,7 @@ pub const DUORYN_FILES_PART: u64 = 64;
 pub const DUORYN_FRONT: &str = "fyrqo-front";
 pub const DUORYN_GATE: &str = "FYRQO_FRONT_GATE";
 pub const DUORYN_GATE_INTERVAL: &str = "FYRQO_FRONT_GATE_INTERVAL";
+pub const DUORYN_GIVEN: &str = "given";
 pub const DUORYN_HEAD: u64 = 4_096;
 pub const DUORYN_IDLE: u64 = 30_000;
 pub const DUORYN_KEPT: u64 = 8;

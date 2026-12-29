@@ -1,8 +1,10 @@
 /** Calls to other servers in Duoryn: `fetch` and what is read of its answer. The functions are those of `server/calls.duo`. */
 
 import { FLAG, JSON_TEXT, maybe, NUMBER, RECEIVED, TEXT, type Type } from '../targets/types.ts'
+import { isWritten } from './after.ts'
+import type { Code, Outside } from './code.ts'
 import { text } from './names.ts'
-import type { Code, Outside, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import type { Of } from './values.ts'
@@ -110,9 +112,13 @@ export type Deed =
   | 'looks'
   /** It reads a variable of the environment, which stays the same while the program runs. */
   | 'env'
+  /** It reads a constant that the JavaScript beside the program gave. */
+  | 'given'
+  /** It calls a function that is a value, which may do any of these. */
+  | 'applies'
 
 /** Whether other servers have to do with it. */
-export const isOutside = (deed: Deed): boolean => deed !== 'looks' && deed !== 'env'
+export const isOutside = (deed: Deed): boolean => !/^(looks|env|given|applies)$/.test(deed)
 
 const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
@@ -121,7 +127,10 @@ const ONLY_SOME: ReadonlySet<unknown> = new Set(['session', 'sessionId'])
 
 export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
+  // A new id is another one each time, as the time is.
+  if (op === 'randomId') return 'looks'
   if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
+  if (op === 'apply' || (op === 'matching' && !isWritten(Reflect.get(form, 'by')))) return 'applies'
   if (op === 'fetch') return ASKS.has(String(Reflect.get(form, 'method'))) ? 'asks' : 'sends'
   const part: unknown = Reflect.get(form, 'part')
   if (op === 'request' && part === 'sessionAge') return 'looks'

@@ -32,17 +32,27 @@ const EXPRESSIONS: Record<Kind, string[]> = {
     ...['Math.max($n, $a)', 'Math.min($n, $n, $n)', 'Number($a)', '$b ? $n : $n'],
     ...['parseInt($t, 10)', 'parseInt($a)', 'parseFloat($t)', '$l.length', '$t.length'],
     ...['$l.indexOf($a)', '$t.indexOf($t, $n)', '$l.findIndex($fb)', '$l.reduce($r, $n)'],
+    ...['$l.lastIndexOf($a)', '$t.lastIndexOf($t)'],
   ],
   t: [
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a template in the program
     ...['$t + $a', '$a + $t', '`${$a}-${$n}`', 'String($a)', 'typeof $a', '$n.toFixed(2)'],
     ...['$t.trim()', '$t.toUpperCase()', '$t.toLowerCase()', '$t.slice($n, $n)', '$t.slice($n)'],
-    ...['$t.padStart(4, $t)', '$t.padEnd(5)', '$t.repeat(2)', '$t.replaceAll($t, $t)', '$t[0]'],
+    ...[
+      '$t.padStart(4, $t)',
+      '$t.padEnd(5)',
+      '$t.repeat(2)',
+      '$t.replaceAll($t, $t)',
+      '$t.replace($t, $t)',
+      '$t[0]',
+    ],
+    ...['$t.substring($n, $n)', '$t.charAt($n)', '$t.trimStart()', '$t.trimEnd()'],
     ...['$l.join($t)', '$l.join()', '$a.toString()', 'JSON.stringify($a)', '$b ? $t : $t'],
   ],
   l: [
     ...['[$a, $a]', '[...$i, $a, ...$i]', '[...$t.trim()]', '$l.map($fa)', '$l.filter($fb)'],
     ...['$l.flatMap($fl)', '$l.slice($n, $n)', '$l.concat($a, $l)', '[...$i].reverse()'],
+    ...['$l.flat()', '$l.toReversed()'],
     ...["$t.split(',')", "$t.split(',', 2)", 'Object.keys($o)', 'Object.values($o)'],
     ...['Object.entries($a)', '[...$l.entries()]', '[...$l.keys()]', '$b ? $l : $l'],
   ],

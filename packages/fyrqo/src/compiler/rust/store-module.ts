@@ -8,6 +8,7 @@
  */
 
 import { STORE_VERSION } from '#config/defaults'
+import { isNode } from '../ast.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { type EmitContext, Emitter, type Node, rustStr, type Scope, unwrapTs } from './emit.ts'
@@ -21,29 +22,46 @@ import type { StoreMember, StoreShape } from './store.ts'
 const STORE_SOURCES = new Set(['fyrqo/store', '@fyrqo/store'])
 /** Where `signal` and `computed` come from. */
 const REACTIVE_SOURCES = new Set(['fyrqo', '@fyrqo/core', ...STORE_SOURCES])
-/** The name `local` was imported as from one of `sources`, or undefined. */
-function importedName(scan: ModuleScan, local: string, sources: Set<string>): string | undefined {
-  for (const i of scan.imports) {
-    if (!sources.has(i.source)) continue
-    const specs: Node[] = i.node.specifiers ?? []
-    for (const s of specs)
-      if (s.type === 'ImportSpecifier' && s.local.name === local)
-        return String(s.imported.name ?? s.imported.value)
-  }
-  return undefined
+
+/** A file that may define stores, as the scan of a target knows it. */
+export interface StoreFile {
+  readonly file: string
+  readonly source: string
+  /** The name of its module in Rust. */
+  readonly rust: string
+  /** Only the first values of a store matter, as it is read while a page is drawn: nothing there runs an action. */
+  readonly drawn?: true
+  /** What the import `local` is, and from where. */
+  taken(local: string): { source: string; name: string } | undefined
 }
 
+const fileOf = (scan: ModuleScan): StoreFile => ({
+  file: scan.file,
+  source: scan.source,
+  rust: scan.rust,
+  taken: (local) => {
+    for (const { source, node } of scan.imports) {
+      const specs: Node[] = node.specifiers ?? []
+      for (const s of specs)
+        if (s.type === 'ImportSpecifier' && s.local.name === local)
+          return { source, name: String(s.imported.name ?? s.imported.value) }
+    }
+    return undefined
+  },
+})
+
 /** The `fyrqo` function `node` calls (`signal`, `defineStore`…), or undefined. */
-function builtinCalled(scan: ModuleScan, node: Node, sources: Set<string>): string | undefined {
+function builtinCalled(file: StoreFile, node: Node, sources: Set<string>): string | undefined {
   const e = unwrapTs(node)
   if (e.type !== 'CallExpression' || unwrapTs(e.callee).type !== 'Identifier') return undefined
-  return importedName(scan, unwrapTs(e.callee).name, sources)
+  const taken = file.taken(unwrapTs(e.callee).name)
+  return taken && sources.has(taken.source) ? taken.name : undefined
 }
 
 /** `const textSize = preference('textSize', …)`: the preference's name. */
 export function preferenceName(scan: ModuleScan, d: Decl): string | undefined {
   const init = d.kind === 'const' && d.init ? unwrapTs(d.init) : undefined
-  if (!init || builtinCalled(scan, init, STORE_SOURCES) !== 'preference') return undefined
+  if (!init || builtinCalled(fileOf(scan), init, STORE_SOURCES) !== 'preference') return undefined
   const name = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
   if (name?.type !== 'Literal' || typeof name.value !== 'string')
     throw new PortableError(STORES.preferenceName(), scan.file, scan.source, init.start)
@@ -69,13 +87,13 @@ export interface StoreDecl {
   /** `persist.version`: changes from other instances are taken from the same version only. */
   version: number
   /** The first value of each signal (`signal(init)`), and each plain value of the setup, by slot. */
-  slots: { local: string; init: Node | undefined; signal: boolean }[]
+  slots: { local: string; at: number; init: Node | undefined; signal: boolean }[]
   /** The Rust path of its module, and the names of its `Def` and of its setup there. */
   path: string
   def: string
   setup: string
   /** Computeds, getters and actions: the Rust function's name and the JS function it compiles. */
-  fns: { name: string; kind: 'computed' | 'getter' | 'action'; node: Node }[]
+  fns: { name: string; at: number; kind: 'computed' | 'getter' | 'action'; node: Node }[]
   /** The setup's own names, as its functions see them. */
   locals: Map<string, StoreMember>
   /** The signals the store returns: name and slot, in order. */
@@ -89,17 +107,56 @@ const read = new WeakMap<Node, StoreDecl | null>()
 
 /** The store `d` defines (`export const cart = defineStore(…)`), or undefined when it is something else. */
 export function storeOf(scan: ModuleScan, d: Decl): StoreDecl | undefined {
-  const init = d.kind === 'const' && d.init ? unwrapTs(d.init) : undefined
-  if (!init) return undefined
+  return d.kind === 'const' && d.init ? readStore(fileOf(scan), d.name, d.init) : undefined
+}
+
+/** The store that `const name = value` of a file defines, if it is one. */
+export function readStore(file: StoreFile, name: string, value: Node): StoreDecl | undefined {
+  const init = unwrapTs(value)
   const known = read.get(init)
   if (known !== undefined) return known ?? undefined
   const decl =
-    builtinCalled(scan, init, STORE_SOURCES) === 'defineStore' ? analyze(scan, d, init) : null
+    builtinCalled(file, init, STORE_SOURCES) === 'defineStore' ? analyze(file, name, init) : null
   read.set(init, decl)
   return decl ?? undefined
 }
 
-function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
+/** What `held` gives, or why that has no form. */
+function orLost(held: () => StoreMember): StoreMember {
+  try {
+    return held()
+  } catch (error) {
+    if (!(error instanceof PortableError)) throw error
+    return { kind: 'lost', why: error }
+  }
+}
+
+/**
+ * Whether the first value `init` of a name in the setup may change what is in the store: it calls one of the functions of
+ * the setup, or assigns. A function that it makes does so later, but for one that a method such as `map` gets.
+ */
+function changesStore(init: Node, setup: readonly Node[]): boolean {
+  const own = new Set(
+    setup.flatMap((s) => {
+      const made: Node[] = s.type === 'VariableDeclaration' ? s.declarations : []
+      const fns = made.filter((v) => v.init && isFn(unwrapTs(v.init)))
+      return [...(s.type === 'FunctionDeclaration' ? [s] : []), ...fns].map((f) => f.id?.name)
+    }),
+  )
+  const visit = (node: Node, parent: Node): boolean => {
+    const isMethod =
+      parent.type === 'CallExpression' && unwrapTs(parent.callee).type === 'MemberExpression'
+    if (isFn(node) && !isMethod) return false
+    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression') return true
+    if (node.type === 'CallExpression' && own.has(unwrapTs(node.callee).name)) return true
+    return Object.entries(node).some(
+      ([key, child]) => key !== 'parent' && [child].flat().some((n) => isNode(n) && visit(n, node)),
+    )
+  }
+  return visit(init, init)
+}
+
+function analyze(scan: StoreFile, own: string, call: Node): StoreDecl {
   const fail = (n: Node, refusal: Refusal): never => {
     throw new PortableError(refusal, scan.file, scan.source, n.start)
   }
@@ -111,8 +168,8 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
   if (!setup || !isFn(setup)) return fail(setupNode ?? call, STORES.setup())
   if (setup.async) fail(setup, STORES.asyncSetup())
   const path = `super::${scan.rust}`
-  const base = `st_${rustName(d.name, OWN.part)}`
-  const def = `ST_${rustName(d.name)}`
+  const base = `st_${rustName(own, OWN.part)}`
+  const def = `ST_${rustName(own)}`
   const decl: StoreDecl = {
     shape: { id: id.value, def: `${path}::${def}`, members: new Map() },
     path,
@@ -125,29 +182,29 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     fields: [],
   }
   /** Declares `local` (a setup name, or a returned key written in place) from its initializer. */
-  const declare = (local: string, init: Node, prefix: string): StoreMember => {
+  const declare = (local: string, at: number, init: Node, prefix: string): StoreMember => {
     const name = `${base}${OWN.part.text}${prefix}${rustName(local)}`
     const made = builtinCalled(scan, init, REACTIVE_SOURCES)
     if (made === 'signal') {
-      decl.slots.push({ local, init: init.arguments[0], signal: true })
+      decl.slots.push({ local, at, init: init.arguments[0], signal: true })
       return { kind: 'signal', slot: decl.slots.length - 1 }
     }
     if (made === 'computed') {
       const fn = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
       if (!fn || !isFn(fn) || fn.params.length > 0) return fail(init, STORES.computedForm())
-      decl.fns.push({ name, kind: 'computed', node: fn })
+      decl.fns.push({ name, at, kind: 'computed', node: fn })
       return { kind: 'computed', fn: `${path}::${name}` }
     }
     if (made !== undefined) return fail(init, STORES.otherBuiltin(made))
-    if (isFn(init)) return actionOf(local, init, prefix)
+    if (isFn(init)) return actionOf(local, at, init, prefix)
     // Made with the instance, once, and out of reach of `$reset`.
-    decl.slots.push({ local, init, signal: false })
+    decl.slots.push({ local, at, init, signal: false })
     return { kind: 'const', slot: decl.slots.length - 1 }
   }
-  const actionOf = (local: string, fn: Node, prefix: string): StoreMember => {
-    if (fn.async || fn.generator) fail(fn, STORES.asyncAction(local))
+  const actionOf = (local: string, at: number, fn: Node, prefix: string): StoreMember => {
+    if (!scan.drawn && (fn.async || fn.generator)) fail(fn, STORES.asyncAction(local))
     const name = `${base}${OWN.part.text}${prefix}${rustName(local)}`
-    decl.fns.push({ name, kind: 'action', node: fn })
+    decl.fns.push({ name, at, kind: 'action', node: fn })
     return { kind: 'action', fn: `${path}::${name}`, params: fn.params.length }
   }
   const body = setup.body.type === 'FunctionBody' || setup.body.type === 'BlockStatement'
@@ -156,15 +213,22 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     : [{ ...setup.body, type: 'ReturnStatement', argument: setup.body }]
   stmts.forEach((s, i) => {
     if (s.type === 'FunctionDeclaration' && s.id) {
-      decl.locals.set(s.id.name, actionOf(s.id.name, s, 'l_'))
+      decl.locals.set(s.id.name, actionOf(s.id.name, s.id.start, s, 'l_'))
       return
     }
     if (s.type === 'VariableDeclaration') {
-      if (s.kind !== 'const') fail(s, STORES.setupVariable(s.kind))
       const list: Node[] = s.declarations
+      const changes = scan.drawn && list.find((v) => v.init && changesStore(v.init, stmts))
+      if (changes) fail(changes, STORES.setupStatement())
       for (const v of list) {
-        if (v.id.type !== 'Identifier' || !v.init) fail(v, STORES.setupPattern())
-        decl.locals.set(v.id.name, declare(v.id.name, unwrapTs(v.init), 'l_'))
+        const { id, init } = v
+        const held = (): StoreMember => {
+          if (s.kind !== 'const') fail(s, STORES.setupVariable(s.kind))
+          if (id.type !== 'Identifier' || !init) fail(v, STORES.setupPattern())
+          return declare(id.name, id.start, unwrapTs(init), 'l_')
+        }
+        if (scan.drawn && id.type === 'Identifier') decl.locals.set(id.name, orLost(held))
+        else decl.locals.set(id.name, held())
       }
       return
     }
@@ -184,11 +248,14 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
       let m: StoreMember
       if (p.kind === 'get') {
         const name = `${base}${OWN.part.text}g_${rustName(key)}`
-        decl.fns.push({ name, kind: 'getter', node: value })
+        decl.fns.push({ name, at: p.key.start, kind: 'getter', node: value })
         m = { kind: 'getter', fn: `${path}::${name}` }
       } else if (value.type === 'Identifier') {
         m = decl.locals.get(value.name) ?? fail(value, STORES.setupName(value.name))
-      } else m = declare(key, value, 'r_')
+      } else {
+        const held = () => declare(key, p.key.start, value, 'r_')
+        m = scan.drawn ? orLost(held) : held()
+      }
       decl.shape.members.set(key, m)
       if (m.kind === 'signal') decl.fields.push([key, m.slot])
     }

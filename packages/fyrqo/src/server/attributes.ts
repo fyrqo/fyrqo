@@ -30,10 +30,3 @@ export const styleText = (v: object): string =>
     .filter(([, value]) => value != null && value !== false)
     .map(([name, value]) => `${cssProperty(name)}:${value}`)
     .join(';')
-
-/** What an option without a `value` stands for: its text as a browser reads it, white space collapsed. */
-export const optionText = (html: string): string =>
-  unescapeHtml(html.split(/<[^>]*>/).join(''))
-    .split(/[\t\n\f\r ]+/)
-    .filter(Boolean)
-    .join(' ')
