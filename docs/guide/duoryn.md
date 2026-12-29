@@ -203,7 +203,7 @@ export default defineConfig({
 
 `fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints and pages to Duoryn where it can, and those are answered by the program alone. Everything else stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
 
-A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. In an app with rate limits it has those from 6,290,432 on, and with request ids, logs or metrics those from 6,158,336 on. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
+A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. In an app with rate limits it has those from 6,290,432 on, and with request ids, logs, metrics, traces or slow lines those from 6,158,336 on. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 
@@ -335,7 +335,9 @@ The [workers](/docs/deployment#capacity) of the server are the processes with th
 - The headers of one answer take up to 32 KB, its cookies included, and a request body up to 1 GB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
 - `server.limits.connections` counts nothing here.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
-- `telemetry()` keeps all routes in the JavaScript, which traces them. With [`metrics()`](/docs/deployment#health-readiness-and-metrics) the program counts what it answers itself, and a scrape has the counts of both.
+- With [`metrics()`](/docs/deployment#health-readiness-and-metrics) the program counts what it answers itself, and a scrape has the counts of both. More than 500 `buckets` leave all routes to the JavaScript.
+- With [`telemetry()`](/docs/deployment#tracing-opentelemetry) the program makes the span of each answer of its own, and the server that starts it sends them and the counts to the collector. An app that reads `platform.trace` in a route keeps that route in the JavaScript.
+- The line of [`profile.slow`](/docs/deployment#server-timing-and-slow-requests) for an answer of the program names no phases.
 
 ## When it is worth it
 

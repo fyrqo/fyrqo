@@ -14,7 +14,7 @@ const PATH = '/_fyrqo/metrics'
 const APPS: Readonly<Record<string, string>> = {
   'where visitors ask': 'plugins: [metrics()]',
   'with a path, stages and logs of its own':
-    "plugins: [metrics({ path: '/numbers', buckets: [0.000001, 0.5, 60] }), logs(), requestId()]",
+    "plugins: [metrics({ path: '/numbers', buckets: [0.00000001, 0.5, 60] }), logs(), requestId()]",
   'at the address of `server.admin`':
     "server: { admin: { port: ADMIN, host: '127.0.0.1' } }, plugins: [metrics()]",
   'only in a preview': 'plugins: [metrics({ preview: true, production: false })]',

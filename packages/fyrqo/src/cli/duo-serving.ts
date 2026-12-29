@@ -34,6 +34,7 @@ const OF_PROCESS = new Set([
   // The program does them itself (`notesOf`).
   'logs',
   'metrics',
+  'telemetry',
   'perProcess',
   'port',
   'queue',
@@ -77,7 +78,7 @@ export function servingOf(options: object | undefined): {
   packs: Packs | undefined
   /** Who has the token of `profile()` gets the times of a request, from the JavaScript. */
   profiled: boolean
-  /** What it notes of its requests: `requestId()`, `logs()` and `metrics()`. */
+  /** What it notes of its requests: `requestId()`, `logs()`, `metrics()`, `telemetry()` and `profile.slow`. */
   notes: Notes | undefined
 } {
   const set = new Map(setIn(options))
@@ -88,7 +89,6 @@ export function servingOf(options: object | undefined): {
   const buckets = new Map(setIn(set.get('metrics'))).get('buckets')
   if (Array.isArray(buckets) && buckets.length > DUORYN_COUNT_BOUNDS) around.push('metrics.buckets')
   const profile = set.get('profile')
-  if (setIn(profile).some(([name]) => name === 'slow')) around.push('profile.slow')
   return {
     around: around.map((name) => `\`server.${name}\``),
     packs: typeof packs === 'object' ? packs : undefined,

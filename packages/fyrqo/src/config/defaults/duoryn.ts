@@ -38,13 +38,11 @@ export const DUORYN_MARK = '\u0001\n'
 export const DUORYN_MAIN = 'fyrqo-main'
 
 /**
- * `duoryn.workers`: processes of a server in Duoryn that compute at once, so many for each processor of the machine that it
- * runs on, up to `DUORYN_MOST_WORKERS`. More of them only take the processors from each other: with eight for each, a
- * machine with 16 threads gave less than half as many small answers. With fewer than one, the calculations that the gate
- * lets run would hold them all.
+ * `duoryn.workers`: processes of a server in Duoryn that compute at once. Without it one for each processor of the machine
+ * that it runs on, up to `DUORYN_MOST_WORKERS`, and at least so many, also in a container with a part of a processor. More of
+ * them only take the processors from each other: with eight for each, a machine with 16 threads gave less than half as many
+ * small answers. Fewer could all be held by the calculations that the gate lets run.
  */
-export const DUORYN_WORKERS_EACH = 1
-/** At least so many, also in a container with a part of a processor. */
 export const DUORYN_WORKERS_LEAST = 8
 /** How the server that starts the program tells it their number, where the config has none. */
 export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
@@ -151,15 +149,19 @@ export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
 /** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
 export const DUORYN_NOTES = 6_289_920
+/** How the server that starts the program tells it `profile.slow`, in nanoseconds. */
+export const DUORYN_SLOW = 'FYRQO_FRONT_SLOW'
+/** The same for `server.telemetry`: the part of new traces that is recorded, and what begins the line of a span. */
+export const DUORYN_TRACES = 'FYRQO_FRONT_TRACES'
+/** `telemetry.sample` counts in these parts there. */
+export const DUORYN_SAMPLE_PARTS = 1_000_000
 /** The numbers that its processes share for `server.metrics` (`counts.duo`), and how many different answers have a place. */
 export const DUORYN_COUNTS = 6_158_336
 export const DUORYN_COUNT_PLACES = 65_536
 /** The most buckets that the program counts for `server.metrics.buckets`. */
 export const DUORYN_COUNT_BOUNDS = 500
-/** How the server that starts the program tells it what `server.metrics` says: the path, then the bounds in nanoseconds. */
+/** How the server that starts the program tells it what `server.metrics` says (`frontMetrics`). */
 export const DUORYN_METRICS = 'FYRQO_FRONT_METRICS'
-/** In place of the path: a scraper asks the server beside, at the address of `server.admin`. */
-export const DUORYN_METRICS_ELSEWHERE = '-'
 /** The file with its counts, beside the sockets: this and when it started. */
 export const DUORYN_COUNTED = 'counted.'
 /** The milliseconds between two writes of that file where a scraper asks the server beside (`server.admin`). */

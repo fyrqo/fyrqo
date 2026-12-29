@@ -54,6 +54,11 @@ fn whole(n: f64) -> u64 {
     n as u64
 }
 
+/// The requests that a server in `front` answers now.
+pub(crate) fn running(front: &Counts) -> usize {
+    front.get(IN_FLIGHT).copied().map_or(0, |n| usize::try_from(whole(n)).unwrap_or(usize::MAX))
+}
+
 impl State {
     /// With what a server in front has counted.
     fn and(mut self, front: &Counts) -> State {
@@ -126,9 +131,9 @@ impl Metrics {
         s.total += 1;
     }
 
-    /// The counts as they are now.
-    pub fn snapshot(&self) -> Snapshot {
-        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// The counts as they are now, with those of a server in `front`.
+    pub(crate) fn snapshot(&self, front: &Counts) -> Snapshot {
+        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().and(front);
         Snapshot {
             buckets: self.buckets.clone(),
             cumulative: s.hist.clone(),
@@ -156,7 +161,7 @@ impl Metrics {
         front: &Counts,
     ) -> String {
         let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().and(front);
-        let inflight = inflight as u64 + front.get(IN_FLIGHT).copied().map_or(0, whole);
+        let inflight = inflight + running(front);
         let mut out = String::from(
             "# HELP fyrqo_requests_total Requests answered, by method, route and status.\n# TYPE fyrqo_requests_total counter\n",
         );

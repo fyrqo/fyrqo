@@ -1,4 +1,4 @@
-// `requestId()`, `logs()` and `metrics()` for what this program answers itself (`writeLog` in `serve/server.ts`). The server beside it
+// `requestId()`, `logs()`, `metrics()` and `profile.slow` for what this program answers itself (`writeLog` in `serve/server.ts`). The server beside it
 // writes the lines of its own answers.
 use limits
 use server
@@ -73,25 +73,32 @@ fn millis(nanos: Int) -> Text {
     return intText(tenths / 10) + (if tenths % 10 == 0 { "" } else { "." + intText(tenths % 10) })
 }
 
-private fn field(name: Text, value: Text) -> Text { return ",\"" + name + "\":" + toJson(value) }
+fn field(name: Text, value: Text) -> Text { return ",\"" + name + "\":" + toJson(value) }
 
 /// Writes the line of a request that this program has answered. `patterns`: the routes. `format`: `json` or `text`.
-fn logged(format: Text, names: List<Text>, patterns: List<Text>, trust: Trust, id: Text, method: Text, path: Text, status: Int, nanos: Int) uses clock, console, net, workspace {
-    if isElsewhereAnswered() { return }
+fn logged(format: Text, names: List<Text>, patterns: List<Text>, trust: Trust, id: Text, method: Text, path: Text, status: Int, nanos: Int, trace: Text) uses clock, console, net, workspace {
     let target = redacted(path, names)
     if format == "text" {
         print(method + " " + target + " " + intText(status) + " " + millis(nanos) + "ms" + (if id == "" { "" } else { " " + id }))
         return
     }
-    let route = workGet(ROUTE)
     let who = visitor(trust)
+    print(about(patterns, id, method, target, status, nanos) + (if who == "" { "" } else { field("ip", who) }) + field("runtime", "duoryn") + trace + "}")
+}
+
+/// Writes the line of a request that took longer than `profile.slow`. Only the JavaScript knows the phases of one.
+fn loggedSlow(names: List<Text>, patterns: List<Text>, id: Text, method: Text, path: Text, status: Int, nanos: Int) uses clock, console, workspace {
+    eprint("{\"slow\":" + about(patterns, id, method, redacted(path, names), status, nanos) + ",\"phases\":{}" + field("runtime", "duoryn") + "}}")
+}
+
+/// The first fields of both lines.
+private fn about(patterns: List<Text>, id: Text, method: Text, target: Text, status: Int, nanos: Int) -> Text uses clock, workspace {
+    let route = workGet(ROUTE)
     var line = "{\"time\":" + toJson(isoTime(unixMillis()))
     if id != "" { line += field("id", id) }
     line += field("method", method) + field("path", target)
     if route > 0 { line += field("route", patterns[route - 1]) }
-    line += ",\"status\":" + intText(status) + ",\"ms\":" + millis(nanos)
-    if who != "" { line += field("ip", who) }
-    print(line + field("runtime", "duoryn") + "}")
+    return line + ",\"status\":" + intText(status) + ",\"ms\":" + millis(nanos)
 }
 
 /// Writes an error of a route to the log, as `logError` does. `folder`: where the route is in the app. `name`: the header that may bring an id.

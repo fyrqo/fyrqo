@@ -4,7 +4,7 @@
  * flat whatever the traffic. `fyrqo-server` writes the same text.
  */
 import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
-import { type Counts, IN_FLIGHT } from './counts.ts'
+import { type Counts, IN_FLIGHT, SPANS_DROPPED } from './counts.ts'
 import { jobLines } from './job-metrics.ts'
 import { linesLost } from './log.ts'
 
@@ -62,17 +62,7 @@ export class Metrics {
 
   /** The counts as they are now, for the OTLP exporter. */
   snapshot(): MetricsSnapshot {
-    return {
-      buckets: this.buckets,
-      cumulative: [...this.hist],
-      sum: this.sum,
-      total: this.total,
-      requests: [...this.requests].map(([key, n]) => {
-        const { method, status, route } = parts(key)
-        return { method, route, status: Number(status), n }
-      }),
-      isr: ISR_STATES.map((state) => ({ state, n: this.isr.get(state) ?? 0 })),
-    }
+    return snapshotOf(this.counts(0), this.buckets)
   }
 
   /** All of it by name, as the workers of one machine add it up. `spansDropped` is for a server with telemetry. */
@@ -83,7 +73,7 @@ export class Metrics {
       total: this.total,
       'lines lost': linesLost(),
     }
-    if (spansDropped !== undefined) all['spans dropped'] = spansDropped
+    if (spansDropped !== undefined) all[SPANS_DROPPED] = spansDropped
     for (const [key, n] of this.requests) all[`${ANSWERED}${key}`] = n
     for (const [i, n] of this.hist.entries()) all[`bucket ${i}`] = n
     for (const [state, n] of this.isr) all[`isr ${state}`] = n
@@ -127,14 +117,32 @@ export class Metrics {
       '# TYPE fyrqo_log_lines_lost_total counter',
       `fyrqo_log_lines_lost_total ${of('lines lost')}`,
     )
-    if (all['spans dropped'] !== undefined)
+    if (all[SPANS_DROPPED] !== undefined)
       lines.push(
         '# HELP fyrqo_telemetry_spans_dropped_total Spans that never reached the collector.',
         '# TYPE fyrqo_telemetry_spans_dropped_total counter',
-        `fyrqo_telemetry_spans_dropped_total ${of('spans dropped')}`,
+        `fyrqo_telemetry_spans_dropped_total ${of(SPANS_DROPPED)}`,
       )
     lines.push(...jobLines(all, label))
     return `${lines.join('\n')}\n`
+  }
+}
+
+/** What `counts` say, for the OTLP exporter. */
+export function snapshotOf(counts: Counts, buckets: readonly number[]): MetricsSnapshot {
+  const of = (name: string): number => counts[name] ?? 0
+  return {
+    buckets,
+    cumulative: buckets.map((_, i) => of(`bucket ${i}`)),
+    sum: of('seconds'),
+    total: of('total'),
+    requests: Object.entries(counts)
+      .filter(([name]) => name.startsWith(ANSWERED))
+      .map(([name, n]) => {
+        const { method, status, route } = parts(name.slice(ANSWERED.length))
+        return { method, route, status: Number(status), n }
+      }),
+    isr: ISR_STATES.map((state) => ({ state, n: of(`isr ${state}`) })),
   }
 }
 

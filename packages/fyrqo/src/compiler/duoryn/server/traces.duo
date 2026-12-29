@@ -1,0 +1,78 @@
+// `telemetry()` for what this program answers itself (`config/trace.ts` and `spanOf` in `serve/finishing.ts`). What started
+// it sends the spans to the collector.
+use limits
+use logs
+use server
+use time
+
+/// Numbers of the process that has the request, behind those of `logs.duo`.
+private const DUORYN_NOTES = 6289920
+/// 1: this trace is recorded.
+private const SAMPLED = DUORYN_NOTES + 64
+/// When the request came, in Unix milliseconds.
+private const BEGAN = DUORYN_NOTES + 65
+/// 1: the caller has a span, which this one belongs to.
+private const CALLED = DUORYN_NOTES + 66
+/// The IDs of the trace, of the span and of the caller's: 64 characters.
+private const IDS = DUORYN_NOTES + 67
+/// The longest text of a span, in UTF-16 units.
+private const OTLP_TEXT = 512
+/// `telemetry.sample` counts in these parts.
+private const DUORYN_SAMPLE_PARTS = 1000000
+
+private fn madeId(size: Int) -> Text uses random { return hexText(randomBytes(size).getOr(bytes(size))) }
+
+private fn isDrawn(sample: Int) -> Bool uses random {
+    if sample >= DUORYN_SAMPLE_PARTS { return true }
+    var number = 0
+    for one in randomBytes(4).getOr(bytes(4, 255)) { number = number * 256 + one }
+    return number % DUORYN_SAMPLE_PARTS < sample
+}
+
+/// The trace of the request that comes: the caller's (`traceparent`), or a new one, of which `sample` parts are recorded.
+fn traced(sample: Int) uses clock, net, random, workspace {
+    let parent = traceParts(askedHeader("traceparent").getOr(""))
+    let isCalled = parent.len > 0
+    let isRecorded = if isCalled { "13579bdf".contains(parent[3].slice(1, 2)) } else { isDrawn(sample) }
+    workSet(SAMPLED, if isRecorded { 1 } else { 0 })
+    workSet(BEGAN, unixMillis())
+    workSet(CALLED, if isCalled { 1 } else { 0 })
+    let ids = (if isCalled { parent[1] } else { madeId(16) }) + madeId(8) + (if isCalled { parent[2] } else { "0000000000000000" })
+    workStore(IDS, ids.asBytes())
+}
+
+/// The text as far as a span has it. A longer line than 4 KiB could be written into by another process.
+private fn short(text: Text) -> Text {
+    if text.len <= OTLP_TEXT { return text }
+    let data = text.asBytes()
+    var units = 0
+    for at in 0..data.len {
+        // The first byte of a letter. One of four bytes counts twice.
+        if data[at] < 128 || data[at] > 191 { units += if data[at] > 239 { 2 } else { 1 } }
+        if units > OTLP_TEXT { return text.slice(0, at) }
+    }
+    return text
+}
+
+private fn ids(from: Int, to: Int) -> Text uses workspace { return lossyText(workBytes(IDS, 64)).slice(from, to) }
+
+/// The IDs of the trace and the span, for a line of the log.
+fn traceFields() -> Text uses workspace { return ",\"traceId\":\"" + ids(0, 32) + "\",\"spanId\":\"" + ids(32, 48) + "\"" }
+
+/// Writes the span of a request that this program has answered. Its path goes without the search, which can hold secrets. `mark`: what only this program and its starter know.
+fn spanned(mark: Text, patterns: List<Text>, trust: Trust, method: Text, path: Text, status: Int, nanos: Int) uses console, net, workspace {
+    if workGet(SAMPLED) == 0 { return }
+    let route = if takenRoute() > 0 { patterns[takenRoute() - 1] } else { "" }
+    let began = workGet(BEGAN) * 1000000
+    let host = askedHost()
+    let who = visitor(trust)
+    var line = "{\"traceId\":\"" + ids(0, 32) + "\",\"spanId\":\"" + ids(32, 48) + "\""
+    if workGet(CALLED) == 1 { line += ",\"parentId\":\"" + ids(48, 64) + "\"" }
+    line += field("name", if route == "" { method } else { method + " " + route }) + field("start", intText(began)) + field("end", intText(began + nanos))
+    line += ",\"attributes\":{\"http.request.method\":" + toJson(method)
+    if route != "" { line += field("http.route", route) }
+    line += field("url.path", short(path.slice(0, path.indexOf("?")))) + field("url.scheme", "http") + field("server.address", short(host.slice(0, host.indexOf(":")))) + ",\"http.response.status_code\":" + intText(status)
+    if who != "" { line += field("client.address", who) }
+    match askedHeader("user-agent") { Some(agent) { line += field("user_agent.original", short(agent)) } None { } }
+    print(mark + line + "}}")
+}

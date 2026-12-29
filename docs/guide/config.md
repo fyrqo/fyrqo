@@ -974,7 +974,9 @@ These can't be changed, and this is why.
 | `DUORYN_COUNT_PLACES` | `65536` | Far more than an app has routes, methods and statuses together. An answer past that is in the total only. |
 | `DUORYN_COUNT_BOUNDS` | `500` | What fits beside the counts. With more buckets the JavaScript answers all requests. |
 | `DUORYN_METRICS` | `"FYRQO_FRONT_METRICS"` | As `DUORYN_BEHIND`. The config has `server.metrics`. |
-| `DUORYN_METRICS_ELSEWHERE` | `"-"` | As `DUORYN_BEHIND`. No path is so. |
+| `DUORYN_SLOW` | `"FYRQO_FRONT_SLOW"` | As `DUORYN_BEHIND`. The config has `server.profile.slow`. |
+| `DUORYN_TRACES` | `"FYRQO_FRONT_TRACES"` | As `DUORYN_BEHIND`. The config has `server.telemetry`. |
+| `DUORYN_SAMPLE_PARTS` | `1000000` | Finer than a share of traces needs to be. |
 | `DUORYN_COUNTED` | `"counted."` | As `DUORYN_COPIES`. |
 | `DUORYN_COUNTS_INTERVAL` | `1000` | Far more often than a scraper asks. |
 | `DUORYN_LIMITS` | `6290432` | As `DUORYN_SHARED`: where the counts of rate limits begin. |

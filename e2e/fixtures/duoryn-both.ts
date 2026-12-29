@@ -18,6 +18,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
+import { CRATE_VERSION, cargoBin } from '../../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
 
@@ -47,8 +48,27 @@ export interface Both {
   withoutJavaScript(ask: () => Promise<void>): Promise<void>
 }
 
+/** Rust of the app's own: its server is in Rust then, alone and beside the one in Duoryn. */
+const RUST = {
+  'server/Cargo.toml': `[package]
+name = "shop-server"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+fyrqo = { version = "${CRATE_VERSION}", default-features = false }
+
+[workspace]
+`,
+  'server/src/lib.rs':
+    '#[fyrqo::api(GET, "/api/rust")]\npub fn from_rust() -> String { "Rust".into() }\n',
+}
+
+/** Whether an app can have Rust here. */
+export const hasRust = Bun.which(cargoBin()) !== null
+
 const configured = (options: string): string =>
-  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, metrics, profile, rateLimit, requestId, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
+  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, metrics, profile, rateLimit, requestId, securityHeaders, sessions, telemetry } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
 
 /** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
 const isUp = (port: number): Promise<boolean> =>
@@ -68,8 +88,13 @@ const below = (pid: number): number[] =>
 const isJavaScript = (pid: number): boolean =>
   !readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app')
 
-/** An app with these files. `name`: of the folder that its builds run in. */
-export function bothServers(name: string, files: Readonly<Record<string, string | Uint8Array>>) {
+/** An app with these files. `name`: of the folder that its builds run in. `beside`: what runs what Duoryn does not. */
+export function bothServers(
+  name: string,
+  files: Readonly<Record<string, string | Uint8Array>>,
+  beside: 'ts' | 'rust' = 'ts',
+) {
+  const rust = beside === 'rust'
   const { create, remove } = projects()
   const work = mkdtempSync(join(tmpdir(), `${name}-`))
   const children: ChildProcess[] = []
@@ -77,6 +102,7 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
     'package.json': '{"name":"shop","private":true,"type":"module"}',
     'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
     'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
+    ...(rust ? RUST : {}),
     ...files,
   })
   linkFyrqo(root, { typescript: true })
@@ -85,7 +111,10 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
     const port = freePort()
     const files = ['out', 'err'].map((name) => `${build}.${name}`)
     const [out = 0, err = 0] = files.map((file) => openSync(file, 'a'))
-    const child = spawn(process.execPath, [join(build, 'index.js')], {
+    const [program = '', ...args] = rust
+      ? [join(build, 'server', 'app')]
+      : [process.execPath, join(build, 'index.js')]
+    const child = spawn(program, args, {
       cwd: work,
       stdio: ['ignore', out, err],
       env: {
@@ -123,7 +152,10 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
       const made = new Date()
       const run = async (runtime: string) => {
         const config = typeof options === 'string' ? options : options()
-        writeFileSync(join(root, 'fyrqo.config.ts'), configured(config))
+        writeFileSync(
+          join(root, 'fyrqo.config.ts'),
+          configured(rust ? `rust: { release: false }, ${config}` : config),
+        )
         const built = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
           cwd: root,
         })
@@ -136,7 +168,7 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
           utimesSync(join(files, name), made, made)
         return start(build, env)
       }
-      const alone = await run('ts')
+      const alone = await run(beside)
       const duo = await run('duoryn')
       return {
         alone: alone.url,

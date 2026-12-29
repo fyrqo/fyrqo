@@ -14,13 +14,14 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 
 /// How many requests the program computes at once on `cores`, where the config does not say it.
 fn workers(cores: usize) -> u64 {
     let cores = u64::try_from(cores).unwrap_or(u64::MAX);
-    cores.saturating_mul(d::DUORYN_WORKERS_EACH).clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_MOST_WORKERS)
+    cores.clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_MOST_WORKERS)
 }
 
 /// How many requests may wait in it at once with so much memory and so many processes, where the config does not say it.
@@ -44,6 +45,12 @@ pub(crate) struct Front {
     log: String,
     /// Whether it counts its answers, and for whom.
     metrics: String,
+    /// `profile.slow` in nanoseconds: 0 is none.
+    slow: u64,
+    /// What begins the line of a span, and how many of a million new traces are recorded. "": there are none.
+    traces: String,
+    /// Where its spans go.
+    spans: OnceLock<Arc<crate::otlp::Exporter>>,
     pause: Duration,
     port: OnceLock<u16>,
     /// Set for its end: until then it may finish what it has.
@@ -55,6 +62,8 @@ pub(crate) struct Front {
 struct Listening {
     child: Child,
     port: u16,
+    /// Passes on what it writes, until its end.
+    said: JoinHandle<()>,
     /// Ends the thread that started it.
     _starter: oneshot::Sender<()>,
 }
@@ -86,6 +95,9 @@ impl Front {
             gate: gate(options),
             log: log(options),
             metrics: metrics(options),
+            slow: slow(options),
+            traces: traces(options),
+            spans: OnceLock::new(),
             pause: Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY)),
             port: OnceLock::new(),
             end: watch::channel(None).0,
@@ -114,11 +126,14 @@ impl Front {
         self.port.get().copied()
     }
 
-    /// Starts it and waits until it listens. From then on it is started again when it ends.
+    /// Starts it and waits until it listens. From then on it is started again when it ends. Its spans go to `spans`.
     ///
     /// # Errors
     /// Why it does not listen.
-    pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+    pub async fn start(self: &Arc<Self>, spans: Option<Arc<crate::otlp::Exporter>>) -> Result<(), String> {
+        if let Some(spans) = spans {
+            let _ = self.spans.set(spans);
+        }
         if self.listed {
             eprintln!(
                 "[fyrqo] The Rust server answers all routes, as this start has a list of those to serve: with `backend.routes` in the config the build leaves the others out, and Duoryn answers its own."
@@ -152,6 +167,7 @@ impl Front {
             .env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files).env(d::DUORYN_LOG, &self.log).env(d::DUORYN_METRICS, &self.metrics);
+        command.env(d::DUORYN_SLOW, self.slow.to_string()).env(d::DUORYN_TRACES, &self.traces);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
         command.envs(self.gate.iter().map(|(name, value)| (name, value)));
         system::set(&mut command);
@@ -177,12 +193,21 @@ impl Front {
         match tokio::time::timeout(limit, port).await {
             Ok(Some(port)) => {
                 // What it says later goes where ours goes.
-                tokio::spawn(async move {
+                let mark = self.traces.split_once('\n').map(|(mark, _)| mark.to_string()).unwrap_or_default();
+                let spans = self.spans.get().cloned().filter(|_| !mark.is_empty());
+                let said = tokio::spawn(async move {
                     while let Some(line) = next_line(&mut lines).await {
-                        fyrqo::log::out(format_args!("{line}"));
+                        match spans.as_ref().and_then(|to| Some((to, line.strip_prefix(&mark)?))) {
+                            Some((to, span)) => {
+                                if let Some(span) = crate::otlp::ServerSpan::told(span) {
+                                    to.record(span);
+                                }
+                            }
+                            None => fyrqo::log::out(format_args!("{line}")),
+                        }
                     }
                 });
-                Ok(Listening { child, port, _starter })
+                Ok(Listening { child, port, said, _starter })
             }
             Ok(None) => Err(never(&super::process::how(child.wait().await))),
             Err(_) => Err(never(&format!("it took more than {} s", limit.as_secs()))),
@@ -239,6 +264,8 @@ async fn finish(mut running: Listening, deadline: Instant) {
     if tokio::time::timeout_at(deadline, running.child.wait()).await.is_err() {
         let _ = running.child.kill().await;
     }
+    // Its last lines come after its end. A process of its own may keep them open: they are not waited for long.
+    let _ = tokio::time::timeout_at(deadline, running.said).await;
 }
 
 /// What the program keeps new requests waiting by. The paths that are always answered follow in lines of their own.
@@ -273,24 +300,53 @@ fn gate(options: &ServeOptions) -> [(&'static str, String); 2] {
 
 /// What the program is told of `server.logs`: the format, and the names of parameters that it hides. "": there is no log.
 fn log(options: &ServeOptions) -> String {
-    let Some(on) = crate::options::feature(options.logs.as_ref()) else { return String::new() };
-    let format = on.get("format").and_then(|v| v.as_str()).unwrap_or("json").to_string();
+    let on = crate::options::feature(options.logs.as_ref());
+    if on.is_none() && slow(options) == 0 {
+        return String::new();
+    }
+    let format =
+        on.map(|on| on.get("format").and_then(|v| v.as_str()).unwrap_or("json").to_string()).unwrap_or_default();
     std::iter::once(format).chain(crate::server::redacted(options)).collect::<Vec<_>>().join("\n")
 }
 
-/// What it is told of `server.metrics`: where a scraper asks, and the bounds of the histogram in nanoseconds. "": it
-/// counts nothing.
+/// `profile.slow` in nanoseconds, 0 where this stage has none.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a time: not negative, and whole here")]
+fn slow(options: &ServeOptions) -> u64 {
+    let on = crate::options::feature(options.profile.as_ref().filter(|_| cfg!(feature = "profile")));
+    on.and_then(|on| on.get("slow")?.as_f64()).map_or(0, |ms| (ms * 1e6).round() as u64)
+}
+
+/// `telemetry`, where this stage has it.
+fn telemetry(options: &ServeOptions) -> Option<serde_json::Map<String, serde_json::Value>> {
+    crate::options::feature(options.telemetry.as_ref().filter(|_| cfg!(feature = "telemetry")))
+}
+
+/// What it is told of `server.telemetry`. Nobody but this server and the program knows what begins the line of a span, so
+/// no text of a visitor in the log can be one.
+fn traces(options: &ServeOptions) -> String {
+    let Some(on) = telemetry(options) else { return String::new() };
+    let sample = on.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64);
+    format!("{} \n{:.0}", uuid::Uuid::new_v4(), sample * d::DUORYN_SAMPLE_PARTS as f64)
+}
+
+/// What it is told of `server.metrics`: whether it counts, whether somebody reads that at any time, the path where a
+/// scraper asks, and the bounds of the histogram in nanoseconds. "": it counts nothing.
 fn metrics(options: &ServeOptions) -> String {
-    let Some(on) = crate::options::feature(options.metrics.as_ref()) else { return String::new() };
-    let at = on.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH);
-    let at = if options.admin.is_some() { d::DUORYN_METRICS_ELSEWHERE } else { at };
-    let bounds = on.get("buckets").and_then(|v| v.as_array());
+    let on = crate::options::feature(options.metrics.as_ref());
+    let sent = telemetry(options).is_some();
+    if on.is_none() && !sent {
+        return String::new();
+    }
+    let path = on.as_ref().filter(|_| options.admin.is_none());
+    let path = path.map(|on| on.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH));
+    let read = if sent || (on.is_some() && path.is_none()) { "1" } else { "" };
+    let bounds = on.as_ref().and_then(|on| on.get("buckets")?.as_array());
     let bounds = bounds.map_or_else(
         || d::METRICS_BUCKETS.to_vec(),
         |list| list.iter().filter_map(serde_json::Value::as_f64).collect(),
     );
     let bounds = bounds.iter().map(|bound| format!("{:.0}", bound * 1e9));
-    std::iter::once(at.to_string()).chain(bounds).collect::<Vec<_>>().join("\n")
+    ["1", read, path.unwrap_or_default()].map(str::to_string).into_iter().chain(bounds).collect::<Vec<_>>().join("\n")
 }
 
 /// The counts in `folder`, added up: one that started again has a file of its own, so no count goes back.
@@ -435,14 +491,33 @@ mod tests {
     }
 
     #[test]
+    fn it_hears_what_is_slow_and_what_is_traced() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        let options = |options: serde_json::Value| serde_json::from_value::<ServeOptions>(options).unwrap();
+        assert_eq!(slow(&options(serde_json::json!({ "profile": true }))), 0);
+        let own = options(serde_json::json!({ "profile": { "slow": 1.5 } }));
+        assert_eq!(slow(&own), 1_500_000);
+        // The names that stay out of a slow line come without a log too.
+        assert!(log(&own).starts_with("\ntoken\n"));
+        assert_eq!(traces(&options(serde_json::json!({}))), "");
+        let said = traces(&options(serde_json::json!({ "telemetry": { "sample": 0.25 } })));
+        let (mark, sample) = said.split_once('\n').unwrap();
+        assert_eq!((mark.len(), sample), (37, "250000"));
+        assert_ne!(traces(&options(serde_json::json!({ "telemetry": true }))), said);
+    }
+
+    #[test]
     fn it_hears_what_it_counts() {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
         let said = |options: serde_json::Value| metrics(&serde_json::from_value(options).unwrap());
         assert_eq!(said(serde_json::json!({})), "");
-        assert!(said(serde_json::json!({ "metrics": true })).starts_with("/_fyrqo/metrics\n5000000\n10000000\n"));
+        assert!(said(serde_json::json!({ "metrics": true })).starts_with("1\n\n/_fyrqo/metrics\n5000000\n10000000\n"));
         let own = serde_json::json!({ "path": "/n", "buckets": [0.000_001, 2.5] });
-        assert_eq!(said(serde_json::json!({ "metrics": own })), "/n\n1000\n2500000000");
-        assert_eq!(said(serde_json::json!({ "metrics": own, "admin": { "port": 1 } })), "-\n1000\n2500000000");
+        assert_eq!(said(serde_json::json!({ "metrics": own })), "1\n\n/n\n1000\n2500000000");
+        assert_eq!(said(serde_json::json!({ "metrics": own, "admin": { "port": 1 } })), "1\n1\n\n1000\n2500000000");
+        // The collector gets the counts, and no scraper.
+        assert!(said(serde_json::json!({ "telemetry": true })).starts_with("1\n1\n\n5000000\n"));
+        assert!(said(serde_json::json!({ "telemetry": true, "metrics": own })).starts_with("1\n1\n/n\n1000\n"));
     }
 
     #[test]
@@ -482,7 +557,7 @@ mod tests {
         let (front, dir) = front(
             "echo \"$PORT\" >> \"$(dirname \"$0\")/ports\"; echo 'fyrqo listens on 4321'; [ \"$PORT\" = 0 ] && exit 3; exec sleep 60",
         );
-        front.start().await.unwrap();
+        front.start(None).await.unwrap();
         assert_eq!(front.port(), Some(4321));
         let ports = async {
             loop {
@@ -582,12 +657,12 @@ echo 'fyrqo listens on 4321'; exec sleep 60"#,
     #[tokio::test]
     async fn one_that_does_not_listen_says_why_and_one_that_does_not_end_is_killed() {
         let (broken, dir) = front("exit 7");
-        assert!(broken.start().await.unwrap_err().contains("exit status: 7"));
+        assert!(broken.start(None).await.unwrap_err().contains("exit status: 7"));
         broken.stop(Instant::now()).await;
         std::fs::remove_dir_all(dir).unwrap();
 
         let (deaf, dir) = front("trap '' TERM; echo 'fyrqo listens on 1'; while :; do sleep 1; done");
-        deaf.start().await.unwrap();
+        deaf.start(None).await.unwrap();
         let begun = Instant::now();
         deaf.stop(begun + Duration::from_millis(100)).await;
         assert!(begun.elapsed() < Duration::from_secs(10));

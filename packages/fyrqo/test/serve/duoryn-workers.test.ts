@@ -7,10 +7,12 @@ import {
   frontGate,
   frontLog,
   frontMetrics,
+  frontSlow,
   frontWaiting,
   frontWorkers,
 } from '../../src/serve/hosts/duoryn.ts'
-import { frontCounts } from '../../src/serve/hosts/duoryn-counts.ts'
+import { countHere, frontCounts } from '../../src/serve/hosts/duoryn-counts.ts'
+import { frontTelemetry, SpanLines } from '../../src/serve/hosts/duoryn-traces.ts'
 
 test('the processors say how many requests a server in Duoryn computes at once', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same. A container may have a part of a processor.
@@ -87,13 +89,51 @@ test('it hears what the log has', () => {
   expect(own).toEndWith('\nemail')
 })
 
+test('it hears what is slow and what is traced', () => {
+  // `crates/fyrqo-server/src/beside/front.rs` has the same.
+  expect(frontSlow({ profile: true })).toBe(0)
+  const own = { profile: { slow: 1.5 } }
+  expect(frontSlow(own)).toBe(1_500_000)
+  // The names that stay out of a slow line come without a log too.
+  expect(frontLog(own)).toStartWith('\ntoken\n')
+  expect(frontTelemetry({}, '')).toBeUndefined()
+  const [mark = '', sample] =
+    frontTelemetry({ telemetry: { sample: 0.25 } }, '')?.told.split('\n') ?? []
+  expect([mark.length, sample]).toEqual([37, '250000'])
+})
+
+test('the spans are taken out of what the program writes', () => {
+  const spans: string[] = []
+  const rest: string[] = []
+  const lines = new SpanLines(
+    'mark ',
+    ({ name, error, attributes }) =>
+      spans.push(`${name} ${error} ${attributes['http.response.status_code']}`),
+    (bytes) => rest.push(String(bytes)),
+  )
+  const span = (name: string, status: number) =>
+    `mark ${JSON.stringify({ traceId: 'a', spanId: 'b', name, start: '1', end: '2', attributes: { 'http.response.status_code': status } })}\n`
+  const text = `one\n${span('é', 200)}mark {"tramark \ntwo mark {}\n\n${span('b', 500)}mark {}\nlast`
+  // It comes in pieces of any size, a letter in two of them too.
+  const bytes = Buffer.from(text)
+  for (const size of [1, 7, bytes.length]) {
+    for (let at = 0; at < bytes.length; at += size) lines.write(bytes.subarray(at, at + size))
+    lines.end()
+    expect(rest.splice(0).join('')).toBe('one\ntwo mark {}\n\nlast')
+    expect(spans.splice(0)).toEqual(['é false 200', 'b true 500'])
+  }
+})
+
 test('it hears what it counts', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same.
   expect(frontMetrics({})).toBe('')
-  expect(frontMetrics({ metrics: true })).toStartWith('/_fyrqo/metrics\n5000000\n10000000\n')
+  expect(frontMetrics({ metrics: true })).toStartWith('1\n\n/_fyrqo/metrics\n5000000\n10000000\n')
   const metrics = { path: '/n', buckets: [0.000001, 2.5] }
-  expect(frontMetrics({ metrics })).toBe('/n\n1000\n2500000000')
-  expect(frontMetrics({ metrics, admin: { port: 1 } })).toBe('-\n1000\n2500000000')
+  expect(frontMetrics({ metrics })).toBe('1\n\n/n\n1000\n2500000000')
+  expect(frontMetrics({ metrics, admin: { port: 1 } })).toBe('1\n1\n\n1000\n2500000000')
+  // The collector gets the counts, and no scraper.
+  expect(frontMetrics({ telemetry: true })).toStartWith('1\n1\n\n5000000\n')
+  expect(frontMetrics({ telemetry: true, metrics })).toStartWith('1\n1\n/n\n1000\n')
 })
 
 test('the counts of one that started again are added up', () => {
@@ -105,6 +145,10 @@ test('the counts of one that started again are added up', () => {
     writeFileSync(join(folder, '.duoryn-1'), '{"total":')
     const sum = { 'in flight': 3, total: 3, 'answered GET 200 /a': 2, 'answered GET 404 ': 1 }
     expect(frontCounts(folder)).toEqual(sum)
+    // The server that starts the program counts too.
+    countHere(folder, { 'spans dropped': 4 })
+    countHere(folder, { 'spans dropped': 5 })
+    expect(frontCounts(folder)).toEqual({ ...sum, 'spans dropped': 5 })
   } finally {
     rmSync(folder, { recursive: true })
   }

@@ -100,7 +100,9 @@ impl Server {
         let span_start = trace.as_ref().map(|_| crate::otlp::now_nanos());
         let span_facts = trace.as_ref().map(|_| {
             let h = request.headers();
-            let text = |k: http::HeaderName| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+            // Each byte is a character, as `fetch` reads a header.
+            let text =
+                |k| h.get(k).map(|v: &HeaderValue| v.as_bytes().iter().map(|&b| char::from(b)).collect::<String>());
             (
                 request.uri().scheme_str().unwrap_or("http").to_string(),
                 text(header::HOST).unwrap_or_default(),
@@ -112,7 +114,9 @@ impl Server {
         let started = std::time::Instant::now();
         let took = || started.elapsed().as_secs_f64();
         // For the logs and the metrics.
-        let path = request.uri().path_and_query().map_or("/", |target| target.as_str()).to_string();
+        let path = request.uri().path_and_query().map_or("/", |target| target.as_str());
+        // A `?` with nothing behind it is no search, as in `URL`.
+        let path = if request.uri().query() == Some("") { path.trim_end_matches('?') } else { path }.to_string();
         let received = self.receive(request, conn);
         let ip = conn.remote.clone();
         let mut response = self.respond(request, conn, &received, Some((trace.clone(), observe))).await;

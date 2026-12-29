@@ -55,7 +55,7 @@ import { type CpuClocks, gateOf } from './load.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
-import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
+import { nowNanos } from './otlp.ts'
 import { type HostPart, RequestPlatform } from './platform.ts'
 import { type CpuProfiler, type Memory, profileResponse } from './profile.ts'
 import { clientAddress, readdressed, readForwarded, validHost } from './proxy.ts'
@@ -63,6 +63,7 @@ import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
 import { answerFile } from './static.ts'
+import { exporterOf, type Telemetry } from './telemetry.ts'
 import type { AppLike, JobsRunner, LogEntry, Platform, ServeOptions } from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
 import { restartDelay } from './workers.ts'
@@ -219,18 +220,7 @@ export function serverWith(
       ? feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
       : null
   const telemetry =
-    import.meta.fyrqoHostTelemetry !== false
-      ? feature<{
-          endpoint?: string
-          serviceName?: string
-          headers?: Record<string, string>
-          interval?: number
-          batch?: number
-          queue?: number
-          stopTimeout?: number
-          sample?: number
-        }>(options.telemetry, stage)
-      : null
+    import.meta.fyrqoHostTelemetry !== false ? feature<Telemetry>(options.telemetry, stage) : null
   // Telemetry sends the metrics too, whether or not they are also served to a scraper.
   const metrics =
     (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
@@ -313,28 +303,22 @@ export function serverWith(
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
   }
-  const resource = (name: string): Record<string, string> => {
-    const given = otelPairs(setting(OTEL_RESOURCE_ATTRIBUTES_ENV))
-    const service = setting(OTEL_SERVICE_NAME_ENV) || given['service.name'] || name
-    return resourceOf(service, given, internals.worker?.id)
-  }
   const exporter =
     import.meta.fyrqoHostTelemetry !== false && telemetry
-      ? new Exporter({
-          endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
-          resource: resource(telemetry.serviceName ?? TELEMETRY_SERVICE_NAME),
-          headers: { ...telemetry.headers, ...otelPairs(setting(OTEL_HEADERS_ENV)) },
-          fetch: internals.fetch ?? fetch,
-          interval: telemetry.interval ?? OTLP_INTERVAL,
-          batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
-          queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
-          metrics: metrics
-            ? async () => {
-                const jobs = await jobMetrics?.snapshot()
-                return { snapshot: metrics.snapshot(), inflight, start: metricsSince, jobs }
-              }
-            : undefined,
-        })
+      ? exporterOf(
+          telemetry,
+          setting,
+          {
+            fetch: internals.fetch ?? fetch,
+            metrics: metrics
+              ? async () => {
+                  const jobs = await jobMetrics?.snapshot()
+                  return { snapshot: metrics.snapshot(), inflight, start: metricsSince, jobs }
+                }
+              : undefined,
+          },
+          internals.worker?.id,
+        )
       : null
   /** What this worker has counted. */
   const counts = (own = inflight): Counts => ({

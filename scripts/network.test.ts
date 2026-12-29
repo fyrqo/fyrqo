@@ -27,8 +27,11 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/serve/program.ts':
     "a local socket for the program with the app's Duoryn functions, in a folder that only this user can open",
   // Run time, opt-in
-  'packages/fyrqo/src/serve/server.ts':
+  'packages/fyrqo/src/serve/telemetry.ts':
     'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',
+  'packages/fyrqo/src/serve/server.ts': 'the same exporter gets the `fetch` of the host',
+  'packages/fyrqo/src/serve/hosts/duoryn-traces.ts':
+    'the same exporter, for what a server in Duoryn answers itself',
   'packages/fyrqo/src/server/inventory.ts':
     "`security.report` posts change reports to the URL it names (off unless set), through the app's `fetch`",
   'packages/fyrqo/src/server/outbound.ts':

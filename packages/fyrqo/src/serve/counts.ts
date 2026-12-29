@@ -11,6 +11,9 @@ export type Counts = Record<string, number>
 /** The requests that are answered now. A worker that has ended has none. */
 export const IN_FLIGHT = 'in flight'
 
+/** Spans that never reached the collector. */
+export const SPANS_DROPPED = 'spans dropped'
+
 /** Names that begin so are what a worker has now: they go with it. */
 export const GAUGE = 'now '
 /** Names that begin so are times: the sum of several workers has the latest one. */

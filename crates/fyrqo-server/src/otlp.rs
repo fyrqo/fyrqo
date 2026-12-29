@@ -94,6 +94,43 @@ pub struct Counts {
     pub jobs: Option<crate::server::JobsSnapshot>,
 }
 
+/// The attributes of a span, as `serve/finishing.ts` names them.
+#[cfg_attr(not(all(unix, feature = "beside")), allow(dead_code))]
+const TOLD: [&str; 8] = [
+    "http.request.method",
+    "http.route",
+    "url.path",
+    "url.scheme",
+    "server.address",
+    "http.response.status_code",
+    "client.address",
+    "user_agent.original",
+];
+
+impl ServerSpan {
+    /// A span in a line of a server in Duoryn in front (`traces.duo`).
+    #[cfg_attr(not(all(unix, feature = "beside")), allow(dead_code))]
+    pub(crate) fn told(line: &str) -> Option<ServerSpan> {
+        let told: Value = serde_json::from_str(line).ok()?;
+        let text = |name: &str| told.get(name).and_then(Value::as_str).map(str::to_string);
+        let all = told.get("attributes")?;
+        let attributes: Vec<_> = TOLD.iter().filter_map(|name| Some((*name, all.get(*name)?.clone()))).collect();
+        Some(ServerSpan {
+            trace: TraceContext {
+                trace_id: text("traceId")?,
+                span_id: text("spanId")?,
+                parent_id: text("parentId"),
+                sampled: true,
+            },
+            name: text("name")?,
+            start: text("start")?.parse().ok()?,
+            end: text("end")?.parse().ok()?,
+            attributes,
+            error: all.get("http.response.status_code").and_then(Value::as_u64).is_some_and(|status| status >= 500),
+        })
+    }
+}
+
 /// Buffers spans and sends them, and the metrics: when a batch is full, every `telemetry.interval`, and once more at a
 /// stop. One send at a time. After one that failed, nothing is sent until its pause is over (OTLP/HTTP: `Retry-After`,
 /// else exponential backoff with jitter), so a collector that is away costs a request no more than one that is there.

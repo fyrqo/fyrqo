@@ -36,22 +36,22 @@ import {
   DUORYN_LISTENS,
   DUORYN_LOG,
   DUORYN_METRICS,
-  DUORYN_METRICS_ELSEWHERE,
   DUORYN_MOST_WORKERS,
+  DUORYN_SLOW,
   DUORYN_SOCKET_ENV,
+  DUORYN_TRACES,
   DUORYN_WAITING_BYTES,
   DUORYN_WAITING_ENV,
   DUORYN_WAITING_LEAST,
   DUORYN_WAITING_MOST,
   DUORYN_WAITING_PART,
   DUORYN_WAITING_PROCESSES,
-  DUORYN_WORKERS_EACH,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
-import { feature, internalPaths, stageOf } from '../features.ts'
+import { feature, internalPaths, profileOf, stageOf } from '../features.ts'
 import { type Address, addressText } from '../listen.ts'
 import { redactNames, writeBytes } from '../log.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
@@ -62,6 +62,7 @@ import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
+import { frontTelemetry } from './duoryn-traces.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
 function publicAddress(opts: Deployed): Address {
@@ -106,19 +107,29 @@ export function frontGate(opts: ServeOptions): Record<string, string> {
 }
 
 /** What the program is told of `server.logs`: the format, and the names of parameters that it hides. "": there is no log. */
-export function frontLog({ logs }: ServeOptions): string {
-  const on = feature<{ format?: 'json' | 'text'; redact?: string[] }>(logs, stageOf())
-  return on ? [on.format ?? 'json', ...redactNames(on.redact)].join('\n') : ''
+export function frontLog(opts: ServeOptions): string {
+  const on = feature<{ format?: 'json' | 'text'; redact?: string[] }>(opts.logs, stageOf())
+  if (!on && !frontSlow(opts)) return ''
+  return [on ? (on.format ?? 'json') : '', ...redactNames(on?.redact)].join('\n')
 }
 
-/** What it is told of `server.metrics`: where a scraper asks, and the bounds of the histogram in nanoseconds. "": it counts nothing. */
+/**
+ * What it is told of `server.metrics`: whether it counts, whether somebody reads that at any time, the path where a scraper
+ * asks, and the bounds of the histogram in nanoseconds. "": it counts nothing.
+ */
 export function frontMetrics(opts: ServeOptions): string {
-  const on = feature<{ buckets?: readonly number[] }>(opts.metrics, stageOf())
-  if (!on) return ''
-  const at = opts.admin === undefined ? internalPaths(opts, stageOf()).metricsPath : undefined
-  const bounds = (on.buckets ?? METRICS_BUCKETS).map((bound) => Math.round(bound * 1e9))
-  return [at ?? DUORYN_METRICS_ELSEWHERE, ...bounds].join('\n')
+  const stage = stageOf()
+  const on = feature<{ buckets?: readonly number[] }>(opts.metrics, stage)
+  const sent = feature(opts.telemetry, stage)
+  if (!on && !sent) return ''
+  const path = opts.admin === undefined ? internalPaths(opts, stage).metricsPath : null
+  const bounds = (on?.buckets ?? METRICS_BUCKETS).map((bound) => Math.round(bound * 1e9))
+  return ['1', sent || (on && !path) ? '1' : '', path ?? '', ...bounds].join('\n')
 }
+
+/** `profile.slow` in nanoseconds, 0 where this stage has none. */
+export const frontSlow = (opts: ServeOptions): number =>
+  Math.round((profileOf(opts.profile, stageOf(), undefined)?.slow ?? 0) * 1e6)
 
 /**
  * What starts the program so that it ends when this process is killed: nobody would start it again or stop it, and it
@@ -137,10 +148,7 @@ const tool = (name: string): string | undefined =>
 
 /** How many requests the program computes at once on `cores`, where the config does not say it. */
 export const frontWorkers = (cores: number): number =>
-  Math.min(
-    DUORYN_MOST_WORKERS,
-    Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores * DUORYN_WORKERS_EACH)),
-  )
+  Math.min(DUORYN_MOST_WORKERS, Math.max(DUORYN_WORKERS_LEAST, Math.ceil(cores)))
 
 /** How many requests may wait in it at once with so much memory and so many processes, where the config does not say it. */
 export const frontWaiting = (memory: number, processes: number): number =>
@@ -163,6 +171,8 @@ class Program implements InFront {
   /** The folder of the sockets: `mkdtemp` makes it for this user alone. */
   private readonly folder = mkdtempSync(join(tmpdir(), 'fyrqo-'))
 
+  private readonly telemetry: ReturnType<typeof frontTelemetry>
+
   constructor(
     private readonly file: string,
     private readonly count: number,
@@ -170,7 +180,9 @@ class Program implements InFront {
     private readonly opts: Deployed,
     /** Those whose pages have a file beside that of the source. */
     private readonly languages: readonly string[],
-  ) {}
+  ) {
+    this.telemetry = frontTelemetry(opts, this.folder)
+  }
 
   env(place: number): Record<string, string> {
     return { [DUORYN_SOCKET_ENV]: join(this.folder, String(place)) }
@@ -207,6 +219,8 @@ class Program implements InFront {
         ...frontGate(this.opts),
         [DUORYN_LOG]: frontLog(this.opts),
         [DUORYN_METRICS]: frontMetrics(this.opts),
+        [DUORYN_SLOW]: String(frontSlow(this.opts)),
+        [DUORYN_TRACES]: this.telemetry?.told ?? '',
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -214,8 +228,11 @@ class Program implements InFront {
     return new Promise((resolve, reject) => {
       let up = false
       let said = ''
+      const lines = this.telemetry?.lines()
+      const write = (data: Buffer): void => (lines ? lines.write(data) : writeBytes(data, 'stdout'))
+      child.stdout.once('end', () => lines?.end())
       child.stdout.on('data', (data: Buffer) => {
-        if (up) return writeBytes(data, 'stdout')
+        if (up) return write(data)
         said += data
         const end = said.indexOf('\n')
         if (end < 0 || !said.startsWith(DUORYN_LISTENS)) return
@@ -223,7 +240,7 @@ class Program implements InFront {
         const port = Number(said.slice(DUORYN_LISTENS.length, end))
         // One that starts again has the port of the one before.
         if (tcp) this.address = { ...address, port }
-        if (end + 1 < said.length) writeBytes(Buffer.from(said.slice(end + 1)), 'stdout')
+        if (end + 1 < said.length) write(Buffer.from(said.slice(end + 1)))
         resolve(port)
       })
       const ended = (how: string): void => {
@@ -247,7 +264,13 @@ class Program implements InFront {
     }, restartDelay(this.opts))
   }
 
-  stop(): Promise<void> {
+  async stop(): Promise<void> {
+    const deadline = performance.now() + shutdownTimeout(this.opts)
+    await this.ended()
+    await this.telemetry?.stop(Math.max(0, deadline - performance.now()))
+  }
+
+  private ended(): Promise<void> {
     this.stopping = true
     clearTimeout(this.later)
     const { child } = this

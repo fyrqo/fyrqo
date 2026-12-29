@@ -101,8 +101,8 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(options.around).toEqual([])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
-    const server = await said({ serveOptions: { port: 1, telemetry: true, reserve: 0.2 } })
-    expect(server.around).toEqual(['`server.telemetry`'])
+    const server = await said({ serveOptions: { port: 1, tls: {}, reserve: 0.2 } })
+    expect(server.around).toEqual(['`server.tls`'])
     expect(server.files).toBe(false)
   })
 
@@ -111,10 +111,16 @@ describe('the routes that a server in Duoryn may answer', () => {
       logs: { format: 'text' },
       requestId: { header: 'X-Trace' },
       metrics: true,
+      profile: { slow: 100 },
+      telemetry: { sample: 0.1 },
       trustProxy: 2,
     }
-    const notes = { id: 'x-trace', lines: true, counts: true, trust: { trustProxy: 2 } }
+    const kinds = { lines: true, counts: true, slow: true, traces: true }
+    const notes = { id: 'x-trace', ...kinds, trust: { trustProxy: 2 } }
     expect(await said({ serveOptions: all })).toMatchObject({ around: [], notes, files: true })
+    // The collector gets the counts too.
+    const traced = await said({ serveOptions: { telemetry: true } })
+    expect(traced.notes).toMatchObject({ lines: false, counts: true, slow: false, traces: true })
     // What the app does with a line, only its JavaScript can.
     const own = await said({ serveOptions: { logs: { write: () => {} } } })
     expect(own.around).toEqual(['`server.logs.write`'])
@@ -142,7 +148,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       'compression.encodings': { compression: { encodings: ['gzip'] } },
       'compression.types': { compression: { types: /^text/i } },
       'compression.brotliQuality.dynamic': { compression: { brotliQuality: { dynamic: 1 } } },
-      'profile.slow': { profile: { slow: 100 } },
     }))
       expect((await said({ serveOptions: options })).around).toEqual([`\`server.${name}\``])
   })

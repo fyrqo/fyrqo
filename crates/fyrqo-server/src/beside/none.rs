@@ -96,7 +96,7 @@ pub(crate) mod front {
         pub fn port(&self) -> Option<u16> {
             match *self {}
         }
-        pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        pub async fn start(self: &Arc<Self>, _spans: Option<Arc<crate::otlp::Exporter>>) -> Result<(), String> {
             match **self {}
         }
         pub async fn stop(&self, _deadline: Instant) {

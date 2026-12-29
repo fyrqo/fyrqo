@@ -74,7 +74,21 @@ impl Server {
     async fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
         let m = self.metrics.as_ref()?;
         let jobs = self.jobs_snapshot().await;
-        Some(crate::otlp::Counts { requests: m.snapshot(), inflight: self.inflight(), start: t.since, jobs })
+        let front = self.front_counts().await;
+        Some(crate::otlp::Counts {
+            requests: m.snapshot(&front),
+            inflight: self.inflight() + crate::metrics::running(&front),
+            start: t.since,
+            jobs,
+        })
+    }
+
+    /// What a server in front has counted.
+    pub(super) async fn front_counts(&self) -> crate::metrics::Counts {
+        match &self.front {
+            Some(folder) => crate::beside::front::counts(folder).await,
+            None => crate::metrics::Counts::default(),
+        }
     }
 
     /// What this server has counted of its jobs, when it counts and has any.
