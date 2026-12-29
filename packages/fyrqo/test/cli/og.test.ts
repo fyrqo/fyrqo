@@ -212,7 +212,7 @@ describe('og', () => {
   }, 60_000)
 })
 
-test("a missing og package fails with the command that installs og's packages", () => {
+test("og's packages are looked for, and the files of a font in them", () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-packages-'))
   // Installed here (fyrqo's dev dependencies): nothing to say.
   expect(() =>
@@ -222,9 +222,7 @@ test("a missing og package fails with the command that installs og's packages", 
   ).not.toThrow()
   expect(() =>
     checkOgPackages(root, [{ path: '@fontsource/inter/files/missing.woff', name: 'Inter' }]),
-  ).toThrow(
-    'Drawing link preview images (`og`) needs satori, resvg and the Inter font, which the app installs itself: `bun add -d satori @resvg/resvg-wasm @fontsource/inter` (https://www.fyrqo.com/docs/head-seo#link-preview-images). Not installed: @fontsource/inter.',
-  )
+  ).toThrow('@fontsource/inter is installed, but has no file `files/missing.woff` in version')
   // A font of the app's own is not one of og's packages.
   expect(() => checkOgPackages(root, [{ path: 'static/brand.woff', name: 'Brand' }])).not.toThrow()
 })
