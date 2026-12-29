@@ -18,11 +18,12 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import type { HelperName } from './helpers.ts'
+import { goesOn, type Locals } from './hooks.ts'
 import { asMarkup } from './markup.ts'
 import { named } from './names.ts'
 import { made, own } from './origin.ts'
 import { countedOnce } from './positions.ts'
-import { changesAnswers, REQUEST } from './request.ts'
+import { changesAnswers } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, item, type Of, written } from './values.ts'
@@ -104,6 +105,8 @@ export interface Around {
   /** It is known to do that, so an error in it can be `HALF`. */
   readonly halves: boolean
   constant(path: string, at: number): Code
+  /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
+  readonly locals?: Locals | undefined
   /** What a function of a server has besides, which may call others. */
   readonly outside?: Outside | undefined
 }
@@ -454,6 +457,7 @@ export class Printer {
   /** A `return` of the function. */
   returned(value: Value | undefined): string {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
+    if (gives.is === 'passed') return goesOn(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
@@ -548,6 +552,8 @@ export function typeCode(around: Around, type: Type): string {
       return 'Received'
     case 'part':
       return 'Shown'
+    case 'passed':
+      return 'Passed'
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name
@@ -616,13 +622,17 @@ function functionOnce(
   const { gives, throws } = called
   const p = new Printer(around, gives, throws, fn.at, fn, mixed)
   if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
+  // Before the variables of the code, which may have these names.
+  const first = called.endpoint
+    ? [`${p.fresh('ctx')}: Asked`, ...(around.locals ? [`${p.fresh('locals')}: Locals`] : [])]
+    : []
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER
     const code = p.fresh(nameIn(fn.body.takes, name, name))
     p.hold(name, { code, type })
     return `${code}: ${p.typed(type)}`
   })
-  if (called.endpoint) params.unshift(`${REQUEST}: Asked`)
+  params.unshift(...first)
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
   if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
@@ -630,7 +640,7 @@ function functionOnce(
   if ('gives' in does) lines.push(p.returned(does.gives))
   else {
     lines.push(...statements(p, does.steps))
-    const mayEnd = missing(gives) === 'undefined' || gives.is === 'never'
+    const mayEnd = missing(gives) === 'undefined' || /^(never|passed)$/.test(gives.is)
     if (!ends(does.steps))
       lines.push(
         mayEnd

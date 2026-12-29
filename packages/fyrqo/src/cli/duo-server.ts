@@ -70,6 +70,7 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
+import { asksFor, calledCode, givenTo, STATE, takenBy } from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute } from './duo-routes.ts'
 import { duoFile } from './duo-types.ts'
@@ -193,7 +194,7 @@ function runner(
   roots: ReadonlyMap<string, string>,
   sure: SureChecks,
   uses: string,
-  { timeout, lasts }: { timeout: number; lasts: boolean },
+  { timeout, lasts, hooks }: { timeout: number; lasts: boolean; hooks: boolean },
 ): string {
   const lines: string[] = []
   const of = (part: string): { schema: Json; check: string } | undefined => {
@@ -231,7 +232,7 @@ function runner(
     )
   }
   const given = [
-    'asked',
+    givenTo(hooks),
     ...inputs.map(({ part, taker }) => {
       if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
       const taken = `${taker}(${part}.value)`
@@ -244,7 +245,7 @@ function runner(
   else if (timeout > 0 && reader)
     lines.unshift(`if request.body.len > ${DUORYN_SHORT_BODY} { timeLimit(${timeout}) }`)
   lines.push(`return ${fn}(${given.join(', ')})`)
-  return `private fn ${name}(asked: Asked, request: Request) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
+  return `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
 }
 
 /** What the generated main is made of besides the endpoints. */
@@ -263,6 +264,10 @@ export interface MainParts {
   readonly timeout: number
   /** The headers that `security.report` compares on pages, in an app with it. */
   readonly compared?: readonly string[] | undefined
+  /** The file with the app's hooks, when some run before its routes. */
+  readonly hooks?: string | undefined
+  /** The app hears of errors (`handleError`), which only its JavaScript can tell it. */
+  readonly told?: boolean
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -431,12 +436,11 @@ function whether(
   return `private fn ${name}(route: Int) -> Bool { return match route { ${known} else { false } } }`
 }
 
-function callsOf(own: OwnRoutes): string {
+function callsOf(own: OwnRoutes, hooks: boolean): string {
+  const given = hooks ? `asked, ${STATE}, request` : 'asked, request'
   return own
     .flatMap((all, i) => {
-      const calls = all.map(
-        (e) => `${asks(e.method)} { return Ok(Some(${e.name}(asked, request)?)) }`,
-      )
+      const calls = all.map((e) => `${asks(e.method)} { return Ok(Some(${e.name}(${given})?)) }`)
       const other = 'else { return Ok(None<Answer>()) }'
       return calls.length
         ? [`        ${i} { match request.method { ${calls.join(' ')} ${other} } }`]
@@ -453,14 +457,18 @@ const callsCode = ({ timeoutMs, responseBytes, redirects, allow }: FetchOptions 
 function runnersOf(
   sorted: readonly string[],
   endpoints: ServerText['endpoints'],
-  parts: Pick<MainParts, 'routes' | 'timeout'> & { uses: string; lasts: (name: string) => boolean },
+  parts: Pick<MainParts, 'routes' | 'timeout'> & {
+    uses: string
+    lasts: (name: string) => boolean
+    hooks: boolean
+  },
   {
     operations,
     roots,
     sure,
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
-  const { routes, timeout, uses, lasts } = parts
+  const { routes, timeout, uses, lasts, hooks } = parts
   const runners: string[] = []
   const own = sorted.map((pattern, i) => {
     const { file, page } = routes.find((route) => route.pattern === pattern) ?? {}
@@ -471,7 +479,13 @@ function runnersOf(
       const all = [...(made.layouts ?? []), made.name]
       const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
       runners.push(
-        pageCode(name, all, page.frame, { cache: CACHE_PAGE, uses, limit, islands: made.islands }),
+        pageCode(name, all, page.frame, {
+          cache: CACHE_PAGE,
+          uses,
+          limit,
+          islands: made.islands,
+          hooks,
+        }),
       )
       const loaders = page.parts.filter(({ loader }) => loader)
       return [{ method: 'GET', name, page: true, alone: loaders.length < 2 }]
@@ -483,7 +497,7 @@ function runnersOf(
         const schemas = operations[`${method} ${pattern}`]
         const name = `run_${i}_${method}`
         const all = isRecord(schemas) ? schemas : {}
-        const time = { timeout, lasts: lasts(endpoint.name) }
+        const time = { timeout, lasts: lasts(endpoint.name), hooks }
         runners.push(runner(name, endpoint, all, roots, sure, uses, time))
         return { method, name }
       })
@@ -491,20 +505,22 @@ function runnersOf(
   return { own, runners }
 }
 
-/** What the program may do: its own effects and those of the app's `.duo` files. Calls to other servers need `random`. */
-const effectsOf = (needs: readonly string[], asks: boolean): string => {
+/** What the program may do: its own effects and those of the app's `.duo` files. Calls to other servers and new ids need `random`. */
+const effectsOf = (needs: readonly string[], random: boolean): string => {
   const own = ['clock', 'connect', 'console', 'env', 'files', 'net', 'workspace']
-  return [...new Set([...own, ...needs, ...(asks ? ['random'] : [])])].sort().join(', ')
+  return [...new Set([...own, ...needs, ...(random ? ['random'] : [])])].sort().join(', ')
 }
 
 /** The generated main of the server. */
 export function serverMain(
-  { code, modules, endpoints }: Pick<ServerText, 'code' | 'modules' | 'endpoints'>,
+  { code, modules, endpoints, hooks }: Pick<ServerText, 'code' | 'modules' | 'endpoints' | 'hooks'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
   const asks = code.includes(`callOut(${CALLS}, `)
-  const uses = effectsOf(duo.needs, asks)
+  const wants = asksFor(code)
+  const uses = effectsOf(duo.needs, asks || wants.id)
+  const lasts = lastingIn(code)
   const live = endpoints.some(({ islands }) => islands)
   const scripts = endpoints.some(({ islands }) => islands === 'load') && parts.islands?.scripts
   const nodes = new Map<string, CheckNode>()
@@ -518,7 +534,7 @@ export function serverMain(
   const { own, runners } = runnersOf(
     sorted,
     endpoints,
-    { ...parts, uses, lasts: lastingIn(code) },
+    { ...parts, uses, lasts, hooks: hooks.length > 0 },
     checks,
   )
   const titles = Object.entries(STATUS_TITLES).map(
@@ -555,13 +571,14 @@ ${isMine(own)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
 
-/// The answer of an endpoint in this program, or none where the JavaScript has it.
-private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
-    match route {
-${callsOf(own)}
-        else { return Ok(None<Answer>()) }
-    }
-}
+${calledCode({
+  hooks,
+  calls: callsOf(own, hooks.length > 0),
+  asks: wants,
+  ids: sorted,
+  uses,
+  limit: parts.timeout > 0 && hooks.some(lasts) ? `timeLimit(${parts.timeout})` : '',
+})}
 
 ${helpers(parts, uses)}
 
@@ -584,7 +601,8 @@ ${paged ? '    // An endpoint runs once, so who has to answer its error is known
                 if isAlone(route) { match ledAway(reason) { Some(away) { return own(request, away) } None { } } }
                 return beside(request)
             }
-            return if thrownWith(reason).reason == ${text(HALF)} { beside(request) } else { own(request, thrown(route, reason)) }
+            let why = thrownWith(reason).reason
+            return if why == ${text(HALF)}${parts.told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { beside(request) } else { own(request, thrown(route, reason)) }
         }
     }
 }
@@ -598,7 +616,7 @@ fn answer(request: Request) -> Response uses ${uses} {
 ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return inTurn(request) }
     let place = PLACES.getOr(sent, -1)
-    if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>() }, request) }
+    if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>(), id: "", route: "" }, request) }
     let path = webPath(sent)
     if withoutSlash(path).isSome() { return inTurn(request) }
     match matchPath(ROUTES, path) {
@@ -606,7 +624,7 @@ ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) {
         Ok(found) {
             match found {
                 None { return inTurn(request) }
-                Some(at) { return routed(at.route, Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params }, request) }
+                Some(at) { return routed(at.route, Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params, id: "", route: "" }, request) }
             }
         }
     }
@@ -645,6 +663,8 @@ export interface DuoServer {
   readonly answers: readonly string[]
   /** What of `routes` stays JavaScript, and why. */
   readonly stays: readonly { readonly pattern: string; readonly why: string }[]
+  /** Why none of `routes` has a form: a hook, which runs before all of them, has none. */
+  readonly around: string | undefined
 }
 
 /** The pages among the routes, with the text of their files. */
@@ -686,12 +706,16 @@ export async function buildDuoServer(
     code = made.code
     return made.all
   }
-  const { stays, ...compiled } = tried.length
+  const { stays, around, ...compiled }: ServerText = tried.length
     ? await duorynServer(root, sources, called, pages, {
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
+        told: parts.told,
+        hooks: parts.hooks
+          ? { file: parts.hooks, text: readFileSync(parts.hooks, 'utf8') }
+          : undefined,
       })
-    : { code: '', modules: [], endpoints: [], stays: [] }
+    : { code: '', modules: [], endpoints: [], hooks: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })
@@ -718,8 +742,12 @@ export async function buildDuoServer(
     new Map(files.flatMap((file) => [...duoSources(duoFile(config, file.name))])),
   )
   const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
+  const [first] = around ?? []
   return {
     file,
+    around:
+      first &&
+      `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
     answers: compiled.endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
     stays: [
       ...routes.flatMap(({ pattern, file: of, page }) => {

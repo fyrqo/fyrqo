@@ -91,6 +91,15 @@ const HELPERS = {
 }`,
     needs: ['js_never'],
   },
+  /** `ctx.locals.name` that a hook has given. The JavaScript answers when none has (`HALF`). */
+  js_local: {
+    code: `private fn js_local<T>(_x: Option<T>) -> Result<T> {
+    match _x {
+        Some(_v) { return Ok(_v) }
+        None { return Err("\\u0004") }
+    }
+}`,
+  },
   /** Where TypeScript says that no code comes. */
   js_never: { code: `private fn js_never<T>() -> T { return emptyList<T>()[0] }` },
   /** `trim()` takes every blank of Unicode and every end of a line away. */

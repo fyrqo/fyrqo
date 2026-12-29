@@ -73,8 +73,11 @@ export async function buildDuoryn(
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
   const rest = rust ? 'The Rust server' : 'JavaScript'
-  const app: BuiltRoutes = await import(`${serverEntry}?duoryn=${Date.now()}`)
-  const { around, may, stays, headers, files, islands, compared } = duoRoutes(config, app)
+  const now = `?duoryn=${Date.now()}`
+  const { serverHooks }: Pick<BuiltRoutes, 'serverHooks'> = await import(join(dir, 'app.js') + now)
+  const built: BuiltRoutes = await import(serverEntry + now)
+  const app = { ...built, serverHooks }
+  const { around, may, stays, headers, files, ...more } = duoRoutes(config, app)
   const { limits, fetch } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
@@ -91,8 +94,7 @@ export async function buildDuoryn(
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     calls: fetch,
-    islands,
-    compared,
+    ...more,
     paged,
     ahead: paged && pagesAhead(app.options ?? {}),
     workers,
@@ -108,12 +110,13 @@ export async function buildDuoryn(
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
   const itself = files ? ', and sends the files of the app' : ''
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
-  if (around.length)
+  const all = [...around, ...(server.around ? [server.around] : [])]
+  if (all.length)
     log(
-      `${rest} answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${config.backend.runtime}\` answers them faster`,
+      `${rest} answers all routes, as this holds for every request: ${all.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${rust ? 'rust' : 'ts'}\` answers them faster`,
     )
   else {
-    const all = [...stays, ...server.stays]
-    if (all.length) log([`${rest} answers`, ...listed(all)].join('\n'))
+    const own = [...stays, ...server.stays]
+    if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
   }
 }

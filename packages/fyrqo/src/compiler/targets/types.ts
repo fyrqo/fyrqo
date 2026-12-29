@@ -14,6 +14,8 @@ export type Type =
   | { readonly is: 'answer' }
   /** What a page or a layout adds to a page. */
   | { readonly is: 'part' }
+  /** What a hook gives: an answer, or what those after it get. */
+  | { readonly is: 'passed' }
   /** What a page shows, as HTML: `JSX.Element`, of which `null` and `undefined` are a part. */
   | { readonly is: 'markup' }
   /** JSON that the program has only as its text: what `await answer.json()` gives. */
@@ -38,6 +40,7 @@ export const NUMBER: Type = { is: 'number' }
 export const FLAG: Type = { is: 'flag' }
 export const ANSWER: Type = { is: 'answer' }
 export const PART: Type = { is: 'part' }
+export const PASSED: Type = { is: 'passed' }
 export const MARKUP: Type = { is: 'markup' }
 export const JSON_TEXT: Type = { is: 'json' }
 export const RECEIVED: Type = { is: 'received' }

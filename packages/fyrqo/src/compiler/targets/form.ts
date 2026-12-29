@@ -248,7 +248,7 @@ export type Piece =
   /** An element that has no pieces yet: the Rust of it. */
   | { is: 'rust'; code: string }
 
-/** The parts of a request. `path` and `method` have no name. */
+/** The parts of a request. Those that there is one of have no name. */
 export type RequestPart =
   | 'param'
   | 'query'
@@ -259,6 +259,12 @@ export type RequestPart =
   | 'path'
   | 'search'
   | 'method'
+  /** What a hook added: `ctx.locals.NAME`. */
+  | 'local'
+  /** `ctx.requestId` */
+  | 'id'
+  /** `ctx.route.id` */
+  | 'route'
 
 /** `await fetch(url, { method, headers, body })`, for a target with types. */
 export interface Fetch {

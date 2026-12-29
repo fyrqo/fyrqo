@@ -19,6 +19,7 @@ import {
 } from '../targets/types.ts'
 import { each } from './each.ts'
 import type { HelperName } from './helpers.ts'
+import { perhaps } from './hooks.ts'
 import { json, keysOf, valuesOf } from './json.ts'
 import { component, flow, island, markup, part } from './markup.ts'
 import { method } from './methods.ts'
@@ -284,7 +285,8 @@ export function math(p: Printer, operator: MathOperator, left: Code, right: Code
 const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
-  const [a, b] = [side(p, left, right), side(p, right, left)]
+  const loose = operator === '==' || operator === '!='
+  const [a, b] = [side(p, left, right, loose), side(p, right, left, loose)]
   p.here = at
   const whole = wholeCompare(operator, a, b)
   if (whole) return flag(whole)
@@ -293,10 +295,7 @@ function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code
       return flag(ordered(p, operator, a, b))
     return flag(`(${numeric(p, a)} ${operator} ${numeric(p, b)})`)
   }
-  const equal =
-    isLetter(a, right) ??
-    isLetter(b, left) ??
-    equals(p, a, b, operator === '==' || operator === '!=')
+  const equal = isLetter(a, right) ?? isLetter(b, left) ?? equals(p, a, b, loose)
   return flag(operator.startsWith('!') ? `(!${equal})` : equal)
 }
 
@@ -355,7 +354,7 @@ export function condition(p: Printer, value: Value): string {
   if (value.op === 'unary' && value.operator === '!') return `(!${p.test(value.value)})`
   if (value.op === 'logical' && value.operator !== '??')
     return `(${p.test(value.left)} ${value.operator} ${p.test(value.right)})`
-  return truth(p, p.value(value))
+  return truth(p, perhaps(p, value))
 }
 
 function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
@@ -381,7 +380,7 @@ const falsy = (type: Type): Type => {
 }
 
 function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Type): Code {
-  const first = p.value(left, want)
+  const first = perhaps(p, left, want)
   if (operator === '??') {
     if (!missing(first.type)) return first
     return orElse(p, first, p.value(right, want ?? present(first.type)))
@@ -422,7 +421,7 @@ function orElse(p: Printer, first: Code, second: Code): Code {
 
 /** `value`, and `or` in place of `undefined`, but not of `null`. */
 function withDefault(p: Printer, { value, or }: Of<'default'>, want?: Type): Code {
-  const first = p.value(value, want)
+  const first = perhaps(p, value, want)
   const empty = missing(first.type)
   if (empty === 'either') p.refuse(DUORYN.whichMissing())
   if (empty !== 'undefined') return first
@@ -571,7 +570,7 @@ function chain(p: Printer, { label, value }: Of<'chain'>): Code {
 
 /** What stands before a `?.`. */
 function tested(p: Printer, { value, label }: Of<'maybe'>): Code {
-  const from = p.value(value)
+  const from = perhaps(p, value)
   if (!missing(from.type)) return from
   if (from.type.is === 'nothing') p.refuse(DUORYN.unfinished())
   const name = p.fresh('some')

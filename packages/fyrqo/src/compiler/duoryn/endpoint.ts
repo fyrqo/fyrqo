@@ -40,13 +40,16 @@ type Refuse = (refusal: Refusal, at: number) => never
 const isFunction = (node: Node | undefined): boolean =>
   /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node?.type ?? '')
 
-/** The function of an endpoint: itself, or the second argument of `route()`. */
+/** What takes the function of an endpoint as its second argument. */
+const AROUND: ReadonlySet<unknown> = new Set(['route', 'implement'])
+
+/** The function of an endpoint: itself, or the second argument of `route()` or `implement()`. */
 export function functionIn({ imports }: Scan, node: Node, refuse: Refuse): Node {
   const of: Node = unwrapTs(node)
   if (isFunction(of)) return of
   const taken = of.type === 'CallExpression' ? imports.get(of.callee.name) : undefined
   const inner: Node | undefined =
-    taken?.source === 'fyrqo/openapi' && taken.imported === 'route'
+    taken?.source === 'fyrqo/openapi' && AROUND.has(taken.imported)
       ? unwrapTs(of.arguments[1])
       : undefined
   return inner && isFunction(inner)

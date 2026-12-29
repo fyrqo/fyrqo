@@ -8,6 +8,7 @@ import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
 import type { HeadData, RouteDef } from '#router'
 import type { App, IslandUse } from '#server'
 import { clientNavigation, document, resolveHead, resourceLink } from '#server/document'
+import { givenTo, STATE, takenBy } from './duo-hooks.ts'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
 const MARK = '\uf8ff'
@@ -145,7 +146,14 @@ export function pageCode(
     uses,
     limit,
     islands,
-  }: { cache: string; uses: string; limit: string; islands?: Endpoint['islands'] },
+    hooks,
+  }: {
+    cache: string
+    uses: string
+    limit: string
+    islands?: Endpoint['islands']
+    hooks: boolean
+  },
 ): string {
   const consts: string[] = []
   const last = parts.length - 1
@@ -154,7 +162,7 @@ export function pageCode(
   const lines = parts.map((_, n) => {
     const i = last - n
     const given = i === last ? '' : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
-    return `let p${i} = ${parts[i]}(asked${given})?`
+    return `let p${i} = ${parts[i]}(${givenTo(hooks)}${given})?`
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
@@ -184,11 +192,11 @@ export function pageCode(
   const written = islands
     ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
     : added(frame.pieces, '    ')
-  const given = parts.map((_, i) => `p${i}.given`).join(', ')
+  const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
   return `${consts.join('\n')}
-private fn ${name}(asked: Asked, _request: Request) -> Result<Answer> uses ${uses} {
+private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
     ${[...(limit ? [limit] : []), ...lines].join('\n    ')}
     var html = ""
-${written}    return Ok(pageAnswer(html, [${given}], ${text(cache)}))
+${written}    return Ok(pageAnswer(html, [${given.join(', ')}], ${text(cache)}))
 }`
 }

@@ -372,6 +372,36 @@ export const DUORYN = {
     () =>
       'This page calls a `.duo` function that does more than calculate, or sends another server something else than a `GET`. When the page then fails, the JavaScript makes the error page and would do that again.',
   ),
+  hookFunction: refusedElsewhere(
+    'a hook that is no function of the app here',
+    () =>
+      'List the functions themselves, `export const before = [identify, limit]`: from this file, from another one of the app, or in `sequence()`.',
+  ),
+  hookResult: refusedElsewhere(
+    'a hook that returns something else than an answer, `{ locals: { … } }` or nothing',
+    () =>
+      'A hook returns an answer, nothing, or `{ locals: { user } }` with the names written out.',
+  ),
+  hookActs: refusedElsewhere(
+    'a hook that changes something, on another server or with a `.duo` function',
+    () =>
+      'This hook calls a `.duo` function that does more than calculate, or sends another server something else than a `GET`. A request that goes on to the JavaScript runs the hooks there too, and would do that again.',
+  ),
+  toldAgain: refusedElsewhere(
+    'an endpoint that changes something, in an app with `handleError`',
+    () =>
+      'After an unexpected error the JavaScript answers the request again to tell `handleError`, and this endpoint would then do its work twice.',
+  ),
+  hookCookie: refusedElsewhere(
+    'a hook that sets a cookie',
+    () =>
+      'A cookie that a hook sets is one of the request for all that comes after it, which has no Duoryn form yet.',
+  ),
+  unknownLocal: refusedElsewhere(
+    'a field of `ctx.locals` that no compiled hook gives',
+    (name: string) =>
+      `No hook of \`src/hooks.ts\` that runs before this returns \`{ locals: { ${name} } }\`.`,
+  ),
   pageFunction: refusedElsewhere(
     'a page, a loader or a `head` that another file or a call gives',
     (name: string) =>

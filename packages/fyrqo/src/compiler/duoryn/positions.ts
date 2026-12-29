@@ -2,6 +2,7 @@
 
 import type { Value } from '../targets/form.ts'
 import { maybe, TEXT } from '../targets/types.ts'
+import { perhaps } from './hooks.ts'
 import type { Code, Printer } from './print.ts'
 import { there } from './values.ts'
 import { wholeNumber } from './whole.ts'
@@ -83,7 +84,9 @@ const isNoHalf = (value: Value): boolean =>
   (value.op === 'text' && !(value.value.charCodeAt(0) >= 0xd800))
 
 /** One side of a comparison with `other`. */
-export function side(p: Printer, value: Value, other: Value): Code {
+export function side(p: Printer, value: Value, other: Value, loose: boolean): Code {
+  // `ctx.locals.name === undefined`. Whether one that may be `null` is, only its own type says.
+  if (other.op === 'undefined' || (other.op === 'null' && loose)) return perhaps(p, value)
   return value.op === 'item' && isNoHalf(other) ? p.compared(value) : p.value(value)
 }
 

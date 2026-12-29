@@ -6,13 +6,14 @@
 
 import { relative, sep } from 'node:path'
 import { askTypes, type Types } from '../targets/checker.ts'
-import type { PortableError } from '../targets/errors.ts'
+import { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
 import { deedsIn, orderOf } from './deeds.ts'
 import { draws } from './draws.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
+import { HOOK, type HookOf, hooksIn, Locals, localsCode } from './hooks.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
 import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
@@ -60,6 +61,8 @@ class App {
   readonly cuts = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
+  /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
+  readonly locals: Locals | undefined
   /** Where JSON of another server is read after something that must be done once, by the unit. */
   readonly late = new Map<Unit, Set<number>>()
 
@@ -78,16 +81,19 @@ class App {
       urls(file: string): string | undefined
       readonly files: ReadonlySet<Source>
       readonly pages: ReadonlyMap<string, PageFile>
+      readonly hooks: readonly HookOf[]
     },
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
+    this.locals = serving?.hooks.length ? new Locals() : undefined
     this.hasIslands = !!serving && sources.some(([{ scan }]) => scan.islands.size > 0)
     for (const [source, types] of sources) {
       const own = serving && {
         islands: this.hasIslands,
         endpoints: serving.files.has(source),
         page: serving.pages.get(source.file),
+        hooks: serving.hooks.flatMap((hook) => (hook.in === source ? [hook.item] : [])),
         duo: serving.duo,
       }
       this.units.push(new Unit(source, types, pathOf, own))
@@ -210,15 +216,22 @@ class App {
 
   /** What is known of the module so far: it is written again when that grows, as it holds for all of it. */
   get learned(): number {
-    return this.shared.size + this.cuts.size
+    return this.shared.size + this.cuts.size + (this.locals?.learned ?? 0)
   }
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
-  once({ unit, name, layouts }: Wanted): void {
+  once({ unit, name, layouts, hook }: Wanted): void {
     for (const of of [unit, ...(layouts ?? [])]) {
       const path = of.path(name)
-      if (!(layouts || this.cuts.has(path)) || !this.acts(path)) continue
-      const why = layouts ? DUORYN.pageActs() : DUORYN.cutAgain()
+      const { told } = this.serving?.asks ?? {}
+      if (!(layouts || hook || told || this.cuts.has(path)) || !this.acts(path)) continue
+      const why = hook
+        ? DUORYN.hookActs()
+        : layouts
+          ? DUORYN.pageActs()
+          : told
+            ? DUORYN.toldAgain()
+            : DUORYN.cutAgain()
       of.attempt(name, () => of.refuse(why, of.known.get(name)?.fn.at ?? 0))
     }
   }
@@ -282,16 +295,23 @@ class App {
         ),
       ),
     ]
-    for (const one of all) this.outside(one)
+    const hooks = (this.serving?.hooks ?? []).flatMap(({ in: source, item }): Wanted[] => {
+      const unit = this.unitOf(source)
+      return unit ? [{ unit, method: '', name: item.name + HOOK, hook: true }] : []
+    })
+    for (const one of [...hooks, ...all]) this.outside(one)
     let wanted = all
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
       const [first] = wanted
-      const text = first && new ModuleText(this, first.unit).server(wanted)
-      for (const one of wanted) this.once(one)
+      const text = first && new ModuleText(this, first.unit).server(wanted, hooks)
+      for (const one of [...hooks, ...wanted]) this.once(one)
+      // They run before every route.
+      const around = errorsOf(hooks)
+      if (around.length) return { ...NO_SERVER, around }
       const errors = errorsOf(wanted)
       if (!errors.length && (text || !first))
-        return { ...(text ?? { code: '', modules: [], endpoints: [] }), stays: errorsOf(all) }
+        return { ...(text ?? NO_SERVER), stays: errorsOf(all) }
       if (errors.length && errors.length === known) {
         // A file goes as a whole: its endpoints may share what it holds.
         const files = new Set(errors.map(({ file }) => file))
@@ -337,6 +357,8 @@ interface Wanted {
   readonly name: string
   /** Of a page: its layouts, the outermost first. */
   readonly layouts?: readonly Unit[]
+  /** It is a hook, which runs before all endpoints and pages. */
+  readonly hook?: true
 }
 
 /** The files of a page: its layouts with the outermost first. */
@@ -374,9 +396,15 @@ export interface ServerText {
   /** The standard modules that it uses. */
   readonly modules: readonly string[]
   readonly endpoints: readonly Endpoint[]
+  /** The functions of the app's hooks, in their order. */
+  readonly hooks: readonly string[]
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
+  /** Why a hook has no form, and with it no endpoint. */
+  readonly around?: readonly PortableError[]
 }
+
+const NO_SERVER: ServerText = { code: '', modules: [], endpoints: [], hooks: [], stays: [] }
 
 /** One try at the text of a module. */
 class ModuleText {
@@ -442,11 +470,22 @@ class ModuleText {
   }
 
   /** The endpoints `wanted` with all that they need, and with what takes their checked input. */
-  server(wanted: readonly Wanted[]): Omit<ServerText, 'stays'> | undefined {
+  server(
+    wanted: readonly Wanted[],
+    hooks: readonly Wanted[],
+  ): Omit<ServerText, 'stays'> | undefined {
     const { takers } = this
     const endpoints: Endpoint[] = []
     const open = new Set<string>()
     let whole = true
+    // The hooks first: what they give is known when the code that reads it is written.
+    const before: string[] = []
+    for (const { unit, name } of hooks) {
+      const known = unit.known.get(name)
+      if (!known || unit.stays.has(name)) continue
+      open.add(unit.path(name))
+      before.push(this.around(unit).called(unit.path(name), known.fn.at).name)
+    }
     for (const { unit, method, name, layouts } of wanted) {
       const known = unit.known.get(name)
       if (!known || unit.stays.has(name)) continue
@@ -474,8 +513,15 @@ class ModuleText {
     if (!whole || this.app.learned > learned) return undefined
     const own = this.around(this.unit)
     const modules = modulesOf(this.helpers)
-    const parts = [...recordCode(own), ...helperCode(this.helpers), ...takers.code, ...this.code]
-    return { code: `${parts.join('\n\n')}\n`, modules, endpoints }
+    const locals = this.app.locals ? localsCode(own) : []
+    const parts = [
+      ...locals,
+      ...recordCode(own),
+      ...helperCode(this.helpers),
+      ...takers.code,
+      ...this.code,
+    ]
+    return { code: `${parts.join('\n\n')}\n`, modules, endpoints, hooks: before }
   }
 
   /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
@@ -496,6 +542,7 @@ class ModuleText {
       islands: this.app.hasIslands,
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
       compared: this.app.serving?.asks.compared,
+      locals: this.app.locals,
       draws: (value) => draws(value, (path) => this.app.knownOf(path)?.fn),
       urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
@@ -619,6 +666,10 @@ export interface Asks {
    * that could make a difference stays JavaScript, which reports it.
    */
   readonly compared?: ReadonlySet<string> | undefined
+  /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
+  readonly told?: boolean | undefined
+  /** The app's `src/hooks.ts` with its text, when it has `before` hooks. */
+  readonly hooks?: { readonly file: string; readonly text: string } | undefined
 }
 
 /** The pages of a server, by the absolute paths of their files. */
@@ -646,6 +697,17 @@ export async function duorynServer(
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
   const all = new Files(root, new Map([...files, ...texts]))
   const wanted = [...files].map(([file, text]) => all.read(file, text))
+  const around = asks.hooks && all.read(asks.hooks.file, asks.hooks.text)
+  let hooks: readonly HookOf[] = []
+  try {
+    if (around)
+      hooks = hooksIn(around, (refusal, at) => {
+        throw new PortableError(refusal, around.file, around.text, at)
+      })
+  } catch (error) {
+    if (!(error instanceof PortableError)) throw error
+    return { ...NO_SERVER, around: [error] }
+  }
   const shown = new Map(texts.map(([file, text]) => [file, all.read(file, text)]))
   const sources = all.sources()
   const types = await askTypes(
@@ -665,6 +727,7 @@ export async function duorynServer(
   const app = new App(root, typed, [], 'duoryn', duo, {
     files: new Set(wanted),
     pages: pages.files,
+    hooks,
     urls: pages.urls ?? (() => undefined),
     asks,
     duo: (from, name) => {

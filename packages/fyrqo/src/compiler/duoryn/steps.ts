@@ -220,9 +220,12 @@ function leave(p: Printer, out: Out): string[] {
   return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
 
+/** Whether what the function gives may be an answer: that of an endpoint or a hook. */
+const answers = ({ gives }: Printer): boolean => gives?.is === 'answer' || gives?.is === 'passed'
+
 /** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
 function redirected(p: Printer, error: Failure, at: number): Value | undefined {
-  if (error.is !== 'redirect' || p.gives?.is !== 'answer') return undefined
+  if (error.is !== 'redirect' || !answers(p)) return undefined
   const { to: value, status } = error
   return { op: 'answer', as: 'redirect', value, status, headers: [], at }
 }
@@ -231,7 +234,7 @@ function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>
   const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
   if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
-  if (value?.op === 'error' && p.gives?.is === 'answer')
+  if (value?.op === 'error' && answers(p))
     return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))
   if (ending.from !== 'body') return [p.returned(value)]
   // The callback of `forEach`, whose value nobody takes.

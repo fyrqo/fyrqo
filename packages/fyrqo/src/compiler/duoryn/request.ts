@@ -4,6 +4,7 @@ import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
 import type { Value } from '../targets/form.ts'
 import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
+import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
 import type { Code, Printer } from './print.ts'
@@ -22,7 +23,9 @@ const FROM = {
 } as const
 
 export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
-  if (part === 'path' || part === 'method') return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
+    return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (part === 'local') return localRead(p, name, at)
   if (part === 'search') return { code: 'askedSearch()', type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
@@ -50,6 +53,8 @@ function noted(p: Printer, asked: string): string {
 /** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
 export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   p.here = cookie.at
+  // What comes after the hook would have to see it among the cookies of the request.
+  if (p.gives?.is === 'passed') p.refuse(DUORYN.hookCookie())
   const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)
@@ -64,7 +69,8 @@ function compared(p: Printer, name: string, value: Value): void {
   const { compared: names, page } = p.around
   if (!names) return
   const other = value.op === 'text' && !/^\s*text\/html/i.test(value.value)
-  if (name === 'content-type' ? !other : page && names.has(name))
+  const forPages = page || p.gives?.is === 'passed'
+  if (name === 'content-type' ? !other : forPages && names.has(name))
     p.refuse(DUORYN.comparedHeader(name))
 }
 

@@ -15,9 +15,10 @@ import type { Types } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { ANSWER, MARKUP, PART, type Type } from '../targets/types.ts'
+import { ANSWER, MARKUP, PART, PASSED, type Type } from '../targets/types.ts'
 import { CALLS } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
+import { HOOK, hookOf } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { paramTypes } from './print.ts'
@@ -51,6 +52,8 @@ export interface Serving {
   readonly endpoints: boolean
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
+  /** The functions of the file that are hooks of the app. */
+  readonly hooks: readonly Item[]
   /** Some file of the app has a component that a browser brings to life. */
   readonly islands: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
@@ -126,6 +129,8 @@ export class Unit {
       this.attempt(item.name, () => this.known.set(item.name, this.endpoint(item)))
     const page = serving?.page
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
+    for (const item of serving?.hooks ?? [])
+      this.attempt(item.name + HOOK, () => this.known.set(item.name + HOOK, this.hook(item)))
     for (const item of functions.values())
       if (!endpoints.has(item)) {
         if (!source.scan.islands.has(item.name))
@@ -288,6 +293,22 @@ export class Unit {
     const { fn, inputs } = this.walked(() => endpointOf(ctx, this.scope(), of, name, refuse))
     const params = inputs.map(({ at }) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at))
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
+  }
+
+  private hook({ name, node }: Item): Known {
+    this.check(node)
+    const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
+    const ctx = this.context()
+    const fn = this.walked(() => hookOf(ctx, this.scope(), node, name, refuse))
+    return {
+      fn,
+      inputs: [],
+      params: [],
+      gives: PASSED,
+      uses: ctx.uses,
+      ...risksOf(fn),
+      throws: true,
+    }
   }
 
   /** What this file adds to a page. */

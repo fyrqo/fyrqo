@@ -1,0 +1,136 @@
+/**
+ * One app built twice, for Bun alone and for a server in Duoryn, and both servers of it running: a request to each has to
+ * get the same answer. For the tests in `e2e/duoryn-*.test.ts`.
+ */
+import { type ChildProcess, spawn } from 'node:child_process'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
+import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
+import { freePort } from '../../scripts/local-server.ts'
+
+/** Whether this machine has the compiler (`FYRQO_DUORYN`) and runs what it makes. */
+export const hasDuoryn =
+  Boolean(process.env.FYRQO_DUORYN) && thisSystem()?.startsWith('linux-x64') === true
+
+const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
+
+/** The two servers of one build. */
+export interface Both {
+  readonly alone: string
+  readonly duo: string
+  /** What the build for Duoryn has said. */
+  readonly log: string
+  /** Runs `ask` while nothing but the program can answer. */
+  withoutJavaScript(ask: () => Promise<void>): Promise<void>
+}
+
+const configured = (options: string): string =>
+  `import { defineConfig } from 'fyrqo/config'\nexport default defineConfig({ ${options} })\n`
+
+const isUp = (url: string): Promise<boolean> =>
+  fetch(url).then(
+    (answer) => answer.ok,
+    () => false,
+  )
+
+/** The processes that `pid` has started, and theirs. */
+const below = (pid: number): number[] =>
+  readdirSync(`/proc/${pid}/task`)
+    .flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, 'utf8').trim().split(' '))
+    .filter(Boolean)
+    .flatMap((child) => [Number(child), ...below(Number(child))])
+
+const isJavaScript = (pid: number): boolean =>
+  !readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app')
+
+/** An app with these files. `name`: of the folder that its builds run in. */
+export function bothServers(name: string, files: Readonly<Record<string, string>>) {
+  const { create, remove } = projects()
+  const work = mkdtempSync(join(tmpdir(), `${name}-`))
+  const children: ChildProcess[] = []
+  const root = create({
+    'package.json': '{"name":"shop","private":true,"type":"module"}',
+    'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
+    'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
+    ...files,
+  })
+  linkFyrqo(root, { typescript: true })
+
+  const start = async (build: string, env: Record<string, string>) => {
+    const port = freePort()
+    const child = spawn(process.execPath, [join(build, 'index.js')], {
+      cwd: work,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        FYRQO_WORKERS: '1',
+        ...env,
+      },
+    })
+    children.push(child)
+    const url = `http://127.0.0.1:${port}`
+    for (let i = 0; !(await isUp(url)); i++) {
+      if (i > 200 || child.exitCode !== null) throw new Error(`${build} does not answer`)
+      await Bun.sleep(50)
+    }
+    return { url, pid: child.pid ?? 0 }
+  }
+
+  return {
+    /** Builds the app with these options of the config for both, and starts them. `as`: the name of the builds. */
+    async serve(as: string, options: string, env: Record<string, string> = {}): Promise<Both> {
+      writeFileSync(join(root, 'fyrqo.config.ts'), configured(options))
+      let log = ''
+      const run = async (runtime: string) => {
+        const made = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+          cwd: root,
+        })
+        if (!made.success) throw new Error(`${made.stdout}${made.stderr}`)
+        log = String(made.stdout)
+        const build = join(work, as, runtime)
+        cpSync(join(root, 'dist'), build, { recursive: true })
+        return start(build, env)
+      }
+      const alone = await run('ts')
+      const duo = await run('duoryn')
+      return {
+        alone: alone.url,
+        duo: duo.url,
+        log,
+        async withoutJavaScript(ask) {
+          const javascript = [duo.pid, ...below(duo.pid)].filter(isJavaScript)
+          for (const pid of javascript) process.kill(pid, 'SIGSTOP')
+          try {
+            await ask()
+          } finally {
+            for (const pid of javascript) process.kill(pid, 'SIGCONT')
+          }
+        },
+      }
+    },
+
+    /** Stops the servers and takes away all files. */
+    async end(): Promise<void> {
+      const ends = children.map((child) => new Promise((done) => child.once('exit', done)))
+      for (const child of children) child.kill('SIGTERM')
+      await Promise.all(ends)
+      remove()
+      rmSync(work, { recursive: true, force: true })
+    },
+  }
+}
+
+/** What a visitor gets, without what differs from one moment or address to another. */
+export async function got(url: string, path: string, init: RequestInit = {}) {
+  const answer = await fetch(url + path, { redirect: 'manual', ...init })
+  const headers = [...answer.headers].filter(
+    ([name]) => !['date', 'connection', 'keep-alive'].includes(name),
+  )
+  const body = (await answer.text()).replaceAll(url, '')
+  return { status: answer.status, headers, body }
+}

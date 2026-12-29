@@ -25,11 +25,13 @@ export function behindContext(node: Node, scope: Scope): string | undefined {
 /** The parts of the context that are no values for a target with types: a name for one stands for its path. */
 const HOLDERS: ReadonlySet<string> = new Set([
   'cookies',
+  'locals',
   'params',
   'platform',
   'platform.env',
   'request',
   'request.headers',
+  'route',
   'url',
   'url.searchParams',
 ])
@@ -83,18 +85,26 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.pathname', 'path'],
   ['url.search', 'search'],
   ['request.method', 'method'],
+  ['requestId', 'id'],
+  ['route.id', 'route'],
 ])
 
-/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.url.pathname` and `ctx.request.method`. */
+const PARTS: ReadonlyMap<string, RequestPart> = new Map([
+  ['params', 'param'],
+  ['platform.env', 'env'],
+  ['locals', 'local'],
+])
+
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. */
 export function requestPart(e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined
   const part = WHOLE.get(path)
   const at = e.property.start
   if (part) return { op: 'request', part, name: '', at }
-  const [, of, name] = /^(params|platform\.env)\.(\w+)$/.exec(path) ?? []
-  if (!of || !name) return undefined
-  return { op: 'request', part: of === 'params' ? 'param' : 'env', name, at }
+  const [, of = '', name] = /^(params|platform\.env|locals)\.(\w+)$/.exec(path) ?? []
+  const named = PARTS.get(of)
+  return named && name ? { op: 'request', part: named, name, at } : undefined
 }
 
 const NAMED: ReadonlyMap<string, RequestPart> = new Map([

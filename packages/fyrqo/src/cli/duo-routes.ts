@@ -16,6 +16,8 @@ import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 export interface BuiltRoutes {
   routes: RouteDef[]
   manifest?: App['manifest']
+  /** What `src/hooks.ts` exports, when the app has one. */
+  serverHooks?: App['hooks']
   options?: AppOptions
   serveOptions?: object
 }
@@ -120,8 +122,10 @@ const DESCRIBES = new Set([
   'body',
   'description',
   'group',
+  'method',
   'operationId',
   'params',
+  'path',
   'query',
   'responses',
   'status',
@@ -153,19 +157,30 @@ function sameHeaders({ headers: rules = [] }: AppOptions): [string, string | nul
 const namedBy = ({ set, remove = [] }: HeaderRule): string[] =>
   [...Object.keys(set ?? {}), ...remove].map((name) => name.toLowerCase())
 
+/**
+ * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before`; the others run
+ * in the JavaScript beside it, when it starts, for its own work or when it is told of something.
+ */
+const AROUND = ['after', 'codecs', 'handle', 'init'] as const
+
+const HOOKS = 'hooks.ts'
+
 /** What of the app runs around every request that is no file's, or changes every answer to one. */
 function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
-  const files = ['hooks', 'plugins']
-    .map((name) => join(config.srcDir, `${name}.ts`))
-    .filter((file) => existsSync(file))
-    .map((file) => code(file.slice(config.srcDir.length + 1)))
+  const { serverHooks: hooks } = app
+  const files = ['plugins.ts', ...(hooks ? [] : [HOOKS])]
+    .filter((name) => existsSync(join(config.srcDir, name)))
+    .map(code)
+  const own = AROUND.filter((name) => hooks?.[name]).map(
+    (name) => `${code(name)} in ${code(HOOKS)}`,
+  )
   const { api, ...rest } = app.options ?? {}
   const options = others(rest, new Set([...QUIET, 'headers']))
   if (api?.version) options.push('api.version')
   if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
   if (!sameHeaders(rest)) options.push('headers')
-  return [...files, ...options.map(code)]
+  return [...files, ...own, ...options.map(code)]
 }
 
 /** What of the server does something with every request or answer, files included. */
@@ -251,6 +266,10 @@ export function duoRoutes(
   islands: ServedIslands | undefined
   /** The headers that `security.report` compares on pages, in an app with it. */
   compared: string[] | undefined
+  /** The file with the app's hooks, when some run before its routes. */
+  hooks: string | undefined
+  /** The app has `handleError`. */
+  told: boolean
 } {
   const server = aroundServer(app)
   const around = [...aroundApp(config, app), ...server]
@@ -270,6 +289,8 @@ export function duoRoutes(
   const report = app.options?.securityReport
   return {
     around,
+    hooks: app.serverHooks?.before?.length ? join(config.srcDir, HOOKS) : undefined,
+    told: app.serverHooks?.handleError !== undefined,
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,

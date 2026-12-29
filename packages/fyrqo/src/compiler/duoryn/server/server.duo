@@ -568,8 +568,52 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 // Requests and answers
 
-/// What an endpoint is asked. `names`: those of the route's parameters.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>> }
+/// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
+/// when the app asks for them.
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text }
+
+/// `ctx.requestId`: a valid id that the header `name` brings, the trace of `traceparent`, or a new one.
+fn requestId(name: Text) -> Text uses net, random {
+    let sent = askedHeader(name).getOr("")
+    if sent != "" && sent.len <= 128 && every(sent, c => isWord(c) || c == 45 || c == 46 || c == 58) { return sent }
+    return traceOf(askedHeader("traceparent").getOr("")).getOr(newId())
+}
+
+/// Whether each byte of the text is one that `is` takes.
+private fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
+    for c in text.asBytes() { if !is(c) { return false } }
+    return true
+}
+
+private fn isWord(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 }
+
+/// The trace that `traceparent` names. Version 00 has four parts, and a later one may have more.
+private fn traceOf(header: Text) -> Option<Text> {
+    if header == "" { return None }
+    let parts = header.trim().split("-")
+    if parts.len < 4 || (parts[0] == "00" && parts.len > 4) || parts[0] == "ff" { return None }
+    if parts[0].len != 2 || parts[1].len != 32 || parts[2].len != 16 || parts[3].len != 2 { return None }
+    if !every(parts.slice(0, 4).join(""), c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return None }
+    let none = every(parts[1], c => c == 48) || every(parts[2], c => c == 48)
+    return if none { None<Text>() } else { Some(parts[1]) }
+}
+
+/// A UUID of random bytes, as `crypto.randomUUID()` makes it.
+private fn newId() -> Text uses random {
+    var data = randomBytes(16).getOr(bytes(16))
+    data[6] = 64 + data[6] % 16
+    data[8] = 128 + data[8] % 64
+    let digits = "0123456789abcdef".asBytes()
+    var out = bytes(36, 45)
+    var at = 0
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { at += 1 }
+        out[at] = digits[data[i] / 16]
+        out[at + 1] = digits[data[i] % 16]
+        at += 2
+    }
+    return lossyText(out)
+}
 
 fn askedParam(asked: Asked, name: Text) -> Option<Text> {
     let at = asked.names.indexOf(name)
@@ -716,7 +760,7 @@ fn setCookie(given: Given, name: Text, value: Text, rest: Text) -> Given {
 /// `answer` with what was given for any. A header that the answer has itself stays.
 fn madeFor(answer: Answer, given: Given) -> Answer {
     var out = answer
-    out.own = given.own
+    out.own = answer.own || given.own
     for i in 0..given.names.len {
         let name = given.names[i]
         if name == "content-type" {
@@ -746,23 +790,27 @@ fn variedOnAccept(answer: Answer) -> Answer {
     return out
 }
 
+/// What was given for any answer first, and then more: the last value of a header counts, and every cookie.
+fn givenAfter(first: Given, more: Given) -> Given {
+    var given = first
+    given.own = first.own || more.own
+    for i in 0..more.names.len {
+        let at = if more.names[i] == "set-cookie" { given.names.len } else { given.names.indexOf(more.names[i]) }
+        if at < given.names.len { given.values[at] = more.values[i] } else {
+            given.names.push(more.names[i])
+            given.values.push(more.values[i])
+        }
+    }
+    return given
+}
+
 /// What a page or a layout adds to a page: what its `head` says, its HTML with all in it, and what its loader gave.
 record Shown { title: Option<Text>, description: Option<Text>, meta: Text, links: Text, html: Text, given: Given }
 
 /// A page. `parts`: what its layouts and then the page itself gave, as the last value of a header counts.
 fn pageAnswer(html: Text, parts: List<Given>, cache: Text) -> Answer {
     var given = parts[0]
-    for i in 1..parts.len {
-        let more = parts[i]
-        given.own = given.own || more.own
-        for j in 0..more.names.len {
-            let at = if more.names[j] == "set-cookie" { given.names.len } else { given.names.indexOf(more.names[j]) }
-            if at < given.names.len { given.values[at] = more.values[j] } else {
-                given.names.push(more.names[j])
-                given.values.push(more.values[j])
-            }
-        }
-    }
+    for i in 1..parts.len { given = givenAfter(given, parts[i]) }
     let page = madeFor(plain(Response { status: 200, contentType: "text/html; charset=utf-8", body: html }), given)
     if page.names.contains("cache-control") { return page }
     var out = page
@@ -795,6 +843,12 @@ fn thrownWith(text: Text) -> Thrown {
         rest = rest.slice(end + 1)
     }
     return Thrown { reason: rest.slice(1), given: given }
+}
+
+/// The error of code that ran after `given` was there.
+fn thrownAfter(text: Text, given: Given) -> Text {
+    let error = thrownWith(text)
+    return thrownFor(error.reason, givenAfter(given, error.given))
 }
 
 private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false } }
