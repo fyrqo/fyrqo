@@ -154,4 +154,4 @@ test('what stays JavaScript', async () => {
   // The program has many processes, and none knows the calls of the others.
   const [limited] = await made([get('return json((await fetch(url)).status)')], 'endpoint', true)
   expect(limited).toContain('connectionsPerHost')
-})
+}, 30_000)

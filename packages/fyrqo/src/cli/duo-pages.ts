@@ -97,11 +97,11 @@ export function pageCode(
 ): string {
   const consts: string[] = []
   const last = parts.length - 1
-  const inner = frame.outlet ? '"<fyrqo-outlet>" + p@.html + "</fyrqo-outlet>"' : 'p@.html'
+  const page = `p${last}.html`
+  const inner = frame.outlet ? `"<fyrqo-outlet>" + ${page} + "</fyrqo-outlet>"` : page
   const lines = parts.map((_, n) => {
     const i = last - n
-    const given =
-      i === last ? '' : `, ${i + 1 === last ? inner.replace('@', String(last)) : `p${i + 1}.html`}`
+    const given = i === last ? '' : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
     return `let p${i} = ${parts[i]}(asked${given})?`
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
@@ -118,7 +118,7 @@ export function pageCode(
       case 'description':
         return '(if about == "" { "" } else { "<meta name=\\"description\\" content=\\"" + escapeHtml(about) + "\\">" })'
       case 'body':
-        return last === 0 ? inner.replace('@', '0') : 'p0.html'
+        return last === 0 ? inner : 'p0.html'
       default:
         return `p${piece.from}.${piece.is}`
     }

@@ -1,7 +1,7 @@
 /** The expressions of the form as Duoryn, each with its type. */
 
 import type { Builtin } from '../targets/builtins.ts'
-import type { Comparison, Item, MathOperator, RecordPart, Value } from '../targets/form.ts'
+import type { Comparison, Item, MathOperator, Value } from '../targets/form.ts'
 import {
   type Empty,
   FLAG,
@@ -13,7 +13,6 @@ import {
   NUMBER,
   nothing,
   present,
-  type RecordType,
   TEXT,
   type Type,
   typeText,
@@ -27,15 +26,8 @@ import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
 import { fetched, received } from './outside.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
-import {
-  type Code,
-  fieldName,
-  fieldsOf,
-  NOTHING,
-  type Printer,
-  sameNames,
-  unread,
-} from './print.ts'
+import { type Code, fieldName, NOTHING, type Printer, unread } from './print.ts'
+import { isIndex, record } from './records.ts'
 import { answered, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
@@ -500,126 +492,6 @@ export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
   const code = groups.length === 1 ? groups.join('') : `(${groups.join(' + ')})`
   const origins = parts.map((part) => (part.spread ? itemsOf(part.code) : originOf(part.code)))
   return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
-}
-
-/** The fields that a literal has so far, in the order that JavaScript gives them. */
-type Fields = Map<string, Code>
-
-const fieldKey = (p: Printer, key: string | Value): string => {
-  if (typeof key === 'string') return key
-  return key.op === 'text' ? key.value : p.refuse(DUORYN.computedField())
-}
-
-/** JavaScript puts names like `1` before all others, in the order of the numbers. */
-const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
-
-function record(p: Printer, { parts, at }: Of<'record'>, want: Type | undefined): Code {
-  const wanted = want && present(want)
-  const type = wanted?.is === 'record' ? wanted : undefined
-  const fields: Fields = new Map()
-  const before: string[] = []
-  const spreads = parts.some((part) => 'spread' in part)
-  const sources: Code[] = []
-  /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
-  const loose = new Set<string>()
-  const put = (key: string, code: Code): void => {
-    if (isIndex(key)) p.refuse(DUORYN.numberField(key), at)
-    // The place of the field depends on whether it was there.
-    if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
-    loose.delete(key)
-    if (!spreads) {
-      fields.set(key, code)
-      return
-    }
-    const name = p.fresh(key)
-    before.push(`let ${name} = ${code.code}`)
-    fields.set(key, { ...code, code: name, whole: undefined })
-  }
-  for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
-  p.here = at
-  const record = finished(p, fields, before, type)
-  // A spread copies all that is there.
-  const origin = originOf(...fields.values())
-  return { ...record, ...origin, made: origin.made && sources.every(made) }
-}
-
-interface Putting {
-  fields: Fields
-  loose: Set<string>
-  before: string[]
-  /** What is spread into it. */
-  sources: Code[]
-  put(key: string, code: Code): void
-  at: number
-}
-
-function fieldsIn(
-  p: Printer,
-  part: RecordPart,
-  type: RecordType | undefined,
-  { fields, loose, before, sources, put, at }: Putting,
-): void {
-  if ('fields' in part) {
-    for (const { name, value } of part.fields) {
-      const key = fieldKey(p, name)
-      put(key, p.inside(value, type?.fields.get(key)))
-    }
-    return
-  }
-  const from = there(p, p.value(part.spread))
-  if (from.type.is !== 'record') {
-    p.refuse(DUORYN.otherType(typeText(from.type), 'an object'))
-    return
-  }
-  sources.push(from)
-  const all = p.fresh('all')
-  before.push(`let ${all} = ${from.code}`)
-  for (const [key, of] of from.type.fields) {
-    const open = missing(of) === 'undefined'
-    if (open && fields.has(key)) p.refuse(DUORYN.spreadOver(key), at)
-    put(key, { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) })
-    if (open) loose.add(key)
-  }
-}
-
-/** The record of these fields. */
-function finished(
-  p: Printer,
-  fields: Fields,
-  before: readonly string[],
-  type: RecordType | undefined,
-): Code {
-  const own: RecordType = {
-    is: 'record',
-    name: type?.name,
-    fields: new Map([...fields].map(([key, { type: of }]) => [key, of])),
-  }
-  const all = type ? asWanted(p, own, type) : own
-  const code = [...all.fields].map(([key, of]) => {
-    const value = fields.get(key)
-    const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
-    return `${fieldName(key)}: ${value ? p.fit(value, of) : none}`
-  })
-  return {
-    code: p.block(before, `${p.typed(all)} { ${code.join(', ')} }`),
-    type: all,
-  }
-}
-
-/** The type of a record with the fields of `own` where one of the type `type` is wanted. */
-function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
-  const order = [...type.fields.keys()].filter((key) => own.fields.has(key))
-  const left = [...type.fields].filter(([key]) => !own.fields.has(key))
-  if (
-    order.length < own.fields.size ||
-    left.some(([, of]) => of.is !== 'markup' && missing(of) !== 'undefined')
-  )
-    return p.refuse(DUORYN.otherType(fieldsOf(own), fieldsOf(type)))
-  if ([...own.fields.keys()].every((key, i) => key === order[i])) return type
-  // TypeScript has the fields of a type that nobody wrote in an order of its own.
-  if (type.name !== undefined || !sameNames(own, type)) p.refuse(DUORYN.fieldOrder(fieldsOf(type)))
-  const fields = [...own.fields].map(([key, of]) => [key, type.fields.get(key) ?? of] as const)
-  return { is: 'record', name: undefined, fields: new Map(fields) }
 }
 
 /* ------------------------------------------------------------ members */
