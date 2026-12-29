@@ -1,6 +1,6 @@
 /** The statements of the form as Duoryn. */
 
-import type { Failure, Reason, Step, Value } from '../targets/form.ts'
+import { type Failure, held, type Reason, type Step, type Value } from '../targets/form.ts'
 import {
   type Empty,
   holdsFunction,
@@ -493,11 +493,11 @@ function withoutLeave(steps: readonly Step[], label: string): readonly Step[] {
   return inside === last.steps ? steps : [...steps.slice(0, -1), { ...last, steps: inside }]
 }
 
-/** `switch`, as an `if` for each body. */
-function select(
+/** The bodies of a `switch`, each with the cases that run it. */
+function groupsOf(
   p: Printer,
-  { value, cases, helpers, at }: Extract<Step, { op: 'switch' }>,
-): string[] {
+  { cases, helpers, at }: Extract<Step, { op: 'switch' }>,
+): readonly Group[] {
   const groups: Group[] = []
   let tests: Group['tests'] = []
   for (const [i, one] of cases.entries()) {
@@ -509,7 +509,36 @@ function select(
     groups.push({ tests, steps })
     tests = []
   }
-  const on = p.value(value)
+  return groups
+}
+
+/** A `switch` in which a callback returns, as an `if` in the `else` of the one before. */
+function asChoices(p: Printer, step: Extract<Step, { op: 'switch' }>): Step[] {
+  const { helpers, value, at } = step
+  const groups = groupsOf(p, step)
+  const left = held(helpers.value)
+  const other = groups.find((group) => group.tests.includes(undefined))
+  const choices = groups.reduceRight<readonly Step[]>((otherwise, { tests, steps: then }) => {
+    const test = tests
+      .flatMap((right): Value[] =>
+        right ? [{ op: 'compare', operator: '===', left, right, at }] : [],
+      )
+      .reduce<Value | undefined>(
+        (before, one) =>
+          before
+            ? { op: 'logical', operator: '||', left: before, right: one, name: helpers.from }
+            : one,
+        undefined,
+      )
+    return test ? [{ op: 'if', test, then, otherwise }] : otherwise
+  }, other?.steps ?? [])
+  return [{ op: 'keep', name: helpers.value, value }, ...choices]
+}
+
+/** `switch`, as an `if` for each body. */
+function select(p: Printer, step: Extract<Step, { op: 'switch' }>): string[] {
+  const groups = groupsOf(p, step)
+  const on = p.value(step.value)
   const name = p.fresh('on')
   const out = [`let ${name} = ${on.code}`]
   const branches = groups.flatMap((group) => {
@@ -619,40 +648,99 @@ export function returns(step: Step, label: string): boolean {
   }
 }
 
-function tailOf(p: Printer, label: string, steps: readonly Step[], want?: Type): Tail {
+/** Whether every `return` of a body can stand where a block ends: none is in a loop or a `try`. */
+const isTree = (label: string, steps: readonly Step[]): boolean =>
+  steps.every((step) => {
+    if (step.op === 'return' || !returns(step, label)) return true
+    if (step.op === 'block' || step.op === 'group') return isTree(label, step.steps)
+    if (step.op === 'if') return isTree(label, step.then) && isTree(label, step.otherwise ?? [])
+    return step.op === 'switch' && step.cases.every((one) => isTree(label, one.steps))
+  })
+
+/** What the ways through a body are written as. */
+interface Ways<T> {
+  value(value: Value | undefined): T
+  choice(test: string, yes: T, no: T): T
+  /** Behind statements that leave the function. */
+  left(): T
+  behind(lines: readonly string[], rest: T): T
+  /** How often what follows a choice was written: once for each side that goes on. */
+  copies: number
+}
+
+/** A body with more choices that go on would grow with each of them. */
+const MOST_COPIES = 64
+
+/**
+ * All ways through the body of a callback. `after`: what follows these steps. Behind a choice with a `return` it stands on
+ * each side that goes on, as Duoryn has no way out of a block but its end.
+ */
+function waysOf<T>(
+  p: Printer,
+  label: string,
+  steps: readonly Step[],
+  ways: Ways<T>,
+  after: () => T = () => ways.value(undefined),
+): T {
   const lines: string[] = []
-  const inside = (of: readonly Step[]): Tail => p.scoped(() => tailOf(p, label, of, want))
   for (const [i, step] of steps.entries()) {
     if (step.op === 'return' && returns(step, label))
-      return { lines, end: p.value(step.value, want) }
+      return ways.behind(lines, ways.value(step.value))
     if (!returns(step, label)) {
       lines.push(...statement(p, step))
-      if (ends([step])) return { lines, end: 'left' }
+      if (ends([step])) return ways.behind(lines, ways.left())
       continue
     }
-    if ((step.op === 'block' || step.op === 'group') && ends(step.steps)) {
-      const last = inside(step.steps)
-      return { lines: [...lines, ...last.lines], end: last.end }
-    }
+    const rest = p.later(() => {
+      if (++ways.copies > MOST_COPIES) p.refuse(DUORYN.callbackReturn())
+      return waysOf(p, label, steps.slice(i + 1), ways, after)
+    })
+    const inside = (of: readonly Step[]): T => p.scoped(() => waysOf(p, label, of, ways, rest))
+    if (step.op === 'switch') return ways.behind(lines, inside(asChoices(p, step)))
+    if (step.op === 'block' || step.op === 'group') return ways.behind(lines, inside(step.steps))
     if (step.op !== 'if') return p.refuse(DUORYN.callbackReturn())
     const test = p.test(step.test)
-    /** The branch, and what follows it when it does not end. */
-    const branch = (of: readonly Step[]): Tail => {
-      if (ends(of)) return inside(of)
-      if (of.some((s) => returns(s, label))) return p.refuse(DUORYN.callbackReturn())
-      const first = p.scoped(() => statements(p, of))
-      const rest = tailOf(p, label, steps.slice(i + 1), want)
-      return { lines: [...first, ...rest.lines], end: rest.end }
-    }
-    const side = (of: readonly Step[]): Tail =>
+    const side = (of: readonly Step[]): T =>
       p.side(
-        () => branch(of),
-        (lines) => ({ lines, end: 'left' }),
+        () => inside(of),
+        (lost) => ways.behind(lost, ways.left()),
       )
-    return { lines, end: { test, yes: side(step.then), no: side(step.otherwise ?? []) } }
+    const yes = side(step.then)
+    return ways.behind(lines, ways.choice(test, yes, side(step.otherwise ?? [])))
   }
-  return { lines, end: { code: NOTHING, type: nothing('undefined') } }
+  return ways.behind(lines, after())
 }
+
+/** A body whose values `give` writes where they stand, or none when that needs one value for all of them. */
+export function bodyWritten(
+  p: Printer,
+  { label, steps }: Of<'body'>,
+  give: (value: Value) => string[],
+): string[] | undefined {
+  if (!isTree(label, steps)) return undefined
+  const ways: Ways<readonly string[]> = {
+    value: (value) => (value ? give(value) : []),
+    choice: (test, yes, no) => [
+      `if ${test} ${braces(yes)}${no.length ? ` else ${braces(no)}` : ''}`,
+    ],
+    left: () => [],
+    behind: (lines, rest) => [...lines, ...rest],
+    copies: 0,
+  }
+  return [...p.scoped(() => waysOf(p, label, steps, ways))]
+}
+
+const tailOf = (p: Printer, label: string, steps: readonly Step[], want?: Type): Tail =>
+  waysOf<Tail>(p, label, steps, {
+    value: (value) => ({
+      lines: [],
+      end: value ? p.value(value, want) : { code: NOTHING, type: nothing('undefined') },
+    }),
+    choice: (test, yes, no) => ({ lines: [], end: { test, yes, no } }),
+    left: () => ({ lines: [], end: 'left' }),
+    behind: (lines, rest) => ({ lines: [...lines, ...rest.lines], end: rest.end }),
+    copies: 0,
+  })
 
 /** The type of all values that the body may give. */
 function typesOf(p: Printer, { end }: Tail): Type {

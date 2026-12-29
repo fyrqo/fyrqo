@@ -160,6 +160,51 @@ export default ({ url }: PageProps<'/tables/live'>) => {
   return <main><x-table columns={[{ key: 'a', label: 'A', draw: (value) => value + '!' }]} rows={rows.value} onRow-open={() => { rows.value = [] }} title="t" /><b onClick={() => { rows.value = [] }}>{rows.value.length}</b></main>
 }
 `,
+  'src/routes/ways/+page.tsx': `import { computed, type PageProps, signal } from 'fyrqo'
+type Stage = 'soon' | 'open' | 'over' | 'none'
+export default ({ url }: PageProps<'/ways'>) => {
+  const said = (url.searchParams.get('stage') ?? 'none').split(',') as Stage[]
+  const stage = signal(said[0])
+  const label = computed(() => {
+    const now = stage.value
+    switch (now) {
+      case 'soon':
+        return 'Opens <soon>'
+      case 'open': {
+        const left = said.length
+        if (left > 2) return \`\${left} left\`
+        break
+      }
+      case 'over':
+        return null
+      default:
+        if (url.search) return 'Unknown'
+    }
+    const left = 'as ever'
+    return now ? left : undefined
+  })
+  return (
+    <ul title={label.value ?? undefined}>
+      {said.map((one, i) => {
+        switch (one) {
+          case 'soon':
+          case 'open':
+            return <li class={one}>{i}<b>{one}</b></li>
+          case 'over':
+            return 'over & out'
+          default:
+        }
+        if (i > 1) {
+          if (i > 2) return null
+          return <hr />
+        }
+        const name = one + '?'
+        return <li>{name}{label.value}</li>
+      })}
+    </ul>
+  )
+}
+`,
   'src/routes/given/+page.tsx': `import type { PageProps } from 'fyrqo'
 import { Counter } from '../../components/Counter.tsx'
 export default ({ url }: PageProps<'/given'>) => <main><Counter client:load start={3} onDone={() => {}} onReset={url.search ? () => {} : undefined} /><Counter client:idle start={4} onDone={() => {}} onReset={() => {}} /></main>
@@ -519,6 +564,16 @@ export const HANDLER_PATHS = [
   '/early/picked?q=%3Cb',
   '/early/given?own&q=%3Cb',
   '/early?q=%3Cb&n=12',
+  ...[
+    '',
+    '?stage=soon',
+    '?stage=open',
+    '?stage=over',
+    '?stage=none',
+    '?stage=open,soon,none',
+    '?stage=over,none,none,none',
+    '?stage=none,over,soon,none,open',
+  ].map((query) => `/ways${query}`),
   '/tables/live',
 ]
 
@@ -528,6 +583,8 @@ export const HANDLER_OTHERS = [
   '/api/answers?q=304.5',
   '/api/answers?q=100',
   '/early/kinds?q=edit',
+  '/ways?stage=open,soon,x',
+  '/ways?stage=x,over,,%3C',
   ...[
     'list',
     'let',

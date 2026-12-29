@@ -423,7 +423,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
   // The `return` ends the turn of `forEach`, from inside of another loop.
   [
     'export const f = (xs: number[]) => { let n = 0; xs.forEach((x) => { for (const y of xs) { if (y > x) return; n++ } }); return n }',
-    'Let the callback end in one `if` and `else`',
+    'Let the callback give its value outside of the loop',
   ],
   [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,

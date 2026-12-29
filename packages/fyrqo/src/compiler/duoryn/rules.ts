@@ -279,12 +279,13 @@ export const DUORYN = {
     (a: string, b: string) => `This gives ${a} or ${b}, and a value in Duoryn has one type.`,
   ),
   callbackReturn: refused(
-    'a `return` of a callback in a loop, a `switch` or half of an `if`',
+    'a `return` of a callback in a loop',
     fn(
       'xs: number[]',
       'return xs.map((x) => { for (const y of xs) { if (y > x) return y } return x })',
     ),
-    () => 'Let the callback end in one `if` and `else` for each value that it gives.',
+    () =>
+      'Let the callback give its value outside of the loop, or make the loop a function of its own.',
   ),
   outerLoop: refused(
     '`break` and `continue` of an outer loop, with a label',

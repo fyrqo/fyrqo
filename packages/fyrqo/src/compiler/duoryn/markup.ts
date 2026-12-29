@@ -28,7 +28,7 @@ import { record } from './records.ts'
 import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { chunkOf, headText, passed, saidLines } from './speech.ts'
-import { braces, returns, statements } from './steps.ts'
+import { bodyWritten, braces, statements } from './steps.ts'
 import { asText, isMissing, literal, type Of, truth } from './values.ts'
 
 /** How a value is written that stands between two tags, or in a list there. */
@@ -276,11 +276,9 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
     case 'shown':
       return shown(p, value, side)
     case 'body': {
-      // The statements of a component, whose last one gives what it shows.
-      const last = value.steps.at(-1)
-      const before = value.steps.slice(0, -1)
-      if (last?.op !== 'return' || before.some((step) => returns(step, value.label))) break
-      return p.scoped(() => [...statements(p, before), ...child(p, last.value, is, to)])
+      const written = bodyWritten(p, value, part)
+      if (!written) break
+      return written
     }
     default:
   }

@@ -201,6 +201,8 @@ export function tried(xs: number[]): string { let t = ''; for (let i = 0; ; i++)
 export function halves(all: number): number { let n = all; let k = 0; do { k++; if (k === 2) continue; n = n / 2 } while (n > 1); return k }
 export function square(n: number): number { let i = 0; while (true) { i++; if (i * i > n) return i } }
 export function passing(xs: number[]): number[] { let out: number[] = []; let i = 0; while (i < xs.length) { const x = xs[i] ?? 0; i++; switch (x) { case 1: continue; case 2: break; default: out = [...out, x] } if (x === 7) break } return out }
+export function kinds(xs: number[]): string[] { return xs.map((x) => { switch (x) { case 1: return 'one'; case 2: case 3: { const t = 'few'; return t + x } case 5: break; default: if (x > 50) return 'many' } const t = x * 2; if (t > 20) { if (t > 40) return 'big' } return \`r\${t}\` }) }
+export function sizes(xs: Thing[]): (number | null)[] { return xs.map(({ name, ok }) => { switch (name.length) { default: return ok ? 1 : null; case 0: return 0; case 1: { switch (ok) { case true: return 10 } return 11 } } }) }
 export function turns(xs: number[]): string { let t = ''; xs.forEach((x, i) => { if (x < 0) return; if (x === 5) { t += 'five'; return } t += \`\${i}:\${x},\` }); return t }
 export function lastOk(xs: Thing[]): string | null { let last: string | null = null; xs.forEach((x) => { if (x.ok) last = x.name }); return last }
 export function added(xs: number[]): number { let n = 0; xs.forEach((x) => { n += above(x) }); return n }
@@ -474,6 +476,11 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   halves: [[1], [9], [1000]],
   square: [[0], [9], [50]],
   passing: SOME,
+  kinds: [[[1, 2, 3, 5, 60, 12, 24, 0]], [[]]],
+  sizes: [
+    [THINGS],
+    [[1, 2, 3].map((id) => ({ id, name: id > 1 ? 'x' : '', tags: [], ok: id > 2 }))],
+  ],
   turns: SOME,
   lastOk: [[THINGS], [[]]],
   added: SOME,

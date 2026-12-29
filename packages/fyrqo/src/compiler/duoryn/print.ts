@@ -209,6 +209,20 @@ export class Printer {
     }
   }
 
+  /** Has `write` run later with the variables that there are now. No name in Duoryn is there twice in a function. */
+  later<T>(write: () => T): () => T {
+    const here = this.names
+    return () => {
+      const before = this.names
+      this.names = new Map(here)
+      try {
+        return write()
+      } finally {
+        this.names = before
+      }
+    }
+  }
+
   /** A name in Duoryn that nothing else in the function has. */
   fresh(name: string): string {
     // The names of the form begin with a mark of their own.
