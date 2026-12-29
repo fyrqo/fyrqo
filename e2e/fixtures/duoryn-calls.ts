@@ -169,6 +169,7 @@ export async function otherServer(): Promise<{ url: string; sent(): number; stop
           ? { body: JSON.stringify({ method: request.method, headers, body }) }
           : (REPLIES[path] ?? { status: 404, body: `"no ${request.url}"` })
       const answer = (): void => {
+        response.setHeader('content-type', 'application/json')
         response.writeHead(reply.status ?? 200, reply.headers)
         response.end(reply.body)
       }
