@@ -4,7 +4,7 @@
  */
 import { expect, test } from 'bun:test'
 import { join, resolve } from 'node:path'
-import { duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { type Asks, duorynServer } from '../../src/compiler/duoryn/module.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const TYPES =
@@ -17,9 +17,9 @@ interface Made {
 }
 
 /** What the compiler makes of these pages, which it is asked about at once. */
-async function pages(sources: readonly string[]): Promise<Made[]> {
+async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[]> {
   const files = sources.map((source, i) => [join(root, `page-${i}.tsx`), TYPES + source] as const)
-  const made = await duorynServer(root, new Map(), async () => [], {
+  const all = {
     files: new Map(
       files.map(([file, text]) => [
         file,
@@ -33,7 +33,8 @@ async function pages(sources: readonly string[]): Promise<Made[]> {
     ),
     routes: files.map(([page]) => ({ page, layouts: [] })),
     urls: () => '/_fyrqo/page.js',
-  })
+  }
+  const made = await duorynServer(root, new Map(), async () => [], all, asks)
   return files.map(([file]) => {
     const error = made.stays.find((e) => e.file === file)
     const name = made.endpoints.find((e) => e.file === file)?.name
@@ -160,4 +161,32 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
   const made = await pages(Object.values(forms).map(([source]) => source))
   for (const [i, [name, [, why]]] of Object.entries(forms).entries())
     expect(made[i]?.why ?? 'compiled', name).toMatch(why)
+}, 30_000)
+
+/** A page with a loader that sets a header. */
+const setting = (name: string, value: string): string =>
+  `export const loader = (ctx: RequestContext) => { ctx.setHeader('${name}', '${value}'); return { a: 1 } }
+export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`
+
+test('with `security.report`, only what can change no script and no compared header is compiled', async () => {
+  const compared = new Set(['x-frame-options'])
+  const forms: Record<string, [source: string, expected: string | RegExp]> = {
+    'a page without scripts': [page('<b>{q}</b>'), 'js_html'],
+    'raw HTML, looked at while the page is made': [
+      page('<b innerHTML={q ?? ""} />'),
+      'js_raw_script(',
+    ],
+    'a header that nobody compares': [setting('x-shop', '1'), '"x-shop"'],
+    'a script of its own': [page('<b innerHTML="<SCRIPT>1</SCRIPT>" />'), /^2: .*scripts/],
+    'a header that is compared': [setting('x-frame-options', 'DENY'), /`x-frame-options`/],
+  }
+  const sources = Object.values(forms).map(([source]) => source)
+  const [made, without] = [await pages(sources, { compared }), await pages(sources)]
+  for (const [i, [name, [, expected]]] of Object.entries(forms).entries()) {
+    if (typeof expected === 'string') expect(made[i]?.code, name).toContain(expected)
+    else expect(made[i]?.why ?? 'compiled', name).toMatch(expected)
+    // An app that reports nothing pays nothing for it.
+    expect(without[i]?.why, name).toBeUndefined()
+    expect(without[i]?.code, name).not.toContain('js_raw_script(')
+  }
 }, 30_000)

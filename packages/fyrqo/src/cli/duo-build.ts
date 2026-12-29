@@ -74,7 +74,7 @@ export async function buildDuoryn(
   const rust = config.backend.runtime === 'rust'
   const rest = rust ? 'The Rust server' : 'JavaScript'
   const app: BuiltRoutes = await import(`${serverEntry}?duoryn=${Date.now()}`)
-  const { around, may, stays, headers, files, islands } = duoRoutes(config, app)
+  const { around, may, stays, headers, files, islands, compared } = duoRoutes(config, app)
   const { limits, fetch } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
@@ -92,6 +92,7 @@ export async function buildDuoryn(
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     calls: fetch,
     islands,
+    compared,
     paged,
     ahead: paged && pagesAhead(app.options ?? {}),
     workers,

@@ -144,6 +144,16 @@ export const DUORYN = {
     () =>
       '`server.fetch.connectionsPerHost` counts the calls of the whole server, which the program makes in many processes.',
   ),
+  comparedScript: refusedElsewhere(
+    'a `<script>` in a page of an app with `security.report`',
+    () =>
+      '`security.report` compares the scripts of a page that has its own with those of the build, which the JavaScript does.',
+  ),
+  comparedHeader: refusedElsewhere(
+    'a header that `security.report` compares, or HTML from an endpoint, in an app with it',
+    (name: string) =>
+      `\`security.report\` compares pages with \`${name}\` set here with what the build knows, which the JavaScript does.`,
+  ),
   fetchForm: FETCH_FORM,
   fetchAnswer: FETCH_ANSWER,
   jsonType: refused(

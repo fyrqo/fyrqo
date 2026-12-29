@@ -73,8 +73,7 @@ class App {
     /** The functions of `.duo` files by their path in the form, and whose endpoints a server has. */
     readonly duo: ReadonlyMap<string, DuoFunction> = new Map(),
     readonly serving?: Pick<Serving, 'duo'> & {
-      /** `server.fetch.connectionsPerHost` is set. */
-      readonly perHost: boolean
+      readonly asks: Asks
       /** Where the browser finds the code of the islands of a file. */
       urls(file: string): string | undefined
       readonly files: ReadonlySet<Source>
@@ -179,7 +178,10 @@ class App {
   /** Refuses calls of other servers that JavaScript may have to do once more after something that must be done once. */
   private outside({ unit, name, layouts }: Wanted): void {
     const path = unit.path(name)
-    if (this.serving?.perHost && [unit, ...(layouts ?? [])].some((of) => this.asks(of.path(name))))
+    if (
+      this.serving?.asks.perHost &&
+      [unit, ...(layouts ?? [])].some((of) => this.asks(of.path(name)))
+    )
       unit.attempt(name, () => unit.refuse(DUORYN.callsPerHost(), unit.known.get(name)?.fn.at ?? 0))
     // A page that does something has no form at all (`once`).
     if (layouts) return
@@ -492,6 +494,8 @@ class ModuleText {
       },
       live: self?.endsWith(LIVE) === true,
       islands: this.app.hasIslands,
+      page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
+      compared: this.app.serving?.asks.compared,
       draws: (value) => draws(value, (path) => this.app.knownOf(path)?.fn),
       urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
@@ -606,6 +610,17 @@ export interface DuoCallable extends DuoFunction {
   readonly exported: string
 }
 
+/** What the options of an app mean for its compiled code. */
+export interface Asks {
+  /** The app limits its calls to one host (`server.fetch.connectionsPerHost`). */
+  readonly perHost?: boolean
+  /**
+   * `security.report` compares the scripts of each page, and these of its headers, with those that the build knows. Code
+   * that could make a difference stays JavaScript, which reports it.
+   */
+  readonly compared?: ReadonlySet<string> | undefined
+}
+
 /** The pages of a server, by the absolute paths of their files. */
 export interface Pages {
   /** Each file with its text. */
@@ -619,14 +634,14 @@ export interface Pages {
 /**
  * The endpoints of the route `files` of the app at `root`, given with their text, and its `pages`, that have a Duoryn
  * form. `callables`: the functions of the `.duo` files with these names, which these or what they import from the app
- * call. `perHost`: the app limits its calls to one host (`server.fetch.connectionsPerHost`).
+ * call.
  */
 export async function duorynServer(
   root: string,
   files: ReadonlyMap<string, string>,
   callables: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
   pages: Pages = { files: new Map(), routes: [] },
-  perHost = false,
+  asks: Asks = {},
 ): Promise<ServerText> {
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
   const all = new Files(root, new Map([...files, ...texts]))
@@ -651,7 +666,7 @@ export async function duorynServer(
     files: new Set(wanted),
     pages: pages.files,
     urls: pages.urls ?? (() => undefined),
-    perHost,
+    asks,
     duo: (from, name) => {
       const path = pathOf(from, name)
       const fn = duo.get(path)

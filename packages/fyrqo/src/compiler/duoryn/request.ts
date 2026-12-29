@@ -59,9 +59,19 @@ export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   return [`${p.sent} = setCookie(${p.sent}, ${text(cookie.name)}, ${value}, ${all})`]
 }
 
+/** Refuses a header that makes a page of an answer, or that `security.report` compares on one. */
+function compared(p: Printer, name: string, value: Value): void {
+  const { compared: names, page } = p.around
+  if (!names) return
+  const other = value.op === 'text' && !/^\s*text\/html/i.test(value.value)
+  if (name === 'content-type' ? !other : page && names.has(name))
+    p.refuse(DUORYN.comparedHeader(name))
+}
+
 /** `ctx.setHeader(name, value)`, for the answer that follows, whichever it is. */
 export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): string[] {
   p.here = at
+  compared(p, name, value)
   const to = textOf(p, value, 'setHeader() of no text')
   // A function behind `=>` can't set a variable around it.
   p.leaves++
@@ -139,6 +149,7 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
   if (!value.headers.length) return answer(body)
+  for (const { name, value: to } of value.headers) compared(p, name, to)
   const names = value.headers.map(({ name }) => text(name)).join(', ')
   const values = value.headers.map((h) => textOf(p, h.value, 'a header that is not a text'))
   return answer(p.risky(`withHeaders(${body}, [${names}], [${values.join(', ')}])`))

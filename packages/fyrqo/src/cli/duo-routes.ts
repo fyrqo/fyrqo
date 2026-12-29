@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PageFile } from '#compiler/duoryn'
 import { isRecord } from '#config/guards'
-import { resolveHeaders, wantsNonce } from '#config/headers'
+import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
@@ -75,6 +75,7 @@ const QUIET = new Set([
   'renderTimeout',
   'revalidate',
   'routes',
+  'securityReport',
   'trustedOrigins',
   'viewTransitions',
   'viewport',
@@ -147,6 +148,10 @@ function sameHeaders({ headers: rules = [] }: AppOptions): [string, string | nul
   if (OWN_HEADERS.some((name) => all.has(name))) return undefined
   return [...all]
 }
+
+/** The headers that a rule sets or removes, in small letters. */
+const namedBy = ({ set, remove = [] }: HeaderRule): string[] =>
+  [...Object.keys(set ?? {}), ...remove].map((name) => name.toLowerCase())
 
 /** What of the app runs around every request that is no file's, or changes every answer to one. */
 function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
@@ -244,6 +249,8 @@ export function duoRoutes(
   /** The program can send the app's files itself. */
   files: boolean
   islands: ServedIslands | undefined
+  /** The headers that `security.report` compares on pages, in an app with it. */
+  compared: string[] | undefined
 } {
   const server = aroundServer(app)
   const around = [...aroundApp(config, app), ...server]
@@ -260,8 +267,10 @@ export function duoRoutes(
       stays.push({ pattern: route.pattern, why: 'it has no `+server.ts`' })
     else may.push({ pattern: route.pattern, file })
   }
+  const report = app.options?.securityReport
   return {
     around,
+    compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
     headers: sameHeaders(app.options ?? {}) ?? [],

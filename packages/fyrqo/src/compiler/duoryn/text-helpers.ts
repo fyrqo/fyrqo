@@ -20,6 +20,13 @@ export const TEXT_HELPERS = {
     return Ok(_t)
 }`,
   },
+  /** The same where `security.report` looks for scripts: the JavaScript reports one that the build does not know. */
+  js_raw_script: {
+    code: `private fn js_raw_script(_t: Text) -> Result<Text> {
+    if _t.asciiLower().contains("<script") { return Err("\\u0004") }
+    return Ok(_t)
+}`,
+  },
   /** `encodeURIComponent(text)` */
   js_uri: {
     code: `private fn js_uri(_t: Text) -> Text {

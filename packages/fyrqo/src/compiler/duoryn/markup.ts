@@ -22,12 +22,18 @@ type Inside = Extract<Piece, { value: Value }>['is']
 /** HTML as a value. */
 export function markup(p: Printer, { pieces }: Of<'markup'>): Code {
   const [only, more] = pieces
-  if (only?.is === 'html' && !more) return { code: literal(p, only.html), type: MARKUP }
+  if (only?.is === 'html' && !more) return { code: own(p, only.html), type: MARKUP }
   const to = p.fresh('html')
   return {
     code: p.block([`var ${to} = ""`, ...p.scoped(() => pieced(p, pieces, to))], to),
     type: MARKUP,
   }
+}
+
+/** HTML that stands in the code. */
+function own(p: Printer, html: string): string {
+  if (p.around.compared && /<script/i.test(html)) p.refuse(DUORYN.comparedScript())
+  return literal(p, html)
 }
 
 const pieced = (p: Printer, pieces: readonly Piece[], to: string): string[] =>
@@ -36,7 +42,7 @@ const pieced = (p: Printer, pieces: readonly Piece[], to: string): string[] =>
 function written(p: Printer, piece: Piece, to: string): string[] {
   switch (piece.is) {
     case 'html':
-      return add(to, literal(p, piece.html))
+      return add(to, own(p, piece.html))
     case 'word': {
       const code = p.value(piece.value)
       return add(to, escaped(p, asText(p, code), code.type))
@@ -44,7 +50,10 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     case 'raw': {
       const code = p.value(piece.value)
       // The islands of a page are found in its HTML, so there may be no other text that looks like one.
-      const raw = (html: string): string => (p.around.islands ? p.cut(p.js('js_raw', html)) : html)
+      const cut = (when: unknown, name: 'js_raw' | 'js_raw_script', html: string): string =>
+        when ? p.cut(p.js(name, html)) : html
+      const raw = (html: string): string =>
+        cut(p.around.compared, 'js_raw_script', cut(p.around.islands, 'js_raw', html))
       return some(p, code, (value) => add(to, raw(asText(p, value))))
     }
     case 'attribute': {

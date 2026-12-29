@@ -261,6 +261,8 @@ export interface MainParts {
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
+  /** The headers that `security.report` compares on pages, in an app with it. */
+  readonly compared?: readonly string[] | undefined
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -685,7 +687,10 @@ export async function buildDuoServer(
     return made.all
   }
   const { stays, ...compiled } = tried.length
-    ? await duorynServer(root, sources, called, pages, !!parts.calls?.connectionsPerHost)
+    ? await duorynServer(root, sources, called, pages, {
+        perHost: !!parts.calls?.connectionsPerHost,
+        compared: parts.compared && new Set(parts.compared),
+      })
     : { code: '', modules: [], endpoints: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }

@@ -95,6 +95,10 @@ export interface Around {
   draws(value: Value): boolean
   /** Pages of the app may have islands. */
   readonly islands: boolean
+  /** The function is a page or a layout. */
+  readonly page: boolean
+  /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */
+  readonly compared: ReadonlySet<string> | undefined
   /** Where the browser finds the code of the islands of a file. */
   urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */

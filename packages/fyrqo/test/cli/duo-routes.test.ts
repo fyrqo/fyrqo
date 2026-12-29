@@ -36,6 +36,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       headers: [],
       files: true,
       islands: undefined,
+      compared: undefined,
     })
   })
 
@@ -62,6 +63,14 @@ describe('the routes that a server in Duoryn may answer', () => {
       { path: '/*', set: { 'cache-control': 'no-store' } },
     ])
       expect((await said({ options: { headers: [rule] } })).around).toEqual(['`headers`'])
+  })
+
+  test('`security.report` is no reason, and the compiler learns which headers it compares', async () => {
+    const headers = [{ path: '/*', set: { 'X-Frame-Options': 'DENY' }, remove: ['Server'] }]
+    const securityReport = { inventory: { scripts: {}, headers } }
+    const { around, compared } = await said({ options: { securityReport } })
+    expect(around).toEqual([])
+    expect(compared).toEqual(['x-frame-options', 'server'])
   })
 
   test('a route that needs more than its own code stays JavaScript, with the reason', async () => {

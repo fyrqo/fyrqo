@@ -34,7 +34,7 @@ async function made(
       ),
       routes: (paged ? files : []).map(([page]) => ({ page, layouts: [] })),
     },
-    perHost,
+    { perHost },
   )
   return files.map(([file]) => {
     const error = all.stays.find((e) => e.file === file)
