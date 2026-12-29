@@ -4,7 +4,7 @@
  * target can't have and decided what stays JavaScript. A printer for each target writes it.
  */
 
-import type { KEPT_OUT } from '#config/text'
+import type { KEPT_OUT } from '#config/raw-text'
 import type { Builtin } from './builtins.ts'
 
 /** A kind of value that has methods. */

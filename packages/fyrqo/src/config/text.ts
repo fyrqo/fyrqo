@@ -44,12 +44,6 @@ const CHARS: Record<string, string> = {
 export const unescapeHtml = (html: string): string =>
   html.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => CHARS[e] ?? e)
 
-/** The type of a `<script>` that holds JSON, which no browser runs. */
-export const JSON_TYPE = /^application\/(?:ld\+)?json$/i
-
-/** What would end an element whose text is no HTML, and what stands for it there, by what the element holds. */
-export const KEPT_OUT = { json: ['<', '\\u003c'], style: ['</', '<\\/'] } as const
-
 /** Whether a value of a document is language: it has a letter and is not an address. */
 export const isLanguage = (text: string): boolean =>
   /\p{L}/u.test(text) && !/^(?:\/|(?:https?|mailto|tel|data):)/i.test(text)

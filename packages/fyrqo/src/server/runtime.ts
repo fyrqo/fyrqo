@@ -3,7 +3,8 @@ import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
 import { type Maybe, thenOver, whenHere } from '#config/maybe'
-import { booleanText, escapeHtml, JSON_TYPE, KEPT_OUT } from '#config/text'
+import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
+import { booleanText, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.

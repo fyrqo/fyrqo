@@ -3,7 +3,8 @@
  * one text where it belongs, as a text of its own for each row or side of a condition would be made and copied.
  */
 
-import { booleanText, cssProperty, escapeHtml, KEPT_OUT } from '#config/text'
+import { KEPT_OUT } from '#config/raw-text'
+import { booleanText, cssProperty, escapeHtml } from '#config/text'
 import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
 import {
