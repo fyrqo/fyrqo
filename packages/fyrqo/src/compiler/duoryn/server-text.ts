@@ -7,6 +7,7 @@ import type { DuoFunction, InputPart } from './endpoint.ts'
 import type { GivenConstant } from './given.ts'
 import type { HookList } from './hooks.ts'
 import type { PageFile } from './page-part.ts'
+import type { Speech } from './speech.ts'
 import type { SchemasOf } from './unit.ts'
 
 /** A function of a `.duo` file that endpoints may call. */
@@ -41,6 +42,8 @@ export interface Asks {
   readonly env?: EnvOptions | undefined
   /** `ctx.locale` of every request, in an app with one language. */
   readonly lang?: string | undefined
+  /** The languages of the app and all that it says in them. */
+  readonly speech?: Speech | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */

@@ -129,11 +129,10 @@ describe.skipIf(!hasDuoryn)(
     }, 600_000)
     afterAll(() => app?.end())
 
-    test('only what the JavaScript counts or keeps stays there', () => {
+    test('only what the program can not check stays JavaScript', () => {
       const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
       expect(kept.map((line) => line.trim()).sort()).toEqual([
         '/ahead: only JavaScript checks a pattern of its schema: ^(?=[A-Z])[A-Za-z]+$',
-        '/counted: it exports `rateLimit`',
       ])
     })
 

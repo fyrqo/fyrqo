@@ -5,6 +5,7 @@ import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
 import { duorynServer } from '../../src/compiler/duoryn/serve.ts'
 import { NUMBER, TEXT } from '../../src/compiler/targets/types.ts'
 import { typedApp } from '../cli/fixtures/app.ts'
+import { speech } from '../cli/fixtures/speech.ts'
 
 const { root, remove } = typedApp()
 afterAll(remove)
@@ -220,6 +221,8 @@ test('every rule about endpoints has an example, which it refuses', async () => 
       ]),
     ),
     async () => [SENT],
+    undefined,
+    { speech },
   )
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)

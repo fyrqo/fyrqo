@@ -5,8 +5,10 @@
  */
 
 import { relative, sep } from 'node:path'
+import { SEVERAL } from '../rust/request.ts'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
+import type { Value } from '../targets/form.ts'
 import type { Type } from '../targets/types.ts'
 import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
@@ -24,6 +26,8 @@ import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { type Asks, NO_SERVER, type ServerText } from './server-text.ts'
+import { isMany } from './speech.ts'
+import { isFixed, saysIn } from './speech-constants.ts'
 import { type Known, LIVE, type Serving, Unit } from './unit.ts'
 import { type PageSources, strategiesIn, type Wanted } from './wanted.ts'
 
@@ -112,7 +116,8 @@ export class App {
         endpoints: serving.files.has(source),
         schemas: serving.asks.schemas,
         env: serving.asks.env,
-        lang: serving.asks.lang,
+        lang: isMany(serving.asks.speech) ? SEVERAL : serving.asks.lang,
+        speaks: serving.asks.speech !== undefined,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         duo: serving.duo,
@@ -211,8 +216,25 @@ export class App {
     return this.does(path, isOutside)
   }
 
+  /** Whether the function or the constant at `path` says something in the language of the request, of which there are some. */
+  speaks(path: string): boolean {
+    if (!isMany(this.serving?.asks.speech)) return false
+    // The browser has texts for an island, also where the server shows none.
+    return this.does(path, (deed) => deed === 'speaks') || this.islands(path).length > 0
+  }
+
+  /** Whether JavaScript has worked out something of the constant with this `value` in the language of the code. */
+  settles(value: Value): boolean {
+    return isFixed(
+      value,
+      (part) =>
+        deedsIn(part).has('speaks') ||
+        [...callsIn(part), ...constantsIn(part)].some((to) => this.speaks(to)),
+    )
+  }
+
   /** Whether one of the things that the function at `path` does is `such`, also through others. */
-  does(path: string, such: (deed: Deed) => boolean = () => true): boolean {
+  does(path: string, such: (deed: Deed) => boolean = (deed) => deed !== 'speaks'): boolean {
     return [path, ...this.called(path)].some((to) => [...this.deeds(to)].some(such))
   }
 
@@ -242,7 +264,8 @@ export class App {
   given(path: string, fields: readonly string[], type: Type | undefined): Given | undefined {
     const to = this.at(path)
     if (!to) return undefined
-    const { stays, packaged, values } = to.unit
+    const { stays, packaged, values, source } = to.unit
+    if (isMany(this.serving?.asks.speech) && saysIn(source, to.name)) return undefined
     // `const CHAIN = main` has a form, and what is in it has none.
     const isOut = stays.has(to.name) || packaged.has(to.name)
     if (!isOut && values.get(to.name)?.type.is !== 'unclear') return undefined

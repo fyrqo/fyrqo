@@ -10,6 +10,7 @@ import { made, own } from './origin.ts'
 import { Printer } from './print.ts'
 import { changesAnswers } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { isMany, LANGUAGE } from './speech.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 
 /** Variables that hold something that was not `made` here, or that is not `own`. */
@@ -56,6 +57,8 @@ export const has = (form: unknown, op: Step['op']): boolean =>
 export const givesNothing = (type: Type): boolean =>
   type.is === 'function' && type.gives.is === 'nothing'
 
+const READS_LANGUAGE = new RegExp(`\\b${LANGUAGE}\\b`)
+
 /** Stands for what a function in another one reads of it, until all of that is known. */
 export const OWN_TAKES = '@takes@'
 
@@ -87,11 +90,15 @@ export function functionOnce(
     : []
   const leaves = gives.is === 'leaving'
   if (leaves) first.push(`${p.fresh('response')}: Answer`)
+  if (called.speaks) first.push(`${LANGUAGE}: Int`)
+  const speaks = called.speaks || (called.endpoint && isMany(around.speech))
   p.request =
     outer?.request ??
     (called.endpoint
       ? ['_ctx', ...(around.locals ? ['_locals'] : []), ...(leaves ? ['_answer'] : [])]
-      : [])
+      : []
+    ).concat(speaks ? [LANGUAGE] : [])
+  if (isMany(around.speech)) p.fresh('lang')
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER
     const code = p.fresh(nameIn(fn.body.takes, name, name))
@@ -107,7 +114,8 @@ export function functionOnce(
     ...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []),
     ...statements(p, takes),
   ]
-  if ('gives' in does) lines.push(p.returned(does.gives))
+  if ('gives' in does)
+    lines.push(...statements(p, [{ op: 'return', value: does.gives, ending: does.ending }]))
   else {
     lines.push(...statements(p, does.steps))
     // The type of what a component shows does not tell that it may be nothing.
@@ -120,6 +128,8 @@ export function functionOnce(
           : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
       )
   }
+  if (called.endpoint && speaks && lines.some((line) => READS_LANGUAGE.test(line)))
+    lines.unshift(`let ${LANGUAGE} = _ctx.lang`)
   const taken = [
     ...[...p.takes.values()].map(({ from, own, type }) => ({ from, own, type: p.typed(type) })),
     ...(outer?.ofRequest(lines.join('\n')) ?? []),
@@ -142,10 +152,25 @@ export function functionOnce(
 export function constantCode(
   around: Around,
   name: string,
-  { value, type, at, needs }: { value: Value; type: Type; at: number; needs: boolean },
+  {
+    value,
+    type,
+    at,
+    needs,
+    speaks,
+  }: { value: Value; type: Type; at: number; needs: boolean; speaks: number },
 ): string {
   const p = new Printer(around, undefined, false, at, value)
   const uses = needs ? ` uses ${ENDPOINT_NEEDS}` : ''
-  const code = `private const ${name}: ${p.typed(type)}${uses} = ${p.as(value, type)}`
+  if (speaks) {
+    p.fresh('lang')
+    p.request = [LANGUAGE]
+  }
+  const [is, own] = [p.typed(type), p.as(value, type)]
+  // One that says something has a value for each language.
+  const places = Array.from({ length: speaks }, (_, i) => i).join(', ')
+  const code = speaks
+    ? `private const ${name}: List<${is}>${uses} = [${places}].map(${LANGUAGE} => ${own})`
+    : `private const ${name}: ${is}${uses} = ${own}`
   return [code, ...p.lifted].join('\n\n')
 }

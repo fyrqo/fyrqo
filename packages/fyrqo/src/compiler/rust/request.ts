@@ -8,6 +8,7 @@ import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
+import { spoken } from './typed-speech.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
 export function behindContext(node: Node, scope: Scope): string | undefined {
@@ -120,11 +121,15 @@ const PARTS: ReadonlyMap<string, RequestPart> = new Map([
   ['locals', 'local'],
 ])
 
-/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the only language of the app. */
+/** The language of an app that has several, of which each request has one. */
+export const SEVERAL = ''
+
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the language of the app. */
 export function requestPart(e: Node, scope: Scope, lang?: string): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined
-  if (path === 'locale' && lang !== undefined) return { op: 'text', value: lang }
+  if (path === 'locale' && lang !== undefined)
+    return lang === SEVERAL ? spoken('code', e.start) : { op: 'text', value: lang }
   const part = WHOLE.get(path)
   const at = e.type === 'MemberExpression' ? e.property.start : e.start
   if (part) return { op: 'request', part, name: '', at }

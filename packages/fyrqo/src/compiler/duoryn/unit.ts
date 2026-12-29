@@ -38,11 +38,12 @@ import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
 import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
-import { givesHead, HEAD, headType, withElements } from './page-head.ts'
+import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
+import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
 
@@ -86,6 +87,8 @@ export interface Serving {
   readonly env?: EnvOptions | undefined
   /** The language of an app with one. */
   readonly lang?: string | undefined
+  /** The build knows what the app says in its languages. */
+  readonly speaks?: boolean
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
@@ -418,6 +421,10 @@ export class Unit {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
       }
+      if (this.serving?.speaks && SPEECH_FROM.has(source)) {
+        scope.set(name, { kind: 'builtin', name: `i18n.${imported}` })
+        continue
+      }
       const link = linkOf(this.source, name)
       scope.set(name, link && isFound(link) ? this.binding(link, live) : this.outside(name, link))
     }
@@ -599,6 +606,7 @@ export class Unit {
       scope.set(name + HEAD, { kind: 'fn', ...is, params: params.length })
       return name + HEAD
     }
+    scope.set(HEAD_TEXT, { kind: 'builtin', name: 'i18n.head' })
     return withElements(node, named, (refusal, at) => this.refuse(refusal, at))
   }
 

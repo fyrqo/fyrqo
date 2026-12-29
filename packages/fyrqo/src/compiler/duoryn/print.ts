@@ -49,6 +49,7 @@ import {
   widens,
 } from './record-types.ts'
 import { DUORYN } from './rules.ts'
+import { LANGUAGE } from './speech.ts'
 import { asTable } from './tables.ts'
 import { condition, type Of, written } from './values.ts'
 import { notCounting, wholeNumber } from './whole.ts'
@@ -69,7 +70,11 @@ function changedInside(form: unknown, inside = false, out = new Set<string>()): 
 }
 
 /** The types of the variables with the request. What a hook does with an answer has none here, as it may change it. */
-const REQUEST_TYPES: Readonly<Record<string, string>> = { _ctx: 'Asked', _locals: 'Locals' }
+const REQUEST_TYPES: Readonly<Record<string, string>> = {
+  _ctx: 'Asked',
+  _locals: 'Locals',
+  [LANGUAGE]: 'Int',
+}
 
 /** Writes one function, or the value of one constant. */
 export class Printer {

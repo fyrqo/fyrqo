@@ -1,0 +1,458 @@
+// The language of a request, and the addresses of the app in each of its languages (RFC 0007): what `i18n/resolve.ts` and
+// `i18n/link.ts` say. The generated main has the settings, and a language is its place in the list of them.
+use http
+use pattern
+use server
+use web
+
+/// The addresses that `i18n.pages` names. `only`: the languages that have them, when not all do.
+record PageRule { at: Pattern, limited: Bool, only: List<Int>, index: Bool, alternates: Bool }
+
+/// How a route is written in one language: `/pricing/[id]` and `/precios/[id]`, both as what is matched and as it is written.
+record Spelling { from: List<Part>, to: List<Part>, source: List<Text>, own: List<Text> }
+
+/// The `i18n` options. `neutral`: the pages without a prefix that open in the reader's language, for links. `opens`: the
+/// same for a request.
+record Languages {
+    source: Int, codes: List<Text>, tags: List<Text>, regions: List<Text>, routing: Text, hosts: List<Text>, spoken: List<Int>
+    param: Text, apart: List<Text>, neutral: List<Pattern>, opens: List<Pattern>, detect: List<Text>, cookie: Text
+    crawlers: List<Text>, aliases: Map<Text, Text>, scripts: Map<Text, Text>, crosses: Bool, pages: List<PageRule>
+    spelled: List<List<Spelling>>, site: Text
+}
+
+/// The language of a request, and the path that its route is looked up with. `moved`: where it is sent instead.
+/// `missing`: there is no such page. `asked`: the address did not say it, so the answer varies with `vary`.
+record Spoken { lang: Int, path: Text, moved: Text, status: Int, missing: Bool, how: Text, vary: List<Text> }
+
+/// `values` by `names`.
+fn textMap(names: List<Text>, values: List<Text>) -> Map<Text, Text> {
+    var out = emptyMap<Text, Text>()
+    for i in 0..names.len { out[names[i]] = values[i] }
+    return out
+}
+
+private fn found(lang: Int, path: Text) -> Spoken {
+    return Spoken { lang: lang, path: path, moved: "", status: 0, missing: false, how: "url", vary: emptyList<Text>() }
+}
+
+/// Of a file that is the same in all languages.
+fn withoutSpeech() -> Spoken { return found(-1, "") }
+
+private fn isPrefixed(l: Languages) -> Bool { return l.routing == "prefix" || l.routing == "prefix-except-source" }
+
+private fn anyOf(all: List<Pattern>, path: Text) -> Bool { return all.any(p => matches(p, path)) }
+
+/// `pathMatches(pattern, path, true)`, also for a path that an app may read as that of a file: `a%2Fb`, `a//b`.
+private fn isAt(p: Pattern, path: Text) -> Bool {
+    let asked = readable(path)
+    if matches(p, asked) { return true }
+    if !asked.contains("%2F") && !asked.contains("\\") && !asked.contains("//") { return false }
+    var parts = emptyList<Text>()
+    for part in asked.replace("%2F", "/").replace("\\", "/").split("/") {
+        if part == ".." { parts = parts.slice(0, max(0, parts.len - 1)) continue }
+        if part != "" && part != "." { parts.push(part) }
+    }
+    return matches(p, "/" + parts.join("/"))
+}
+
+/// The place of a language in the list, or -1.
+fn languageAt(l: Languages, code: Text) -> Int {
+    let at = l.codes.indexOf(code)
+    return if at < l.codes.len { at } else { -1 }
+}
+
+private fn ruleOf(l: Languages, path: Text) -> Option<PageRule> { return l.pages.find(rule => isAt(rule.at, path)) }
+
+/// The languages that have a page.
+fn languagesOf(l: Languages, path: Text) -> List<Int> {
+    match ruleOf(l, path) { Some(rule) { if rule.limited { return rule.only } } None { } }
+    var all = emptyList<Int>()
+    for i in 0..l.codes.len { all.push(i) }
+    return all
+}
+
+/// The path with what stands outside of ASCII escaped, as a browser asks for it.
+private fn escapedPath(path: Text) -> Text {
+    if every(path, c => c > 32 && c < 127 && c != 35) { return path }
+    var out = ""
+    for c in path.asBytes() {
+        out += if c > 32 && c < 127 && c != 35 { lossyText(bytes(1, c)) } else { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) }
+    }
+    return out
+}
+
+/// A route's address in the language `lang`, or, with `back`, the one that the route has in the code.
+fn spelledIn(l: Languages, path: Text, lang: Int, back: Bool) -> Text {
+    let all = l.spelled[lang]
+    if all.len == 0 { return path }
+    let asked = escapedPath(path)
+    for one in all {
+        match rawParams(if back { one.to } else { one.from }, asked) {
+            None { }
+            Some(params) {
+                var out = ""
+                var at = 0
+                for part in if back { one.source } else { one.own } {
+                    if part != "" { out += part continue }
+                    out += match params[at] { Some(value) { "/" + value } None { "" } }
+                    at += 1
+                }
+                return if path.endsWith("/") && !out.endsWith("/") { out + "/" } else { out }
+            }
+        }
+    }
+    return path
+}
+
+private fn isWordOnly(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 }
+
+/// Whether an address is the same in every language: Fyrqo's own, the app's API, and files, whose last part ends in an
+/// extension: letters and digits, and not digits alone.
+fn isApart(l: Languages, path: Text) -> Bool {
+    if l.apart.any(p => path == p || path.startsWith(p + "/")) { return true }
+    let data = path.asBytes()
+    var at = data.len
+    while at > 0 && isWordOnly(data[at - 1]) { at -= 1 }
+    if at == 0 || data[at - 1] != 46 { return false }
+    while at < data.len && data[at] >= 48 && data[at] <= 57 { at += 1 }
+    return at < data.len && data[at] != 95
+}
+
+/// The language that the first part of a path names, or -1, and the path without it.
+private fn prefixOf(l: Languages, path: Text) -> Spoken {
+    let end = path.indexOf("/", min(1, path.len))
+    let lang = if path.len > 1 { languageAt(l, path.slice(1, end)) } else { -1 }
+    if lang < 0 { return found(-1, path) }
+    return found(lang, if end == path.len { "/" } else { path.slice(end) })
+}
+
+/// The path of a page without the language that its address names.
+fn withoutLanguage(l: Languages, path: Text) -> Text { return if isPrefixed(l) { prefixOf(l, path).path } else { path } }
+
+/// `name=value&…` as `URLSearchParams` writes it.
+private fn formText(pairs: List<List<Text>>) -> Text { return pairs.map(pair => formPart(pair[0]) + "=" + formPart(pair[1])).join("&") }
+
+private fn formPart(text: Text) -> Text {
+    var out = ""
+    for c in text.asBytes() {
+        out += if isWordOnly(c) || c == 42 || c == 45 || c == 46 { lossyText(bytes(1, c)) } else {
+            if c == 32 { "+" } else { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) }
+        }
+    }
+    return out
+}
+
+/// `link` in the language `to`, on a page in `from`. Only an address of the app's own pages changes. `named`: the link says
+/// itself which language it is in (`hreflang`).
+fn linkIn(l: Languages, link: Text, to: Int, from: Int, protocol: Text, named: Bool) -> Text {
+    if !link.startsWith("/") || link.startsWith("//") || link.startsWith("/\\") { return link }
+    let end = min(link.indexOf("?"), link.indexOf("#"))
+    let path = link.slice(0, end)
+    return if isApart(l, path) { link } else { pageIn(l, path, link.slice(end), to, from, protocol, named) }
+}
+
+/// The same for the path of a page, whatever it ends in. `rest`: the query and what follows it.
+fn pageIn(l: Languages, path: Text, rest: Text, to: Int, from: Int, protocol: Text, named: Bool) -> Text {
+    let only = languagesOf(l, path)
+    var lang = to
+    if !only.contains(to) { lang = if only.contains(l.source) || only.len == 0 { l.source } else { only[0] } }
+    let own = spelledIn(l, path, lang, false)
+    if isPrefixed(l) {
+        if prefixOf(l, path).lang >= 0 { return path + rest }
+        if lang == l.source && l.routing != "prefix" && !(named && anyOf(l.neutral, path)) { return path + rest }
+        return "/" + l.codes[lang] + (if own == "/" { "" } else { own }) + rest
+    }
+    if l.routing == "domain" {
+        if lang == from { return own + rest }
+        let at = l.spoken.indexOf(lang)
+        return if at == l.spoken.len { path + rest } else { protocol + "//" + l.hosts[at] + own + rest }
+    }
+    if l.routing == "query" {
+        let mark = rest.slice(rest.indexOf("#"))
+        let query = rest.slice(0, rest.len - mark.len)
+        var pairs = emptyList<List<Text>>()
+        var set = false
+        for pair in queryPairs(if query.startsWith("?") { query.slice(1) } else { query }) {
+            if pair[0] != l.param { pairs.push(pair) continue }
+            if !set { pairs.push([l.param, l.codes[lang]]) }
+            set = true
+        }
+        if !set { pairs.push([l.param, l.codes[lang]]) }
+        return path + "?" + formText(pairs) + mark
+    }
+    return path + rest
+}
+
+/// `Intl.Locale.maximize().script` in small letters, from what the build has looked up.
+private fn scriptOf(l: Languages, code: Text) -> Text {
+    match l.scripts.get(code) { Some(script) { return script.asciiLower() } None { } }
+    let parts = code.split("-")
+    if parts.len > 1 && parts[1].len == 4 { return parts[1] }
+    let own = if parts.len > 1 { l.scripts.get(parts[0] + "-" + parts[1]) } else { None<Text>() }
+    return own.getOr(l.scripts.getOr(parts[0], "")).asciiLower()
+}
+
+/// Whether it is a language as `Accept-Language` writes one, in small letters.
+private fn isTag(tag: Text) -> Bool {
+    let parts = tag.split("-")
+    for i in 0..parts.len {
+        if parts[i].len > 8 || parts[i].len < (if i == 0 { 2 } else { 1 }) { return false }
+        if !every(parts[i], c => (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57)) { return false }
+    }
+    return true
+}
+
+/// The language among `codes` that fits `tag` best, or -1.
+private fn fitting(l: Languages, tag: Text, codes: List<Int>) -> Int {
+    if !isTag(tag) { return -1 }
+    for i in codes { if l.codes[i].asciiLower() == tag { return i } }
+    let alias = languageAt(l, l.aliases.getOr(tag, ""))
+    if alias >= 0 && codes.contains(alias) { return alias }
+    let base = tag.split("-")[0]
+    let wanted = scriptOf(l, tag)
+    var sibling = -1
+    for i in codes {
+        let code = l.codes[i].asciiLower()
+        if code.split("-")[0] != base { continue }
+        if !l.crosses && wanted != scriptOf(l, code) { continue }
+        if code == base { return i }
+        if sibling < 0 { sibling = i }
+    }
+    return sibling
+}
+
+private record Range { tag: Text, weight: Float }
+
+/// The language that fits `Accept-Language` best, or -1.
+private fn preferred(l: Languages, header: Text, codes: List<Int>) -> Int {
+    var ranges = emptyList<Range>()
+    for part in header.asciiLower().split(",") {
+        let all = part.trim().split(";").map(one => one.trim())
+        let said = all.slice(1).find(one => one.startsWith("q="))
+        let weight = match said { Some(q) { parseFloat(q.slice(2)).getOr(0.0) } None { 1.0 } }
+        if all[0] != "" && all[0] != "*" && weight > 0.0 && weight <= 1.0 { ranges.push(Range { tag: all[0], weight: weight }) }
+    }
+    for one in ranges.sortedBy(range => -range.weight) {
+        let at = fitting(l, one.tag, codes)
+        if at >= 0 { return at }
+    }
+    return -1
+}
+
+/// `/es-xx`: a language with a region, which as the first part of a path means one.
+private fn isLikeLanguage(first: Text) -> Bool {
+    let parts = first.split("-")
+    if parts.len != 2 || parts[0].len < 2 || parts[0].len > 3 || parts[1].len < 2 || parts[1].len > 8 { return false }
+    return every(parts[0].asciiLower(), c => c >= 97 && c <= 122) && every(parts[1], c => isWordOnly(c) && c != 95)
+}
+
+private fn withoutSlashes(path: Text) -> Text {
+    var at = 0
+    let data = path.asBytes()
+    while at < data.len && (data[at] == 47 || data[at] == 92) { at += 1 }
+    return path.slice(at)
+}
+
+/// What the address of a request says of its language. One without an answer has no `how`, and `languageAsked` looks at the
+/// visitor.
+fn languageNamed(l: Languages, path: Text, host: Text, search: Text) -> Spoken {
+    var at = path
+    var named = -1
+    if isPrefixed(l) {
+        let own = prefixOf(l, path)
+        if own.lang >= 0 {
+            var here = found(own.lang, spelledIn(l, own.path, own.lang, true))
+            if !languagesOf(l, here.path).contains(own.lang) { here.missing = true return here }
+            // The source's own prefix is not its address, but where that one opens in the reader's language.
+            if l.routing == "prefix-except-source" && own.lang == l.source && !anyOf(l.neutral, readable(here.path)) {
+                here.moved = "/" + withoutSlashes(here.path) + search
+                here.status = 308
+            }
+            return here
+        }
+        let first = if path.len > 1 { path.slice(1, path.indexOf("/", 1)) } else { "" }
+        if isLikeLanguage(first) {
+            let base = first.asciiLower().split("-")[0]
+            if l.codes.any(code => code.asciiLower().split("-")[0] == base) {
+                var none = found(l.source, path)
+                none.missing = true
+                return none
+            }
+        }
+        if l.routing == "prefix-except-source" && (isApart(l, path) || !l.opens.any(p => isAt(p, path))) { named = l.source }
+    }
+    if l.routing == "domain" {
+        var site = l.hosts.indexOf(host)
+        if site == l.hosts.len { site = l.hosts.indexOf(host.slice(0, host.indexOf(":"))) }
+        if site < l.hosts.len {
+            named = l.spoken[site]
+            at = spelledIn(l, path, named, true)
+        }
+    }
+    if l.routing == "query" {
+        match queryPairs(if search.startsWith("?") { search.slice(1) } else { search }).find(pair => pair[0] == l.param) {
+            Some(pair) { named = languageAt(l, pair[1]) }
+            None { }
+        }
+    }
+    if named < 0 {
+        var open = found(-1, at)
+        open.how = ""
+        return open
+    }
+    var here = found(named, at)
+    here.missing = !languagesOf(l, at).contains(named)
+    return here
+}
+
+/// The language of the reader, for an address that names none. `cookie`: the choice that the app has kept.
+fn languageAsked(l: Languages, path: Text, search: Text, cookie: Text, accept: Text, agent: Text, status: Int) -> Spoken {
+    let codes = languagesOf(l, path)
+    let small = agent.asciiLower()
+    let crawler = accept == "" || l.crawlers.any(name => small.contains(name))
+    var vary = emptyList<Text>()
+    var lang = -1
+    var how = "fallback"
+    for way in l.detect {
+        if lang >= 0 { break }
+        if way == "cookie" && l.cookie != "" {
+            vary.push("Cookie")
+            let saved = languageAt(l, cookie)
+            if codes.contains(saved) { lang = saved }
+        }
+        if way == "header" {
+            vary.push("Accept-Language")
+            if !crawler { lang = preferred(l, accept, codes) }
+        }
+        // This server knows no country, and the answer says that another one might.
+        if way == "country" { vary = ["*"] }
+        if lang >= 0 { how = way }
+    }
+    if vary.contains("*") { vary = ["*"] }
+    if lang < 0 { lang = if codes.contains(l.source) || codes.len == 0 { l.source } else { codes[0] } }
+    var out = found(lang, path)
+    out.how = how
+    out.vary = vary
+    if l.routing == "prefix" || (l.routing == "prefix-except-source" && lang != l.source) {
+        out.moved = "/" + l.codes[lang] + (if path == "/" { "" } else { spelledIn(l, path, lang, false) }) + search
+        out.status = status
+    }
+    return out
+}
+
+/// The links of a page in all of its languages for its head. `path`: without the language. `canonical`: the page has a link
+/// of its own to say which address counts.
+fn languageLinks(l: Languages, path: Text, lang: Int, search: Text, origin: Text, protocol: Text, canonical: Bool) -> Text {
+    let page = spelledIn(l, path, lang, true)
+    var index = true
+    var alternates = true
+    match ruleOf(l, page) { Some(rule) { index = rule.index alternates = rule.alternates } None { } }
+    let query = queryPairs(if search.startsWith("?") { search.slice(1) } else { search }).filter(pair => l.routing != "query" || pair[0] != l.param)
+    let rest = if query.len > 0 { "?" + formText(query) } else { "" }
+    let site = if l.site != "" { l.site } else { origin }
+    let base = if site.endsWith("/") { site.slice(0, site.len - 1) } else { site }
+    let scheme = if l.site.startsWith("https:") { "https:" } else { protocol }
+    let has = languagesOf(l, page)
+    var links = emptyList<Text>()
+    for i in has {
+        let own = pageIn(l, page, rest, i, -1, scheme, false)
+        links.push(if own.startsWith("http:") || own.startsWith("https:") { own } else { base + own })
+    }
+    var html = if index { "" } else { "<meta name=\"robots\" content=\"noindex\">" }
+    if alternates {
+        for i in 0..has.len { html += "<link rel=\"alternate\" hreflang=\"" + escapeHtml(l.tags[has[i]]) + "\" href=\"" + escapeHtml(links[i]) + "\">" }
+        if has.len > 0 {
+            let source = has.indexOf(l.source)
+            html += "<link rel=\"alternate\" hreflang=\"x-default\" href=\"" + escapeHtml(links[if source < has.len { source } else { 0 }]) + "\">"
+        }
+    }
+    var seen = emptyList<Text>()
+    let own = has.indexOf(lang)
+    if own < has.len {
+        if !canonical { html += "<link rel=\"canonical\" href=\"" + escapeHtml(links[own]) + "\">" }
+        html += "<meta property=\"og:locale\" content=\"" + escapeHtml(l.regions[lang]) + "\">"
+        seen.push(l.regions[lang].asciiLower())
+    }
+    if !alternates { return html }
+    for i in has {
+        let region = l.regions[i].asciiLower()
+        if seen.contains(region) { continue }
+        seen.push(region)
+        html += "<meta property=\"og:locale:alternate\" content=\"" + escapeHtml(l.regions[i]) + "\">"
+    }
+    return html
+}
+
+/// `l(href, name)`: a link that names its language itself, when the app has it.
+fn linkNamed(l: Languages, link: Text, name: Text, from: Int, protocol: Text) -> Text {
+    let to = languageAt(l, name)
+    return if to < 0 { linkIn(l, link, from, from, protocol, false) } else { linkIn(l, link, to, from, protocol, true) }
+}
+
+/// A page's address without its language: the page, and the whole of it.
+record Route { id: Text, path: Text }
+
+private fn withoutLast(path: Text) -> Text {
+    var at = path.len
+    while at > 0 && path.asBytes()[at - 1] == 47 { at -= 1 }
+    return path.slice(0, at)
+}
+
+/// `localeRoute(href)`. What a browser would write in another way is the JavaScript's.
+fn routeIn(l: Languages, href: Text, lang: Int) -> Result<Route> {
+    let end = min(href.indexOf("?"), href.indexOf("#"))
+    let asked = href.slice(0, end)
+    let mark = href.slice(href.indexOf("#"))
+    let query = href.slice(end, max(end, href.len - mark.len))
+    let isPlain = every(href, c => c > 32 && c < 127 && c != 34 && c != 39 && c != 60 && c != 62 && c != 92 && c != 94 && c != 96 && c != 123 && c != 125)
+    if !asked.startsWith("/") || asked.startsWith("//") || !isPlain || asked.contains("/.") || asked.asciiLower().contains("%2e") { return Err("\u0004") }
+    let first = if isPrefixed(l) { prefixOf(l, asked) } else { found(lang, asked) }
+    let own = if first.lang < 0 { first.path } else { spelledIn(l, first.path, first.lang, true) }
+    let path = "/" + withoutSlashes(own)
+    var search = if query.len > 1 { query } else { "" }
+    if l.routing == "query" {
+        let pairs = queryPairs(if search == "" { "" } else { search.slice(1) })
+        let rest = pairs.filter(pair => pair[0] != l.param)
+        if rest.len < pairs.len { search = if rest.len > 0 { "?" + formText(rest) } else { "" } }
+    }
+    let id = withoutLast(path)
+    return Ok(Route { id: if id == "" { "/" } else { id }, path: path + search + (if mark.len > 1 { mark } else { "" }) })
+}
+
+/// The place of the header `name` among those of an answer.
+private fn headerAt(answer: Answer, name: Text) -> Int { return answer.names.indexOf(name) }
+
+/// Where an answer leads, or "".
+fn leadsTo(answer: Answer) -> Text {
+    let at = headerAt(answer, "location")
+    return if at < answer.names.len && answer.response.status >= 300 && answer.response.status < 400 { tryText(answer.values[at]).getOr("") } else { "" }
+}
+
+/// `redirectTo()` and `Vary` of `server/i18n.ts`: an answer that leads to a page of the app does so in the language of the
+/// request. A hook that knows its page without a language sends the reader there again at every request (`ofHook`): where
+/// that is the page asked for, the address stays.
+fn inLanguage(l: Languages, answer: Answer, asked: Asked, ofHook: Bool) -> Answer {
+    var out = answer
+    let location = leadsTo(answer)
+    if location.startsWith("/") {
+        let to = linkIn(l, location, asked.lang, asked.lang, "http:", false)
+        let same = ofHook && (asked.method == "GET" || asked.method == "HEAD") && pageOf(to) == pageOf(asked.path)
+        if !same { out.values[headerAt(answer, "location")] = to.asBytes() }
+    }
+    if !ofHook && answer.response.contentType.startsWith("text/html") { for name in asked.vary { out = withVary(out, name) } }
+    return out
+}
+
+/// The answer with one more field in its `Vary`, as `append()` of `Headers` adds it.
+private fn withVary(answer: Answer, field: Text) -> Answer {
+    var out = answer
+    let at = headerAt(answer, "vary")
+    if at < answer.names.len { out.values[at] = answer.values[at] + (", " + field).asBytes() } else { out.names.push("vary") out.values.push(field.asBytes()) }
+    return out
+}
+
+/// The page that an address stands for, whichever way it is written.
+private fn pageOf(address: Text) -> Text {
+    let path = webPath(address.slice(0, min(address.indexOf("?"), address.indexOf("#"))))
+    return readable(withoutSlash(path).getOr(path))
+}

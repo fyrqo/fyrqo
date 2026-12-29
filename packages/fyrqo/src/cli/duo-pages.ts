@@ -3,7 +3,7 @@
  * at build time, with marks for what depends on the request, so a page is the same whichever server answers.
  */
 
-import { type Endpoint, text } from '#compiler/duoryn'
+import { type Endpoint, LANGUAGES, tableOf, text } from '#compiler/duoryn'
 import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
 import type { HeadData, RouteDef } from '#router'
 import { type App, type IslandUse, renderToString } from '#server'
@@ -14,18 +14,21 @@ import {
   resolveHead,
   resourceLink,
 } from '#server/document'
+import { htmlLang, translateHead } from '#server/i18n'
 import { givenTo, STATE, takenBy } from './duo-hooks.ts'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
 const MARK = '\uf8ff'
 const marked = (name: string): string => `${MARK}${name}${MARK}`
 
-/** A piece of a document: text that is always there, or what the page gives. */
+/** A piece of a document: text that is always there, for each language when that makes a difference, or what the page gives. */
 export type Piece =
-  | { readonly is: 'text'; readonly text: string }
+  | { readonly is: 'text'; readonly text: string | readonly string[] }
   | { readonly is: 'title' | 'description' | 'body' }
   /** The links to the scripts of the islands that start with the page. */
   | { readonly is: 'preload' }
+  /** The links to the page in the other languages. */
+  | { readonly is: 'languages' }
   /** What the `head` of the part at `from` lists: 0 is the outermost layout, and the last one the page. */
   | { readonly is: 'meta' | 'links'; readonly from: number }
 
@@ -36,23 +39,34 @@ export interface Frame {
   readonly live: readonly Piece[]
   /** For each part of the page, what its `head` says of a field, or `undefined` where only the request tells it. */
   readonly heads: readonly (HeadData | undefined)[]
-  /** The island behind the page that loads its custom elements: the same HTML for everybody, or "". */
-  readonly elements: string
+  /** The same in each language of an app that has some, else once. */
+  readonly said: readonly (readonly (HeadData | undefined)[])[]
+  /** The island behind the page that loads its custom elements, in each language: the same HTML for everybody, or "". */
+  readonly elements: readonly string[]
   /** Client navigation puts the page in an element of its own. */
   readonly outlet: boolean
 }
 
-/** The document of `route`, whose layouts and page are its parts. */
-export function frameOf(app: App, route: RouteDef): Frame | undefined {
-  const { page, layouts, pattern } = route
-  if (!page) return undefined
-  const parts = [...layouts, page]
-  const heads = parts.map(({ head }): HeadData | undefined => {
-    if (typeof head === 'function') return undefined
-    const own: HeadData = {}
-    resolveHead({ head }, Object.create(null), undefined, own)
-    return own
-  })
+type Heads = readonly (HeadData | undefined)[]
+
+/** What the `head` of a part says in a language. */
+function translated({ options }: App, head: HeadData | undefined, language: string | undefined) {
+  const { i18n } = options ?? {}
+  if (!i18n || !head || language === undefined) return head
+  const say = (text: string): string => translateHead(i18n, language, text)
+  const { title, description, meta } = head
+  return {
+    ...head,
+    ...(title === undefined ? {} : { title: say(title) }),
+    ...(description === undefined ? {} : { description: say(description) }),
+    ...(meta
+      ? { meta: meta.map((m) => (m.content === undefined ? m : { ...m, content: say(m.content) })) }
+      : {}),
+  }
+}
+
+/** What stands in the head of the document, with marks where a part of the page works it out. */
+function headOf(heads: Heads): HeadData {
   const all: HeadData = {}
   for (const [i, head] of heads.entries()) {
     const list = (is: string) => [{ [marked(`${is}${i}`)]: '' }]
@@ -65,23 +79,92 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     if (said?.[field] !== undefined) all[field] = said[field]
     else if (heads.includes(undefined)) all[field] = marked(field)
   }
+  return all
+}
+
+/** The document of `route`, whose layouts and page are its parts. */
+export function frameOf(app: App, route: RouteDef): Frame | undefined {
+  const { page, layouts, pattern } = route
+  if (!page) return undefined
+  const heads = [...layouts, page].map(({ head }): HeadData | undefined => {
+    if (typeof head === 'function') return undefined
+    const own: HeadData = {}
+    resolveHead({ head }, Object.create(null), undefined, own)
+    return own
+  })
+  const { i18n } = app.options ?? {}
+  const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
+  const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
   const own = app.manifest.routeCss?.[pattern]
   const piecesWith = (islands: IslandUse[]): Piece[] =>
-    piecesOf(document(app, all, marked('body'), islands, null, undefined, pattern, undefined, own))
+    together(
+      languages.map((language, i) => {
+        const more =
+          i18n && language !== undefined
+            ? { html: ` ${htmlLang(i18n, language)}`, scripts: '', seo: marked('languages') }
+            : undefined
+        const head = headOf(said[i] ?? [])
+        const html = document(
+          app,
+          head,
+          marked('body'),
+          islands,
+          null,
+          more,
+          pattern,
+          undefined,
+          own,
+        )
+        return piecesOf(html)
+      }),
+    )
   const pieces = piecesWith([])
   const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
   const outlet = clientNavigation(app.options ?? {}) !== null
-  return { pieces, live, heads, elements: elementsOf(app, pattern), outlet }
+  const elements = languages.map((language) => elementsOf(app, pattern, language))
+  return { pieces, live, heads, said, elements: elements.some(Boolean) ? elements : [], outlet }
 }
 
-function elementsOf({ manifest }: App, pattern: string): string {
+/** The documents of all languages as one: they differ in their texts alone. */
+function together(all: readonly (readonly Piece[])[]): Piece[] {
+  const [first = []] = all
+  return first.flatMap((piece, i): Piece[] => {
+    if (piece.is !== 'text') return [piece]
+    const texts = all.flatMap((pieces) => {
+      const one = pieces[i]
+      return one?.is === 'text' ? [one.text].flat() : []
+    })
+    return texts.every((text) => text === texts[0]) ? [piece] : apartWhere(texts)
+  })
+}
+
+/** Texts that differ here and there as pieces, so that what is the same in all languages is there once. */
+function apartWhere(texts: readonly string[]): Piece[] {
+  const all = texts.map((text) => text.split(/(?=<)/))
+  if (all.some(({ length }) => length !== all[0]?.length)) return [{ is: 'text', text: texts }]
+  const runs: { same: boolean; texts: string[] }[] = []
+  for (const [i, tag] of (all[0] ?? []).entries()) {
+    const tags = all.map((of) => of[i] ?? '')
+    const same = tags.every((one) => one === tag)
+    const last = runs.at(-1)
+    if (last?.same === same) last.texts = last.texts.map((text, at) => text + (tags[at] ?? ''))
+    else runs.push({ same, texts: tags })
+  }
+  return runs.map(({ same, texts: of }) => ({ is: 'text', text: same ? (of[0] ?? '') : of }))
+}
+
+function elementsOf({ manifest }: App, pattern: string, language: string | undefined): string {
   const elements = pageElements(manifest, pattern)
   const resolveIsland = (name: string) => manifest.islands[name]
-  return elements ? renderToString(elements, { resolveIsland, islands: [], dev: false }) : ''
+  const resolveCatalog = (id: string) =>
+    language === undefined ? undefined : manifest.i18n?.[id]?.[language]
+  return elements
+    ? renderToString(elements, { resolveIsland, resolveCatalog, islands: [], dev: false })
+    : ''
 }
 
 const PLACES = new RegExp(
-  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body)${MARK}`,
+  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages)${MARK}`,
   'g',
 )
 
@@ -98,7 +181,8 @@ function piecesOf(html: string): Piece[] {
     if (list === 'meta' || list === 'links') out.push({ is: list, from: Number(from) })
     else if (description) out.push({ is: 'description' })
     else if (preload) out.push({ is: 'preload' })
-    else out.push({ is: name === 'title' ? 'title' : 'body' })
+    else if (name === 'title' || name === 'languages') out.push({ is: name })
+    else out.push({ is: 'body' })
   }
   add(html.length)
   return out
@@ -109,12 +193,16 @@ export function islandScripts({
   manifest,
   options = {},
 }: Pick<App, 'manifest' | 'options'>): string {
-  const { router, integrity, sharedImports = {}, islands } = manifest
+  const { router, integrity, sharedImports = {}, islands, i18n = {} } = manifest
   const own = options.islands ?? {}
   const nav = clientNavigation(options) !== null && router ? router : ''
   const shared = Object.entries(sharedImports)
   const files = [
-    ...new Set([...Object.values(islands), ...shared.flatMap(([, of]) => Object.keys(of))]),
+    ...new Set([
+      ...Object.values(islands),
+      ...Object.values(i18n).flatMap((chunks) => Object.values(chunks)),
+      ...shared.flatMap(([, of]) => Object.keys(of)),
+    ]),
   ]
   const list = (all: readonly string[], none: string): string =>
     all.length ? `[${all.join(', ')}]` : `emptyList<${none}>()`
@@ -143,13 +231,43 @@ export function islandScripts({
 export const ISLAND_SCRIPTS = 'ISLAND_SCRIPTS'
 
 /** What the head of the document says of `field`: the last part that has one counts. */
-function lastOf({ heads }: Frame, field: 'title' | 'description'): string {
+function lastOf({ heads, said }: Frame, field: 'title' | 'description'): string {
   let code = '""'
   for (const [i, head] of heads.entries())
     if (!head) code = `(match p${i}.${field} { Some(said) { said } None { ${code} } })`
-    else if (head[field] !== undefined) code = text(head[field])
+    else if (head[field] !== undefined)
+      code = inLanguage(said.map((all) => text(all[i]?.[field] ?? '')))
   return code
 }
+
+/** The one of `all` in the language of the request, where they differ. */
+const inLanguage = (all: readonly string[]): string =>
+  all.every((one) => one === all[0]) ? (all[0] ?? '""') : `[${all.join(', ')}][asked.lang]`
+
+/** The texts around the pages, as constants: pages have most of them in common. */
+export class PageTexts {
+  private readonly names = new Map<string, string>()
+
+  /** The name of the constant with this value. */
+  name(type: string, value: string): string {
+    const code = `: ${type} = ${value}`
+    const name = this.names.get(code) ?? `PAGE_${this.names.size}`
+    this.names.set(code, name)
+    return name
+  }
+
+  code(): string[] {
+    return [...this.names].map(([code, name]) => `private const ${name}${code}`)
+  }
+}
+
+/** Whether a part of the page has a link of its own to say which address counts. */
+const canonical = ({ heads }: Frame): string =>
+  heads.some((head) => head?.links?.some(({ rel }) => rel === 'canonical'))
+    ? 'true'
+    : heads
+        .flatMap((head, i) => (head ? [] : [`p${i}.links.contains(" rel=\\"canonical\\"")`]))
+        .join(' || ') || 'false'
 
 /** The function `name` of a page. `parts`: the functions of its layouts, the outermost first, and of the page. */
 export function pageCode(
@@ -162,15 +280,16 @@ export function pageCode(
     limit,
     islands,
     hooks,
+    texts,
   }: {
     cache: string
     uses: string
     limit: string
     islands?: Endpoint['islands']
     hooks: boolean
+    texts: PageTexts
   },
 ): string {
-  const consts: string[] = []
   const last = parts.length - 1
   const page = `p${last}.html`
   const inner = frame.outlet ? `"<fyrqo-outlet>" + ${page} + "</fyrqo-outlet>"` : page
@@ -183,39 +302,43 @@ export function pageCode(
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
   const { elements } = frame
   const own = last === 0 ? inner : 'p0.html'
-  if (elements)
-    consts.push(`private const ${name.toUpperCase()}_ELEMENTS: Text = ${text(elements)}`)
-  const body = elements ? `${own} + ${name.toUpperCase()}_ELEMENTS` : own
-  if (islands || elements) lines.push(`let body = ${body}`)
+  const hasElements = elements.length > 0
+  /** The name of a constant with a text, or with one for each language, as the page reads it. */
+  const kept = (all: string | readonly string[]): string => {
+    const one = typeof all === 'string' || all.every((other) => other === all[0])
+    const value = typeof all === 'string' ? text(all) : one ? text(all[0] ?? '') : tableOf(all)
+    const at = texts.name(one ? 'Text' : 'List<Text>', value)
+    return one ? at : `${at}[asked.lang]`
+  }
+  const body = hasElements ? `${own} + ${kept(elements)}` : own
+  if (islands || hasElements) lines.push(`let body = ${body}`)
   const codeOf = (piece: Piece): string => {
     switch (piece.is) {
-      case 'text': {
-        const at = `${name.toUpperCase()}_${consts.length}`
-        consts.push(`private const ${at}: Text = ${text(piece.text)}`)
-        return at
-      }
+      case 'text':
+        return kept(piece.text)
+      case 'languages':
+        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame)})`
       case 'title':
         return `escapeHtml(${lastOf(frame, 'title')})`
       case 'description':
         return '(if about == "" { "" } else { "<meta name=\\"description\\" content=\\"" + escapeHtml(about) + "\\">" })'
       case 'body':
-        return islands || elements ? 'body' : body
+        return islands || hasElements ? 'body' : body
       case 'preload':
-        return islands === 'load' || elements ? `preloads(${ISLAND_SCRIPTS}, body)` : '""'
+        return islands === 'load' || hasElements ? `preloads(${ISLAND_SCRIPTS}, body)` : '""'
       default:
         return `p${piece.from}.${piece.is}`
     }
   }
   const added = (pieces: readonly Piece[], indent: string): string =>
     pieces.map((piece) => `${indent}html += ${codeOf(piece)}\n`).join('')
-  const written = elements
+  const written = hasElements
     ? added(frame.live, '    ')
     : islands
       ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
       : added(frame.pieces, '    ')
   const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
-  return `${consts.join('\n')}
-private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
+  return `private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
     ${[...(limit ? [limit] : []), ...lines].join('\n    ')}
     var html = ""
 ${written}    return Ok(pageAnswer(html, [${given.join(', ')}], ${text(cache)}))

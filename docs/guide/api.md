@@ -6708,9 +6708,9 @@ A locale and its own name (`Español`), for language pickers.
 | `code` | `string` |  |
 | `name` | `string` |  |
 | `dir` | `'ltr' \| 'rtl'` |  |
-| `script?` | `string` |  |
 | `formatLocale?` | `string` |  |
 | `pluralLocale?` | `string` |  |
+| `script?` | `string` |  |
 
 #### `MessageCatalog`
 

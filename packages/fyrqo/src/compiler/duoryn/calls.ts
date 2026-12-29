@@ -5,6 +5,7 @@ import { type Code, NOTHING } from './code.ts'
 import { made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
+import { passed } from './speech.ts'
 import { field, given, name, type Of } from './values.ts'
 
 /** A function where a value of the type `want` is wanted. */
@@ -57,7 +58,7 @@ export function apply(p: Printer, { fn, args, loose, why, at }: Of<'apply'>): Co
 }
 
 export function call(p: Printer, { to, args, at }: Of<'call'>): Code {
-  const { name, params, gives, throws, own, loose } = p.around.called(to, at)
+  const { name, params, gives, throws, own, loose, speaks } = p.around.called(to, at)
   // What a function gives is made of its arguments, of constants and of what it makes itself.
   let isMade = !loose
   const given = params.map((type, i) => {
@@ -72,6 +73,6 @@ export function call(p: Printer, { to, args, at }: Of<'call'>): Code {
   })
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${given.join(', ')})`
+  const code = `${name}(${passed(speaks, given)})`
   return { code: throws ? p.risky(code) : code, type: gives, made: isMade, own }
 }

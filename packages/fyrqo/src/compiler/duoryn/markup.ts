@@ -27,6 +27,7 @@ import { fieldName } from './record-types.ts'
 import { record } from './records.ts'
 import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { chunkOf, headText, passed, saidLines } from './speech.ts'
 import { braces, returns, statements } from './steps.ts'
 import { asText, isMissing, literal, type Of, truth } from './values.ts'
 
@@ -229,7 +230,7 @@ function some(p: Printer, code: Code, write: (value: Code) => string[]): string[
 }
 
 /** Statements that add a child to the page, without making it first where it is written in the code. */
-function child(p: Printer, value: Value, is: Inside, to: string): string[] {
+export function child(p: Printer, value: Value, is: Inside, to: string): string[] {
   if ('at' in value) p.here = value.at
   const part = (of: Value): string[] => p.scoped(() => child(p, of, is, to))
   const side = (of: Value): string[] =>
@@ -250,6 +251,9 @@ function child(p: Printer, value: Value, is: Inside, to: string): string[] {
       return pieced(p, filled(value), to)
     case 'markup':
       return pieced(p, value.pieces, to)
+    case 'spoken':
+      if (value.way === 'html') return saidLines(p, value, to)
+      break
     case 'choice': {
       if (isMissing(p, value.test)) return part(value.otherwise)
       const test = p.test(value.test)
@@ -408,8 +412,10 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
       lines.push(`let ${name} = ${code.code}`)
       for (const [i, key] of ['title', 'description', 'meta', 'links'].entries()) {
         const type = code.type.fields.get(key)
-        if (type)
-          fields[i] = `${key}: ${headField(p, { code: `${name}.${fieldName(key)}`, type }, i < 2)}`
+        if (type) {
+          const said = { code: `${name}.${fieldName(key)}`, type }
+          fields[i] = `${key}: ${headField(p, i < 2 ? headText(p, said) : said, i < 2)}`
+        }
       }
     })
     p.marks = marks
@@ -445,10 +451,19 @@ function pageIsland(
   ])
   const open = literal(p, opening(url, name))
   return [
-    `${open} + ${p.js('js_html', props)} + ${literal(p, '" data-s="load" data-u="1">')}`,
+    [
+      open,
+      p.js('js_html', props),
+      ...closing(p, url),
+      literal(p, ' data-s="load" data-u="1">'),
+    ].join(' + '),
     ['"</fyrqo-island>"'],
   ]
 }
+
+/** The end of an island's values, and where its texts are. */
+const closing = (p: Printer, url: string): string[] =>
+  ['"\\""', chunkOf(p, url)].filter((code) => code !== '""')
 
 const opening = (url: string, name: string): string =>
   `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
@@ -486,7 +501,7 @@ function isMixed({ parts }: Of<'record'>, type: Type | undefined): boolean {
 
 /** The call of a component with its properties. */
 export function component(p: Printer, { to, props, at }: Of<'component'>): Code {
-  const { name, params, gives, throws } = p.around.called(to, at)
+  const { name, params, gives, throws, speaks } = p.around.called(to, at)
   const [type, more] = params
   if (more) p.refuse(DUORYN.unfinished(), at)
   const own = (): Code =>
@@ -496,7 +511,7 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   const given = type ? p.fit(own(), type, true) : ''
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${given})`
+  const code = `${name}(${passed(speaks, given ? [given] : [])})`
   return { code: throws ? p.risky(code) : code, type: gives }
 }
 
@@ -547,8 +562,8 @@ export function island(p: Printer, value: Of<'island'>): Code {
     if (children) before.push(`let ${kids} = islandChildren(${html})`)
     const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
-    const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}`
-    const parts = [literal(p, opening(url, name)), p.js('js_html', data)]
+    const close = strategy === 'visible' ? '' : ` data-s="${strategy}"`
+    const parts = [literal(p, opening(url, name)), p.js('js_html', data), ...closing(p, url)]
     if (children) parts.push(literal(p, close), `${kids}.tag`, '">"', html)
     else parts.push(literal(p, `${close}>`), html)
     return {

@@ -227,6 +227,13 @@ export const GET: EndpointHandler = async (ctx) => {
   return answer
 }
 `,
+  'src/routes/api/choices/+server.ts': `import { type EndpointHandler, json, redirect } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ url }) =>
+  url.searchParams.has('q')
+    ? url.searchParams.get('q') === 'no' ? json({ is: 'not now' }, { status: 409 }) : redirect('/x?a=1', 303)
+    : url.searchParams.has('gone') ? new Response(null, { status: 410 }) : json({ is: 'here' })
+export const POST: EndpointHandler = () => redirect('/after')
+`,
   'src/routes/api/problems/+server.ts': `import { problem } from 'fyrqo/openapi'
 import type { EndpointHandler } from 'fyrqo/server'
 export const GET: EndpointHandler = ({ url }) => {
@@ -480,6 +487,10 @@ export const HANDLER_PATHS = [
   '/api/apart',
   '/api/apart?q=x',
   '/api/answers',
+  '/api/choices',
+  '/api/choices?q=no',
+  '/api/choices?q=yes',
+  '/api/choices?gone',
   '/api/answers?q=none',
   '/api/answers?q=later',
   '/api/answers?q=other',

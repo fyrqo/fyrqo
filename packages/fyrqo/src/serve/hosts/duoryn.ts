@@ -147,6 +147,8 @@ class Program implements InFront {
     private readonly count: number,
     private address: Address,
     private readonly opts: Deployed,
+    /** Those whose pages have a file beside that of the source. */
+    private readonly languages: readonly string[],
   ) {}
 
   env(place: number): Record<string, string> {
@@ -157,7 +159,7 @@ class Program implements InFront {
   async list(): Promise<void> {
     const { static: files } = this.opts
     if (files?.dir && existsSync(files.dir))
-      writeFileSync(join(this.folder, DUORYN_FILE_TABLE), await fileTable(files))
+      writeFileSync(join(this.folder, DUORYN_FILE_TABLE), await fileTable(files, this.languages))
   }
 
   /** Starts it and gives its port, 0 for a socket. */
@@ -260,6 +262,7 @@ export async function serveDuoryn(
   options: ServeOptions,
   argv: readonly string[],
   file: string,
+  languages: readonly string[] = [],
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
   const path = process.env[DUORYN_SOCKET_ENV]
@@ -282,7 +285,7 @@ export async function serveDuoryn(
     )
   // Each process has a socket of its own, so any number of them can share the work, whatever the port is.
   const { count } = plan({ ...opts, addresses: [], port: 1 }, null)
-  const program = new Program(file, count, address, opts)
+  const program = new Program(file, count, address, opts, languages)
   const { running, ready } = supervise(count, opts, program)
   try {
     await program.list()

@@ -221,7 +221,7 @@ async function buildInto(
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
   const adapter =
-    config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter()) ?? (await ownAdapter(rust))
+    config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter(config)) ?? (await ownAdapter(rust))
   for (const note of config.leftOut ?? []) log(note)
   const isStatic = isStaticHost({ adapter, backend: config.backend })
   const { serverEntry, clientDir } = result
@@ -308,7 +308,7 @@ async function buildInto(
     },
     log,
   })
-  if (rust && duoryn) await duoryn.writeFileTable(config.outDir)
+  if (rust && duoryn) await duoryn.writeFileTable(config)
   if (isStatic) await checkPages()
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)

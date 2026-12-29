@@ -409,6 +409,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect(answers?.sort()).toEqual(
         [
           ...server.pages.map((page) => `GET ${page}`),
+          ...['DELETE', 'GET', 'PATCH', 'POST', 'PUT'].map((method) => `${method} /api/read`),
           'DELETE /api/text',
           'GET /api/bill',
           'GET /api/cut',

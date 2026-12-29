@@ -51,32 +51,61 @@ function entryOf(
 }
 
 /** The headers of a file as lines, or `undefined` when the program can't make them. */
-async function linesOf(name: string, options: StaticOptions): Promise<string | undefined> {
+async function linesOf(
+  name: string,
+  options: StaticOptions,
+  locale?: string,
+): Promise<string | undefined> {
   const request = new Request(`http://localhost${name}`)
-  const answer = await serveStatic(request, options, sample)
+  const answer = await serveStatic(request, options, sample, (path) => ({
+    path,
+    ...(locale ? { locale } : {}),
+  }))
   if (answer?.status !== 200) return undefined
   const { headers } = answer
   // A rule of the config may have replaced them.
-  if (![null, TAG].includes(headers.get('etag'))) return undefined
+  const tag = locale ? TAG.replace(/"$/, `-${locale}"`) : TAG
+  if (![null, tag].includes(headers.get('etag'))) return undefined
   if (![null, DATE].includes(headers.get('last-modified'))) return undefined
   headers.delete('content-length')
   return [...headers]
-    .map(([key, value]) => `${key}: ${['etag', 'last-modified'].includes(key) ? '' : value}\n`)
+    .map(
+      ([key, value]) =>
+        `${key}: ${key === 'etag' ? (locale ?? '') : key === 'last-modified' ? '' : value}\n`,
+    )
     .join('')
 }
 
 /**
- * The table: the lines of some headers, and then the names of the files that have them, again and again. What the build
- * has made of a route stands behind a `>`, with its address and its file.
+ * A page's file in a language that its address does not name (`/about.es.html`, for `/about`). The program looks for it
+ * at `/about?es`, which is no path that a request can have.
  */
-export async function fileTable(options: StaticOptions): Promise<string> {
+function besideOf(name: string, options: StaticOptions, languages: readonly string[]) {
+  const { index = INDEX_FILE, htmlExtension = STATIC_HTML_EXTENSION } = options
+  const locale = languages.find((code) => name.endsWith(`.${code}.html`))
+  if (!locale || !htmlExtension) return undefined
+  const path = name.slice(0, -`.${locale}.html`.length)
+  const address = `${path}.html` === `/${index}` ? '/' : path
+  return { address, entry: `>${address}?${locale} ${name}`, locale }
+}
+
+/**
+ * The table: the lines of some headers, and then the names of the files that have them, again and again. What the build
+ * has made of a route stands behind a `>`, with its address and its file. `languages`: those whose pages have a file beside
+ * that of the source.
+ */
+export async function fileTable(
+  options: StaticOptions,
+  languages: readonly string[] = [],
+): Promise<string> {
   const { dir } = options
   if (!dir) return ''
   const sets = new Map<string, string[]>()
   for (const name of plainNames(dir)) {
-    const file = entryOf(name, options)
+    const said = besideOf(name, options, languages)
+    const file = said ?? entryOf(name, options)
     if (!file) continue
-    const lines = await linesOf(file.address, options)
+    const lines = await linesOf(file.address, options, said?.locale)
     if (lines === undefined) continue
     const names = sets.get(lines)
     if (names) names.push(file.entry)

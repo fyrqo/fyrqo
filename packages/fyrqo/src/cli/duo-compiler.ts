@@ -98,14 +98,16 @@ function compilerFile({ root, duoryn }: DuoConfig): string {
   )
 }
 
+/** The portable edition is JavaScript: this Bun runs it. */
+const isPortable = (file: string): boolean => /\.[cm]?js$/.test(file)
+
 /** Runs the compiler in the app's folder. */
 async function run(
   file: string,
   args: string[],
   root: string,
 ): Promise<{ ok: boolean; said: string; out: string }> {
-  // The portable edition is JavaScript: this Bun runs it.
-  const command = /\.[cm]?js$/.test(file) ? [process.execPath, file] : [file]
+  const command = isPortable(file) ? [process.execPath, file] : [file]
   try {
     const child = Bun.spawn([...command, ...args], {
       cwd: root,
@@ -221,6 +223,18 @@ function mistake(root: string, entry: string, said: string): DuoError {
   const reason = text.replaceAll(`${root}/`, '')
   return new DuoError(`${display(root, file)}:${at}:${from}: ${reason} (${code})${frame}`, code)
 }
+
+/** The codes for a program that has too much of something. */
+const TOO_LARGE = new Set(['E402', 'E406'])
+
+/** `error`, and what helps when the program is only too large for the edition of the compiler that was asked. */
+const larger = (compiler: string, error: DuoError): DuoError =>
+  isPortable(compiler) && TOO_LARGE.has(error.code ?? '')
+    ? new DuoError(
+        `${error.message}\nThe portable edition of the compiler takes smaller programs than the one for Linux. Get that one from https://www.duoryn.com/get-started, and name it in \`duoryn.compiler\` of fyrqo.config.ts or in ${ENV_DUORYN} for this build.`,
+        error.code,
+      )
+    : error
 
 /** The outputs this process has given out: a dev server may still load an older one. */
 const used = new Set<string>()
@@ -351,7 +365,7 @@ export async function compileDuoProgram(
     for (const [name, text] of Object.entries(files(made))) writeFileSync(join(made, name), text)
     const [from, to] = [join(made, main), join(made, 'program')].map((path) => relative(root, path))
     const { ok, said } = await run(compiler, ['build', from ?? '', '-o', to ?? ''], root)
-    if (!ok) throw mistake(root, join(made, main), said)
+    if (!ok) throw larger(compiler, mistake(root, join(made, main), said))
     chmodSync(join(made, 'program'), 0o755)
   })
   return join(dir, 'program')

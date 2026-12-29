@@ -15,6 +15,7 @@ import {
   type ServerText,
 } from './server-text.ts'
 import { SESSION_PROBE, SESSION_QUESTION } from './session.ts'
+import { SPEECH_DECLARED, SPEECH_TYPES } from './speech.ts'
 
 const DUO = 'duo:'
 
@@ -31,7 +32,7 @@ export async function duorynServer(
   asks: Asks = {},
 ): Promise<ServerText> {
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
-  const all = new Files(root, new Map([...files, ...texts]))
+  const all = new Files(root, new Map([...files, ...texts]), asks.speech?.localized)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
   const hooks = asks.hooks ? hooksOf(all, asks.hooks) : []
   if (hooks instanceof PortableError) return { ...NO_SERVER, around: [hooks] }
@@ -44,6 +45,7 @@ export async function duorynServer(
     new Map([
       ...sources.map((of) => [of.file, questionsOf(of.text, of.scan, of.changes.offsets)] as const),
       ...(asks.session ? [[probe, SESSION_QUESTION] as const] : []),
+      ...(asks.speech?.localized ? [[join(root, SPEECH_TYPES), SPEECH_DECLARED] as const] : []),
     ]),
     { functions: true },
   )

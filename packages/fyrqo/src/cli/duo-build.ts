@@ -13,6 +13,7 @@ import {
   DUORYN_SOCKET_ENV,
   DUORYN_WAITING_MOST,
 } from '#config/defaults-duoryn'
+import { besideSource, pageAt } from '#i18n/resolve'
 import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
@@ -20,6 +21,7 @@ import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { sayingGiven } from './duo-given.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
+import { speechOf } from './duo-speech.ts'
 import { publicEnv } from './env.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
@@ -36,15 +38,19 @@ export async function checkDuorynServer(config: ResolvedConfig): Promise<void> {
   await checkServerCompiler(config)
 }
 
+/** The languages whose pages have a file beside that of the source, as no address names them. */
+const besideOf = (i18n: ResolvedConfig['i18n']): string[] =>
+  i18n && besideSource(i18n) ? i18n.locales.filter((code) => code !== i18n.source) : []
+
 /** Packages the build: `index.js` starts the program and answers what it leaves to JavaScript. */
-export const duorynAdapter = (): Adapter => ({
+export const duorynAdapter = ({ i18n }: Pick<ResolvedConfig, 'i18n'>): Adapter => ({
   name: 'fyrqo/adapters/duoryn',
   serverTarget: 'bun',
   build: (ctx) =>
     bunEntry(ctx, 'index.js', {
       from: Bun.resolveSync('#serve/duoryn', import.meta.dir),
       serve: 'serveDuoryn',
-      more: `import.meta.dir + '/server/${DUORYN_PROGRAM}'`,
+      more: `import.meta.dir + '/server/${DUORYN_PROGRAM}', ${JSON.stringify(besideOf(i18n))}`,
       quiet: DUORYN_SOCKET_ENV,
     }),
 })
@@ -58,12 +64,18 @@ export function withoutMade(stays: readonly Stay[], made: readonly string[]): St
   return stays.filter(({ pattern }) => !paths.has(pattern))
 }
 
-/** Writes which files of the build `outDir` the program sends, for the Rust server that starts it. */
-export async function writeFileTable(outDir: string): Promise<void> {
+/** Writes which files of the build in `outDir` the program sends, for the Rust server that starts it. */
+export async function writeFileTable({
+  outDir,
+  i18n,
+}: Pick<ResolvedConfig, 'outDir' | 'i18n'>): Promise<void> {
   const files = builtOptions(outDir).static
   const server = join(outDir, 'server')
   const table = files
-    ? await fileTable({ ...files, dir: join(outDir, 'client'), endpoints: builtEndpoints(server) })
+    ? await fileTable(
+        { ...files, dir: join(outDir, 'client'), endpoints: builtEndpoints(server) },
+        besideOf(i18n),
+      )
     : ''
   writeFileSync(join(server, `${DUORYN_FRONT}.${DUORYN_FILE_TABLE}`), table)
 }
@@ -99,6 +111,8 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     calls: config.server.fetch,
     lang: config.app?.lang ?? LANG,
+    speech: speechOf(config, app.options?.i18n, app.manifest),
+    i18n: app.options?.i18n,
     env: {
       ...publicEnv(config.env, process.env),
       dev: false,
@@ -171,7 +185,9 @@ export async function buildDuoryn(
     const sends = files && made
     // An endpoint's file has a type of its own, which the program knows by the ending alone.
     const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
-    const own = [...withoutMade(stays, sends ? [...prerendered, ...answers] : []), ...server.stays]
+    const { i18n } = parts
+    const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
+    const own = [...withoutMade(stays, sends ? [...pages, ...answers] : []), ...server.stays]
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
     if (server.losses.length)
       log(

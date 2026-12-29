@@ -281,6 +281,7 @@ export type Value =
     }
   | Fetch
   | Received
+  | Spoken
   /** HTML: an element with all that is in it, or a fragment. */
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
@@ -423,6 +424,44 @@ export interface SentHeader {
   readonly name: string
   readonly value: Value
   readonly sent: boolean
+}
+
+/**
+ * What `fyrqo/i18n` gives in the language of the request, for a target with types. `slots`: the values in the message by
+ * their names, each a text. `of`: its other arguments.
+ */
+export interface Spoken {
+  op: 'spoken'
+  way: /** `locale()` */
+    | 'code'
+    /** A message as a text, and with what is around its parts as HTML. */
+    | 'text'
+    | 'html'
+    | 'plural'
+    /** `resolveMessage(value)`, and the text of `message(value)`, which is the same in all languages. */
+    | 'resolved'
+    | 'escaped'
+    | 'link'
+    | 'format'
+    | 'locales'
+    /** `localesFor(href)`, and the two parts of `localeRoute(href)`. */
+    | 'published'
+    | 'routeId'
+    | 'routePath'
+    /** A text of a `head`. */
+    | 'headed'
+  id: number | undefined
+  /** The message in the language of the code. */
+  source: string
+  /** The forms of a plural in that language, by their category. */
+  forms: ReadonlyMap<string, string>
+  /** The language of the code, when it is not that of the app. */
+  lang: string | undefined
+  slots: readonly Field[]
+  /** What stands around a part of the message, which is in the variable `name`. */
+  tags: readonly (Taken & { readonly name: string })[]
+  of: readonly Value[]
+  at: number
 }
 
 /** What is read of the answer to a `fetch`. `name`: of a header. */

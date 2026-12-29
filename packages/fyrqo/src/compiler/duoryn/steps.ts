@@ -246,7 +246,19 @@ function redirected(p: Printer, error: Failure, at: number): Value | undefined {
   return { op: 'answer', as: 'redirect', value, status, headers: [], at }
 }
 
-function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
+/** Whether a value is `error(…)` or `redirect(…)`, at least on one side of a condition. */
+const mayBeError = (value: Value): boolean =>
+  value.op === 'error' ||
+  (value.op === 'choice' && (mayBeError(value.then) || mayBeError(value.otherwise)))
+
+function returned(p: Printer, step: Extract<Step, { op: 'return' }>): string[] {
+  const { value, ending } = step
+  // An error is no value, but each side can leave on its own.
+  if (value?.op === 'choice' && mayBeError(value)) {
+    const side = (of: Value): Step[] => [{ ...step, value: of }]
+    const [then, otherwise] = [side(value.then), side(value.otherwise)]
+    return statements(p, [{ op: 'if', test: value.test, then, otherwise }])
+  }
   const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
   if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.

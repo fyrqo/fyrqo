@@ -148,7 +148,10 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
     (name) => `${code(name)} in ${code(HOOKS)}`,
   )
   const { api, ...rest } = app.options ?? {}
-  const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'rateLimit', 'session']))
+  const options = others(
+    rest,
+    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session']),
+  )
   if (rest.session && !readable(rest.session)) options.push('session.store')
   return [...files, ...own, ...options.map(code)]
 }
@@ -269,7 +272,7 @@ export interface DuoRoutes {
   stays: Stay[]
   /** The program can send the app's files itself. */
   files: boolean
-  /** What the build has made of routes too: where no request chooses the language of a page. */
+  /** What the build has made of routes too: not where the host of a request chooses the language of a page. */
   made: boolean
   islands: ServedIslands | undefined
   /** The headers that `security.report` compares on pages, in an app with it. */
@@ -339,7 +342,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     profiled,
     versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
-    made: !app.options?.i18n,
+    made: app.options?.i18n?.routing !== 'domain',
     islands: app.manifest && {
       urls: app.manifest.islands,
       scripts: islandScripts({ manifest: app.manifest, options: app.options ?? {} }),

@@ -61,6 +61,7 @@ type Node = AnyNode
 class Localizer extends MessageSource {
   private protectedScript = false
   readonly deferred = new Map<string, string>()
+  readonly lookedUp = new Set<string>()
   private scalars = new Set<number>()
   private fields = new Map<number, Node>()
   /** Local names of `plural` and `select` from fyrqo/i18n. */
@@ -236,12 +237,10 @@ class Localizer extends MessageSource {
         if (typeof context?.value === 'string') d.context = context.value
         const source = escapeMessage(value.value)
         const id = this.add(source, node.start, d)
+        const key = messageKey(source, d.context)
+        this.lookedUp.add(key)
         if (id !== undefined)
-          this.edit(
-            node.start,
-            node.end,
-            `(${JSON.stringify({ key: messageKey(source, d.context), source, id })})`,
-          )
+          this.edit(node.start, node.end, `(${JSON.stringify({ key, source, id })})`)
         return true
       }
       if (
@@ -761,6 +760,7 @@ export function localize(
   const found = {
     messages: l.messages,
     ...(l.deferred.size ? { deferred: l.deferred } : {}),
+    ...(l.lookedUp.size ? { lookedUp: l.lookedUp } : {}),
     ...(l.warnings.length ? { warnings: l.warnings } : {}),
   }
   if (!options.id || !l.changed) return { code: source, ...found }

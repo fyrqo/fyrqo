@@ -203,6 +203,7 @@ export function rust(value: Value): string {
     case 'sentHeader':
     case 'fetch':
     case 'received':
+    case 'spoken':
       throw new NotInRust(value.op, 'at' in value ? value.at : undefined)
   }
 }

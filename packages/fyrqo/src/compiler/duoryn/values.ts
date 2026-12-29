@@ -48,6 +48,7 @@ import { fieldName } from './record-types.ts'
 import { isIndex, record } from './records.ts'
 import { addressPart, answered, hrefOf, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { passed, said } from './speech.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
 import { inside, looked } from './tables.ts'
 import {
@@ -197,6 +198,7 @@ function worked(
     | 'answer'
     | 'fetch'
     | 'received'
+    | 'spoken'
     | 'setCookie'
     | 'setHeader'
     | 'sentHeader'
@@ -253,8 +255,9 @@ function worked(
     case 'apply':
       return apply(p, value)
     case 'stored': {
-      const { name, gives, throws } = p.around.called(value.to, value.at)
-      const code = { code: throws ? p.risky(`${name}()`) : `${name}()`, type: gives }
+      const { name, gives, throws, speaks } = p.around.called(value.to, value.at)
+      const call = `${name}(${passed(speaks, [])})`
+      const code = { code: throws ? p.risky(call) : call, type: gives }
       return p.narrowed({ ...code, made: true, own: true }, value.at, false)
     }
     case 'answer':
@@ -263,6 +266,8 @@ function worked(
       return fetched(p, value)
     case 'received':
       return received(p, value, want)
+    case 'spoken':
+      return said(p, value)
     case 'setCookie':
     case 'setHeader':
     case 'sentHeader':

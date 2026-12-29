@@ -119,9 +119,11 @@ export type Deed =
   | 'given'
   /** It calls a function that is a value, which may do any of these. */
   | 'applies'
+  /** It says something in the language of the request. */
+  | 'speaks'
 
 /** Whether other servers have to do with it. */
-export const isOutside = (deed: Deed): boolean => !/^(looks|env|given|applies)$/.test(deed)
+export const isOutside = (deed: Deed): boolean => !/^(looks|env|given|applies|speaks)$/.test(deed)
 
 const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
@@ -132,6 +134,7 @@ export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
   // A new id is another one each time, as the time is.
   if (op === 'randomId') return 'looks'
+  if (op === 'spoken') return Reflect.get(form, 'way') === 'escaped' ? undefined : 'speaks'
   if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
   if (op === 'apply' || (op === 'matching' && !isWritten(Reflect.get(form, 'by')))) return 'applies'
   if (op === 'fetch') return ASKS.has(String(Reflect.get(form, 'method'))) ? 'asks' : 'sends'

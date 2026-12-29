@@ -37,5 +37,22 @@ export const text = (value: string): string =>
 export const listText = (all: readonly string[]): string =>
   all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
 
+/** What stands between the texts of a table: no text that a page can show has one of them. */
+export const CUTS = ['\u0001', '\u0002', '\u0003'] as const
+const hasCut = (one: string): boolean => CUTS.some((cut) => one.includes(cut))
+
+/**
+ * A long list of texts as one text that is cut at its first use. A list that is written out is code, of which a program
+ * can have only so much: an app has thousands of texts, each in all of its languages. `undefined`: a text has a mark.
+ */
+export const cutText = (all: readonly string[], cut: string): string | undefined =>
+  all.some(hasCut) ? undefined : all.join(cut)
+
+/** The list as code. */
+export function tableOf(all: readonly string[]): string {
+  const joined = cutText(all, CUTS[0])
+  return joined === undefined || !all.length ? listText(all) : `${text(joined)}.split("\\u0001")`
+}
+
 /** What an endpoint may do, in place of what the functions that it calls need. The generated main writes it. */
 export const ENDPOINT_NEEDS = '@needs@'

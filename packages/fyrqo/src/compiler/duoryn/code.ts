@@ -7,6 +7,7 @@ import type { RecordType, Type } from '../targets/types.ts'
 import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
 import { made, own } from './origin.ts'
+import type { Speech } from './speech.ts'
 
 /** An expression in Duoryn and what it always is. */
 export interface Code {
@@ -52,6 +53,8 @@ export interface Called {
   readonly exact?: boolean | undefined
   /** An object that it gives may not have all fields that it has in JavaScript, or in another order. */
   readonly loose?: boolean
+  /** It is told the language of the request, before all else. */
+  readonly speaks?: boolean
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -108,6 +111,8 @@ export interface Around {
   readonly locals?: Locals | undefined
   /** Notes that the code reads this field of them as given. */
   needs?(name: string): void
+  /** The languages of the app, for code of a server. */
+  readonly speech?: Speech | undefined
   /** The values of `ctx.session`, in an app with sessions (`SessionData`). */
   readonly session?: Type | undefined
   /** What a function of a server has besides, which may call others. */

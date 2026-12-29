@@ -94,6 +94,25 @@ test('the config decides about the headers', async () => {
   expect([without.has('/robots.txt'), without.has('/feed.xml')]).toEqual([false, true])
 })
 
+test('a page has a file for each language that its address does not name', async () => {
+  const all = ['index', 'index.es', 'about', 'about.es', 'about.zh-TW', 'about.fr', 'es/x']
+  const pages = create(Object.fromEntries(all.map((name) => [`${name}.html`, name])))
+  const names = async (languages?: string[]) =>
+    (await fileTable({ dir: pages }, languages))
+      .split('\n')
+      .filter((line) => line[0] === '>')
+      .sort()
+  expect(await names(['es', 'zh-TW'])).toEqual([
+    '>/ /index.html',
+    '>/?es /index.es.html',
+    '>/about /about.html',
+    '>/about?es /about.es.html',
+    '>/about?zh-TW /about.zh-TW.html',
+    '>/es/x /es/x.html',
+  ])
+  expect(await names()).toEqual(['>/ /index.html', '>/about /about.html', '>/es/x /es/x.html'])
+})
+
 test('no folder, no files', async () => {
   expect(await fileTable({})).toBe('')
 })

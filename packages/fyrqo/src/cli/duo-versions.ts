@@ -41,10 +41,17 @@ private fn isVersioned(route: Int) -> Bool { return match route { ${known.join('
 `
 }
 
-/** Looks for the endpoint of the version that the request names. */
-export const VERSION_ROUTE = `    let version = versionedPath(VERSIONS, webPath(sent))
+/**
+ * Looks for the endpoint of the version that the request names. `spoken`: the app has languages, which only the JavaScript knows of an address with a
+ * version.
+ */
+export const versionRoute = (
+  spoken: boolean,
+): string => `    let version = versionedPath(VERSIONS, webPath(sent))
     if version != "" {
-        if withoutSlash(version).isSome() { return inTurn(request, "") }
+${spoken ? '        return inTurn(request, "")\n    }\n' : VERSIONED}`
+
+const VERSIONED = `        if withoutSlash(version).isSome() { return inTurn(request, "") }
         match matchPath(ROUTES, version) {
             Err(_reason) { return inTurn(request, "") }
             Ok(found) {

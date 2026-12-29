@@ -15,6 +15,9 @@ type Refuse = (refusal: Refusal, at: number) => never
 /** The end of the name in the form of a function that is written once more, for what a `head` gives. No code can have it. */
 export const HEAD = '+head'
 
+/** The name in the scope of the function that translates a text of a `head`. No code can have it. */
+export const HEAD_TEXT = '+text'
+
 const ELEMENTS: Readonly<Record<string, string>> = { meta: 'meta', links: 'link' }
 
 /** A copy of `node` in which `change` has put other nodes. What it gives nothing for is looked into. */
@@ -30,6 +33,16 @@ export function rewritten(node: Node, change: (of: Node) => Node | undefined): N
 
 /** `{ name: 'robots', content }` as an element. */
 function element(tag: string, of: Node, refuse: Refuse): Node {
+  /** The text of `<meta>` has a translation, as a title has. */
+  const said = (name: string, value: Node): Node =>
+    tag === 'meta' && name === 'content'
+      ? {
+          ...value,
+          type: 'CallExpression',
+          callee: { ...value, type: 'Identifier', name: HEAD_TEXT },
+          arguments: [value],
+        }
+      : value
   if (of.type !== 'ObjectExpression') return refuse(DUORYN.headList(), of.start)
   const properties: Node[] = of.properties
   const attributes = properties.map((p): Node => {
@@ -40,7 +53,7 @@ function element(tag: string, of: Node, refuse: Refuse): Node {
       ...p,
       type: 'JSXAttribute',
       name: { ...p.key, type: 'JSXIdentifier', name },
-      value: { ...p.value, type: 'JSXExpressionContainer', expression: p.value },
+      value: { ...p.value, type: 'JSXExpressionContainer', expression: said(name, p.value) },
     }
   })
   const opening = {

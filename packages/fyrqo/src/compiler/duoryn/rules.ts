@@ -9,6 +9,7 @@ import { OPEN_FORMAT } from '../rust/rules/formats.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import { BODY_READ, FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
+import { OPEN_FORMS, OTHER_CATALOG } from '../rust/typed-speech.ts'
 import { STORE_SCOPE } from '../rust/typed-stores.ts'
 import {
   inEndpoint,
@@ -237,6 +238,8 @@ export const DUORYN = {
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
   setSession: SET_SESSION,
+  otherCatalog: OTHER_CATALOG,
+  openForms: OPEN_FORMS,
   cookieAgain: refused(
     'reading a cookie after it was set',
     inEndpoint(
@@ -499,6 +502,12 @@ export const DUORYN = {
     inModule('const STARTED = Date.now()\nexport const age = (now: number) => now - STARTED'),
     (name: string) =>
       `\`${name}\` is worked out when the server starts, and in Duoryn when something reads it first, which is another time.`,
+  ),
+  // What uses the constant is refused, so an example of its own can't show it: `duoryn-speech.test.ts` does.
+  constantSpeaks: internal(
+    'a constant of a file that takes a translated text apart',
+    (name: string) =>
+      `\`${name}\` is worked out once in JavaScript, in the language of the code. Work it out in a function.`,
   ),
   unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
 } as const

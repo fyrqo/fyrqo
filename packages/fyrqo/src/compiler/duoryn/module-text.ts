@@ -15,6 +15,7 @@ import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import type { AfterHook, Endpoint, RouteHooks, ServerHooks, ServerText } from './server-text.ts'
+import { LANGUAGE } from './speech.ts'
 import { Takers } from './take.ts'
 import { LIVE, type Unit } from './unit.ts'
 import type { Wanted } from './wanted.ts'
@@ -281,6 +282,7 @@ export class ModuleText {
       compared: this.app.serving?.asks.compared,
       locals: this.app.locals,
       session: this.app.serving?.session,
+      speech: this.app.serving?.asks.speech,
       draws: (value) => draws(value, (path) => this.app.knownOf(path)?.fn),
       urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
@@ -314,7 +316,8 @@ export class ModuleText {
           const name = named('f_', to.name, taken)
           const exact = this.app.exact.has(path)
           const loose = this.app.loosens(path)
-          called = { name, params, gives, throws, own, endpoint, acts, exact, loose }
+          const speaks = !endpoint && this.app.speaks(path)
+          called = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
           functions.set(key, called)
         }
         return called
@@ -352,7 +355,8 @@ export class ModuleText {
     this.held.set(own, name)
     const { value } = known
     const plain = value.op === 'text' && isPlain(value.value)
-    return { code: name, type: known.type, made: !this.app.loosens(path), plain }
+    const code = this.app.speaks(path) ? `${name}[${LANGUAGE}]` : name
+    return { code, type: known.type, made: !this.app.loosens(path), plain }
   }
 
   /** Writes the constants that were read since the last time. */
@@ -367,16 +371,19 @@ export class ModuleText {
       this.written.add(name)
       const ok = to.unit.attempt(to.name, () => {
         // It is worked out when something reads it first, and in JavaScript when the server starts.
-        if (this.app.does(path, (deed) => deed !== 'env'))
+        if (this.app.does(path, (deed) => deed !== 'env' && deed !== 'speaks'))
           to.unit.refuse(DUORYN.constantLooks(to.name), at)
         const needs = this.app.does(path)
         const { value, type } = known
+        const speaks = this.app.speaks(path)
+        if (speaks && this.app.settles(value)) to.unit.refuse(DUORYN.constantSpeaks(to.name), at)
         this.code.push(
           constantCode(this.around(to.unit, undefined, own !== path), name, {
             value,
             type,
             at,
             needs,
+            speaks: speaks ? (this.app.serving?.asks.speech?.languages.length ?? 0) : 0,
           }),
         )
       })

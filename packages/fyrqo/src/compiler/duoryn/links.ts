@@ -60,6 +60,8 @@ export class Files {
     root: string,
     /** The text of the files that is compiled, which may be another one than on the disk. */
     private readonly given: ReadonlyMap<string, string>,
+    /** Writes the texts of a file as calls for their translations. */
+    private readonly localized: (file: string, text: string) => string = (_, text) => text,
   ) {
     const real = existsSync(root) ? realpathSync(root) : root
     this.roots = [root, real].map((folder) => `${resolve(folder)}${sep}`)
@@ -70,7 +72,7 @@ export class Files {
     // An import of another file may have led here.
     const before = this.known.get(file)
     if (before && 'scan' in before) return before
-    const source = sourceOf(file, text)
+    const source = sourceOf(file, this.localized(file, text))
     this.known.set(file, source)
     const { imports, passed, all } = source.scan
     const from = [...imports.values(), ...passed.values()].map((taken) => taken.source)
@@ -82,7 +84,7 @@ export class Files {
   look(file: string): Source | undefined {
     if (this.known.has(file) || !CODE.test(file) || file.endsWith('.d.ts')) return undefined
     const text = this.given.get(file) ?? readFileSync(file, 'utf8')
-    const source = sourceOf(file, text)
+    const source = sourceOf(file, this.localized(file, text))
     for (const { name = '' } of source.changes.places) {
       const taken = source.scan.imports.get(name)
       if (taken) source.loads.set(taken.source, this.load(file, taken.source))

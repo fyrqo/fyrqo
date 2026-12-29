@@ -157,6 +157,7 @@ import {
   type Ran,
 } from './typed-functions.ts'
 import { typedMatch } from './typed-matching.ts'
+import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
 
 export { namesIn } from './nodes.ts'
@@ -396,7 +397,7 @@ export interface EmitContext {
   holdsEach?: (at: number) => boolean
   /** What the build puts in the place of `import.meta.env.X`, where the code that is read has it still. */
   built?: ((e: Node) => Value | undefined) | undefined
-  /** `ctx.locale` of every request, in an app with one language. */
+  /** `ctx.locale` of every request, or `SEVERAL`. */
   lang?: string | undefined
   /** The functions in others that run on the server as well. Filled in. */
   ran?: Ran[] | undefined
@@ -926,6 +927,7 @@ export class Emitter {
       case 'accessor':
         return this.fail(e, COMPONENTS.accessor(name))
       case 'builtin':
+        if (b.name === 'i18n.locales' && this.ctx.ran) return spoken('locales', e.start)
         if (b.name === 'i18n.locales')
           return leaf(`fyrqo::i18n::locales(${pageLocale(this, e, name)})`)
         return this.fail(e, LANGUAGE.valueHere(name))
@@ -1406,6 +1408,7 @@ export class Emitter {
       return this.fn.store || name === 'batch' || name === 'untrack'
         ? this.storeInline(e, name, scope)
         : { op: 'undefined' }
+    if (this.ctx.ran && name.startsWith('i18n.')) return spokenCall(this, name.slice(5), e, scope)
     const given = givenBuiltin(this, name, e, scope)
     if (given !== undefined) return leaf(given)
     switch (name) {

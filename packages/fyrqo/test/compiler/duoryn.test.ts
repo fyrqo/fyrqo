@@ -1,7 +1,7 @@
 /** The Duoryn that functions of the app become. `e2e/duoryn-parity.test.ts` runs it. */
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { ANSWER, PLAIN, readError } from '../../src/compiler/duoryn/errors.ts'
 import { Files } from '../../src/compiler/duoryn/links.ts'
 import {
@@ -571,18 +571,25 @@ test('every rule has an example, which it refuses at its line', async () => {
 })
 
 test('nothing else of the compiler loads the type checker', () => {
+  // A server in Duoryn is built by files that the command line imports with `import()`.
   const src = join(root, 'src')
-  // A server in Duoryn is built by these, which its build alone imports, with `import()`.
-  const own = ['cli/duo-server.ts', 'cli/validator-duoryn.ts']
-  const loads = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(
-    (file) =>
-      !file.replaceAll('\\', '/').startsWith('compiler/duoryn/') &&
-      !own.includes(file.replaceAll('\\', '/')) &&
-      /from '[^']*(\/duoryn\/[^']*|\/checker\.ts|duo-server\.ts)'/.test(
-        readFileSync(join(src, file), 'utf8'),
-      ),
-  )
-  expect(loads.map((file) => relative(src, join(src, file)))).toEqual([])
+  const imports = new Bun.Transpiler({ loader: 'ts' })
+  const reached = new Set<string>()
+  const follow = (file: string): void => {
+    if (reached.has(file) || !file.startsWith(src) || !file.endsWith('.ts')) return
+    reached.add(file)
+    for (const { kind, path } of imports.scanImports(readFileSync(file, 'utf8')))
+      if (kind === 'import-statement' && /^[.#]/.test(path))
+        follow(Bun.resolveSync(path, dirname(file)))
+  }
+  follow(join(src, 'cli/index.ts'))
+  follow(join(src, 'cli/cli.ts'))
+  expect(reached.size).toBeGreaterThan(50)
+  expect(
+    [...reached]
+      .map((file) => relative(src, file))
+      .filter((file) => /duoryn.(build|serve)|checker/.test(file)),
+  ).toEqual([])
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   expect(manifest).not.toHaveProperty('dependencies.typescript')
 })

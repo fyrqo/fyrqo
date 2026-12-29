@@ -395,6 +395,26 @@ fn matchPath(routes: List<List<Part>>, path: Text) -> Result<Option<Found>> {
     return Ok(None<Found>())
 }
 
+/// What the parameters of one route have in this path, as they stand there.
+fn rawParams(parts: List<Part>, path: Text) -> Option<List<Option<Text>>> { return follow(parts, 0, path, 0) }
+
+/// The path as `readable()` has it: with its letters, but for the escapes of `%`, `/` and `*`, which mean something else.
+fn readable(path: Text) -> Text { return if path.contains("%") { path.split("/").map(part => readablePart(part)).join("/") } else { path } }
+
+private fn readablePart(part: Text) -> Text {
+    let data = part.asBytes()
+    var out = bytes(0)
+    var at = 0
+    while at < data.len {
+        if data[at] != 37 { out += data.slice(at, at + 1) at += 1 continue }
+        let code = if at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
+        if code < 0 { out += "%25".asBytes() at += 1 continue }
+        out += if code == 37 || code == 42 || code == 47 { part.slice(at, at + 3).asciiUpper().asBytes() } else { bytes(1, code) }
+        at += 3
+    }
+    return tryText(out).getOr(part)
+}
+
 /// The routes of these addresses. One whose route has parameters is left out.
 fn placesOf(routes: List<List<Part>>, paths: List<Text>) -> Map<Text, Int> {
     var out = emptyMap<Text, Int>()
@@ -593,10 +613,10 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes }
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0) }
+    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
 }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
@@ -623,7 +643,7 @@ fn requestId(name: Text) -> Text uses net, random {
 }
 
 /// Whether each byte of the text is one that `is` takes.
-private fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
+fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
     for c in text.asBytes() { if !is(c) { return false } }
     return true
 }

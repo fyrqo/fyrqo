@@ -48,6 +48,8 @@ export interface LocalizeResult {
   code: string
   messages: ExtractedMessage[]
   deferred?: Map<string, string>
+  /** The keys of the texts in `message()`. */
+  lookedUp?: ReadonlySet<string>
   /** Texts that stay as they are in every language, by the 1-based line of their call. */
   warnings?: { line: number; text: string }[]
 }

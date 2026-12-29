@@ -15,6 +15,7 @@ import {
   type GivenConstant,
   givenCode,
   type HookFile,
+  LANGUAGES,
   lastingIn,
   listText,
   NO_SERVER,
@@ -22,6 +23,7 @@ import {
   type PageFile,
   type Pages,
   type ServerText,
+  type Speech,
   text,
   waitingIn,
 } from '#compiler/duoryn'
@@ -47,7 +49,7 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import { checkedByLibrary, onlyInJavaScript } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
-import type { FetchOptions } from '#spec'
+import type { FetchOptions, I18nOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import {
   compileDuo,
@@ -65,40 +67,20 @@ import {
   STATE,
 } from './duo-hooks.ts'
 import { limitsCode, type ServedLimits } from './duo-limits.ts'
-import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
+import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
+import { ISLAND_SCRIPTS, PageTexts, pageCode } from './duo-pages.ts'
+import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
 import { responseCheck, runner } from './duo-runner.ts'
 import { filesCode, type Packs } from './duo-serving.ts'
 import { helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
-import { VERSION_ROUTE, type Versions, versionsCode } from './duo-versions.ts'
+import { type Versions, versionRoute, versionsCode } from './duo-versions.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck, hasNoCheck } from './validator-duoryn.ts'
 import { SureChecks } from './validator-duoryn-sure.ts'
 import type { CheckNode } from './validator-nodes.ts'
-
-/** A route's pattern as the parts that `server.duo` matches, and the names of its parameters. */
-export function partsOf(pattern: string): { parts: string; names: string[] } {
-  const names: string[] = []
-  const parts = pattern
-    .split('/')
-    .filter(Boolean)
-    .map((segment) => {
-      const [, maybe, rest, one] =
-        /^(?:\[\[(\w+)\]\]|\[\.\.\.(\w+)\]|\[(\w+)\])$/.exec(segment) ?? []
-      const name = maybe ?? rest ?? one
-      if (name) names.push(name)
-      return maybe
-        ? 'Part.Maybe'
-        : rest
-          ? 'Part.Rest'
-          : one
-            ? 'Part.One'
-            : `Part.Fixed(${text(segment)})`
-    })
-  return { parts: parts.length ? `[${parts.join(', ')}]` : 'emptyList<Part>()', names }
-}
 
 /** Whether a pattern is the one address that it stands for, which no URL parser changes. */
 const isPlainPath = (pattern: string): boolean => /^(?:\/[\w~-][\w.~-]*)+$/.test(pattern)
@@ -143,6 +125,10 @@ export interface MainParts {
   readonly env?: EnvOptions | undefined
   /** The language of the app (`app.lang`). */
   readonly lang?: string | undefined
+  /** `i18n`, in an app with it. */
+  readonly i18n?: I18nOptions | undefined
+  /** What the app says in its languages. */
+  readonly speech?: Speech | undefined
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -237,6 +223,7 @@ function runnersOf(
 ): { own: OwnRoutes; runners: string[] } {
   const { routes, timeout, uses, lasts, hooks } = parts
   const runners: string[] = []
+  const texts = new PageTexts()
   const own = sorted.map((pattern, i) => {
     const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
     if (page) {
@@ -252,6 +239,7 @@ function runnersOf(
           limit,
           islands: made.islands,
           hooks,
+          texts,
         }),
       )
       const loaders = page.parts.filter(({ loader }) => loader)
@@ -274,7 +262,7 @@ function runnersOf(
         return { method, name, acts: endpoint.acts }
       })
   })
-  return { own, runners }
+  return { own, runners: [...texts.code(), ...runners] }
 }
 
 /** What the program may do: its own effects and those of the app's `.duo` files. Calls to other servers and new ids need `random`. */
@@ -324,13 +312,14 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 
 /** The modules of the main beside those that each has. */
 function usedBy(
-  { versions, packs, session, limits, tags, profiled, routes, duo }: MainParts,
+  { versions, packs, session, limits, tags, profiled, routes, duo, i18n }: MainParts,
   code: { modules: readonly string[]; matches: boolean; calls: boolean; live: boolean },
 ): string {
   const { modules } = code
   const names = [
     ...(versions ? ['versions'] : []),
-    ...(!modules.includes('pattern') && (packs || code.matches) ? ['pattern'] : []),
+    ...(!modules.includes('pattern') && (packs || i18n || code.matches) ? ['pattern'] : []),
+    ...(i18n ? ['locale'] : []),
     ...(code.calls ? ['calls'] : []),
     ...(code.live ? ['islands'] : []),
     ...(session ? ['session'] : []),
@@ -346,7 +335,7 @@ function usedBy(
 
 /** The constants of the main that its workers share: each makes those anew that are not there when it starts. */
 const sharedIn = (
-  { files, session, limits }: MainParts,
+  { files, session, limits, i18n }: MainParts,
   given: ServerText['given'],
   scripts: unknown,
 ): string[] => [
@@ -361,22 +350,45 @@ const sharedIn = (
   ...(scripts ? [ISLAND_SCRIPTS] : []),
   ...(session ? [SESSION_KEYS] : []),
   ...(limits ? ['LIMITED', 'TRUST'] : []),
+  ...(i18n ? [LANGUAGES] : []),
 ]
+
+/** The way from the address to a route. */
+const ROUTE = `    let place = PLACES.getOr(sent, -1)
+    if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
+    let path = webPath(sent)
+    if withoutSlash(path).isSome() { return inTurn(request, "") }
+    match matchPath(ROUTES, path) {
+        Err(_reason) { return inTurn(request, "") }
+        Ok(found) {
+            match found {
+                None { return inTurn(request, "") }
+                Some(at) { return routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) }
+            }
+        }
+    }
+`
 
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind, limits } =
-    parts
+  const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
+  const { limits, i18n } = parts
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
   const asks = code.includes(`callOut(${CALLS}, `)
   const wants = asksFor(code)
   const uses = effectsOf(duo.needs, asks || wants.id || code.includes('js_uuid()'))
   const lasts = lastingIn(code)
-  const elements = routes.some(({ page }) => page?.frame.elements)
+  /** What the route answers is in the language of the request, unless `handle` around it has seen to that. */
+  const spoken = (answer: string): string => (i18n && !hooks.handle ? inLanguage(answer) : answer)
+  const sent = (answer: string): string => {
+    const own = `own(route, request, ${answer})`
+    return limits ? `limited(${own}, counts)` : own
+  }
+  const elements = routes.some(({ page }) => page?.frame.elements.length)
   const live = elements || endpoints.some(({ islands }) => islands)
   const scripts =
     (elements || endpoints.some(({ islands }) => islands === 'load')) && parts.islands?.scripts
@@ -406,7 +418,12 @@ use gate
 ${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body, live })}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
-${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
+${
+  i18n
+    ? `${languageCode(i18n).replaceAll(ENDPOINT_NEEDS, uses)}
+`
+    : ''
+}${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
 
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
 private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
@@ -427,6 +444,7 @@ ${calledCode({
   routes: around,
   calls: callsOf(own, hooks.locals),
   asks: wants,
+  spoken: i18n !== undefined,
   ids: sorted,
   uses,
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
@@ -438,7 +456,7 @@ ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${helpers(pa
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
+${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (i18n && !i18n.site && paged) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
 ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -447,8 +465,8 @@ ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpo
     let made = called(route, asked, request)
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
-        Ok(one) { match one { Some(response) { return ${limits ? 'limited(own(route, request, response), counts)' : 'own(route, request, response)'} } None { return inTurn(request, ${seen}) } } }
-        Err(reason) { match failed(route, reason) { Some(answer) { return ${limits ? 'limited(own(route, request, answer), counts)' : 'own(route, request, answer)'} } None { return beside(request, ${seen}) } } }
+        Ok(one) { match one { Some(response) { return ${sent(spoken('response'))} } None { return inTurn(request, ${seen}) } } }
+        Err(reason) { match failed(route, reason) { Some(answer) { return ${sent(i18n ? inLanguage('answer') : 'answer')} } None { return beside(request, ${seen}) } } }
     }
 }
 
@@ -461,22 +479,9 @@ fn answer(request: Request) -> Response uses ${uses} {
     let sent = target.slice(0, target.indexOf("?"))
 ${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request, "") }
-${files ? filesCode(parts.packs) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${files ? filesCode(parts.packs, i18n) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND${limits ? '' : ' || isElsewhere(request)'} { return inTurn(request, "") }
-${parts.versions ? VERSION_ROUTE : ''}    let place = PLACES.getOr(sent, -1)
-    if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
-    let path = webPath(sent)
-    if withoutSlash(path).isSome() { return inTurn(request, "") }
-    match matchPath(ROUTES, path) {
-        Err(_reason) { return inTurn(request, "") }
-        Ok(found) {
-            match found {
-                None { return inTurn(request, "") }
-                Some(at) { return routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) }
-            }
-        }
-    }
-}
+${parts.versions ? versionRoute(i18n !== undefined) : ''}${i18n ? SPOKEN_ROUTE : ROUTE}}
 
 ${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts), parts)}
 `
@@ -587,6 +592,7 @@ async function readDuoServer(
         session: parts.session !== undefined,
         env: parts.env,
         lang: parts.lang,
+        speech: parts.speech,
         schemas: (file, method) => {
           const route = tried.find((one) => one.file === file && !one.page)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]
@@ -674,6 +680,7 @@ export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Pro
       'calls.duo': part('calls.duo'),
       'islands.duo': part('islands.duo'),
       'limits.duo': part('limits.duo'),
+      'locale.duo': part('locale.duo'),
       'session.duo': part('session.duo'),
       'tags.duo': part('tags.duo'),
       'packed.duo': part('packed.duo'),

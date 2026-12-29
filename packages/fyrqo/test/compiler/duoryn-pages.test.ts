@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { duorynServer } from '../../src/compiler/duoryn/serve.ts'
 import type { Asks } from '../../src/compiler/duoryn/server-text.ts'
 import { typedApp } from '../cli/fixtures/app.ts'
+import { oneLanguage } from '../cli/fixtures/speech.ts'
 
 const { root, remove } = typedApp()
 afterAll(remove)
@@ -37,7 +38,10 @@ async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[
     routes: files.map(([page]) => ({ page, layouts: [] })),
     urls: () => '/_fyrqo/page.js',
   }
-  const made = await duorynServer(root, new Map(), async () => [], all, asks)
+  const made = await duorynServer(root, new Map(), async () => [], all, {
+    speech: oneLanguage,
+    ...asks,
+  })
   return files.map(([file]) => {
     const error = made.stays.find((e) => e.file === file)
     const name = made.endpoints.find((e) => e.file === file)?.name
@@ -109,7 +113,7 @@ export default ({ data }: { data: { all: string } }) => <b>{data.all}</b>`,
       // It is called in the form that has the marks of the browser.
       'f_Countu2b_live(',
       '"<fyrqo-island data-c=\\"/_fyrqo/page.js\\" data-e=\\"Count\\" data-p=\\""',
-      '"\\" data-s=\\"load\\">"',
+      ' data-s=\\"load\\">',
     ],
     'an island with children': [
       `${COUNT}export default () => <Count of={1}><b>1</b></Count>`,
