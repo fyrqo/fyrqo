@@ -109,9 +109,14 @@ pub(crate) fn computes(usual: &AtomicU32) -> bool {
 pub(crate) fn compute(usual: &AtomicU32, clocks: &Clocks, call: &mut dyn FnMut()) {
     let (before, slow) = (usual.load(Relaxed), micros(SLOW));
     let over = (before == 0 || before >= slow) && has_others();
-    let started = Instant::now();
-    let exact = if over { tokio::task::block_in_place(|| clocks.count(call)) } else { call_and(call) };
-    let took = started.elapsed();
+    let mut took = Duration::ZERO;
+    // Around the work alone: what it costs to hand the place over and to read the clocks is not the route's.
+    let mut timed = || {
+        let started = Instant::now();
+        call();
+        took = started.elapsed();
+    };
+    let exact = if over { tokio::task::block_in_place(|| clocks.count(timed)) } else { call_and(&mut timed) };
     let time = micros(exact.map_or(took, |(used, _)| used));
     let next = match before {
         _ if took > SLOW && exact.is_some_and(|(used, waited)| used + waited < took / 8) => WAITS,
@@ -151,6 +156,7 @@ mod tests {
     #[test]
     fn a_function_that_is_slow_now_and_then_holds_up_the_others_once() {
         static QUICK: AtomicU32 = AtomicU32::new(0);
+        let _quiet = BUSY.blocking_read();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let held = runtime.block_on(async {
             let mut held = Vec::new();
@@ -169,9 +175,11 @@ mod tests {
     /// Those that measure a time hold it together, and the one that keeps all processors busy holds it alone.
     static BUSY: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
+    /// Computes for so long, however many others want the processor. By the clock where the system does not count that.
     fn spin(ms: u64) {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(ms) {
+        let (start, begun) = (Instant::now(), crate::clocks::used());
+        let took = || crate::clocks::used().zip(begun).map_or_else(|| start.elapsed(), |(now, begun)| now - begun);
+        while took() < Duration::from_millis(ms) {
             std::hint::spin_loop();
         }
     }
@@ -181,14 +189,17 @@ mod tests {
         let _quiet = BUSY.read().await;
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
         tokio::spawn(async move {
-            compute(&usual, &clocks, &mut || ());
+            // The first piece alone says what a new route is, and may be interrupted. The next ones correct it.
+            for _ in 0..60 {
+                compute(&usual, &clocks, &mut || ());
+            }
             for i in 0..100 {
                 compute(&usual, &clocks, &mut || {
                     if i % 20 == 0 {
                         spin(3)
                     }
                 });
-                assert!(!computes(&usual));
+                assert!(!computes(&usual), "{i}: {}", usual.load(Relaxed));
             }
             for _ in 0..60 {
                 compute(&usual, &clocks, &mut || spin(2));
@@ -221,8 +232,15 @@ mod tests {
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
-                    let (start, (used, waited)) = (Instant::now(), clocks.count(|| spin(200)).unwrap());
-                    assert!(used + waited > start.elapsed() / 2, "{used:?} {waited:?}");
+                    let mut took = Duration::ZERO;
+                    let busy = || {
+                        let start = Instant::now();
+                        while took < Duration::from_millis(200) {
+                            took = start.elapsed();
+                        }
+                    };
+                    let (used, waited) = clocks.count(busy).unwrap();
+                    assert!(used + waited > took / 2, "{used:?} {waited:?} {took:?}");
                 });
             }
         });
@@ -234,7 +252,8 @@ mod tests {
         let _quiet = BUSY.read().await;
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
         tokio::spawn(async move {
-            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(20)));
+            // Long beside the time that it may wait for a processor afterwards.
+            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(500)));
             assert!(!computes(&usual) && usual.load(Relaxed) == WAITS);
             // It still leaves its thread to the others.
             let other = tokio::spawn(async {});

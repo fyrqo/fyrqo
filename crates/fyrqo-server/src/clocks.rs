@@ -56,6 +56,12 @@ struct Times {
     done: f64,
 }
 
+/// What this thread has computed since it began. `None` where the system does not say it.
+#[cfg(test)]
+pub(crate) fn used() -> Option<Duration> {
+    thread::seconds(thread::this()?).map(Duration::from_secs_f64)
+}
+
 /// The threads that compute for long.
 #[derive(Default)]
 pub(crate) struct Clocks(Mutex<Times>);
@@ -68,16 +74,18 @@ impl Clocks {
     /// Runs `call` on this thread, and counts what it uses. Gives that, and the time it waited for a processor: the rest
     /// it slept. `None` where the system does not say it.
     pub fn count(&self, call: impl FnOnce()) -> Option<(Duration, Duration)> {
+        // Its own time is read last before the call and first after it: the rest here is no work of the caller.
+        let waited = thread::waited();
         let Some((clock, begun)) = thread::this().and_then(|clock| Some((clock, thread::seconds(clock)?))) else {
             call();
             return None;
         };
-        let waited = thread::waited();
         self.times().at_work.push((clock, begun));
         let ends = Ends(self, clock);
         call();
+        let ended = thread::seconds(clock);
         drop(ends);
-        let used = Duration::from_secs_f64((thread::seconds(clock)? - begun).max(0.0));
+        let used = Duration::from_secs_f64((ended? - begun).max(0.0));
         let waited = thread::waited().zip(waited).map_or(Duration::ZERO, |(now, before)| now.saturating_sub(before));
         Some((used, waited))
     }
