@@ -666,6 +666,17 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   DUORYN_NOTES: fixed('As `DUORYN_SHARED`: what a process knows of its request.'),
   DUORYN_LOG: fixed('As `DUORYN_BEHIND`. The config has `server.logs`.'),
+  DUORYN_COUNTS: fixed('As `DUORYN_SHARED`: where the counts of answers begin.'),
+  DUORYN_COUNT_PLACES: fixed(
+    'Far more than an app has routes, methods and statuses together. An answer past that is in the total only.',
+  ),
+  DUORYN_COUNT_BOUNDS: fixed(
+    'What fits beside the counts. With more buckets the JavaScript answers all requests.',
+  ),
+  DUORYN_METRICS: fixed('As `DUORYN_BEHIND`. The config has `server.metrics`.'),
+  DUORYN_METRICS_ELSEWHERE: fixed('As `DUORYN_BEHIND`. No path is so.'),
+  DUORYN_COUNTED: fixed('As `DUORYN_COPIES`.'),
+  DUORYN_COUNTS_INTERVAL: fixed('Far more often than a scraper asks.'),
   DUORYN_LIMITS: fixed('As `DUORYN_SHARED`: where the counts of rate limits begin.'),
   DUORYN_LIMIT_PLACES: fixed(
     'The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first.',

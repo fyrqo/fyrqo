@@ -7,6 +7,7 @@ import { COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import type { Counts } from '../counts.ts'
 import { watchBody } from '../failures.ts'
 import { type FilePart, partOf } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -349,10 +350,15 @@ export async function serveBun(
 }
 
 /**
- * Serves on the addresses of `opts` with `Bun.serve`. `behind`: a server of ours in front has the connections of the
- * visitors, and says who asks.
+ * Serves on the addresses of `opts` with `Bun.serve`. `front`: a server of ours in front has the connections of the
+ * visitors, says who asks, and has counted this.
  */
-export async function serveOn(app: AppLike, opts: Deployed, behind = false): Promise<Running> {
+export async function serveOn(
+  app: AppLike,
+  opts: Deployed,
+  front?: () => Counts,
+): Promise<Running> {
+  const behind = front !== undefined
   // Each Bun process binds a Unix socket's path itself, so a second would take it from the first.
   const unix = opts.addresses.some((a) => a.kind === 'unix')
   // QUIC connection IDs need a stable owner even if the client's source address changes.
@@ -396,6 +402,7 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }, behind),
     worker: others,
+    front,
   })
   const streams = new EventStreams()
   const servers = openAll(server, opts, tls, worker, streams, behind)

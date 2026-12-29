@@ -95,7 +95,7 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
       expect(await Promise.all(slow)).toEqual(slow.map(() => 'finished'))
       expect(await stream).toBe(lines)
       expect(await server.exited).toBe(0)
-      for (const pid of workers) expect(server.log()).toContain(`onStop ran in ${pid}`)
+      for (const pid of workers) await server.says(`onStop ran in ${pid}`)
     }, 30_000)
 
     test('onStop waits for an answer that is still made, not for an event stream', async () => {
@@ -192,7 +192,7 @@ describe.each([...RUNTIMES])('a signal while onStart works on %s', (runtime) => 
       server.signalAll('SIGTERM')
       expect(await server.exited).toBe(0)
       expect(performance.now() - asked).toBeLessThan(2000)
-      expect(server.log()).toContain('mail stopped')
+      await server.says('mail stopped')
       expect(server.log()).not.toContain('onStop ran')
     },
     30_000,
@@ -257,7 +257,7 @@ describe.if(process.platform === 'linux').each(CLUSTERS)('workers that start on 
     })()`
     const server = await serveProcess(runtime, app, { workers: 2, restartDelay: 10 })
     expect((await server.pids(2)).size).toBe(2)
-    expect(server.log()).toContain('stopped (SIGTERM): starting another')
+    await server.says('stopped (SIGTERM): starting another')
     process.kill(server.pid, 'SIGTERM')
     expect(await server.exited).toBe(0)
   }, 40_000)
@@ -266,7 +266,7 @@ describe.if(process.platform === 'linux').each(CLUSTERS)('workers that start on 
     const one = `process.kill(process.pid, 'SIGTERM'); await sleep(60_000)`
     const server = await serveProcess(runtime, starting(one), { workers: 2 })
     expect(await server.exited).toBe(1)
-    expect(server.log()).toContain('a worker stopped (SIGTERM) before the server listened')
+    await server.says('a worker stopped (SIGTERM) before the server listened')
   }, 30_000)
 })
 

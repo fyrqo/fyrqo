@@ -2,6 +2,7 @@
 
 import { LANGUAGES } from '#compiler/duoryn'
 import { COMPRESS_ENCODINGS, COMPRESS_MIN_BYTES, COMPRESSIBLE } from '#config/defaults'
+import { DUORYN_COUNT_BOUNDS } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import type { TrailingSlash } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
@@ -32,6 +33,7 @@ const OF_PROCESS = new Set([
   'listen',
   // The program does them itself (`notesOf`).
   'logs',
+  'metrics',
   'perProcess',
   'port',
   'queue',
@@ -75,7 +77,7 @@ export function servingOf(options: object | undefined): {
   packs: Packs | undefined
   /** Who has the token of `profile()` gets the times of a request, from the JavaScript. */
   profiled: boolean
-  /** What it notes of its requests: `requestId()` and `logs()`. */
+  /** What it notes of its requests: `requestId()`, `logs()` and `metrics()`. */
   notes: Notes | undefined
 } {
   const set = new Map(setIn(options))
@@ -83,6 +85,8 @@ export function servingOf(options: object | undefined): {
   const packs = packsOf(set.get('compression'))
   if (typeof packs === 'string') around.push(`compression.${packs}`)
   if (setIn(set.get('logs')).some(([name]) => name === 'write')) around.push('logs.write')
+  const buckets = new Map(setIn(set.get('metrics'))).get('buckets')
+  if (Array.isArray(buckets) && buckets.length > DUORYN_COUNT_BOUNDS) around.push('metrics.buckets')
   const profile = set.get('profile')
   if (setIn(profile).some(([name]) => name === 'slow')) around.push('profile.slow')
   return {

@@ -1,11 +1,11 @@
-// `requestId()` and `logs()` for what this program answers itself (`writeLog` in `serve/server.ts`). The server beside it
+// `requestId()`, `logs()` and `metrics()` for what this program answers itself (`writeLog` in `serve/server.ts`). The server beside it
 // writes the lines of its own answers.
 use limits
 use server
 use time
 
 /// Numbers of the process that has the request: no other one sees them.
-private const DUORYN_NOTES = 8387072
+private const DUORYN_NOTES = 6289920
 /// 1: the server beside has answered.
 private const ELSEWHERE = DUORYN_NOTES
 /// The place of its route and one more, or 0.
@@ -31,6 +31,9 @@ fn answeredElsewhere() uses workspace { workSet(ELSEWHERE, 1) }
 fn isElsewhereAnswered() -> Bool uses workspace { return workGet(ELSEWHERE) == 1 }
 
 fn takesRoute(route: Int) uses workspace { workSet(ROUTE, route + 1) }
+
+/// The route of the request: its number and one more, or 0.
+fn takenRoute() -> Int uses workspace { return workGet(ROUTE) }
 
 /// The id that the app has got for the request, for a line about an error of it.
 fn notedId(id: Text) -> Text uses workspace {

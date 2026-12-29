@@ -150,7 +150,20 @@ export const DUORYN_LIMIT_PLACES = 1_048_576
 export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
 /** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
-export const DUORYN_NOTES = 8_387_072
+export const DUORYN_NOTES = 6_289_920
+/** The numbers that its processes share for `server.metrics` (`counts.duo`), and how many different answers have a place. */
+export const DUORYN_COUNTS = 6_158_336
+export const DUORYN_COUNT_PLACES = 65_536
+/** The most buckets that the program counts for `server.metrics.buckets`. */
+export const DUORYN_COUNT_BOUNDS = 500
+/** How the server that starts the program tells it what `server.metrics` says: the path, then the bounds in nanoseconds. */
+export const DUORYN_METRICS = 'FYRQO_FRONT_METRICS'
+/** In place of the path: a scraper asks the server beside, at the address of `server.admin`. */
+export const DUORYN_METRICS_ELSEWHERE = '-'
+/** The file with its counts, beside the sockets: this and when it started. */
+export const DUORYN_COUNTED = 'counted.'
+/** The milliseconds between two writes of that file where a scraper asks the server beside (`server.admin`). */
+export const DUORYN_COUNTS_INTERVAL = 1000
 /** How the server that starts the program tells it what `server.logs` says: `json` or `text`, then the names to hide. */
 export const DUORYN_LOG = 'FYRQO_FRONT_LOG'
 /** What the server in front has counted for the rate limits of a request. No visitor can send it, as `PEER_HEADER`. */

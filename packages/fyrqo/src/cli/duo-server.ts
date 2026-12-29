@@ -71,7 +71,7 @@ import {
 } from './duo-hooks.ts'
 import { limitsCode, type ServedLimits, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
-import { type Notes, notesCode } from './duo-notes.ts'
+import { type Notes, notesCode, notesShared } from './duo-notes.ts'
 import { hasImages, ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
@@ -362,6 +362,7 @@ function usedBy(
     ...(session ? ['session'] : []),
     ...(limits || notes ? ['limits'] : []),
     ...(notes ? ['logs'] : []),
+    ...(notes?.counts ? ['counts'] : []),
     ...(tags ? ['tags'] : []),
     ...(packs ? ['packed'] : []),
     ...(profiled ? ['crypto'] : []),
@@ -390,7 +391,7 @@ const sharedIn = (
   ...(session ? [SESSION_KEYS] : []),
   ...(limits ? ['LIMITED'] : []),
   ...(limits || notes ? ['TRUST'] : []),
-  ...(notes?.lines ? ['LOG', 'HIDDEN'] : []),
+  ...(notes ? notesShared(notes) : []),
   ...(i18n ? [LANGUAGES] : []),
 ]
 
@@ -560,7 +561,7 @@ ${notes ? `${notesCode(notes, uses)}\n\nprivate fn answered` : 'fn answer'}(requ
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
-${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
+${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}${notes?.counts ? '    if COUNTED[0] == sent { tellCounts(COUNTS_FILE, BOUNDS, PATTERNS, 1) }\n' : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request, "") }
 ${files ? filesCode(parts.packs, i18n, parts.slashes) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND${limits ? '' : ' || isElsewhere(request)'} { return inTurn(request, "") }
@@ -768,6 +769,7 @@ export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Pro
       'images.duo': part('images.duo'),
       'limits.duo': part('limits.duo'),
       'logs.duo': part('logs.duo'),
+      'counts.duo': part('counts.duo'),
       'locale.duo': part('locale.duo'),
       'session.duo': part('session.duo'),
       'tags.duo': part('tags.duo'),

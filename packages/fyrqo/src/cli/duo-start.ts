@@ -25,6 +25,7 @@ import {
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
+import { notesStart } from './duo-notes.ts'
 import type { Behind, MainParts } from './duo-server.ts'
 import { packedCode } from './duo-serving.ts'
 
@@ -82,10 +83,10 @@ private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
-    match passed(request, counted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
-            if isFull(reason) { return full() }
+${notes?.counts ? '            if COUNTED[0] != "" { countRunning(1) }\n' : ''}            if isFull(reason) { return full() }
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
             return refused(502, title(502))
         }
@@ -163,7 +164,7 @@ export const start = (
   uses: string,
   /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
   shared: readonly string[],
-  { begins, limits }: Pick<MainParts, 'begins' | 'limits'>,
+  { begins, limits, notes }: Pick<MainParts, 'begins' | 'limits' | 'notes'>,
 ): string => `fn main() uses ${uses} {
     assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
@@ -174,7 +175,7 @@ export const start = (
     // Each worker may be past the look at the limit with a request that does not wait yet.
     let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
     waitLimit(WAITING + BESIDE + 2 * workers)
-${limits ? '    openLimits()\n' : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
+${limits ? '    openLimits()\n' : ''}${notes?.counts ? notesStart : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
 ${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`

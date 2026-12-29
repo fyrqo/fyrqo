@@ -1,0 +1,74 @@
+// `metrics()` for what this program answers itself (`serve/metrics.ts`). The server beside it adds these counts to its own
+// where a scraper reads them.
+use http
+
+/// Where the numbers begin that all processes of the server share for this, and how many different answers have a place.
+private const DUORYN_COUNTS = 6158336
+private const DUORYN_COUNT_PLACES = 65536
+private const TOTAL = DUORYN_COUNTS
+private const NANOS = DUORYN_COUNTS + 1
+private const RUNNING = DUORYN_COUNTS + 2
+/// How many took up to a bound, and longer than the one before.
+private const FASTEST = DUORYN_COUNTS + 3
+/// The bounds that fit there.
+private const DUORYN_COUNT_BOUNDS = 500
+/// An answer and its count: two numbers each.
+private const ANSWERS = DUORYN_COUNTS + 512
+private const METHODS: List<Text> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "OTHER"]
+
+/// Before the server starts: its processes share these numbers.
+fn openCounts() uses workspace { shareWork(DUORYN_COUNTS, 512 + 2 * DUORYN_COUNT_PLACES) }
+
+fn countRunning(by: Int) uses workspace { let _now = workAdd(RUNNING, by) }
+
+/// Counts an answer. `bounds`: nanoseconds, the shortest first. `route`: its number and one more, or 0.
+fn countAnswer(bounds: List<Int>, route: Int, method: Text, status: Int, nanos: Int) uses workspace {
+    let _total = workAdd(TOTAL, 1)
+    let _nanos = workAdd(NANOS, nanos)
+    for i in 0..min(DUORYN_COUNT_BOUNDS, bounds.len) {
+        if nanos <= bounds[i] {
+            let _fast = workAdd(FASTEST + i, 1)
+            break
+        }
+    }
+    let kind = min(METHODS.indexOf(method), METHODS.len - 1)
+    // No answer has 0.
+    let mark = 1 + status + 1000 * (kind + METHODS.len * route)
+    var at = mark * 40503 % DUORYN_COUNT_PLACES
+    for _try in 0..DUORYN_COUNT_PLACES {
+        let place = ANSWERS + 2 * at
+        if workGet(place) == mark || workSwap(place, 0, mark) || workGet(place) == mark {
+            let _one = workAdd(place + 1, 1)
+            return
+        }
+        at = (at + 1) % DUORYN_COUNT_PLACES
+    }
+}
+
+private fn number(name: Text, value: Text) -> Text { return "," + toJson(name) + ":" + value }
+
+/// All counts by the names that `Counts` in `serve/counts.ts` has. `asks`: the requests among them that ask for this.
+private fn countsText(bounds: List<Int>, patterns: List<Text>, asks: Int) -> Text uses net, workspace {
+    let nanos = workGet(NANOS)
+    // A process that stopped in a request has not counted its end.
+    let running = max(0, min(workGet(RUNNING), serverState().busy) - asks)
+    var out = "{\"in flight\":" + intText(running) + number("total", intText(workGet(TOTAL))) + number("seconds", intText(nanos / 1000000000) + "." + intText(nanos % 1000000000).padStart(9, "0"))
+    var all = 0
+    for i in 0..min(DUORYN_COUNT_BOUNDS, bounds.len) {
+        all += workGet(FASTEST + i)
+        out += number("bucket " + intText(i), intText(all))
+    }
+    for at in 0..DUORYN_COUNT_PLACES {
+        let mark = workGet(ANSWERS + 2 * at) - 1
+        if mark < 0 { continue }
+        let kind = mark / 1000 % METHODS.len
+        let route = mark / 1000 / METHODS.len
+        out += number("answered " + METHODS[kind] + " " + intText(mark % 1000) + " " + (if route > 0 { patterns[route - 1] } else { "" }), intText(workGet(ANSWERS + 2 * at + 1)))
+    }
+    return out + "}"
+}
+
+/// Writes the counts to the file `to`, for the server beside.
+fn tellCounts(to: Text, bounds: List<Int>, patterns: List<Text>, asks: Int) uses console, files, net, workspace {
+    match writeFile(to, countsText(bounds, patterns, asks).asBytes()) { Ok(_done) { } Err(reason) { eprint("[fyrqo] the counts of the server in Duoryn: " + reason) } }
+}

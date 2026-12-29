@@ -48,7 +48,7 @@ export interface Both {
 }
 
 const configured = (options: string): string =>
-  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, profile, rateLimit, requestId, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
+  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, metrics, profile, rateLimit, requestId, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
 
 /** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
 const isUp = (port: number): Promise<boolean> =>
@@ -112,13 +112,18 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
   }
 
   return {
-    /** Builds the app with these options of the config for both, and starts them. `as`: the name of the builds. */
-    async serve(as: string, options: string, env: Record<string, string> = {}): Promise<Both> {
-      writeFileSync(join(root, 'fyrqo.config.ts'), configured(options))
+    /** Builds the app with these options of the config for both, and starts them. `as`: the name of the builds. A function is asked for each. */
+    async serve(
+      as: string,
+      options: string | (() => string),
+      env: Record<string, string> = {},
+    ): Promise<Both> {
       let log = ''
       // The files of both builds are of one date, which visitors are told.
       const made = new Date()
       const run = async (runtime: string) => {
+        const config = typeof options === 'string' ? options : options()
+        writeFileSync(join(root, 'fyrqo.config.ts'), configured(config))
         const built = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
           cwd: root,
         })

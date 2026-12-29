@@ -1,6 +1,16 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { processAllowance } from '../../src/config/index.ts'
-import { frontGate, frontLog, frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
+import {
+  frontGate,
+  frontLog,
+  frontMetrics,
+  frontWaiting,
+  frontWorkers,
+} from '../../src/serve/hosts/duoryn.ts'
+import { frontCounts } from '../../src/serve/hosts/duoryn-counts.ts'
 
 test('the processors say how many requests a server in Duoryn computes at once', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same. A container may have a part of a processor.
@@ -77,4 +87,27 @@ test('it hears what the log has', () => {
   const own = frontLog({ logs: { format: 'text', redact: ['Email'] } })
   expect(own).toStartWith('text\n')
   expect(own).toEndWith('\nemail')
+})
+
+test('it hears what it counts', () => {
+  // `crates/fyrqo-server/src/beside/front.rs` has the same.
+  expect(frontMetrics({})).toBe('')
+  expect(frontMetrics({ metrics: true })).toStartWith('/_fyrqo/metrics\n5000000\n10000000\n')
+  const metrics = { path: '/n', buckets: [0.000001, 2.5] }
+  expect(frontMetrics({ metrics })).toBe('/n\n1000\n2500000000')
+  expect(frontMetrics({ metrics, admin: { port: 1 } })).toBe('-\n1000\n2500000000')
+})
+
+test('the counts of one that started again are added up', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'fyrqo-counts-'))
+  try {
+    expect(frontCounts(folder)).toEqual({})
+    writeFileSync(join(folder, 'counted.1'), '{"in flight":9,"total":2,"answered GET 200 /a":2}')
+    writeFileSync(join(folder, 'counted.2'), '{"in flight":3,"total":1,"answered GET 404 ":1}')
+    writeFileSync(join(folder, '.duoryn-1'), '{"total":')
+    const sum = { 'in flight': 3, total: 3, 'answered GET 200 /a': 2, 'answered GET 404 ': 1 }
+    expect(frontCounts(folder)).toEqual(sum)
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
 })

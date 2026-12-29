@@ -25,7 +25,7 @@ export function readCounts(text: string): Counts {
   return counts
 }
 
-function add(sum: Counts, counts: Counts): void {
+export function addCounts(sum: Counts, counts: Counts): void {
   for (const [name, n] of Object.entries(counts))
     sum[name] = name.startsWith(LATEST) ? Math.max(sum[name] ?? 0, n) : (sum[name] ?? 0) + n
 }
@@ -45,12 +45,12 @@ export class Tally<P> {
     if (!counts) return
     this.latest.delete(worker)
     const left = Object.entries(counts).filter(([name]) => !name.startsWith(GAUGE))
-    add(this.ended, { ...Object.fromEntries(left), [IN_FLIGHT]: 0 })
+    addCounts(this.ended, { ...Object.fromEntries(left), [IN_FLIGHT]: 0 })
   }
 
   sum(): string {
     const all = { ...this.ended }
-    for (const counts of this.latest.values()) add(all, counts)
+    for (const counts of this.latest.values()) addCounts(all, counts)
     return JSON.stringify(all)
   }
 }

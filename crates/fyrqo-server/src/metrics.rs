@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct State {
     /// `method status route` → requests (the route last: a pattern may hold a space).
     counts: BTreeMap<String, u64>,
@@ -31,6 +31,47 @@ pub struct Snapshot {
     pub requests: Vec<(String, String, u16, u64)>,
     /// `(state, count)`.
     pub isr: Vec<(&'static str, u64)>,
+}
+
+/// What a server of ours in front has counted, by the names of `Counts` in `serve/counts.ts`.
+pub(crate) type Counts = BTreeMap<String, f64>;
+
+/// The requests that are answered now.
+const IN_FLIGHT: &str = "in flight";
+
+/// Adds `text`, the counts of one that ran before or runs now, to `all`. Only the last one can have requests now.
+#[cfg_attr(not(all(unix, feature = "beside")), allow(dead_code))]
+pub(crate) fn add_counts(all: &mut Counts, text: &[u8]) {
+    let Ok(counts) = serde_json::from_slice::<Counts>(text) else { return };
+    all.insert(IN_FLIGHT.to_string(), 0.0);
+    for (name, n) in counts {
+        *all.entry(name).or_default() += n;
+    }
+}
+
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a count: whole and not negative")]
+fn whole(n: f64) -> u64 {
+    n as u64
+}
+
+impl State {
+    /// With what a server in front has counted.
+    fn and(mut self, front: &Counts) -> State {
+        for (name, n) in front {
+            if let Some(key) = name.strip_prefix("answered ") {
+                *self.counts.entry(key.to_string()).or_default() += whole(*n);
+            } else if let Some(bucket) = name.strip_prefix("bucket ") {
+                if let Some(count) = bucket.parse().ok().and_then(|i: usize| self.hist.get_mut(i)) {
+                    *count += whole(*n);
+                }
+            } else if name == "seconds" {
+                self.sum += n;
+            } else if name == "total" {
+                self.total += whole(*n);
+            }
+        }
+        self
+    }
 }
 
 /// What the server counts, and the text a scraper reads.
@@ -106,14 +147,16 @@ impl Metrics {
     }
 
     /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now. `spans_dropped` is
-    /// for a server with telemetry, `jobs` for an app with jobs.
-    pub fn text(
+    /// for a server with telemetry, `jobs` for an app with jobs, `front` what a server in front has counted.
+    pub(crate) fn text(
         &self,
         inflight: usize,
         spans_dropped: Option<u64>,
         jobs: Option<&crate::server::JobsSnapshot>,
+        front: &Counts,
     ) -> String {
-        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().and(front);
+        let inflight = inflight as u64 + front.get(IN_FLIGHT).copied().map_or(0, whole);
         let mut out = String::from(
             "# HELP fyrqo_requests_total Requests answered, by method, route and status.\n# TYPE fyrqo_requests_total counter\n",
         );

@@ -44,7 +44,7 @@ import { Arrival } from './arrival.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
 import { busy, type Capacity, clientLeft } from './capacity.ts'
 import { compressor } from './compress.ts'
-import type { Counts } from './counts.ts'
+import { addCounts, type Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
 import { compressorOf, feature, profileOf, stageOf } from './features.ts'
 import { type Files, listed, nodeFiles } from './files.ts'
@@ -150,6 +150,8 @@ export interface ServerInternals {
   oneHost?: boolean
   /** This server is one of several workers: its number, and its line to the others. */
   worker?: (ServerLine & { id: number }) | undefined
+  /** What a server of ours in front has counted: the requests that it answers itself. */
+  front?: (() => Counts) | undefined
 }
 
 /** Two lines of `Host` (RFC 9112 §3.2) are one with a comma here. */
@@ -539,6 +541,7 @@ export function serverWith(
     const all = internals.worker ? await internals.worker.counted(own) : own
     // Those of one worker would look like counters that went back.
     if (!all) return busy(retryAfter)
+    if (internals.front) addCounts(all, internals.front())
     return new Response(metrics.text({ ...all, ...shared }), {
       headers: {
         'content-type': 'text/plain; version=0.0.4; charset=utf-8',

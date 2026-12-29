@@ -127,7 +127,7 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
       const answer = await ask(runtime)
       expect([answer.status, await answer.text()]).toEqual([500, 'Internal Server Error'])
       expect(await (await ask('next')).text()).toBe(contentOf(1, 2000))
-      expect(server.log()).toContain('became shorter')
+      await server.says('became shorter')
       server.signalAll('SIGTERM')
     },
     30_000,

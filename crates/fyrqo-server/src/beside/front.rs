@@ -42,6 +42,8 @@ pub(crate) struct Front {
     gate: [(&'static str, String); 2],
     /// What it writes of its answers.
     log: String,
+    /// Whether it counts its answers, and for whom.
+    metrics: String,
     pause: Duration,
     port: OnceLock<u16>,
     /// Set for its end: until then it may finish what it has.
@@ -83,11 +85,17 @@ impl Front {
             listed: set(d::ENV_ROUTES_INCLUDE) || set(d::ENV_ROUTES_EXCLUDE),
             gate: gate(options),
             log: log(options),
+            metrics: metrics(options),
             pause: Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY)),
             port: OnceLock::new(),
             end: watch::channel(None).0,
             keeper: TaskTracker::new(),
         }))
+    }
+
+    /// What only the two servers see.
+    pub fn folder(&self) -> &Path {
+        &self.folder.0
     }
 
     /// Where the program looks for the compressed copies of files.
@@ -143,7 +151,7 @@ impl Front {
         command
             .env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
-        command.env(d::DUORYN_FILES, &self.files).env(d::DUORYN_LOG, &self.log);
+        command.env(d::DUORYN_FILES, &self.files).env(d::DUORYN_LOG, &self.log).env(d::DUORYN_METRICS, &self.metrics);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
         command.envs(self.gate.iter().map(|(name, value)| (name, value)));
         system::set(&mut command);
@@ -270,6 +278,41 @@ fn log(options: &ServeOptions) -> String {
     std::iter::once(format).chain(crate::server::redacted(options)).collect::<Vec<_>>().join("\n")
 }
 
+/// What it is told of `server.metrics`: where a scraper asks, and the bounds of the histogram in nanoseconds. "": it
+/// counts nothing.
+fn metrics(options: &ServeOptions) -> String {
+    let Some(on) = crate::options::feature(options.metrics.as_ref()) else { return String::new() };
+    let at = on.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH);
+    let at = if options.admin.is_some() { d::DUORYN_METRICS_ELSEWHERE } else { at };
+    let bounds = on.get("buckets").and_then(|v| v.as_array());
+    let bounds = bounds.map_or_else(
+        || d::METRICS_BUCKETS.to_vec(),
+        |list| list.iter().filter_map(serde_json::Value::as_f64).collect(),
+    );
+    let bounds = bounds.iter().map(|bound| format!("{:.0}", bound * 1e9));
+    std::iter::once(at.to_string()).chain(bounds).collect::<Vec<_>>().join("\n")
+}
+
+/// The counts in `folder`, added up: one that started again has a file of its own, so no count goes back.
+pub(crate) async fn counts(folder: &Path) -> crate::metrics::Counts {
+    let mut files = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(folder).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if entry.file_name().to_string_lossy().starts_with(d::DUORYN_COUNTED) {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    let mut all = crate::metrics::Counts::default();
+    for file in files {
+        if let Ok(text) = tokio::fs::read(file).await {
+            crate::metrics::add_counts(&mut all, &text);
+        }
+    }
+    all
+}
+
 /// The address for the program.
 ///
 /// # Errors
@@ -392,6 +435,17 @@ mod tests {
     }
 
     #[test]
+    fn it_hears_what_it_counts() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        let said = |options: serde_json::Value| metrics(&serde_json::from_value(options).unwrap());
+        assert_eq!(said(serde_json::json!({})), "");
+        assert!(said(serde_json::json!({ "metrics": true })).starts_with("/_fyrqo/metrics\n5000000\n10000000\n"));
+        let own = serde_json::json!({ "path": "/n", "buckets": [0.000_001, 2.5] });
+        assert_eq!(said(serde_json::json!({ "metrics": own })), "/n\n1000\n2500000000");
+        assert_eq!(said(serde_json::json!({ "metrics": own, "admin": { "port": 1 } })), "-\n1000\n2500000000");
+    }
+
+    #[test]
     fn the_memory_and_the_processes_say_how_many_requests_may_wait() {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
         const GB: u64 = 1 << 30;
@@ -476,6 +530,52 @@ mod tests {
         drop(connection);
         running.stop().await;
         assert!(!Path::new(folder.trim()).exists(), "the folder of the socket goes with it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(feature = "metrics")]
+    #[tokio::test]
+    async fn a_scrape_has_what_the_program_has_counted() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // It has started again: both files count, and only the last one can have requests now.
+        let (started, dir) = front(
+            r#"echo "$FYRQO_BEHIND" > "$(dirname "$0")/at"
+echo '{"in flight":9,"total":2,"seconds":0.5,"bucket 0":1,"bucket 1":2,"answered GET 200 /a b":2}' > "$FYRQO_BEHIND/counted.1"
+echo '{"in flight":3,"total":1,"seconds":0.25,"bucket 0":1,"bucket 1":1,"answered GET 200 /a b":1}' > "$FYRQO_BEHIND/counted.2"
+echo 'fyrqo listens on 4321'; exec sleep 60"#,
+        );
+        let app = crate::FetchFn(|_: fyrqo::Request, _: Arc<dyn fyrqo::Platform>| async { fyrqo::text("yes", 200) });
+        let options = ServeOptions {
+            port: Some(0),
+            host: Some("127.0.0.1".into()),
+            metrics: Some(serde_json::json!({ "buckets": [0.1, 60] })),
+            ..ServeOptions::default()
+        };
+        let file = Some(started.file.clone());
+        let running = crate::host::serve_behind(file, Arc::new(app), options, Vec::new()).await.unwrap();
+        let folder = std::fs::read_to_string(dir.join("at")).unwrap();
+        let ask = async |path: &str| {
+            let mut connection = tokio::net::UnixStream::connect(Path::new(folder.trim()).join("0")).await.unwrap();
+            let request = format!("GET {path} HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n");
+            connection.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            connection.read_to_string(&mut answer).await.unwrap();
+            answer
+        };
+        assert!(ask("/own").await.ends_with("yes"));
+        // Twice: a scrape reads the counts and keeps none.
+        for _ in 0..2 {
+            let text = ask("/_fyrqo/metrics").await;
+            for line in [
+                "fyrqo_requests_total{method=\"GET\",route=\"/a b\",status=\"200\"} 3",
+                "fyrqo_request_duration_seconds_bucket{le=\"60\"} 4",
+                "fyrqo_request_duration_seconds_count 4",
+                "fyrqo_requests_in_flight 3",
+            ] {
+                assert!(text.lines().any(|one| one == line), "{line} is not in {text}");
+            }
+        }
+        running.stop().await;
         std::fs::remove_dir_all(dir).unwrap();
     }
 

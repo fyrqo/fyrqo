@@ -17,6 +17,7 @@ import {
   ENV_PORT,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
+  METRICS_BUCKETS,
   SERVER_QUEUE_TIME,
   SERVER_RESERVE,
 } from '#config/defaults'
@@ -34,6 +35,8 @@ import {
   DUORYN_GATE_INTERVAL,
   DUORYN_LISTENS,
   DUORYN_LOG,
+  DUORYN_METRICS,
+  DUORYN_METRICS_ELSEWHERE,
   DUORYN_MOST_WORKERS,
   DUORYN_SOCKET_ENV,
   DUORYN_WAITING_BYTES,
@@ -57,6 +60,7 @@ import { restartDelay } from '../workers.ts'
 import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
+import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
@@ -105,6 +109,15 @@ export function frontGate(opts: ServeOptions): Record<string, string> {
 export function frontLog({ logs }: ServeOptions): string {
   const on = feature<{ format?: 'json' | 'text'; redact?: string[] }>(logs, stageOf())
   return on ? [on.format ?? 'json', ...redactNames(on.redact)].join('\n') : ''
+}
+
+/** What it is told of `server.metrics`: where a scraper asks, and the bounds of the histogram in nanoseconds. "": it counts nothing. */
+export function frontMetrics(opts: ServeOptions): string {
+  const on = feature<{ buckets?: readonly number[] }>(opts.metrics, stageOf())
+  if (!on) return ''
+  const at = opts.admin === undefined ? internalPaths(opts, stageOf()).metricsPath : undefined
+  const bounds = (on.buckets ?? METRICS_BUCKETS).map((bound) => Math.round(bound * 1e9))
+  return [at ?? DUORYN_METRICS_ELSEWHERE, ...bounds].join('\n')
 }
 
 /**
@@ -193,6 +206,7 @@ class Program implements InFront {
         ),
         ...frontGate(this.opts),
         [DUORYN_LOG]: frontLog(this.opts),
+        [DUORYN_METRICS]: frontMetrics(this.opts),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -285,7 +299,9 @@ export async function serveDuoryn(
     const packs = compress && {
       compress: (settings: CompressionOptions) => compress(settings, copies),
     }
-    return serveOn(app, { ...opts, ...packs, addresses: [{ kind: 'unix', path }] }, true)
+    return serveOn(app, { ...opts, ...packs, addresses: [{ kind: 'unix', path }] }, () =>
+      frontCounts(folder),
+    )
   }
   if (opts.jobs === 'only') return serveBun(app, options, argv)
   const address = publicAddress(opts)
