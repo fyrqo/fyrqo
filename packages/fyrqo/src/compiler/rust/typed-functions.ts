@@ -79,6 +79,7 @@ export function failureIn(run: () => unknown): PortableError | undefined {
 /** `twice` in `apply(twice)`: a function of the app as a value. */
 export function namedFunction(em: Emitter, e: Node, b: Extract<Binding, { kind: 'fn' }>): Value {
   const { start: at, name } = e
+  if (b.context?.size) return em.fail(e, LANGUAGE.functionValue())
   if (b.async) {
     // Code for the browser may be all that calls it.
     const error = failureIn(() => em.fail(e, LANGUAGE.functionValue()))

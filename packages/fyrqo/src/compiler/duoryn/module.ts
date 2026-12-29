@@ -13,7 +13,8 @@ import type { Type } from '../targets/types.ts'
 import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
 import type { Called } from './code.ts'
-import { callsIn, constantsIn, deedsIn, orderOf } from './deeds.ts'
+import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
+import { callsIn, constantsIn, deedsIn, orderOf, throwsRedirect } from './deeds.ts'
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { HOOK, type HookOf, isLast, Locals } from './hooks.ts'
@@ -73,6 +74,8 @@ export class App {
   readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
+  /** What functions with the context say of an answer, by their path. */
+  private readonly said = new Map<string, Said>()
   /** The constants that it reads itself. */
   private readonly read = new Map<string, ReturnType<typeof constantsIn>>()
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
@@ -120,6 +123,7 @@ export class App {
         speaks: serving.asks.speech !== undefined,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
+        typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],
         duo: serving.duo,
       }
       this.units.push(new Unit(source, types, pathOf, own))
@@ -273,6 +277,22 @@ export class App {
     if (!of || !isData(of) || !this.mayGive?.has(to.unit, to.name, fields, of)) return undefined
     this.mayGive.read.add(path)
     return { ...to, type: of }
+  }
+
+  /** What the function at `path`, which gets the request, reads and says of an answer, also through others. */
+  says(path: string): Said {
+    const known = this.said.get(path)
+    if (known) return known
+    const seen = new Set([path])
+    for (const one of seen) for (const to of contextCalls(this.formOf(one))) seen.add(to)
+    const said = joinedSaid([...seen].map((one) => saidIn(this.formOf(one))))
+    this.said.set(path, said)
+    return said
+  }
+
+  /** Whether the function at `path` may throw a redirect, also through others. */
+  leads(path: string): boolean {
+    return [path, ...this.called(path)].some((to) => throwsRedirect(this.knownOf(to)?.fn))
   }
 
   /** The strategies of the islands that the function at `path` draws, also through others. */

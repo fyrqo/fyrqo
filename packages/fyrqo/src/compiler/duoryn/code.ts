@@ -4,6 +4,7 @@ import type { PortableError } from '../targets/errors.ts'
 import type { Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { RecordType, Type } from '../targets/types.ts'
+import type { Said } from './contexts.ts'
 import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
 import { made, own } from './origin.ts'
@@ -55,6 +56,10 @@ export interface Called {
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
   readonly speaks?: boolean
+  /** It gets the request, and what the hooks have added. */
+  readonly context?: boolean | undefined
+  /** The record of what it gives and of what it says of the answer, for one that says something. */
+  readonly tells?: string | undefined
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -76,6 +81,10 @@ export interface Around {
   given(path: string, fields: readonly string[], at: number): Code | undefined
   /** The name of a constant of the program with this `code`, which the build has worked out. */
   table(type: string, code: string): string
+  /** What the function at `path`, which gets the request, reads and says of an answer, also through others. */
+  says(path: string): Said
+  /** Whether the function at `path` may throw a redirect, also through others. */
+  leads(path: string): boolean
   /** Whether a call of `to` from here may be part of a recursion. */
   recurses(to: string): boolean
   /** The function gives something that it does not have for itself. */

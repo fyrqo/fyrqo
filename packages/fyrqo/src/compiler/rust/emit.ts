@@ -215,6 +215,8 @@ export type Binding =
       boxed?: string
       source?: Source
       stays?: true
+      /** Which parameters are the context of a request, for a target with types. `params` does not count them. */
+      context?: ReadonlySet<number>
       /** What it gives is a store or a member of one, for a target with types. */
       stored?: Stored | undefined
       /** The parameters that one that stays changes: it gets a copy of each. */
@@ -1099,8 +1101,15 @@ export class Emitter {
   private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
-    const args = this.args(e, scope)
-    const given: Node[] = e.arguments
+    const all: Node[] = e.arguments
+    const { context } = fn
+    for (const i of context ?? []) {
+      const it = all[i] && unwrapTs(all[i])
+      const b = it?.type === 'Identifier' ? scope.get(it.name) : undefined
+      if (b?.kind !== 'ctx' || b.app) this.fail(all[i] ?? e, CONTEXT.copied())
+    }
+    const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
+    const args = this.args({ ...e, arguments: given }, scope)
     for (const [i, arg] of given.entries()) {
       const shape = fn.source && this.shapeOf(arg, scope)
       if (fn.source && shape) warnOfPassed(fn.source, i, shape, this.ctx)
@@ -1116,7 +1125,8 @@ export class Emitter {
     // Its caller goes on without waiting in JavaScript: it has the answer at once there.
     else if (waits && (!this.fn.async || this.fn.island))
       this.fail(e, BESIDE.calls(unwrapTs(e.callee).name))
-    return { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
+    const call: Call = { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
+    return context?.size ? { ...call, context: true } : call
   }
 
   /** The call of a function that is a value, by its name, or with `?.` where there may be none. */

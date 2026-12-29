@@ -2,6 +2,7 @@
 import type { PortableError } from '../targets/errors.ts'
 import { missing, nothing, present, same, type Type, typeText } from '../targets/types.ts'
 import { type Code, NOTHING } from './code.ts'
+import { contextGiven, told } from './contexts.ts'
 import { made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
@@ -57,8 +58,8 @@ export function apply(p: Printer, { fn, args, loose, why, at }: Of<'apply'>): Co
   return { code: p.risky(`${code}(${given.join(', ')})`), type: type.gives }
 }
 
-export function call(p: Printer, { to, args, at }: Of<'call'>): Code {
-  const { name, params, gives, throws, own, loose, speaks } = p.around.called(to, at)
+export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
+  const { name, params, gives, throws, own, loose, speaks, tells } = p.around.called(to, at)
   // What a function gives is made of its arguments, of constants and of what it makes itself.
   let isMade = !loose
   const given = params.map((type, i) => {
@@ -73,6 +74,8 @@ export function call(p: Printer, { to, args, at }: Of<'call'>): Code {
   })
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${passed(speaks, given)})`
-  return { code: throws ? p.risky(code) : code, type: gives, made: isMade, own }
+  const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
+  const is = { type: gives, made: isMade, own }
+  if (tells) return { ...told(p, code, throws), ...is }
+  return { code: throws ? p.risky(code) : code, ...is }
 }

@@ -69,6 +69,8 @@ export interface Known {
   readonly live?: boolean
   /** Of an endpoint: the checked inputs that it takes. */
   readonly inputs?: readonly Input[]
+  /** It gets the context of the request. */
+  readonly context?: boolean
   /** The type parameters of a function that has some. */
   readonly generic?: readonly Type[] | undefined
 }
@@ -95,6 +97,8 @@ export interface Serving {
   readonly hooks: readonly HookOf[]
   /** Some file of the app has a component that a browser brings to life. */
   readonly islands: boolean
+  /** What the checker says of another file. */
+  typesOf(source: Source): Types | undefined
   /** The server has pages, whose `head` may ask functions of the app. */
   readonly heads: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
@@ -455,7 +459,8 @@ export class Unit {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
       const stored = this.storedBy(found, path, fn.node)
       const own = { path: drawn ? path + LIVE : path, async: fn.node.async === true }
-      return { kind: 'fn', ...own, params: params.length, stored }
+      const context = this.contexts(found.in, fn.at)
+      return { kind: 'fn', ...own, params: params.length - context.size, context, stored }
     }
     const written = this.serving && patternOf(found.in, name)
     if (written) return { kind: 'pattern', written }
@@ -470,6 +475,11 @@ export class Unit {
     if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
+  }
+
+  /** Which parameters of the function at `at` of `source` are the context of a request. */
+  private contexts(source: Source, at: number): ReadonlySet<number> {
+    return this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Set()
   }
 
   /** The function that `const isAddress = validAddress` has another name for. */
@@ -556,13 +566,20 @@ export class Unit {
     this.check(node)
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
+    const context = this.contexts(this.source, at)
     const fn = this.walkedIn(ctx, () =>
-      functionOf(ctx, scope, node, name, node.async === true, undefined, live),
+      functionOf(ctx, scope, node, name, node.async === true, undefined, live, context),
     )
+    const [body] = context.size ? bodyReads(fn.body) : []
+    if (body !== undefined) this.refuse(DUORYN.bodyAgain(), body)
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
-    const params = paramTypes(fn, signature.params)
+    const params = paramTypes(
+      fn,
+      signature.params.filter((_, i) => !context.has(i)),
+    )
     const generic = signature.generic.length ? signature.generic : undefined
-    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn), generic }
+    const known = { fn, params, gives: signature.gives, uses: ctx.uses, generic }
+    return { ...known, ...risksOf(fn), context: context.size > 0 }
   }
 
   private endpoint({ name, node }: Item): Known {

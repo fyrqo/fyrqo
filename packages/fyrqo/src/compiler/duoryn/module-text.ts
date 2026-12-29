@@ -2,6 +2,7 @@
 import type { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import type { Around, Called, Code, RecordName } from './code.ts'
+import { saysSome } from './contexts.ts'
 import { draws } from './draws.ts'
 import { constantCode, functionCode } from './function-code.ts'
 import { Givens } from './given.ts'
@@ -29,6 +30,8 @@ export class ModuleText {
   private readonly written = new Set<string>()
   /** The constants that the build has worked out, by their code. */
   private readonly tables = new Map<string, string>()
+  /** The records of functions that say something of the answer, by the type of what they give. */
+  private readonly tells = new Map<string, string>()
   private readonly helpers = new Set<HelperName>()
   /** What the program leaves to the JavaScript when a request gets there, by its place. */
   private readonly losses = new Map<string, PortableError>()
@@ -249,6 +252,8 @@ export class ModuleText {
         this.tables.set(code, name)
         return name
       },
+      says: (path) => this.app.says(path),
+      leads: (path) => this.app.leads(path),
       recurses: (path) =>
         this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
       loses: (error) => {
@@ -312,12 +317,16 @@ export class ModuleText {
           const { params, gives } = one ? instanceOf(known, one) : known
           const own = !this.app.shared.has(path)
           const endpoint = known.inputs !== undefined
-          const acts = endpoint || this.app.acts(path) || this.app.does(path)
+          const { context } = known
+          const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
+          const tells =
+            context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
           const name = named('f_', to.name, taken)
           const exact = this.app.exact.has(path)
           const loose = this.app.loosens(path)
           const speaks = !endpoint && this.app.speaks(path)
-          called = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+          const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+          called = { ...is, context, tells }
           functions.set(key, called)
         }
         return called
@@ -341,6 +350,15 @@ export class ModuleText {
       },
       constant: (path, at) => this.constantOf(unit, path, at, isLive),
     }
+  }
+
+  /** The record of a value that a function gives with what it says of the answer. */
+  private told(unit: Unit, gives: Type): string {
+    const type = typeCode(this.around(unit), gives)
+    const name = this.tells.get(type) ?? `Told${this.tells.size}`
+    if (!this.tells.has(type)) this.code.push(`record ${name} { value: ${type}, given: Given }`)
+    this.tells.set(type, name)
+    return name
   }
 
   /** The constant at `path` as code of `unit` reads it. `isLive`: that code is for islands. */

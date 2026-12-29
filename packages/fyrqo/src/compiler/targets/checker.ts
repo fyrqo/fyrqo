@@ -73,6 +73,8 @@ export interface Signature {
   readonly gives: Type
   /** Its type parameters. */
   readonly generic: readonly Type[]
+  /** Which of its parameters are the context of a request. */
+  readonly contexts: ReadonlySet<number>
 }
 
 /** What the checker says of a file. */
@@ -143,6 +145,8 @@ class Reader {
   private readonly signals = new Set<number>()
   /** Those of the objects, lists and tables that have nothing but signals in them. */
   private readonly ofSignals = new Set<number>()
+  /** Those of the contexts of a request. */
+  private readonly contexts = new Set<number>()
   private node: Promise<number | undefined> | undefined
 
   constructor(
@@ -348,6 +352,13 @@ class Reader {
       return SEARCH
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER
+    if (
+      this.functions &&
+      CONTEXT_MEMBERS.every((name) => properties.some((p) => p.name === name))
+    ) {
+      this.contexts.add(type.id)
+      return unclear('the context of a request')
+    }
     // A list of what was found and of its groups.
     if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
@@ -397,8 +408,10 @@ class Reader {
 
   async signature(of: TsSignature): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
+    const read = await Promise.all(params.map((type) => this.read(type)))
     return {
-      params: await Promise.all(params.map((type) => this.read(type))),
+      params: read,
+      contexts: new Set(params.flatMap(({ id }, i) => (this.contexts.has(id) ? [i] : []))),
       gives: await this.read(await this.awaited(await of.getReturnType())),
       generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
@@ -407,6 +420,9 @@ class Reader {
 
 /** What every `Response` has, also one whose type says what is in it. */
 const ANSWER_MEMBERS = ['status', 'ok', 'headers', 'arrayBuffer']
+
+/** What every context of a request has. */
+const CONTEXT_MEMBERS = ['params', 'url', 'request', 'cookies', 'setHeader']
 
 /** What every store has. */
 const STORE_MEMBERS = ['$id', '$snapshot', '$subscribe']

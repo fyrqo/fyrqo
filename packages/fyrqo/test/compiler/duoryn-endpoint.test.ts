@@ -352,3 +352,26 @@ const CHAIN: Chain = [made()].reduce((a) => a)
       )
     }
 }, 60_000)
+
+test('a function that takes the context gets the request, and tells what it says of the answer', async () => {
+  const made = await compile([
+    `const visitor = (ctx: Ctx, or: string): string => {
+  const name = ctx.cookies.get('name')
+  if (name === 'none') throw error(403, 'No')
+  ctx.setHeader('x-known', name ? 'yes' : 'no')
+  return name ?? or
+}
+const idOf = ({ params }: Ctx) => params.id
+export const GET = (ctx: Ctx) => json({ id: idOf(ctx), name: visitor(ctx, 'nobody') })`,
+    `const first = (ctx: Ctx) => ctx.cookies.get('a') ?? ''
+export const GET = (ctx: Ctx) => {
+  ctx.cookies.set('a', '1')
+  return json(first(ctx))
+}`,
+  ])
+  expect(made.code).toContain('f_idOf(_ctx: Asked) -> Text')
+  expect(made.code).toMatch(/f_visitor\(_ctx: Asked, _or: Text\) -> Result<Told0>/)
+  expect(made.stays.map((s) => s.message)).toEqual([
+    expect.stringContaining('The cookie `a` may have been set before it is read here'),
+  ])
+})

@@ -506,6 +506,8 @@ export interface Call {
   op: 'call'
   to: string
   args: readonly Value[]
+  /** It gets the context of the request as well, which is none of `args`. Only for a target with types. */
+  context?: boolean
   waits: boolean
   at: number
 }

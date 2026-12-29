@@ -13,7 +13,7 @@ export const PLAIN = '\u0002'
  */
 export const HALF = '\u0004'
 
-/** Before `redirect(to, status)` that the code of a page throws. The status and a blank follow, and then the address. */
+/** Before `redirect(to, status)` that a page or a function of the app throws. The status and a blank follow, and then the address. */
 export const AWAY = '\u0005'
 
 export type Thrown =

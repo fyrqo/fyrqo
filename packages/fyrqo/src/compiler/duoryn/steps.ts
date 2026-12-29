@@ -20,6 +20,7 @@ import {
 import { sentHeaderSet } from './after.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
+import { callsIn } from './deeds.ts'
 import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
@@ -291,7 +292,11 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
     p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
     // That is no error of the app: it leaves this `catch` and all others.
     const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
-    return [...half, ...statements(p, caught.takes), ...statements(p, caught.steps)]
+    // JavaScript would have the answer of a redirect here.
+    const away = [...callsIn(step.steps)].some((to) => p.around.leads(to))
+    if (away) p.around.cuts()
+    const led = away ? [`if ${code}.startsWith(${text(AWAY)}) ${braces(p.thrown(text(HALF)))}`] : []
+    return [...half, ...led, ...statements(p, caught.takes), ...statements(p, caught.steps)]
   })
   const after = !tried.thrown
     ? []
@@ -587,7 +592,7 @@ function failure(p: Printer, error: Failure): string {
     }
     case 'redirect': {
       // What catches it would get an answer, which is no value here.
-      if (p.gives?.is !== 'part' || p.tries) return p.refuse(DUORYN.thrown())
+      if (!p.around.outside || p.tries) return p.refuse(DUORYN.thrown())
       const { to, status } = error
       const code = statusOf(p, {
         op: 'answer',

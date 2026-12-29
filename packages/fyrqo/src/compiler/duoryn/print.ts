@@ -115,6 +115,8 @@ export class Printer {
   risks = 0
   /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
   sent: string | undefined
+  /** The record that the function gives, with that for its caller (`Told`). */
+  tells: string | undefined
   /** Whether what may change in the HTML has marks for the browser. */
   marks: boolean
   /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */
@@ -623,8 +625,16 @@ export class Printer {
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
     const fits = isNothing ? this.nothing(code) : this.fit(code, gives)
-    const given = this.sent && gives.is === 'answer' ? `madeFor(${fits}, ${this.sent})` : fits
+    const given =
+      this.sent && gives.is === 'answer' && !this.tells
+        ? `madeFor(${fits}, ${this.sent})`
+        : this.told(fits)
     return `return ${this.throws ? `Ok(${given})` : given}`
+  }
+
+  /** What the function gives, with what it says of the answer when it tells its caller. */
+  told(value: string): string {
+    return this.tells ? `${this.tells} { value: ${value}, given: ${this.answers()} }` : value
   }
 
   private nothing({ code, type }: Code): string {

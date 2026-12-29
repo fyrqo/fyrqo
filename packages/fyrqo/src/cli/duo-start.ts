@@ -104,6 +104,7 @@ private fn thrown(route: Int, text: Text) -> Answer uses console, net {
 private fn failed(route: Int, reason: Text) -> Option<Answer> uses console, net {
     // The page of an error is made by the JavaScript, which knows all of the app's.
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
+    match ledAway(reason) { Some(answer) { return Some(answer) } None { } }
     let why = thrownWith(reason).reason
     // A cut may go through a character, and only the JavaScript has halves of one.
     return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }

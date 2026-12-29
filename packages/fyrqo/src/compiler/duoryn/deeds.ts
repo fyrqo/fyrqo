@@ -36,6 +36,12 @@ export function deedsIn(form: unknown, out = new Set<Deed>()): ReadonlySet<Deed>
   return out
 }
 
+/** Whether `form` throws `redirect(…)`. */
+export const throwsRedirect = (form: unknown): boolean =>
+  typeof form === 'object' &&
+  form !== null &&
+  (Reflect.get(form, 'is') === 'redirect' || Object.values(form).some(throwsRedirect))
+
 /** The paths of the functions that `form` calls. */
 export function callsIn(form: unknown, out = new Set<string>()): ReadonlySet<string> {
   if (typeof form !== 'object' || form === null) return out

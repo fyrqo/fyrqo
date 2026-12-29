@@ -1129,7 +1129,7 @@ fn redirected(status: Int, to: Text) -> Result<Answer> {
     return withHeaders(emptyAnswer(status), ["location"], [place])
 }
 
-/// Where a page sends its visitor, when that is what it threw: its status and the address stand behind the mark.
+/// Where a page or a function sends the visitor, when that is what it threw: its status and the address stand behind the mark.
 fn ledAway(text: Text) -> Option<Answer> {
     let error = thrownWith(text)
     if !error.reason.startsWith("\u0005") { return None<Answer>() }
