@@ -10,6 +10,7 @@ import type { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
 import { deedsIn, orderOf } from './deeds.ts'
+import { draws } from './draws.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
@@ -491,6 +492,7 @@ class ModuleText {
       },
       live: self?.endsWith(LIVE) === true,
       islands: this.app.hasIslands,
+      draws: (value) => draws(value, (path) => this.app.knownOf(path)?.fn),
       urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
       outside: this.app.serving && {

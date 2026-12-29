@@ -116,8 +116,6 @@ function island(
   const props = first && 'fields' in first ? first.fields : []
   if (more.length || (first && !('fields' in first)))
     return em.fail(node, PAGE_PART('An island with spread attributes'))
-  if (props.some((prop) => prop.name === 'children'))
-    return em.fail(node, PAGE_PART('An island with children'))
   if (props.some((prop) => prop.name === 'url'))
     return em.fail(node, PAGE_PART('An island with a `url`'))
   let strategy = 'visible'

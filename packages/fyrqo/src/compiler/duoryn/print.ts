@@ -91,6 +91,8 @@ export interface Around {
   cuts(): void
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
+  /** Whether `value` always shows something. */
+  draws(value: Value): boolean
   /** Pages of the app may have islands. */
   readonly islands: boolean
   /** Where the browser finds the code of the islands of a file. */

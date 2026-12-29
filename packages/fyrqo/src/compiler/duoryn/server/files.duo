@@ -64,7 +64,7 @@ fn fileTable(root: Text, path: Text, each: Int, most: Int) -> FileTable uses clo
     return table
 }
 
-private fn base36(number: Int) -> Text {
+fn base36(number: Int) -> Text {
     if number == 0 { return "0" }
     let signs = "0123456789abcdefghijklmnopqrstuvwxyz"
     var out = ""

@@ -4,7 +4,8 @@
 
 Changes (Languages): `fyrqo build --runtime duoryn` compiles pages to Duoryn too, and the program answers them without Bun. The HTML is the same as from the other runtimes, to the byte.
 
-- A page is compiled with its layouts, `loader`, `head` and components. The build names each page that stays JavaScript, with the line and the reason: islands, `<Suspense>` and spread attributes have no Duoryn form yet.
+- A page is compiled with its layouts, `loader`, `head` and components. The build names each page that stays JavaScript, with the line and the reason: `<Suspense>` and spread attributes have no Duoryn form yet.
+- An [island](https://www.fyrqo.com/docs/islands) in such a page, with its children, is drawn with the first values of its signals and computed values, and starts in the browser as before. `signal.peek()` of an island also compiles to Rust now.
 - Pages and endpoints may name parts of the request, as in `const { id } = ctx.params` or `({ url: { searchParams } })`, and may use `url.search` and `encodeURIComponent()`. These sent an endpoint to the JavaScript before.
 - An answer whose header was made from a cookie says `private`, as on the other runtimes.
 

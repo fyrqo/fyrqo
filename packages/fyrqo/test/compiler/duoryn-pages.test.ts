@@ -32,6 +32,7 @@ async function pages(sources: readonly string[]): Promise<Made[]> {
       ]),
     ),
     routes: files.map(([page]) => ({ page, layouts: [] })),
+    urls: () => '/_fyrqo/page.js',
   })
   return files.map(([file]) => {
     const error = made.stays.find((e) => e.file === file)
@@ -44,6 +45,11 @@ async function pages(sources: readonly string[]): Promise<Made[]> {
 const page = (body: string, before = ''): string =>
   `${before}export default function Page({ url }: { url: URL }) { const q = url.searchParams.get('q')
 return ${body} }`
+
+/** An island, in one line. */
+const COUNT = `import { signal } from 'fyrqo'
+function Count(p: { of: number; children?: JSX.Element }) { const n = signal(p.of); return <button onClick={() => n.value++}>{n.value}{p.children}</button> }
+`
 
 test('a page is written into one text, where each part belongs', async () => {
   const forms: Record<string, [source: string, ...has: string[]]> = {
@@ -94,6 +100,18 @@ export default ({ data }: { data: { all: string } }) => <b>{data.all}</b>`,
       'askedQuery("a")',
       'askedCookie("b")',
     ],
+    'an island': [
+      `${COUNT}export default () => <main><Count of={2} client:load />{[1].map((of) => <Count of={of} />)}</main>`,
+      // It is called in the form that has the marks of the browser.
+      'f_Countu2b_live(',
+      '"<fyrqo-island data-c=\\"/_fyrqo/page.js\\" data-e=\\"Count\\" data-p=\\""',
+      '"\\" data-s=\\"load\\">"',
+    ],
+    'an island with children': [
+      `${COUNT}export default () => <Count of={1}><b>1</b></Count>`,
+      '"<!--{-->"',
+      'islandChildren(',
+    ],
     'a loader that sends its visitor away': [
       `import { redirect } from 'fyrqo/server'
 export const loader = ({ url }: RequestContext) => { if (url.searchParams.has('q')) throw redirect('/a?' + encodeURIComponent('é'), 307); return { a: 1 } }
@@ -111,11 +129,13 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
 
 test('a page that needs more stays JavaScript, with the line and the reason', async () => {
   const forms: Record<string, [source: string, why: RegExp]> = {
-    'an island': [
-      `import { signal } from 'fyrqo'
-function Count() { const n = signal(0); return <button onClick={() => n.value++}>{n}</button> }
-export default () => <Count />`,
-      /^3: The island `<Count>` has no Duoryn form yet/,
+    'an island whose child may be nothing': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
+      /^3: An island with children that may be nothing has no Duoryn form yet/,
+    ],
+    'an island whose start is worked out': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1} client:load={url.search === ''} />`,
+      /^3: `client:load` has no Duoryn form yet/,
     ],
     Suspense: [
       "import { Suspense } from 'fyrqo'\nexport default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>",
@@ -126,7 +146,7 @@ export default () => <Count />`,
       /^2: .*has no Duoryn form/,
     ],
     'a component of a package': [
-      'import { Link } from \'fyrqo\'\nexport default () => <Link href="/a">a</Link>',
+      'import { Image } from \'fyrqo\'\nexport default () => <Image src="/a.png" alt="" />',
       /^2: /,
     ],
     'the text of an element': [page('<b title={String(<i>1</i>)}>x</b>'), /^2: /],

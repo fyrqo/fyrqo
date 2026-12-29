@@ -6,7 +6,7 @@
 import { booleanText, cssProperty, escapeHtml } from '#config/text'
 import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
-import { MARKUP, missing, PART, present, type Type, typeText } from '../targets/types.ts'
+import { JSON_TEXT, MARKUP, missing, PART, present, type Type, typeText } from '../targets/types.ts'
 import { rowsWritten } from './each.ts'
 import { jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
@@ -44,8 +44,7 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     case 'raw': {
       const code = p.value(piece.value)
       // The islands of a page are found in its HTML, so there may be no other text that looks like one.
-      const raw = (html: string): string =>
-        p.around.islands ? p.cut(p.js('js_raw', html)) : html
+      const raw = (html: string): string => (p.around.islands ? p.cut(p.js('js_raw', html)) : html)
       return some(p, code, (value) => add(to, raw(asText(p, value))))
     }
     case 'attribute': {
@@ -312,6 +311,17 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   return { code: throws ? p.risky(code) : code, type: gives }
 }
 
+/** The children of an island between the marks that the browser, which has no code of them, finds them by. */
+const marked = (children: Value, at: number): Value => ({
+  op: 'markup',
+  pieces: [
+    { is: 'html', html: '<!--{-->' },
+    { is: 'inside', value: children },
+    { is: 'html', html: '<!--}-->' },
+  ],
+  at,
+})
+
 /** A component that the browser brings to life, in the element that has its code and its properties. */
 export function island(p: Printer, value: Of<'island'>): Code {
   const { to, name, file, strategy, at } = value
@@ -321,23 +331,37 @@ export function island(p: Printer, value: Of<'island'>): Code {
   return p.scoped(() => {
     const before: string[] = []
     const shown: [string, Code][] = []
+    let children = false
     // The component and the JSON both have each value, which is made once.
     const fields = value.props.map((field): Field => {
       if (typeof field.name !== 'string') return p.refuse(DUORYN.computedField(), at)
-      const code = p.value(field.value, type?.fields.get(field.name))
+      const isChildren = field.name === 'children'
+      if (isChildren && !p.around.draws(field.value))
+        p.refuse(DUORYN.pagePart('An island with children that may be nothing'), at)
+      children ||= isChildren
+      const code = p.value(
+        isChildren ? marked(field.value, at) : field.value,
+        type?.fields.get(field.name),
+      )
       const kept = p.fresh('prop')
       before.push(`let ${kept} = ${code.code}`)
       const own = { ...code, code: kept, whole: undefined }
       p.hold(kept, own)
-      shown.push([field.name, own])
+      if (!isChildren) shown.push([field.name, own])
       return { name: field.name, value: held(kept) }
     })
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
-    const html = asMarkup(p, component(p, { op: 'component', to, props, at }))
-    const data = jsonOfFields(p, shown)
+    const drawn = asMarkup(p, component(p, { op: 'component', to, props, at }))
+    const [html, kids] = [p.fresh('drawn'), p.fresh('kids')]
+    before.push(`let ${html} = ${drawn}`)
+    if (children) before.push(`let ${kids} = islandChildren(${html})`)
+    const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
+    const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
     const open = `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
-    const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}>`
-    const parts = [literal(p, open), p.js('js_html', data), literal(p, close), html]
+    const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}`
+    const parts = [literal(p, open), p.js('js_html', data)]
+    if (children) parts.push(literal(p, close), `${kids}.tag`, '">"', html)
+    else parts.push(literal(p, `${close}>`), html)
     return {
       code: p.block(before, `(${[...parts, '"</fyrqo-island>"'].join(' + ')})`),
       type: MARKUP,

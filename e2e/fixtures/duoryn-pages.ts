@@ -300,6 +300,43 @@ export function Changes({ to }: { to: number }) {
   if (to === 7) return null
   return <p onClick={() => { n.value++ }}>{n.value}, {n.peek()}, {seen}</p>
 }\n`,
+  'src/components/Fold.tsx': `import { type JSX, signal } from 'fyrqo'
+export function Fold(props: { shut?: boolean; title?: string; children?: JSX.Element }) {
+  const open = signal(!props.shut)
+  return (
+    <section onClick={() => { open.value = !open.value }}>
+      <h2>{props.title ?? 'Fold'}</h2>
+      {open.value && props.children}
+    </section>
+  )
+}
+export function Twice(props: { children?: JSX.Element; name: string }) {
+  const n = signal(0)
+  return <p onClick={() => { n.value++ }} title={props.name}>{props.children}{n.value}{props.children}</p>
+}
+export const Always = (props: { q: string }) => <em>{props.q}</em>
+export const Never = (_props: { q: string }) => null
+\n`,
+  'src/routes/islands/children/+page.tsx': `import { Always, Fold, Twice } from '../../../components/Fold.tsx'
+import { Other } from '../../../components/Other.tsx'
+export default ({ url }: { url: URL }) => {
+  const q = url.searchParams.get('q') ?? ''
+  const shut = url.searchParams.has('shut')
+  return (
+    <main>
+      <Fold shut={shut} title={q}><b>one</b></Fold>
+      <Fold>text é ☕</Fold>
+      <Fold shut={shut} client:load>a <i>{q}</i> {q} {q !== '' && <u>c</u>}</Fold>
+      <Fold title="o"><Other name={q} client:idle /></Fold>
+      <Fold><Always q={q} /></Fold>
+      <Fold title="same"><>same</></Fold>
+      <Twice name={q}><b>{q}</b></Twice>
+      <Twice name="">x</Twice>
+      <Fold><Fold title="in"><b>deep</b></Fold></Fold>
+      <Fold />
+    </main>
+  )
+}\n`,
   'src/components/Raw.tsx': `import { signal } from 'fyrqo'
 export function Raw(props: { html: string }) {
   const html = signal(props.html)
@@ -324,12 +361,8 @@ export function Other({ name }: { name: string }) {
   return <button type="button" onClick={() => { on.value = !on.value }}>{on.value ? 'on' : 'off'} {name}</button>
 }\n`,
   // These stay JavaScript.
-  'src/routes/stays/children/+page.tsx': `import { signal } from 'fyrqo'
-function Fold(props: { children?: JSX.Element }) {
-  const open = signal(true)
-  return <div onClick={() => { open.value = false }}>{open.value && props.children}</div>
-}
-export default () => <Fold><b>1</b></Fold>\n`,
+  'src/routes/stays/children/+page.tsx': `import { Fold } from '../../../components/Fold.tsx'
+export default ({ url }: { url: URL }) => <Fold>{url.search === '' ? <b>1</b> : null}</Fold>\n`,
   'src/routes/stays/waits/+page.tsx': `import { Suspense } from 'fyrqo'
 export default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>\n`,
   'src/routes/stays/browser/+page.tsx': `export const ssr = false
@@ -342,6 +375,7 @@ export default function Page() { return <b>1</b> }\n`,
 export const PAGES = [
   '/',
   '/islands/changes',
+  '/islands/children',
   '/islands/flow',
   '/islands/later',
   '/islands/load',
@@ -355,7 +389,7 @@ export const PAGES = [
 
 /** Why the others stay. */
 export const PAGES_THAT_STAY = {
-  '/stays/children': /line 6: An island with children has no Duoryn form yet/,
+  '/stays/children': /line 2: An island with children that may be nothing has no Duoryn form yet/,
   '/stays/waits': /line 2: `<Suspense>` has no Duoryn form yet/,
   '/stays/browser': /the browser renders it/,
   '/stays/both': /a page and an endpoint at one address/,
@@ -414,7 +448,11 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/islands/raw?island&html=%3Ci%3E%22',
     '/islands/raw?html=%3Cfyrqo-island+data-c=%22',
     '/islands/raw?island&html=%3Cfyrqo-island+data-c=%22',
+    '/islands/children',
+    '/islands/children?shut&q=%3Cb%3E',
+    '/islands/children?q=%C3%A9%E2%98%95%F0%9F%8E%89',
     '/stays/children',
+    '/stays/children?a',
     '/stays/waits',
     '/stays/browser',
     '/stays/both',

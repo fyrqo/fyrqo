@@ -1,4 +1,6 @@
 // The islands of a page (`compiler/duoryn/markup.ts`): what the document says of them, as `document.ts` does for the others.
+use files
+use utf16
 
 /// A script that several others import, and its size.
 private record Shared { file: Text, bytes: Int }
@@ -63,6 +65,49 @@ fn preloads(all: IslandScripts, html: Text) -> Text {
     return files.map(file => all.links.getOr(file, "")).join("")
 }
 
+/// What an island with children says of them: `json` for its properties, and `tag` for its element.
+record IslandChildren { json: Text, tag: Text }
+
+/// `childrenTag()` of `children-tag.ts`: a tag of the children in the HTML of an island, unless their text is elsewhere too.
+fn islandChildren(html: Text) -> IslandChildren {
+    let open = "<!--{-->"
+    let close = "<!--}-->"
+    let first = html.indexOf(open)
+    if first < html.len {
+        let from = first + open.len
+        var end = html.indexOf(close, from)
+        var next = end
+        while next < html.len {
+            end = next
+            next = html.indexOf(close, next + 1)
+        }
+        let children = html.slice(from, end)
+        if children == "" || !(html.slice(0, first).contains(children) || html.slice(end, html.len).contains(children)) {
+            return IslandChildren { json: "\"{}\"", tag: " data-k=\"" + bodyTag(children) + "\"" }
+        }
+    }
+    return IslandChildren { json: toJson(["W/\"" + bodyTag(html) + "\""]), tag: "" }
+}
+
+/// `etag()` of `download.ts` without what stands around it: the length and a hash (FNV-1a) of the units of UTF-16.
+private fn bodyTag(body: Text) -> Text {
+    let data = body.asBytes()
+    var hash = 2166136261
+    var plain = true
+    for byte in data {
+        if byte >= 128 {
+            plain = false
+            break
+        }
+        hash = bitXor(hash, byte) * 16777619 % 4294967296
+    }
+    if plain { return base36(data.len) + "-" + base36(hash) }
+    let units = utf16Units(body)
+    hash = 2166136261
+    for unit in units { hash = bitXor(hash, unit) * 16777619 % 4294967296 }
+    return base36(units.len) + "-" + base36(hash)
+}
+
 test "the scripts of the islands that start at once, and what they share" {
     let island: fn(Text, Text) -> Text = (file, more) => "<fyrqo-island data-c=\"" + file + "\" data-e=\"A\" data-p=\"{&quot;a&quot;:&quot; data-s=load&quot;}\"" + more + "><b>1</b></fyrqo-island>"
     let html = "<p>" + island("/a.js", " data-s=\"load\"") + island("/b.js", "") + island("/c.js", " data-s=\"load\"") + island("/a.js", " data-s=\"load\"")
@@ -72,4 +117,14 @@ test "the scripts of the islands that start at once, and what they share" {
     let all = islandScripts("", 100, files, files.map(file => "[" + file + "]"), ["/a.js", "/c.js"], [["/s.js", "/t.js"], ["/t.js", "/s.js"]], [[60, 50], [50, 60]])
     assert(preloads(all, html) == "[/a.js][/c.js][/t.js]")
     assert(preloads(all, island("/b.js", "")) == "")
+}
+
+test "the tag of an island's children" {
+    assert(bodyTag("") == "0-ztntfp" && bodyTag("<b>é☕🎉</b>") == "b-aaxtif")
+    let kids = "<!--{--><b>1</b><!--}-->"
+    assert(islandChildren("<p>" + kids + "</p>").tag == " data-k=\"" + bodyTag("<b>1</b>") + "\"")
+    assert(islandChildren("<p>" + kids + "</p>").json == "\"{}\"")
+    // Their text stands elsewhere too, or the island has not shown them.
+    assert(islandChildren("<b>1</b>" + kids).tag == "")
+    assert(islandChildren("<p></p>").json == "[\"W/\\\"" + bodyTag("<p></p>") + "\\\"\"]")
 }
