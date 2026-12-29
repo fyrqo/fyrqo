@@ -160,8 +160,11 @@ const prefetched = new Map<string, Prefetched>()
 let prefetchedBytes = 0
 /** Until the page of the link that is pointed at is fetched ahead. */
 let pointed: ReturnType<typeof setTimeout> | undefined
-let controller: AbortController | null = null
-let pendingPop = false
+/** The router moves the focus: it is not the visitor who points at a link. */
+let placing: boolean | undefined
+let controller: AbortController | undefined
+/** What asked for the navigation that runs: Back or Forward. */
+let pendingPop: GoOptions['pop']
 const pageUrl = () => new URL(location.href)
 let current = pageUrl()
 /** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
@@ -571,7 +574,11 @@ const find = (selector: string): HTMLElement | null => document.querySelector<HT
 /** Moves the focus to `target`, and the page with it unless `preventScroll`. Gives whether it has the focus. */
 function placeFocus(target: unknown, preventScroll: boolean): boolean {
   if (!(target instanceof HTMLElement)) return false
-  const focus = (): void => target.focus({ preventScroll })
+  const focus = (): void => {
+    placing = true
+    target.focus({ preventScroll })
+    placing = false
+  }
   focus()
   // What takes no focus by itself (a heading, a section) does so while it has it. Longer, and each click in a section
   // would give the section the focus, and Tab would leave out what is in the shadow root of one. (One that has it from
@@ -585,8 +592,6 @@ function placeFocus(target: unknown, preventScroll: boolean): boolean {
     target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
     focus()
   }
-  // It was not the visitor who pointed at a link.
-  clearTimeout(pointed)
   return document.activeElement === target
 }
 
@@ -733,7 +738,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
   const ctl = new AbortController()
   const { signal } = ctl
   controller = ctl
-  pendingPop = !!options.pop
+  pendingPop = options.pop
   start(options.form ? 'submitting' : 'loading', to)
   emit('navigate-start', nav)
   /** The address of the page that is being put in. */
@@ -966,7 +971,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       browse((arrived ?? to).href)
     else if (!signal.aborted) finish()
   } finally {
-    if (controller === ctl) controller = null
+    if (controller === ctl) controller = undefined
   }
 }
 
@@ -1216,13 +1221,14 @@ const saveData = (navigator as Navigator & { connection?: { saveData?: boolean }
   ?.saveData
 if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   const intent = (e: Event): void => {
+    if (placing) return
     clearTimeout(pointed)
     const url = linkTarget(e, true)
     if (url) pointed = setTimeout(prefetch, e.type === 'pointerover' ? 60 : 0, url)
   }
   for (const event of ['pointerover', 'touchstart', 'focusin'])
     document.addEventListener(event, intent, { passive: true })
-  if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
+  if (config.prefetch === 'viewport') {
     const seen = new WeakSet<Element>()
     const io = new IntersectionObserver((entries) => {
       for (const { isIntersecting, target } of entries)

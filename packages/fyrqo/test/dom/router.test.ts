@@ -2091,6 +2091,22 @@ describe('prefetched pages are bounded', () => {
     return fetches(path) === before
   }
 
+  test('the focus that a new page gets leaves alone what the mouse points at', async () => {
+    pages['/focus-here'] = { html: doc_('Here', '<h1>here</h1><a href="/under-mouse">under</a>') }
+    pages['/under-mouse'] = { html: doc_('Under', '<h1>under</h1>') }
+    // The page comes in under the mouse, and the focus goes to its heading after that.
+    const seen = new MutationObserver(() => {
+      const link = document.querySelector('a[href="/under-mouse"]')
+      if (link) seen.disconnect()
+      link?.dispatchEvent(new Event('pointerover', { bubbles: true }))
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+    await navigate('/focus-here')
+    expect(document.activeElement?.tagName).toBe('H1')
+    await Bun.sleep(100)
+    expect(fetches('/under-mouse')).toBe(1)
+  })
+
   test('viewport and focus prefetch both honor a parent opt-out', async () => {
     const group = document.createElement('div')
     group.dataset.noPrefetch = ''
