@@ -11,4 +11,6 @@ Changes (Servers): a server at its limit lets new requests wait and leaves what 
 - On a server in Duoryn, long calculations leave short requests at least half of the processors: they wait in a queue of their own, and as many run at once as there is room for. A server on four processors gave 109,000 small answers a second beside 64 connections that ask for calculations all the time. With `reserve: 0` it gave 489.
 - A server in Duoryn answers its compiled routes itself also in an app with `health()`, or with `server.queue`, `server.reserveInterval` or `server.retryAfter` in the config. All routes went to the JavaScript before.
 
+Changes (Pages): the loader in the page, `<script…>`, has other short names for its variables. It does the same and is as large as before.
+
 **What to do:** nothing in most apps. If your server runs on a machine whose memory is more than 90% in use all the time, set a smaller `server.reserve`, or start it with `--usage=95%`. `--usage=full` turns the limit off.
