@@ -182,6 +182,11 @@ export const DUORYN = {
     (name: string) =>
       `Nothing says what \`session.get('${name}')\` is. Say it once for the app: \`declare module 'fyrqo/router' { interface SessionData { ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`}: string } }\`.`,
   ),
+  linkBehindProxy: refusedElsewhere(
+    'a link to another language that has its own domain, behind a proxy',
+    () =>
+      'Languages have a domain each here, and `server.trustProxy` leaves it to each request whether a link begins with `https:`.',
+  ),
   callsPerHost: refusedElsewhere(
     'calls to other servers with `server.fetch.connectionsPerHost`',
     () =>

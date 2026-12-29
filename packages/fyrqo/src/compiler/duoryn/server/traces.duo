@@ -64,7 +64,7 @@ fn spanned(mark: Text, patterns: List<Text>, trust: Trust, method: Text, path: T
     if workGet(SAMPLED) == 0 { return }
     let route = if takenRoute() > 0 { patterns[takenRoute() - 1] } else { "" }
     let began = workGet(BEGAN) * 1000000
-    let host = askedHost()
+    let host = requestHeader("host")
     let who = visitor(trust)
     var line = "{\"traceId\":\"" + ids(0, 32) + "\",\"spanId\":\"" + ids(32, 48) + "\""
     if workGet(CALLED) == 1 { line += ",\"parentId\":\"" + ids(48, 64) + "\"" }

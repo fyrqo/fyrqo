@@ -56,7 +56,7 @@ import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
 import { type AppHooks, asksFor, calledCode, type HooksByRoute, lastOf } from './duo-hooks.ts'
-import { limitsCode, type ServedLimits, trustCode } from './duo-limits.ts'
+import { limitsCode, type ServedLimits, type Trusted, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
@@ -107,6 +107,8 @@ export interface MainParts {
   readonly profiled?: boolean
   /** What it notes of its requests (`requestId()`, `logs()`). */
   readonly notes?: Notes | undefined
+  /** What a proxy is believed: nothing where this is not set. */
+  readonly trust?: Trusted
   /** `api.version`, and the endpoints that the program may answer by it. */
   readonly versions?: Versions | undefined
   /** What the build has made of routes is the same for each request, so the program sends it. */
@@ -189,8 +191,7 @@ const SESSION_KEYS = 'SESSION_KEYS'
 const visitCode = (
   { cookie, maxAge, idle }: SessionConfig,
   seen: string,
-): string => `    var asked = came
-    match visitOf(${SESSION_KEYS}, ${text(cookie)}, ${number(maxAge)}, ${number(Math.floor(idle / 4))}) { Some(visit) { asked.visit = visit } None { return inTurn(request, ${seen}) } }
+): string => `    match visitOf(${SESSION_KEYS}, ${text(cookie)}, ${number(maxAge)}, ${number(Math.floor(idle / 4))}) { Some(visit) { asked.visit = visit } None { return inTurn(request, ${seen}) } }
 `
 
 const REFUSED = `private fn title(status: Int) -> Text { return match status { ${Object.entries(
@@ -206,7 +207,7 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 
 /** The modules of the main beside those that each has. */
 function usedBy(
-  { versions, packs, session, limits, notes, tags, profiled, routes, duo, i18n }: MainParts,
+  { versions, packs, session, limits, notes, trust, tags, profiled, routes, duo, i18n }: MainParts,
   code: {
     modules: readonly string[]
     matches: boolean
@@ -224,7 +225,7 @@ function usedBy(
     ...(code.live ? ['islands'] : []),
     ...(code.images ? ['images'] : []),
     ...(session ? ['session'] : []),
-    ...(limits || notes ? ['limits'] : []),
+    ...(limits || notes || trust?.trustProxy ? ['limits'] : []),
     ...(notes ? ['logs'] : []),
     ...(notes?.counts ? ['counts'] : []),
     ...(notes?.traces ? ['traces'] : []),
@@ -239,7 +240,7 @@ function usedBy(
 
 /** The constants of the main that its workers share: each makes those anew that are not there when it starts. */
 const sharedIn = (
-  { files, session, limits, notes, i18n }: MainParts,
+  { files, session, limits, notes, trust, i18n }: MainParts,
   given: ServerText['given'],
   scripts: unknown,
 ): string[] => [
@@ -255,10 +256,18 @@ const sharedIn = (
   ...(scripts ? [ISLAND_SCRIPTS] : []),
   ...(session ? [SESSION_KEYS] : []),
   ...(limits ? ['LIMITED'] : []),
-  ...(limits || notes ? ['TRUST'] : []),
+  ...(limits || notes || trust?.trustProxy ? ['TRUST'] : []),
   ...(notes ? notesShared(notes) : []),
   ...(i18n ? [LANGUAGES] : []),
 ]
+
+/** The function that finds where a request was sent. */
+const siteCode = (
+  trust: Trusted | undefined,
+): string => `/// Where a request was sent, or "" where only the JavaScript can say it.
+private fn askedSite() -> Text uses net { return ${trust?.trustProxy ? 'siteOf(TRUST)' : 'ownSite()'} }
+
+`
 
 /** The way to a route without parameters. */
 const PLACED = (at: 'path' | 'sent'): string => `    let place = PLACES.getOr(${at}, -1)
@@ -330,7 +339,7 @@ function routedCode(
     uses: string
     /** What the program has counted for the request, for the server behind it. */
     seen: string
-    /** Some code asks for the host of the request. */
+    /** Something asks where the request was sent. */
     site: boolean
     /** `handle` of the app is around all routes. */
     handled: boolean
@@ -348,9 +357,9 @@ function routedCode(
     return limits ? `limited(${own}, counts)` : own
   }
   return `/// The answer of this program to a request for one of its routes.
-private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${notes ? '    takesRoute(route)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
-${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
+private fn routed(route: Int, ${parts.session || site ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
+${notes ? '    takesRoute(route)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method) || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
+${parts.session || site ? '    var asked = came\n' : ''}${site ? `    asked.site = askedSite()\n    if asked.site == "" { return inTurn(request, ${seen}) }\n` : ''}${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
@@ -371,12 +380,16 @@ export function serverMain(
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, files, behind } = parts
-  const { limits, i18n, notes } = parts
-  const trust = limits?.trust ?? notes?.trust
+  const { limits, i18n, notes, trust } = parts
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
   const asks = new RegExp(`\\bcallOut(?:All)?\\(${CALLS}, `).test(code)
   const wants = asksFor(code)
+  /** Some code asks where a request was sent, or a page says its own address. */
+  const site =
+    wants.site ||
+    i18n?.routing === 'domain' ||
+    (parts.paged && (i18n ? !i18n.site : parts.slashes === 'ignore'))
   const random = asks || wants.id || notes !== undefined || code.includes('js_uuid()')
   const uses = effectsOf(duo.needs, random)
   const lasts = lastingIn(code)
@@ -444,11 +457,11 @@ ${calledCode({
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
-${trust ? trustCode(trust) : ''}${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
+${limits || notes || trust?.trustProxy ? trustCode(trust ?? {}) : ''}${site ? siteCode(trust) : ''}${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
 ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ? `${searched}\n\n` : ''}${helpers(parts, uses)}
 
-${routedCode(parts, { uses, seen, site: wants.site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts })}
+${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts })}
 
 ${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
 private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }

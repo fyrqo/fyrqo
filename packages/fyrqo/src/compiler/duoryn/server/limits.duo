@@ -16,8 +16,9 @@ record Limit { name: Text, most: Int, window: Int, each: Bool, bits: Int }
 /// What the limits say of a request: its counts for the server behind, whether it is refused, and the headers of its answer.
 record Counted { seen: Text, over: Bool, policy: Text, left: Text }
 
-/// Which address a proxy gives: `hops` from its end, the first with -1, and none with 0. `standard`: of `Forwarded`.
-record Trust { hops: Int, standard: Bool }
+/// What a proxy is believed: the address `hops` from the end of its header, the first with -1, and none with 0. `standard`:
+/// it writes `Forwarded`. `named`: its `X-Forwarded-Host` counts.
+record Trust { hops: Int, standard: Bool, named: Bool }
 
 /// Before the server starts: its processes share these numbers.
 fn openLimits() uses workspace { shareWork(DUORYN_LIMITS, 2 * DUORYN_LIMIT_PLACES) }
@@ -189,6 +190,39 @@ fn forwardedIn(header: Text, trust: Trust) -> Option<Text> {
     return Some(if trust.standard { forIn(one) } else { bare(one) })
 }
 
+/// What an element of `Forwarded` has under `name`.
+private fn partIn(element: Text, name: Text) -> Text {
+    for pair in element.split(";") {
+        let at = pair.indexOf("=")
+        if at < pair.len && pair.slice(0, at).trim().asciiLower() == name {
+            let value = pair.slice(at + 1).trim()
+            return if value.len > 1 && value.startsWith("\"") && value.endsWith("\"") { value.slice(1, value.len - 1) } else { value }
+        }
+    }
+    return ""
+}
+
+/// What the proxy that is believed says of the `name` of the request, in the header `own` or in `Forwarded`.
+private fn toldOf(name: Text, own: Text, trust: Trust) -> Text uses net {
+    let lines = requestHeaders(if trust.standard { "forwarded" } else { own })
+    if lines.len == 0 { return "" }
+    let hops = lines.map(line => lossyText(line)).join(",").split(",")
+    let one = hops[if trust.hops < 0 { 0 } else { max(0, hops.len - trust.hops) }]
+    return if trust.standard { partIn(one, name) } else { one.trim() }
+}
+
+/// Where the request was sent, as the server behind this one finds it (`forwarded()` in `serve/server.ts`), or "" where
+/// only that can say it.
+fn siteOf(trust: Trust) -> Text uses net {
+    let site = ownSite()
+    if trust.hops == 0 || site == "" { return site }
+    let secure = toldOf("proto", "x-forwarded-proto", trust).asciiLower() == "https"
+    let named = if trust.standard || trust.named { toldOf("host", "x-forwarded-host", trust) } else { "" }
+    let host = if named == "" { hostIn(site) } else { named }
+    if !isSite(host) || (secure && host.endsWith(":443")) { return "" }
+    return (if secure { "https://" } else { "http://" }) + host
+}
+
 /// Who asks, as the server behind this one finds it (`clientAddress` in `serve/proxy.ts`).
 fn visitor(trust: Trust) -> Text uses net {
     if trust.hops == 0 { return requestAddress() }
@@ -232,14 +266,14 @@ test "an address counts by its network" {
 }
 
 test "a proxy says who asks" {
-    let list = Trust { hops: -1, standard: false }
+    let list = Trust { hops: -1, standard: false, named: false }
     assert(forwardedIn("192.0.2.1, 10.0.0.1", list) == Some("192.0.2.1"))
-    assert(forwardedIn("9.9.9.9, 192.0.2.1", Trust { hops: 1, standard: false }) == Some("192.0.2.1"))
-    assert(forwardedIn("192.0.2.1", Trust { hops: 3, standard: false }) == Some("192.0.2.1"))
+    assert(forwardedIn("9.9.9.9, 192.0.2.1", Trust { hops: 1, standard: false, named: false }) == Some("192.0.2.1"))
+    assert(forwardedIn("192.0.2.1", Trust { hops: 3, standard: false, named: false }) == Some("192.0.2.1"))
     assert(forwardedIn("192.0.2.1:4711", list) == Some("192.0.2.1"))
     assert(forwardedIn("\"[2001:db8::1]:4711\"", list) == Some("2001:db8::1"))
     assert(forwardedIn("fe80::1%eth0", list) == Some("fe80::1"))
-    let standard = Trust { hops: 1, standard: true }
+    let standard = Trust { hops: 1, standard: true, named: false }
     assert(forwardedIn("for=9.9.9.9, proto=https; For=\"[2001:db8::1]:47\"", standard) == Some("2001:db8::1"))
     assert(forwardedIn("for=9.9.9.9, proto=https", standard) == Some(""))
 }

@@ -60,7 +60,9 @@ export interface Speech {
   /** Where the browser finds the texts of the island whose code is at `url`. */
   chunk(url: string, language: string): string | undefined
   /** What `l(href, to)` gives in a language. */
-  link(href: string, to: string | undefined, language: string): string
+  link(href: string, to: string | undefined, language: string, secure: boolean): string
+  /** Its languages have a domain each, and a proxy says for each request whether it came by HTTPS. */
+  readonly behindProxy?: boolean
   /** The categories of a language's plurals, `other` last, and which of them a number has: a digit for each of the first 2,000. */
   plurals(language: string): { readonly categories: readonly string[]; readonly digits: string }
 }
@@ -484,11 +486,13 @@ function infosOf(p: Printer, speech: Speech, at: number): Code {
 function linkOf(p: Printer, speech: Speech, [href, to]: readonly Value[], at: number): Code {
   if (!href) return p.refuse(DUORYN.unfinished(), at)
   if (!speech.translated) return p.value(href)
-  if (href.op === 'text' && (!to || to.op === 'text'))
-    return inText(
-      p,
-      speech.languages.map(({ code }) => speech.link(href.value, to?.value, code)),
-    )
+  if (href.op === 'text' && (!to || to.op === 'text')) {
+    const links = (secure: boolean): string[] =>
+      speech.languages.map(({ code }) => speech.link(href.value, to?.value, code, secure))
+    const all = links(false)
+    if (!speech.behindProxy || String(all) === String(links(true))) return inText(p, all)
+  }
+  if (speech.behindProxy) return p.refuse(DUORYN.linkBehindProxy(), at)
   const link = (code: Code): Code => {
     if (code.type.is === 'nothing') return code
     if (missing(code.type)) {

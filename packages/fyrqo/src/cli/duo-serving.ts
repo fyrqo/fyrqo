@@ -7,6 +7,7 @@ import { isRecord } from '#config/guards'
 import type { TrailingSlash } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
 import type { I18nOptions } from '#spec'
+import type { Trusted } from './duo-limits.ts'
 import { type Notes, notesOf } from './duo-notes.ts'
 import { fits, hasNoCheck } from './validator-duoryn.ts'
 
@@ -72,6 +73,13 @@ function packsOf(compression: unknown): Packs | string | undefined {
   return { types: source, least: typeof minBytes === 'number' ? minBytes : COMPRESS_MIN_BYTES }
 }
 
+/** What a proxy is believed. */
+const trustedIn = ({ trustProxy, forwardedHeaders, forwardedHost }: Trusted): Trusted => ({
+  ...(trustProxy === undefined ? {} : { trustProxy }),
+  ...(forwardedHeaders === undefined ? {} : { forwardedHeaders }),
+  ...(forwardedHost === undefined ? {} : { forwardedHost }),
+})
+
 /** What the program does of these options, and those that it can't follow: they do something with every request or answer. */
 export function servingOf(options: object | undefined): {
   around: string[]
@@ -80,6 +88,8 @@ export function servingOf(options: object | undefined): {
   profiled: boolean
   /** What it notes of its requests: `requestId()`, `logs()`, `metrics()`, `telemetry()` and `profile.slow`. */
   notes: Notes | undefined
+  /** What it believes a proxy. */
+  trust: Trusted
 } {
   const set = new Map(setIn(options))
   const around = [...set.keys()].filter((name) => !OF_PROCESS.has(name))
@@ -94,6 +104,7 @@ export function servingOf(options: object | undefined): {
     packs: typeof packs === 'object' ? packs : undefined,
     profiled: profile !== undefined,
     notes: notesOf(Object.fromEntries(set)),
+    trust: trustedIn(Object.fromEntries(set)),
   }
 }
 

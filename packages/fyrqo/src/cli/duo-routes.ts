@@ -13,7 +13,7 @@ import { ACTION, ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
-import { limitsOf, type ServedLimits } from './duo-limits.ts'
+import { limitsOf, type ServedLimits, type Trusted } from './duo-limits.ts'
 import type { Notes } from './duo-notes.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
@@ -307,6 +307,8 @@ export interface DuoRoutes {
   profiled: boolean
   /** What the program notes of its requests: `requestId()` and `logs()`. */
   notes: Notes | undefined
+  /** What a proxy is believed. */
+  trust: Trusted
   /** A query that does not fit the `search` of its route is refused. */
   refusesSearch: boolean
   /** `api.version`: the rule, and the endpoints that the program may answer by it. */
@@ -321,7 +323,7 @@ export interface DuoRoutes {
 
 /** Reads the app for a server in Duoryn: `may` compile, and `stays` are the routes that are JavaScript already now. */
 export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
-  const { around: server, packs, profiled, notes } = servingOf(app.serveOptions)
+  const { around: server, packs, profiled, notes, trust } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
   const limits = around.length ? undefined : limitsOf(config, app.routes, app.options ?? {})
   const may: ServedRoute[] = []
@@ -378,6 +380,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     packs,
     profiled,
     notes,
+    trust,
     versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
     made: app.options?.i18n?.routing !== 'domain',

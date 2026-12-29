@@ -1,6 +1,7 @@
 /** What the main of a server in Duoryn does around the code of its routes: the hooks of the app, and `ctx.requestId`. */
 import {
   type AfterHook,
+  asksSite,
   type EndpointInput,
   HALF,
   type HookList,
@@ -40,7 +41,7 @@ export const asksFor = (
   body: code.includes('askedBody('),
   id: /\b_ctx\.id\b/.test(code),
   route: /\b_ctx\.route\b/.test(code),
-  site: /\basked(Host|Href|Port)\(/.test(code),
+  site: asksSite(code),
 })
 
 const NONE = 'None<Answer>()'

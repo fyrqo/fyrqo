@@ -327,7 +327,7 @@ fn slashHref(link: Text) -> Text {
 
 /// The link of a page that says which of its two addresses counts. `own`: the page has one itself.
 fn canonicalLink(asked: Asked, own: Bool) -> Text uses net {
-    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml("http://" + askedHost() + asked.path + askedSearch()) + "\">" }
+    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(asked.site + asked.path + askedSearch()) + "\">" }
 }
 
 // Routes
@@ -635,11 +635,11 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 // Requests and answers
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
-/// when the app asks for them. `place`: `ctx.path`, where the route was found.
-record Asked { path: Text, place: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
+/// when the app asks for them. `place`: `ctx.path`, where the route was found. `site`: `ctx.url.origin`, when somebody asks.
+record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, place: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
+    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
 }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
@@ -789,12 +789,24 @@ fn isSite(host: Text) -> Bool {
     return isHost(host.slice(0, colon)) && isNumber(port, 65535) && port != "80"
 }
 
+/// Where a request without a proxy was sent, or "" where only the JavaScript can say it.
+fn ownSite() -> Text uses net {
+    let host = requestHeader("host")
+    return if isSite(host) { "http://" + host } else { "" }
+}
+
+/// `host` of an origin.
+fn hostIn(site: Text) -> Text { return site.slice(min(site.len, site.indexOf("//") + 2)) }
+
 /// `ctx.url.host`
-fn askedHost() -> Text uses net { return requestHeader("host") }
+fn askedHost(asked: Asked) -> Text { return hostIn(asked.site) }
+
+/// `ctx.url.protocol`
+fn askedProtocol(asked: Asked) -> Text { return if asked.site.startsWith("https:") { "https:" } else { "http:" } }
 
 /// `ctx.url.port`
-fn askedPort() -> Text uses net {
-    let host = askedHost()
+fn askedPort(asked: Asked) -> Text {
+    let host = askedHost(asked)
     let colon = host.indexOf(":")
     return if colon == host.len { "" } else { host.slice(colon + 1) }
 }
@@ -802,7 +814,7 @@ fn askedPort() -> Text uses net {
 /// `ctx.url.href`
 fn askedHref(asked: Asked) -> Text uses net {
     let search = askedSearch()
-    return "http://" + askedHost() + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
+    return asked.site + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
 }
 
 /// `ctx.params` as JSON.

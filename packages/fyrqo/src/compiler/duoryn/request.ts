@@ -43,16 +43,20 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
-/** What the address of a request is made of besides its path. The server takes no HTTPS itself. */
+/** What the address of a request is made of besides its path. */
 const ADDRESS = {
-  search: 'askedSearch()',
-  href: `askedHref(${REQUEST})`,
-  origin: '("http://" + askedHost())',
-  protocol: '"http:"',
-  host: 'askedHost()',
-  hostname: 'askedHost().split(":")[0]',
-  port: 'askedPort()',
+  search: () => 'askedSearch()',
+  href: (of: string) => `askedHref(${of})`,
+  origin: (of: string) => `${of}.site`,
+  protocol: (of: string) => `askedProtocol(${of})`,
+  host: (of: string) => `askedHost(${of})`,
+  hostname: (of: string) => `askedHost(${of}).split(":")[0]`,
+  port: (of: string) => `askedPort(${of})`,
 } as const
+
+/** Whether some code asks where a request was sent: the main has to find that then. */
+export const asksSite = (code: string): boolean =>
+  /\basked(?:Host|Href|Port|Protocol)\(|\.site\b/.test(code)
 
 /** What the record of a request has under the same name. */
 const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
@@ -75,7 +79,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   }
   if (part === 'url') return { code: REQUEST, type: URL }
   if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
-  if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
+  if (isAddress(part)) return { code: ADDRESS[part](REQUEST), type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
@@ -96,12 +100,11 @@ export function requested(p: Printer, of: Of<'request'>): Code {
 export function addressPart(p: Printer, on: Code, name: string): Code {
   if (name === 'pathname') return { code: `${on.code}.path`, type: TEXT }
   if (name === 'searchParams') return { code: on.code, type: SEARCH }
-  if (name === 'href') return { code: hrefOf(on), type: TEXT }
   if (!isAddress(name)) return p.refuse(DUORYN.method(name))
-  return { code: p.after(on.code, ADDRESS[name]), type: TEXT }
+  return { code: ADDRESS[name](on.code), type: TEXT }
 }
 
-export const hrefOf = ({ code }: Code): string => `askedHref(${code})`
+export const hrefOf = ({ code }: Code): string => ADDRESS.href(code)
 
 /** `get()`, `has()` and `getAll()` of a `searchParams` in a variable. */
 export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {

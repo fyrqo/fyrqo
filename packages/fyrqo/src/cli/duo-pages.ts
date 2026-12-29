@@ -384,7 +384,7 @@ export function pageCode(
       case 'text':
         return kept(piece.text)
       case 'languages':
-        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame.heads)}, ${frame.slashes === 'always'})`
+        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), asked.site, askedProtocol(asked), ${canonical(frame.heads)}, ${frame.slashes === 'always'})`
       case 'canonical':
         return `canonicalLink(asked, ${canonical(frame.heads)})`
       case 'preferences':

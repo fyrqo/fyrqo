@@ -436,7 +436,7 @@ fn inLanguage(l: Languages, answer: Answer, asked: Asked, ofHook: Bool) -> Answe
     var out = answer
     let location = leadsTo(answer)
     if location.startsWith("/") {
-        let to = linkIn(l, location, asked.lang, asked.lang, "http:", false)
+        let to = linkIn(l, location, asked.lang, asked.lang, askedProtocol(asked), false)
         let same = ofHook && (asked.method == "GET" || asked.method == "HEAD") && pageOf(to) == pageOf(asked.path)
         if !same { out.values[headerAt(answer, "location")] = to.asBytes() }
     }

@@ -22,6 +22,17 @@ const TRACED: readonly (readonly [string, RequestInit?])[] = [
   [`/api/hello?${'q'.repeat(3000)}`, { headers: { 'user-agent': 'x"'.repeat(1500) } }],
   [`/${'long'.repeat(700)}`],
   ['/about', { headers: { 'user-agent': `é "${'x'.repeat(600)}"` } }],
+  // A proxy that takes HTTPS: the span has the visitor, and the address of the proxy's own request.
+  [
+    '/api/hello',
+    {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'shop.example',
+        'x-forwarded-for': '192.0.2.7',
+      },
+    },
+  ],
 ]
 
 interface Attribute {
@@ -111,7 +122,7 @@ for (const beside of ['ts', 'rust'] as const)
         app = bothServers(`duoryn-traces-${beside}`, LOG_FILES, beside)
         let builds = 0
         const config = () =>
-          `plugins: [logs(), profile({ slow: 0.0001 }), telemetry({ endpoint: '${to.url}/${names[builds++]}', interval: 200 })]`
+          `server: { trustProxy: 1, forwardedHost: true }, plugins: [logs(), profile({ slow: 0.0001 }), telemetry({ endpoint: '${to.url}/${names[builds++]}', interval: 200 })]`
         both = await app.serve('traces', config)
         for (const [path, init] of TRACED)
           for (const name of names) await got(both[name], path, init)

@@ -108,7 +108,7 @@ export const languageCode = (
 /// What the address of a request and its reader say of its language.
 private fn spokenAt(path: Text) -> Spoken uses net {
     let search = askedSearch()
-    let here = languageNamed(${LANGUAGES}, path, requestHeader("host"), search)
+    let here = languageNamed(${LANGUAGES}, path, ${o.routing === 'domain' ? 'hostIn(askedSite())' : 'requestHeader("host")'}, search)
     if here.how != "" { return here }
     return languageAsked(${LANGUAGES}, here.path, search, askedCookie(${LANGUAGES}.cookie).getOr(""), requestHeader("accept-language"), requestHeader("user-agent"), ${redirectStatus(o)})
 }

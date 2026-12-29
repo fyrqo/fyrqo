@@ -12,7 +12,6 @@ import {
 } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import type { ServeOptions } from '#serve'
-import type { Trusted } from './duo-limits.ts'
 
 /** What the program notes. */
 export interface Notes {
@@ -26,21 +25,11 @@ export interface Notes {
   readonly slow: boolean
   /** It has a span for each answer (`telemetry()`), which its starter sends with the counts. */
   readonly traces: boolean
-  /** How it finds who asks. */
-  readonly trust: Trusted
 }
 
 /** What `requestId()`, `logs()`, `metrics()`, `telemetry()` and `profile.slow` ask of the program, or nothing. */
 export function notesOf(options: Readonly<Record<string, unknown>> = {}): Notes | undefined {
-  const {
-    requestId,
-    logs,
-    metrics,
-    profile,
-    telemetry,
-    trustProxy,
-    forwardedHeaders,
-  }: ServeOptions = options
+  const { requestId, logs, metrics, profile, telemetry }: ServeOptions = options
   const slow = isRecord(profile) && 'slow' in profile && profile.slow !== undefined
   if (!requestId && !logs && !metrics && !slow && !telemetry) return undefined
   const header = isRecord(requestId) ? requestId.header : undefined
@@ -52,10 +41,6 @@ export function notesOf(options: Readonly<Record<string, unknown>> = {}): Notes 
     counts: Boolean(metrics || telemetry),
     slow,
     traces: Boolean(telemetry),
-    trust: {
-      ...(trustProxy === undefined ? {} : { trustProxy }),
-      ...(forwardedHeaders === undefined ? {} : { forwardedHeaders }),
-    },
   }
 }
 

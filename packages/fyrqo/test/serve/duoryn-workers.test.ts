@@ -89,7 +89,7 @@ test('it hears what the log has', () => {
   expect(own).toEndWith('\nemail')
 })
 
-test('it hears what is slow and what is traced', () => {
+test('it hears what is slow and what is traced', async () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same.
   expect(frontSlow({ profile: true })).toBe(0)
   const own = { profile: { slow: 1.5 } }
@@ -97,8 +97,9 @@ test('it hears what is slow and what is traced', () => {
   // The names that stay out of a slow line come without a log too.
   expect(frontLog(own)).toStartWith('\ntoken\n')
   expect(frontTelemetry({}, '')).toBeUndefined()
-  const [mark = '', sample] =
-    frontTelemetry({ telemetry: { sample: 0.25 } }, '')?.told.split('\n') ?? []
+  const traced = frontTelemetry({ telemetry: { sample: 0.25 } }, '')
+  const [mark = '', sample] = traced?.told.split('\n') ?? []
+  await traced?.stop(0)
   expect([mark.length, sample]).toEqual([37, '250000'])
 })
 

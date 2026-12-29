@@ -378,8 +378,20 @@ export class Exporter {
         )
       } else left -= batch.length
     }
-    const m = withMetrics ? await this.o.metrics?.() : undefined
+    const m = withMetrics ? await this.counts() : undefined
     if (m) await this.post('/v1/metrics', this.metricsBody(m))
+  }
+
+  /** What has been counted. Where that can't be read, the spans still go out, and the process goes on. */
+  private async counts(): Promise<
+    Awaited<ReturnType<NonNullable<ExporterOptions['metrics']>>> | undefined
+  > {
+    try {
+      return await this.o.metrics?.()
+    } catch (e) {
+      this.say('/v1/metrics', '[fyrqo] telemetry: the metrics could not be read:', e)
+      return undefined
+    }
   }
 
   private start(withMetrics: boolean): Promise<void> {

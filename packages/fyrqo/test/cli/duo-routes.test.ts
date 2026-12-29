@@ -65,6 +65,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       packs: undefined,
       profiled: false,
       notes: undefined,
+      trust: {},
       versions: undefined,
       asked: [[]],
     })
@@ -116,8 +117,8 @@ describe('the routes that a server in Duoryn may answer', () => {
       trustProxy: 2,
     }
     const kinds = { lines: true, counts: true, slow: true, traces: true }
-    const notes = { id: 'x-trace', ...kinds, trust: { trustProxy: 2 } }
-    expect(await said({ serveOptions: all })).toMatchObject({ around: [], notes, files: true })
+    const told = { notes: { id: 'x-trace', ...kinds }, trust: { trustProxy: 2 } }
+    expect(await said({ serveOptions: all })).toMatchObject({ around: [], ...told, files: true })
     // The collector gets the counts too.
     const traced = await said({ serveOptions: { telemetry: true } })
     expect(traced.notes).toMatchObject({ lines: false, counts: true, slow: false, traces: true })
