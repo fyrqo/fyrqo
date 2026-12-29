@@ -67,17 +67,15 @@ export function requestIdOf(request: Request, platform: unknown): string {
   return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
 }
 
+/** What a plain HTML `<form>` can send, and a body without a type. Whatever follows the `;` says nothing of that. */
+const FORM_TYPE =
+  /^\s*(?:application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)?\s*(?:;|$)/i
+
 /** A request a plain HTML `<form>` could send from another site. */
 export function isForm(request: Request): boolean {
-  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
-    return false
-  const type = (sentHeader(request, 'content-type') ?? '').split(';')[0]?.trim().toLowerCase()
-  return (
-    !type ||
-    type === 'application/x-www-form-urlencoded' ||
-    type === 'multipart/form-data' ||
-    type === 'text/plain'
-  )
+  const { method } = request
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false
+  return FORM_TYPE.test(sentHeader(request, 'content-type') ?? '')
 }
 
 let toldHttps = false

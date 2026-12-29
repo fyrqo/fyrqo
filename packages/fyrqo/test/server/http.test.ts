@@ -244,6 +244,48 @@ describe('cross-site form submissions (CSRF)', () => {
     expect(posted).toEqual([])
   })
 
+  test('what a form can send is told by its type, however that is written', async () => {
+    const refused = async (type: string | undefined): Promise<boolean> => {
+      const request = new Request('http://x/api/delete', {
+        method: 'POST',
+        headers: { origin: 'https://evil.example' },
+        body: new Uint8Array([1]),
+      })
+      if (type !== undefined) request.headers.set('content-type', type)
+      return (await handler(request)).status === 403
+    }
+    expect(await refused(undefined)).toBe(true)
+    const names = [
+      'application/x-www-form-urlencoded',
+      'multipart/form-data',
+      'text/plain',
+      'application/json',
+      'text/plainer',
+      'x-text/plain',
+      'text/html',
+      '',
+    ]
+    const ways = [
+      (t: string) => t,
+      (t: string) => t.toUpperCase(),
+      (t: string) => `${t};charset=utf-8`,
+      (t: string) => `${t} \t; charset=utf-8`,
+      (t: string) => `${t};`,
+      (t: string) => `${t}, application/json`,
+      (t: string) => `application/json; a="${t}"`,
+    ]
+    for (const name of names)
+      for (const way of ways) {
+        const type = way(name)
+        const bare = type.split(';')[0]?.trim().toLowerCase() ?? ''
+        expect([type, await refused(type)]).toEqual([
+          type,
+          names.slice(0, 3).includes(bare) || bare === '',
+        ])
+      }
+    posted.length = 0
+  })
+
   test('same site, trusted origins, JSON APIs and server-to-server calls go through', async () => {
     expect((await post('/form', { ...form, origin: 'http://x' })).status).toBe(303)
     expect((await post('/form', { ...form, 'sec-fetch-site': 'same-origin' })).status).toBe(303)
