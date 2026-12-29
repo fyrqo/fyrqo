@@ -1,0 +1,67 @@
+/// The session of a visitor (`server/session.ts`), read from their cookie. What has to be written, looked up elsewhere or said
+/// to be wrong is the JavaScript's: it gets every request with a cookie that is not simply good.
+use crypto
+use utf16
+use server
+
+const SESSION_SECRET_LENGTH = 32
+
+/// The keys made of the secrets in the variable `name`. None when one of them can't be used, as none is then.
+fn sessionKeys(name: Text) -> List<Bytes> uses env {
+    var keys = emptyList<Bytes>()
+    for part in environment(name).getOr("").split(",") {
+        let secret = part.trim()
+        if secret == "" { continue }
+        if utf16Units(secret).len < SESSION_SECRET_LENGTH { return emptyList<Bytes>() }
+        match hkdfSha256(secret.asBytes(), "fyrqo/session".asBytes(), "aes-256-gcm", 32) {
+            Ok(key) { keys.push(key) }
+            Err(_reason) { return emptyList<Bytes>() }
+        }
+    }
+    return keys
+}
+
+/// The session of the request, or none where the JavaScript has to look. `fresh`: for how many seconds after it was written
+/// a cookie is not written again.
+fn visitOf(keys: List<Bytes>, cookie: Text, maxAge: Float, fresh: Float) -> Option<Visit> uses clock, net {
+    if keys.len == 0 { return None }
+    let sent = askedCookie(cookie).getOr("")
+    if sent == "" { return Some(newVisit()) }
+    if !sent.startsWith("v1.") { return None }
+    let sealed = fromBase64Url(sent.slice(3)).getOr(bytes(0))
+    if sealed.len < 28 { return None }
+    for key in keys {
+        // 2: AES-256-GCM.
+        match openBytes(2, key, sealed.take(12), cookie.asBytes(), sealed.slice(12, sealed.len)) {
+            Ok(plain) { return visitIn(plain, maxAge, fresh) }
+            Err(_other) { }
+        }
+    }
+    return None
+}
+
+private fn visitIn(plain: Bytes, maxAge: Float, fresh: Float) -> Option<Visit> uses clock {
+    let now = toFloat(unixMillis() / 1000)
+    match readJson(plain).getOr(Json.Missing) {
+        Fields(names, values) {
+            // Whether the sessions of an owner were ended is known elsewhere.
+            if names.contains("o") { return None }
+            let made = seconds(fieldOf(names, values, "c")).getOr(0.0)
+            let seen = seconds(fieldOf(names, values, "a")).getOr(0.0)
+            if now - made >= maxAge || now - seen >= fresh { return None }
+            let signedIn = seconds(fieldOf(names, values, "r"))
+            match fieldOf(names, values, "i") {
+                Word(id) {
+                    match fieldOf(names, values, "d") {
+                        Fields(own, data) { return Some(Visit { known: true, id: id, names: own, values: data, signedIn: signedIn }) }
+                        else { return None }
+                    }
+                }
+                else { return None }
+            }
+        }
+        else { return None }
+    }
+}
+
+private fn seconds(value: Json) -> Option<Float> { return match value { Number(at) { Some(at) } else { None<Float>() } } }

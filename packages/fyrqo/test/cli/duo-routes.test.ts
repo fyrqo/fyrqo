@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { CSP_NONCE_SOURCE } from '#config/defaults'
+import { CSP_NONCE_SOURCE, SESSION_COOKIE, SESSION_MAX_AGE } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { RouteDef } from '#router'
 import { pathRules, type Rules } from '#router/rules'
@@ -51,8 +51,20 @@ describe('the routes that a server in Duoryn may answer', () => {
       hooks: undefined,
       told: false,
       begins: false,
+      session: undefined,
       asked: [[]],
     })
+  })
+
+  test('sessions in their cookies, with the defaults, and none with a store', async () => {
+    const cookies = await said({ options: { session: { idle: 60 } } })
+    expect(cookies).toMatchObject({
+      around: [],
+      may: ['/a'],
+      session: { idle: 60, maxAge: SESSION_MAX_AGE, cookie: SESSION_COOKIE },
+    })
+    const stored = await said({ options: { session: { store: 'kv' } } })
+    expect(stored).toMatchObject({ around: ['`session.store`'], may: [] })
   })
 
   test('none when something of the app runs around every request', async () => {

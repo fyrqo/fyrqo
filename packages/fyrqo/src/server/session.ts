@@ -24,6 +24,7 @@ import {
   SESSION_SECRET_ENV,
   SESSION_STORE,
 } from '#config/defaults'
+import { SESSION_SECRET_LENGTH } from '#config/defaults-sessions'
 import { hasMethods, isRecord } from '#config/guards'
 import { readLate } from '#config/read-late'
 import { base64url, unbase64url } from '#config/text'
@@ -306,11 +307,11 @@ function parseKeys(raw: string, env: string, dev: boolean): readonly string[] | 
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  if (secrets.some((s) => s.length < 32))
-    return `[fyrqo] ${env}: each session key needs at least 32 characters`
+  if (secrets.some((s) => s.length < SESSION_SECRET_LENGTH))
+    return `[fyrqo] ${env}: each session key needs at least ${SESSION_SECRET_LENGTH} characters`
   if (secrets.length > 0) return secrets
   if (!dev)
-    return `[fyrqo] sessions need keys: set ${env} (32+ random characters; comma-separated to rotate)`
+    return `[fyrqo] sessions need keys: set ${env} (${SESSION_SECRET_LENGTH}+ random characters; comma-separated to rotate)`
   if (!devSecret) {
     devSecret = newId() + newId()
     console.warn(

@@ -806,6 +806,7 @@ These can't be changed, and this is why.
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
 | `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SESSION_SECRET_LENGTH` | `32` | A shorter one could be guessed. It is what the docs of SESSION_SECRET ask for. |
 | `SESSION_OWNER_PREFIX` | `"fyrqo:session-owner:"` | Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys. |
 | `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
 | `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |

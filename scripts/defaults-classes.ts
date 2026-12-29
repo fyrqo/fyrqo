@@ -309,6 +309,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),
+  SESSION_SECRET_LENGTH: fixed(
+    'A shorter one could be guessed. It is what the docs of SESSION_SECRET ask for.',
+  ),
   SESSION_OWNER_PREFIX: fixed(
     "Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys.",
   ),

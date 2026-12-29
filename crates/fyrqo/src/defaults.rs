@@ -612,6 +612,7 @@ pub const SESSION_MAX_AGE: u64 = 86_400;
 pub const SESSION_OWNER_LENGTH: u64 = 256;
 pub const SESSION_OWNER_PREFIX: &str = "fyrqo:session-owner:";
 pub const SESSION_SECRET_ENV: &str = "SESSION_SECRET";
+pub const SESSION_SECRET_LENGTH: u64 = 32;
 pub const SESSION_STORE: &str = "cookie";
 pub const SHARED_RUN_SILENCE: u64 = 3_000;
 pub const SHARED_RUN_TIMEOUT: u64 = 30_000;

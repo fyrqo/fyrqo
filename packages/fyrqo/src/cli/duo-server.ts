@@ -20,6 +20,7 @@ import {
   listText,
   NO_SERVER,
   NUMBER,
+  number,
   type PageFile,
   type Pages,
   PLAIN,
@@ -82,7 +83,7 @@ import {
   STATE,
 } from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
-import type { ServedIslands, ServedRoute } from './duo-routes.ts'
+import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
 import { runner } from './duo-runner.ts'
 import { duoFile } from './duo-types.ts'
@@ -198,6 +199,8 @@ export interface MainParts {
   readonly told?: boolean
   /** The app has `init`, which its JavaScript runs: nothing of the app answers before. */
   readonly begins?: boolean
+  /** The app's sessions. */
+  readonly session?: SessionConfig | undefined
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -475,6 +478,14 @@ const hooksByRoute = (
     }),
   )
 
+/** The constant of the main with the keys of the sessions. */
+const SESSION_KEYS = 'SESSION_KEYS'
+
+/** Reads the session of the request. The JavaScript gets the request when it has to look, and writes a cookie anew. */
+const visitCode = ({ cookie, maxAge, idle }: SessionConfig): string => `    var asked = came
+    match visitOf(${SESSION_KEYS}, ${text(cookie)}, ${number(maxAge)}, ${number(Math.floor(idle / 4))}) { Some(visit) { asked.visit = visit } None { return inTurn(request) } }
+`
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks }: Pick<ServerText, 'code' | 'modules' | 'endpoints' | 'hooks'>,
@@ -513,7 +524,7 @@ use server
 use pass
 use files
 use gate
-${[...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${[...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
@@ -524,7 +535,7 @@ private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.
 /// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
@@ -552,9 +563,9 @@ ${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.r
 ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
-private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
+private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
     if !isMine(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request) }
-${paged ? '    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request) }\n' : ''}    var slow = TARGET > 0 && isSlow(route)
+${parts.session ? visitCode(parts.session) : ''}${paged ? '    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request) }\n' : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
@@ -576,7 +587,7 @@ fn answer(request: Request) -> Response uses ${uses} {
 ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND || (isForm(request.method) && (request.body.len > 0 || mayCross())) { return inTurn(request) }
     let place = PLACES.getOr(sent, -1)
-    if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>(), id: "", route: "" }, request) }
+    if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
     let path = webPath(sent)
     if withoutSlash(path).isSome() { return inTurn(request) }
     match matchPath(ROUTES, path) {
@@ -584,13 +595,13 @@ ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) {
         Ok(found) {
             match found {
                 None { return inTurn(request) }
-                Some(at) { return routed(at.route, Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params, id: "", route: "" }, request) }
+                Some(at) { return routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) }
             }
         }
     }
 }
 
-${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : [])], parts.begins)}
+${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : []), ...(parts.session ? [SESSION_KEYS] : [])], parts.begins)}
 `
 }
 
@@ -677,6 +688,7 @@ export async function buildDuoServer(
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
+        session: parts.session !== undefined,
         schemas: (file, method) => {
           const route = tried.find((one) => one.file === file && !one.page)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]
@@ -702,6 +714,7 @@ export async function buildDuoServer(
       'gate.duo': part('gate.duo'),
       'calls.duo': part('calls.duo'),
       'islands.duo': part('islands.duo'),
+      'session.duo': part('session.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

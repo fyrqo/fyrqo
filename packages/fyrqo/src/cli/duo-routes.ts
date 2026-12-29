@@ -5,9 +5,10 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
+import { SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { RouteDef } from '#router'
-import type { App, AppOptions } from '#server'
+import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
@@ -164,12 +165,19 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
     (name) => `${code(name)} in ${code(HOOKS)}`,
   )
   const { api, ...rest } = app.options ?? {}
-  const options = others(rest, new Set([...QUIET, 'headers']))
+  const options = others(rest, new Set([...QUIET, 'headers', 'session']))
+  if (rest.session && !readable(rest.session)) options.push('session.store')
   if (api?.version) options.push('api.version')
   if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
   return [...files, ...own, ...options.map(code)]
 }
+
+/** The settings of sessions with the defaults. */
+export type SessionConfig = ReturnType<typeof sessionsCode.config>
+
+/** Whether the program can read these sessions: those of a store are elsewhere. */
+const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store === 'cookie'
 
 /** What of the server does something with every request or answer, files included. */
 const aroundServer = (app: BuiltRoutes): string[] =>
@@ -284,6 +292,8 @@ export function duoRoutes(
   told: boolean
   /** It has `init`, which runs before the first answer. */
   begins: boolean
+  /** Its sessions, which are in their cookies. */
+  session: SessionConfig | undefined
 } {
   const server = aroundServer(app)
   const around = [...aroundApp(config, app), ...server]
@@ -314,6 +324,7 @@ export function duoRoutes(
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
+    session: app.options?.session && sessionsCode.config(app.options.session, false),
     files: server.length === 0,
     islands: app.manifest && {
       urls: app.manifest.islands,

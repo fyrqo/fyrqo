@@ -33,6 +33,8 @@ export interface Asks {
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
   readonly schemas?: SchemasOf | undefined
+  /** The app has sessions, which the program can read. */
+  readonly session?: boolean
   /** The app's `src/hooks.ts`. */
   readonly hooks?: HookFile | undefined
   /** What a request is asked on its way to a route, by the route's file: that of its layouts, the outermost first, and its own. */

@@ -2,7 +2,7 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
-import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
+import { ANSWER_INIT, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
@@ -134,6 +134,15 @@ export const DUORYN = {
     () =>
       'Some servers and answers are for JavaScript alone, which then runs the endpoint once more. After a call that changes something it can not, so such a call has to be the last one here, and its JSON can only be passed on.',
   ),
+  session: refusedElsewhere(
+    '`ctx.session` in an app without sessions, or outside of an endpoint',
+    () => 'The app has no `sessions()` in its plugins.',
+  ),
+  sessionType: refusedElsewhere(
+    'a value of the session that has no type',
+    (name: string) =>
+      `Nothing says what \`session.get('${name}')\` is. Say it once for the app: \`declare module 'fyrqo/router' { interface SessionData { ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`}: string } }\`.`,
+  ),
   callsPerHost: refusedElsewhere(
     'calls to other servers with `server.fetch.connectionsPerHost`',
     () =>
@@ -173,6 +182,7 @@ export const DUORYN = {
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
+  setSession: SET_SESSION,
   cookieAgain: refused(
     'reading a cookie after it was set',
     inEndpoint(

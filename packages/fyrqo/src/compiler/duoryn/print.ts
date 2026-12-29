@@ -118,6 +118,8 @@ export interface Around {
   readonly locals?: Locals | undefined
   /** Notes that the code reads this field of them as given. */
   needs?(name: string): void
+  /** The values of `ctx.session`, in an app with sessions (`SessionData`). */
+  readonly session?: Type | undefined
   /** What a function of a server has besides, which may call others. */
   readonly outside?: Outside | undefined
 }
@@ -127,6 +129,8 @@ export interface Outside {
   late(at: number): boolean
   /** The function that makes a `type` of the text of JSON, or an error where it is another one. */
   reader(type: Type, at: number): string
+  /** The same of JSON that was read. */
+  picker(type: Type, at: number): string
 }
 
 /** A value that is always missing is no value in Duoryn: this stands in where one is needed. */

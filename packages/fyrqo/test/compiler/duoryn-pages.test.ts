@@ -4,7 +4,7 @@
  */
 import { afterAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { duorynServer } from '../../src/compiler/duoryn/serve.ts'
 import type { Asks } from '../../src/compiler/duoryn/server-text.ts'
 import { typedApp } from '../cli/fixtures/app.ts'
 

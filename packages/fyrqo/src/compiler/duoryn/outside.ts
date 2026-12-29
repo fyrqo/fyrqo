@@ -111,9 +111,15 @@ export type Deed =
 
 const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
+/** What of a session may be something that only the JavaScript can give. */
+const ONLY_SOME: ReadonlySet<unknown> = new Set(['session', 'sessionId'])
+
 export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
   if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
   if (op === 'fetch') return ASKS.has(String(Reflect.get(form, 'method'))) ? 'asks' : 'sends'
-  return op === 'received' && Reflect.get(form, 'part') === 'json' ? 'reads' : undefined
+  const part: unknown = Reflect.get(form, 'part')
+  if (op === 'request' && part === 'sessionAge') return 'looks'
+  const reads = op === 'received' ? part === 'json' : op === 'request' && ONLY_SOME.has(part)
+  return reads ? 'reads' : undefined
 }

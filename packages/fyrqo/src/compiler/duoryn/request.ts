@@ -10,6 +10,7 @@ import { json } from './json.ts'
 import { text } from './names.ts'
 import type { Code, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
+import { isSession, ofSession } from './session.ts'
 import { numeric, type Of } from './values.ts'
 
 /** The parameter of a compiled endpoint with its request. */
@@ -43,6 +44,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'local') return localRead(p, name, at)
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
+  if (isSession(part)) return ofSession(p, part, name, at)
   if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
@@ -108,20 +110,22 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
 }
 
 /**
- * Whether the form reads or sets a cookie or sets a header, which its answers have to know of. One that reads a cookie after it was set would get the new value, for which
+ * Whether the form reads the session, reads or sets a cookie, or sets a header, which its answers have to know of. One that reads a cookie after it was set would get the new value, for which
  * the program has no place: such an endpoint has no form.
  */
 export function changesAnswers(p: Printer, form: unknown): boolean {
   const read: { name: string; at: number; loop: boolean }[] = []
   const set: { name: string; at: number; loop: boolean; inside: Set<number> }[] = []
   let headers = false
+  let session = false
   const walk = (of: unknown, loop: boolean): void => {
     if (typeof of !== 'object' || of === null) return
     const [op, name, at] = [Reflect.get(of, 'op'), Reflect.get(of, 'name'), Reflect.get(of, 'at')]
     if (op === 'setHeader') headers = true
     const known = typeof name === 'string' && typeof at === 'number'
-    if (known && op === 'request' && Reflect.get(of, 'part') === 'cookie')
-      read.push({ name, at, loop })
+    const part: unknown = op === 'request' ? Reflect.get(of, 'part') : undefined
+    if (known && part === 'cookie') read.push({ name, at, loop })
+    if (isSession(part)) session = true
     const before = read.length
     const inner = loop || op === 'loop' || op === 'while' || op === 'each'
     for (const child of Object.values(of)) walk(child, inner)
@@ -133,7 +137,7 @@ export function changesAnswers(p: Printer, form: unknown): boolean {
     for (const r of read)
       if (r.name === s.name && ((r.loop && s.loop) || (r.at > s.at && !s.inside.has(r.at))))
         p.refuse(DUORYN.cookieAgain(s.name), r.at)
-  return headers || read.length + set.length > 0
+  return headers || session || read.length + set.length > 0
 }
 
 /** Statuses whose answers have no body, which `Response` refuses in JavaScript. */

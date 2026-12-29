@@ -35,6 +35,7 @@ const HOLDERS: ReadonlySet<string> = new Set([
   'response',
   'response.headers',
   'route',
+  'session',
   'url',
   'url.searchParams',
 ])
@@ -96,6 +97,8 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['request.method', 'method'],
   ['requestId', 'id'],
   ['route.id', 'route'],
+  ['session.id', 'sessionId'],
+  ['session.isNew', 'sessionNew'],
   ['response', 'response'],
   ['response.status', 'status'],
   ['response.ok', 'ok'],
@@ -124,6 +127,7 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
   ['request.headers.get', 'header'],
   ['cookies.get', 'cookie'],
   ['response.headers.get', 'sent'],
+  ['session.get', 'session'],
 ])
 
 /** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`, and `has` in the place of `get`. */
@@ -131,10 +135,14 @@ export function requestCall(e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope) ?? ''
   const part = NAMED.get(path.replace(/\.has$/, '.get'))
   const [name, more] = e.arguments
+  if (path === 'session.authAge' && !name)
+    return { op: 'request', part: 'sessionAge', name: '', at: e.start }
   if (!part || more || name?.type !== 'Literal' || typeof name.value !== 'string') return undefined
   const value: Value = { op: 'request', part, name: name.value, at: e.start }
   if (!path.endsWith('.has')) return value
   if (part === 'cookie') return undefined
+  // One that is there may be `null`.
+  if (part === 'session') return { ...value, part: 'sessionHas' }
   return { op: 'compare', operator: '!==', left: value, right: { op: 'null' }, at: e.start }
 }
 
@@ -152,6 +160,15 @@ export const SET_COOKIE = refused(
   ),
   () =>
     "Write the name and the options where the cookie is set, as texts, `true` and `false`: `cookies.set('theme', theme, { path: '/', maxAge: 3600 })`. Only the value and `maxAge` may be worked out, and `expires` has no form here.",
+)
+
+/** What changes the session. */
+export const SET_SESSION = refused(
+  'changing the session',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { set(name: string, value: string): void } }) => {\n  ctx.session.set('user', 'ada')\n  return json(1)\n}",
+  ),
+  () => 'The JavaScript writes sessions. Reading one has a form.',
 )
 
 /** Headers set on the context that a target with types has no form for. */
@@ -178,6 +195,8 @@ const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
 /** `ctx.cookies.set('theme', theme, { maxAge: 3600 })` and `ctx.cookies.delete('theme')`. */
 export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope)
+  if (/^session\.(set|delete|regenerate|destroy)$/.test(path ?? ''))
+    return em.fail(e, SET_SESSION())
   if (path !== 'cookies.set' && path !== 'cookies.delete') return undefined
   const deletes = path === 'cookies.delete'
   const [name, ...others] = e.arguments

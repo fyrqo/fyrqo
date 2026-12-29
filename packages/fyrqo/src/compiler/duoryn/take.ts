@@ -47,6 +47,7 @@ export function inSchemaOrder(type: Type, schema: unknown, root = schema): Type 
 export class Takers {
   private readonly names = new Map<string, string>()
   private readonly readers = new Map<string, string>()
+  private readonly pickers = new Map<string, string>()
   private readonly checks = new Map<string, string>()
   private readonly exacts = new Map<string, string>()
   readonly code: string[] = []
@@ -85,6 +86,23 @@ export class Takers {
       ? slowly
       : `match fromJson<${of}>(_t) { Ok(_v) { return Ok(_v) } Err(_other) { ${slowly} } }`
     this.code.push(`private fn ${name}(_t: Text) -> Result<${of}> { ${quick} }`)
+    return name
+  }
+
+  /**
+   * The name of the function that makes a `type` of JSON that was read and that nobody has checked. Where an object has
+   * other fields than the type, or in another order, the JavaScript goes on: it would show all of them.
+   */
+  picker(type: Type, at: number): string {
+    const known = this.pickers.get(this.key(type))
+    if (known) return known
+    const name = `pick_${this.pickers.size}`
+    this.pickers.set(this.key(type), name)
+    const [fits, take, exact] = [this.fits(type, at), this.taker(type, at), this.exact(type)]
+    const is = `${fits}(_x)${exact ? ` && ${exact}(_x)` : ''}`
+    this.code.push(
+      `private fn ${name}(_x: Json) -> Result<${typeCode(this.around, type)}> { return if ${is} { Ok(${take}(_x)) } else { Err(${text(HALF)}) } }`,
+    )
     return name
   }
 

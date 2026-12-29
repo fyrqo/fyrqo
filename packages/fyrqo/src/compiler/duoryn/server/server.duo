@@ -588,7 +588,27 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text }
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit }
+
+fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
+    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit() }
+}
+
+/// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
+record Visit { known: Bool, id: Text, names: List<Text>, values: List<Json>, signedIn: Option<Float> }
+
+fn newVisit() -> Visit { return Visit { known: false, id: "", names: emptyList<Text>(), values: emptyList<Json>(), signedIn: None } }
+
+/// `ctx.session.get(name)`
+fn visitValue(asked: Asked, name: Text) -> Json { return fieldOf(asked.visit.names, asked.visit.values, name) }
+
+/// `ctx.session.id`, of a visitor who has a session.
+fn visitId(asked: Asked) -> Json { return if asked.visit.known { Json.Word(asked.visit.id) } else { Json.Missing } }
+
+/// `ctx.session.authAge()`
+fn visitAge(asked: Asked) -> Option<Float> uses clock {
+    return match asked.visit.signedIn { Some(at) { Some(toFloat(unixMillis() / 1000) - at) } None { None<Float>() } }
+}
 
 /// `ctx.requestId`: a valid id that the header `name` brings, the trace of `traceparent`, or a new one.
 fn requestId(name: Text) -> Text uses net, random {

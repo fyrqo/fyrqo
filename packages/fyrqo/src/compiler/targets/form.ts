@@ -281,6 +281,12 @@ export type RequestPart =
   | 'id'
   /** `ctx.route.id` */
   | 'route'
+  /** `ctx.session.get(name)` and `has(name)`, `isNew`, `id` and `authAge()`. */
+  | 'session'
+  | 'sessionHas'
+  | 'sessionNew'
+  | 'sessionId'
+  | 'sessionAge'
   /** What an `after` hook asks of the answer: all of it, `status`, `ok`, or a header. */
   | 'response'
   | 'status'
