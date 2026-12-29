@@ -25,11 +25,10 @@ import { callsIn } from './deeds.ts'
 import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
-import { keptJson } from './kept.ts'
 import { change } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
-import { eachTogether } from './outside.ts'
+import { eachTogether, keptOutside } from './outside.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
@@ -358,7 +357,8 @@ function declared(
     return []
   }
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
-  const lines = changes ? undefined : keptJson(p, place.name, value, says)
+  const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
+  const lines = changes ? undefined : keptOutside(p, place.name, from, says)
   if (lines) return lines
   const isEmpty = value.op === 'null' || value.op === 'undefined'
   const isComponent =
@@ -400,7 +400,7 @@ function declared(
     return [`let ${own} = ${code.code}`]
   }
   const held = value.op === 'helper' || value.op === 'position'
-  if ((held || (code.from && isPlace(value))) && !changes && same(code.type, says)) {
+  if (held && !changes && same(code.type, says)) {
     p.hold(place.name, code)
     return p.units(place.name)
   }
@@ -467,7 +467,7 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   if (step.key !== undefined) return setPart(p, step, step.key, held)
   const assign = (code: string): string => `${held.code} = ${code}`
   if (step.adds && held.type.is === 'list') {
-    const code = p.fitted(p.inside(step.adds, held.type.of), held.type.of)
+    const code = p.fitted(p.value(step.adds, held.type.of), held.type.of)
     p.sets(place.name, code)
     return [`${held.code}.push(${code.code})`]
   }

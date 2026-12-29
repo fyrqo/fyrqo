@@ -104,6 +104,35 @@ const HELPERS = apart(
 }`,
       needs: ['js_flag', 'js_json', 'js_listed'],
     },
+    /** Goes on when the JSON that a record carries is there, and else leaves the request to the JavaScript. */
+    js_from_json: {
+      code: `private fn js_from_json(_t: Text) -> Result<Bool> { return if _t == "" { Err(${JSON.stringify(HALF)}) } else { Ok(true) } }`,
+    },
+    /** The JSON of an object with the fields of these, one over the other. */
+    js_merged: {
+      code: `private fn js_merged(_all: List<Text>) -> Text {
+    var _names = emptyList<Text>()
+    var _values = emptyList<Json>()
+    for _t in _all {
+        match readJson(_t.asBytes()) {
+            Ok(_j) {
+                match _j {
+                    Fields(_n, _v) {
+                        for _i in 0.._n.len {
+                            let _at = _names.indexOf(_n[_i])
+                            if _at >= _names.len { _names.push(_n[_i]) _values.push(_v[_i]) } else { _values[_at] = _v[_i] }
+                        }
+                    }
+                    else {}
+                }
+            }
+            Err(_why) {}
+        }
+    }
+    return js_written(Json.Fields(_names, _values))
+}`,
+      needs: ['js_written'],
+    },
     /** The position that the name of a field is, or -1. */
     js_listed: {
       code: `private fn js_listed(_t: Text) -> Int {

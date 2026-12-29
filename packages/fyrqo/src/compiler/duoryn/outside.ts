@@ -5,7 +5,6 @@ import { FLAG, JSON_TEXT, maybe, NUMBER, RECEIVED, TEXT, type Type } from '../ta
 import { isWritten } from './after.ts'
 import { boundTogether, keptBound } from './bound.ts'
 import type { Code, Outside } from './code.ts'
-import { keptJson } from './kept.ts'
 import { text } from './names.ts'
 import type { Printer } from './print.ts'
 import { textOf } from './request.ts'
@@ -66,7 +65,7 @@ interface Together {
  * `await Promise.all([…])`: what asks other servers goes out at once, and then come the calls on objects of `bindings`. All
  * else is worked out in its order, as nothing in the program waits meanwhile.
  */
-export function atOnce(p: Printer, { of, at }: Of<'together'>): Together | undefined {
+function atOnce(p: Printer, { of, at }: Of<'together'>): Together | undefined {
   const { outside } = p.around
   const items = of.op === 'list' ? of.items.map(({ value }) => value) : []
   const isDirect = ({ op }: Value): boolean => op === 'fetch' || op === 'bound'
@@ -134,13 +133,6 @@ export function eachTogether(
   const lines = [...all.lines]
   const each = all.items.map((one): Code => {
     if (one.op === 'helper') return p.value(one)
-    const says = one.op === 'call' ? p.around.called(one.to, one.at).gives : undefined
-    const place = p.fresh('part')
-    const kept = says && keptJson(p, place, one, says)
-    if (kept) {
-      lines.push(...kept)
-      return p.held(place)
-    }
     const code = p.value(one)
     const own = p.fresh('part')
     lines.push(`let ${own} = ${code.whole ?? code.code}`)
@@ -214,7 +206,7 @@ export function keptOutside(
     return lines
   }
   const own = p.fresh(name)
-  p.hold(name, { code: own, ...is, from })
+  p.hold(name, { code: own, ...is })
   return [...lines, `let ${own} = ${code}`]
 }
 

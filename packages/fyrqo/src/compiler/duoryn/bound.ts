@@ -106,7 +106,7 @@ export function keptBound(
     return lines
   }
   const own = p.fresh(name)
-  p.hold(name, { code: own, ...is, from: json })
+  p.hold(name, { code: own, ...is })
   return [...lines, `let ${own} = ${code}`]
 }
 

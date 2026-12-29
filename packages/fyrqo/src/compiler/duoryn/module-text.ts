@@ -1,6 +1,7 @@
 /** The text of a module or of a server in Duoryn, which is written until all is known that it needs. */
 import type { PortableError } from '../targets/errors.ts'
-import { NEVER, type Type } from '../targets/types.ts'
+import { NEVER, type RecordType, same, type Type } from '../targets/types.ts'
+import { recordsIn } from './carried.ts'
 import type { Around, Called, Code, RecordName } from './code.ts'
 import { saysSome } from './contexts.ts'
 import { draws } from './draws.ts'
@@ -9,7 +10,6 @@ import { Givens } from './given.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { HOOK, isLast, localsCode, OF_METHOD } from './hooks.ts'
 import { type Instance, Instances, instanceOf, pathIn, typesFor } from './instances.ts'
-import { mayKeep } from './kept.ts'
 import type { App, DuorynModule } from './module.ts'
 import { ENDPOINT_NEEDS, named } from './names.ts'
 import { PAGE_PART_NAME } from './page-part.ts'
@@ -41,8 +41,6 @@ export class ModuleText {
   private readonly tables = new Map<string, string>()
   /** The records of functions that say something of the answer, by the type of what they give. */
   private readonly tells = new Map<string, string>()
-  /** The records of values with their JSON, by the type of the value. */
-  private readonly wholes = new Map<string, string>()
   private readonly helpers = new Set<HelperName>()
   /** What the program leaves to the JavaScript when a request gets there, by its place. */
   private readonly losses = new Map<string, PortableError>()
@@ -51,11 +49,14 @@ export class ModuleText {
   private readonly takers: Takers
   private readonly givens = new Givens(this.taken)
   private readonly instances = new Instances()
+  /** The records that carry their JSON in this try: more that turn out to are for the next one. */
+  private readonly carrying: readonly RecordType[]
 
   constructor(
     private readonly app: App,
     private readonly unit: Unit,
   ) {
+    this.carrying = [...app.carrying]
     this.takers = new Takers(this.around(unit))
   }
 
@@ -345,9 +346,12 @@ export class ModuleText {
         this.app.loose.add(self)
         return true
       },
-      whole: (type) => this.whole(unit, type),
-      scatters: () => {
-        if (self !== undefined) this.app.scattered.add(self)
+      carried: (type) => this.carrying.some((one) => same(one, type)),
+      carries: (all) => {
+        if (this.app.callers !== 'duoryn') return false
+        const { carrying } = this.app
+        for (const type of all) if (!carrying.some((one) => same(one, type))) carrying.push(type)
+        return true
       },
       live: isLive,
       islands: this.app.hasIslands,
@@ -395,7 +399,7 @@ export class ModuleText {
           code,
           ENDPOINT_NEEDS,
         )
-        return { code: name, type, made: true }
+        return { code: name, type, made: !this.isCarrying(type) }
       },
       constant: (path, at) => this.constantOf(unit, path, at, isLive),
     }
@@ -424,32 +428,26 @@ export class ModuleText {
       const endpoint = known.inputs !== undefined
       const { context } = known
       const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
-      const whole = mayKeep(gives) && this.app.keeps(path) ? this.whole(to.unit, gives) : undefined
-      const tells =
-        context && saysSome(this.app.says(path)) ? this.told(to.unit, gives, whole) : undefined
+      const tells = context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
       const name = named('f_', to.name, this.taken)
       const exact = this.app.exact.has(path)
-      const loose = this.app.loosens(path)
+      const loose = this.app.loosens(path) || this.app.asks(path)
       const speaks = !endpoint && this.app.speaks(path)
       const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
-      called = { ...is, context, tells, whole }
+      called = { ...is, context, tells }
       this.functions.set(key, called)
     }
     return called
   }
 
-  /** The record of a value with the JSON that it was made of. */
-  private whole(unit: Unit, gives: Type): string {
-    const type = typeCode(this.around(unit), gives)
-    const name = this.wholes.get(type) ?? `Whole${this.wholes.size}`
-    if (!this.wholes.has(type)) this.code.push(`record ${name} { value: ${type}, json: Text }`)
-    this.wholes.set(type, name)
-    return name
+  /** Whether a value of this type may have more in the JSON that it carries than in its fields. */
+  private isCarrying(type: Type): boolean {
+    return recordsIn(type).some((of) => this.carrying.some((one) => same(one, of)))
   }
 
   /** The record of a value that a function gives with what it says of the answer. */
-  private told(unit: Unit, gives: Type, whole: string | undefined): string {
-    const type = whole ?? typeCode(this.around(unit), gives)
+  private told(unit: Unit, gives: Type): string {
+    const type = typeCode(this.around(unit), gives)
     const name = this.tells.get(type) ?? `Told${this.tells.size}`
     if (!this.tells.has(type)) this.code.push(`record ${name} { value: ${type}, given: Given }`)
     this.tells.set(type, name)
@@ -469,7 +467,8 @@ export class ModuleText {
     const { value } = known
     const plain = value.op === 'text' && isPlain(value.value)
     const code = this.app.speaks(path) ? `${name}[${LANGUAGE}]` : name
-    return { code, type: known.type, made: !this.app.loosens(path), plain }
+    const made = !this.app.loosens(path) && !this.isCarrying(known.type)
+    return { code, type: known.type, made, plain }
   }
 
   /** Writes the constants that were read since the last time. */

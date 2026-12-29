@@ -139,6 +139,9 @@ async function anyOf(type: TsType, ids: ReadonlySet<number>): Promise<boolean> {
   return (await type.getTypes()).some(({ id }) => ids.has(id))
 }
 
+const isPromise = async (type: TsType): Promise<boolean> =>
+  type.isTypeReference() && (await type.getSymbol())?.name === 'Promise'
+
 /** Turns the checker's types into those of a target. */
 class Reader {
   /** By the checker's number of a type. A record is there before its fields are, which may lead back to it. */
@@ -405,8 +408,11 @@ class Reader {
   /** What a promise is of. An async function gives its value to who waits for it. */
   private async awaited(type: TsType): Promise<TsType> {
     // `id ? DB.get(id) : null` gives a promise or `null`.
-    if (type.isUnionType()) return (await this.checker.getAwaitedType(type)) ?? type
-    if (!type.isTypeReference() || (await type.getSymbol())?.name !== 'Promise') return type
+    if (type.isUnionType()) {
+      const parts = await Promise.all((await type.getTypes()).map(isPromise))
+      return (parts.includes(true) && (await this.checker.getAwaitedType(type))) || type
+    }
+    if (!type.isTypeReference() || !(await isPromise(type))) return type
     const [of] = await this.checker.getTypeArguments(type)
     return of ?? type
   }

@@ -83,6 +83,9 @@ export function typeCode(around: Around, type: Type): string {
   }
 }
 
+/** The field with the JSON that a record was made of (`carried.ts`). */
+export const CARRIED = 'json_text'
+
 export const fieldName = (name: string): string => named('f_', name, new Set())
 
 /** The declarations of the records, each with the fields that JSON shows. */
@@ -95,6 +98,7 @@ export function recordCode(around: Around): string[] {
     const fields = [...record.type.fields].map(
       ([name, type]) => `${fieldName(name)}: ${typeCode(around, type)} as ${JSON.stringify(name)}`,
     )
+    if (around.carried(record.type)) fields.push(`${CARRIED}: Text`)
     out.push(`record ${record.name} { ${fields.join(', ')} }`)
   }
   return out

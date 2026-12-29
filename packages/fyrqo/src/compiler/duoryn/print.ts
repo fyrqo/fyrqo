@@ -21,6 +21,7 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import { leaving } from './after.ts'
+import { handedOver, recordsIn } from './carried.ts'
 import { type Around, type Called, type Code, type Loop, NOTHING, unread } from './code.ts'
 import { HALF } from './errors.ts'
 import {
@@ -34,7 +35,6 @@ import {
 import type { HelperName } from './helpers.ts'
 import { goesOn } from './hooks.ts'
 import { item } from './items.ts'
-import { shownJson, wholeGiven } from './kept.ts'
 import { asMarkup } from './markup.ts'
 import { asMixed, onlyKind } from './mixed.ts'
 import { named, text } from './names.ts'
@@ -118,8 +118,6 @@ export class Printer {
   sent: string | undefined
   /** The record that the function gives, with that for its caller (`Told`). */
   tells: string | undefined
-  /** It gives the JSON of its value as well. */
-  keeps = false
   /** Whether what may change in the HTML has marks for the browser. */
   marks: boolean
   /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */
@@ -181,6 +179,12 @@ export class Printer {
    */
   needsExact(): void {
     if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
+  }
+
+  /** What is written shows all of the JSON of a `type` that may have come from outside: its records carry that. */
+  showsAll(type: Type): void {
+    const open = [...recordsIn(type)].filter((one) => !this.around.carried(one))
+    if (open.length && !this.around.carries(open)) this.refuse(DUORYN.outsideFields())
   }
 
   /** Whether an object may have fewer fields than in JavaScript, or in another order: what holds it is not `made`. */
@@ -429,9 +433,7 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    const json = showing && shownJson(this, value)
-    if (json) return json
-    this.showing = showing && /^(record|list|bound|call|together)$/.test(value.op)
+    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
     try {
       const before = this.loose
       const found = written(this, value, want)
@@ -464,20 +466,6 @@ export class Printer {
     } finally {
       this.showing = before
     }
-  }
-
-  /** A part of an object or a list that is written out: its JSON, when only that counts and the program has it. */
-  inside(value: Value, want?: Type): Code {
-    const { showing } = this
-    const code = this.value(value, want)
-    if (!showing || !code.from) return code
-    const { from } = code
-    const is = { made: true, own: true }
-    if (!missing(code.type) || missing(code.type) === 'null')
-      return { code: from, type: JSON_TEXT, ...is }
-    // What is `undefined` is no field at all, which whoever writes the object sees to.
-    const some = this.match(code, () => `Some(${from})`, 'None<Text>()')
-    return { code: some, type: maybe(JSON_TEXT, 'undefined'), ...is }
   }
 
   /** `text[index]` that is compared with what is no half of a character. */
@@ -519,12 +507,14 @@ export class Printer {
       if (widens(type, to)) return this.reordered(from, type, to, parts)
       // Nobody sees the order of one from outside: it has no JSON.
       if (parts && hasNames(type, to)) return this.reordered(from, type, to, parts)
+      const carries = this.around.carried(to)
       if (!made(from) && sameNames(type, to)) {
         // Whoever gets it from this function would take it for one that was made there.
-        this.loosens()
+        if (!carries) this.loosens()
         return this.reordered(from, type, to, parts)
       }
-      if (hasNeeded(type, to) && this.loosens()) return this.reordered(from, type, to, true)
+      if (hasNeeded(type, to) && (carries || this.loosens()))
+        return this.reordered(from, type, to, true)
       this.refuse(
         sameNames(type, to)
           ? DUORYN.fieldOrder(fieldsOf(to))
@@ -555,6 +545,9 @@ export class Printer {
       const one = isThere ? { ...code, code: this.sure(code), type: present(has) } : code
       return `${fieldName(name)}: ${this.fit({ ...one, known: known?.is === 'record' ? known : undefined }, wants, parts)}`
     })
+    // What it carries is lost, as fields are that `to` does not have.
+    if (this.around.carried(type) && !this.around.carried(to)) this.loosens()
+    fields.push(...handedOver(this, { ...from, code: all }, type, to))
     return this.block([`let ${all} = ${from.code}`], `${this.typed(to)} { ${fields.join(', ')} }`)
   }
 
@@ -643,8 +636,6 @@ export class Printer {
     if (gives.is === 'passed') return goesOn(this, value, isThrown).join('\n')
     if (gives.is === 'leaving') return leaving(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
-    const whole = this.keeps && wholeGiven(this, value ?? { op: 'undefined' }, gives)
-    if (whole) return `return ${this.throws ? `Ok(${this.told(whole)})` : this.told(whole)}`
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
     const fits = isNothing ? this.nothing(code) : this.fit(code, gives)

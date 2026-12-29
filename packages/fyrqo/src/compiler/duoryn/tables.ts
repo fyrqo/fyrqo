@@ -15,6 +15,7 @@ import {
   tableOf,
   typeText,
 } from '../targets/types.ts'
+import { carriedAfter } from './carried.ts'
 import type { Code } from './code.ts'
 import { keysOf } from './json.ts'
 import { text } from './names.ts'
@@ -84,7 +85,7 @@ export function table(p: Printer, parts: readonly RecordPart[], want: TableType 
     return part.fields.map(({ name, value }) => {
       if (name === '__proto__') p.refuse(DUORYN.method(name))
       const key = typeof name === 'string' ? text(name) : nameText(p, p.value(name))
-      return { name: key, value: p.inside(value, want?.of) }
+      return { name: key, value: p.value(value, want?.of) }
     })
   })
   const of = want?.of ?? entries.map(valueType).reduce((a, b) => p.both(a, b), NEVER)
@@ -152,7 +153,7 @@ export function setPart(
   p.here = at
   /** The value for a place of the type `of`. */
   const given = (of: Type): string => {
-    const code = p.fitted(adds ? p.inside(value, of) : p.value(value, of), of)
+    const code = p.fitted(p.value(value, of), of)
     if ('name' in place) p.sets(place.name, code)
     return code.code
   }
@@ -164,10 +165,11 @@ export function setPart(
     // The type does not say whether it had the name before, and so where among the others it stands.
     if (missing(field) && missing(field) !== 'null') p.refuse(DUORYN.looseFields(key), at)
     const place = `${on}.${fieldName(key)}`
-    if (adds) return [`${place}.push(${grown(field)})`]
-    const set = `${place} = ${given(field)}`
-    if (operator !== '??') return [set]
-    return missing(field) ? [`if ${place}.isNone() { ${set} }`] : []
+    const carries = carriedAfter(p, on, type, key)
+    if (adds) return [`${place}.push(${grown(field)})`, ...carries]
+    const set = [`${place} = ${given(field)}`, ...carries]
+    if (operator !== '??') return set
+    return missing(field) ? [`if ${place}.isNone() { ${set.join('; ')} }`] : []
   }
   if (type.is === 'list' && typeof key !== 'string' && !operator && !adds) {
     const index = p.fresh('index')

@@ -23,8 +23,6 @@ export interface Code {
   readonly made?: boolean
   /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
   readonly own?: boolean
-  /** The variable with the JSON that the value was made of, with all that its type says nothing of. */
-  readonly from?: string
   /** The items of a list that is taken apart at once, each with a name of its own. */
   readonly each?: readonly Code[]
   /** What `catch` gave: the text of the error. */
@@ -54,7 +52,7 @@ export interface Called {
   readonly acts?: boolean
   /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
   readonly exact?: boolean | undefined
-  /** An object that it gives may not have all fields that it has in JavaScript, or in another order. */
+  /** An object that it gives may not have all fields that it has in JavaScript, or in another order, or is from outside. */
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
   readonly speaks?: boolean
@@ -62,8 +60,6 @@ export interface Called {
   readonly context?: boolean | undefined
   /** The record of what it gives and of what it says of the answer, for one that says something. */
   readonly tells?: string | undefined
-  /** The record of what it gives and of the JSON that this was made of (`kept.ts`). */
-  readonly whole?: string | undefined
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -101,10 +97,10 @@ export interface Around {
   exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
-  /** The record of a value of this type with its JSON. */
-  whole(type: Type): string
-  /** Notes that the function gives something from outside without all of its JSON. */
-  scatters(): void
+  /** Whether records of this type carry the JSON that they were made of (`carried.ts`). */
+  carried(type: RecordType): boolean
+  /** Notes that they have to. False where nothing in Duoryn makes them. */
+  carries(types: Iterable<RecordType>): boolean
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
   /** Whether `value` always shows something. */

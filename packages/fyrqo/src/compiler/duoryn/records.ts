@@ -9,10 +9,11 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
-import { made, originOf } from './origin.ts'
+import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
-import { fieldName, fieldsOf } from './record-types.ts'
+import { fieldName, fieldsOf, hasNames } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import { table } from './tables.ts'
 import { type Of, there } from './values.ts'
@@ -49,7 +50,7 @@ export function record(
   const fields: Fields = new Map()
   const before: string[] = []
   const spreads = parts.some((part) => 'spread' in part)
-  const sources: Code[] = []
+  const written: LiteralPart[] = []
   const moved = type !== undefined && isMoved(parts, type)
   /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
   const loose = new Set<string>()
@@ -66,13 +67,14 @@ export function record(
     before.push(p.bound(name, code))
     fields.set(key, { ...code, code: name, whole: undefined })
   }
-  for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
+  for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, written, put, at })
   p.here = at
   const all = unseen && type ? inOrder(fields, type) : fields
-  const record = finished(p, all, before, type, given)
+  const record = finished(p, all, before, type, given, written)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
-  return { ...record, ...origin, made: origin.made && sources.every(made) }
+  const spread = written.filter((part) => 'code' in part)
+  return { ...record, ...origin, made: origin.made && spread.every((part) => isPlainly(p, part)) }
 }
 
 /** Whether a literal has its fields in another order than `type`: they are worked out in the order of the literal. */
@@ -97,8 +99,8 @@ interface Putting {
   fields: Fields
   loose: Set<string>
   before: string[]
-  /** What is spread into it. */
-  sources: Code[]
+  /** What it is made of, in the order of the code. */
+  written: LiteralPart[]
   put(key: string, code: Code): void
   at: number
 }
@@ -107,13 +109,16 @@ function fieldsIn(
   p: Printer,
   part: RecordPart,
   type: RecordType | undefined,
-  { fields, loose, before, sources, put, at }: Putting,
+  { fields, loose, before, written, put, at }: Putting,
 ): void {
   if ('fields' in part) {
+    const own: [string, Code][] = []
     for (const { name, value } of part.fields) {
       const key = fieldKey(p, name)
-      put(key, p.inside(value, type?.fields.get(key)))
+      put(key, p.value(value, type?.fields.get(key)))
+      own.push([key, fields.get(key) ?? p.refuse(DUORYN.unfinished(), at)])
     }
+    written.push(own)
     return
   }
   const from = there(p, p.value(part.spread))
@@ -121,18 +126,19 @@ function fieldsIn(
     p.refuse(DUORYN.otherType(typeText(from.type), 'an object'))
     return
   }
-  sources.push(from)
   const all = p.fresh('all')
+  written.push({ ...from, code: all })
+  const carries = type !== undefined && p.around.carried(type)
   // `{ ...stage, cap }` where fewer fields are wanted: nobody reads the others.
   const kept = [...from.type.fields].filter(
-    ([key]) => !type || type.tuple || type.fields.has(key) || !p.loosens(),
+    ([key]) => !type || type.tuple || type.fields.has(key) || !(carries || p.loosens()),
   )
-  before.push(`let ${kept.length ? all : '_'} = ${from.code}`)
+  before.push(`let ${kept.length || carries ? all : '_'} = ${from.code}`)
   for (const [key, of] of kept) {
-    const open = mayLack(of)
-    if (open && fields.has(key)) p.refuse(DUORYN.spreadOver(key), at)
-    put(key, { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) })
-    if (open) loose.add(key)
+    const value: Code = { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) }
+    const under = mayLack(of) ? fields.get(key) : undefined
+    put(key, under ? spreadOver(p, { ...from, code: all }, value, under, key) : value)
+    if (mayLack(of) && !under) loose.add(key)
   }
 }
 
@@ -143,6 +149,7 @@ function finished(
   before: readonly string[],
   type: RecordType | undefined,
   given: boolean,
+  written: readonly LiteralPart[],
 ): Code {
   const own: RecordType = {
     is: 'record',
@@ -155,11 +162,20 @@ function finished(
     const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
     return `${fieldName(key)}: ${value ? p.fit(value, of, given) : none}`
   })
+  const order = [...all.fields.keys()].filter((key) => fields.has(key))
+  const isWhole =
+    written.every((part) => !('code' in part) || isSpread(p, part, all)) &&
+    [...own.fields.keys()].every((key, i) => key === order[i])
+  code.push(...ofLiteral(p, all, written, isWhole))
   return {
     code: p.block(before, `${p.typed(all)} { ${code.join(', ')} }`),
     type: all,
   }
 }
+
+/** Whether `to` has all that a spread of `from` gives it. */
+const isSpread = (p: Printer, from: Code, to: RecordType): boolean =>
+  from.type.is === 'record' && isPlainly(p, from) && hasNames(to, from.type)
 
 /** The type of a record with the fields of `own` where one of the type `type` is wanted. */
 function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
@@ -170,7 +186,7 @@ function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
   if ([...own.fields.keys()].every((key, i) => key === order[i])) return type
   // TypeScript has the fields of a type that nobody wrote in an order of its own.
   if (type.name !== undefined) {
-    if (p.loosens()) return type
+    if (p.around.carried(type) || p.loosens()) return type
     p.refuse(DUORYN.fieldOrder(fieldsOf(type)))
   }
   const fields = [...own.fields].map(([key, of]) => [key, type.fields.get(key) ?? of] as const)

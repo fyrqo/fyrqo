@@ -10,7 +10,7 @@ import type { EnvBound } from '../rust/typed-bound.ts'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
-import { present, type Type } from '../targets/types.ts'
+import { present, type RecordType, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
 import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
@@ -20,7 +20,6 @@ import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } fro
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
-import { bringsJson } from './kept.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
 import { holdsAddress } from './origin.ts'
@@ -75,9 +74,8 @@ export class App {
   readonly losses = new Map<string, PortableError>()
   /** The functions that have an object with fewer fields than JavaScript has in it, or in another order. */
   readonly loose = new Set<string>()
-  /** The functions that give something from outside without all of its JSON (`kept.ts`). */
-  readonly scattered = new Set<string>()
-  private readonly keeping = new Map<string, boolean>()
+  /** The records whose JSON is shown and that may come from outside (`carried.ts`). */
+  readonly carrying: RecordType[] = []
   /** The endpoints that show all fields of their input. */
   readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
@@ -227,20 +225,6 @@ export class App {
   /** Whether an object that the function or the constant at `path` gives may be a loose one. */
   loosens(path: string): boolean {
     return this.loose.size > 0 && [path, ...this.called(path)].some((to) => this.loose.has(to))
-  }
-
-  /** Whether the function at `path` gives JSON from outside, which goes with its value then. */
-  keeps(path: string): boolean {
-    if (this.scattered.has(path)) return false
-    const known = this.keeping.get(path)
-    if (known !== undefined) return known
-    // One that calls itself has no JSON of its own yet.
-    this.keeping.set(path, false)
-    const { fn, inputs } = this.knownOf(path) ?? {}
-    const does = this.callers === 'duoryn' && fn !== undefined && inputs === undefined
-    const keeps = does && bringsJson(fn, (to) => this.keeps(to))
-    this.keeping.set(path, keeps)
-    return keeps
   }
 
   /** Whether the function at `path` calls another server, also through others. */
@@ -401,7 +385,7 @@ export class App {
       this.cuts.size +
       this.exact.size +
       this.loose.size +
-      this.scattered.size +
+      this.carrying.length +
       (this.mayGive?.read.size ?? 0) +
       (this.locals?.learned ?? 0)
     )

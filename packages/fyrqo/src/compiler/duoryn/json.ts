@@ -16,7 +16,7 @@ import type { Code } from './code.ts'
 import { text } from './names.ts'
 import { holdsDate, made, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
-import { fieldName } from './record-types.ts'
+import { CARRIED, fieldName } from './record-types.ts'
 import { hrefOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { nameText, tableItems, tableKeys } from './tables.ts'
@@ -28,6 +28,12 @@ function known(p: Printer, code: Code): RecordType {
   if (code.type.is !== 'record' || code.type.tuple) return p.refuse(DUORYN.builtin('Object.keys()'))
   if (!made(code)) p.needsExact()
   return code.type
+}
+
+/** The JSON of an object with these fields, each of which is a variable. */
+export function jsonFieldsOf(p: Printer, fields: readonly (readonly [string, Code])[]): string {
+  for (const [, code] of fields) if (!made(code)) p.showsAll(code.type)
+  return jsonFields(p, fields, [])
 }
 
 /** `Object.keys(value)` */
@@ -99,13 +105,12 @@ export function json(p: Printer, code: Code): Code {
 
 /** The JSON of an item of a list, where `undefined` is `null`. */
 export function jsonOfItem(p: Printer, code: Code): string {
-  if (!made(code) && !code.from) p.needsExact()
+  if (!made(code)) p.showsAll(code.type)
   return jsonOf(p, code, [])
 }
 
 function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
   const { type } = code
-  if (code.from) return code.from
   switch (type.is) {
     case 'json':
       return code.code
@@ -160,7 +165,10 @@ function jsonRecord(p: Printer, code: Code, type: RecordType, around: readonly T
     name,
     { code: `${all}.${fieldName(name)}`, type: of },
   ])
-  return p.block([`let ${all} = ${code.code}`], jsonFields(p, fields, [...around, type]))
+  const own = jsonFields(p, fields, [...around, type])
+  const carried = `${all}.${CARRIED}`
+  const is = p.around.carried(type) ? `(if ${carried} == "" { ${own} } else { ${carried} })` : own
+  return p.block([`let ${all} = ${code.code}`], is)
 }
 
 function jsonTable(p: Printer, code: Code, of: Type, around: readonly Type[]): string {
@@ -204,7 +212,6 @@ export function jsonOfFields(p: Printer, fields: readonly (readonly [string, Cod
   for (const [, code] of fields) {
     // The browser gets a `Date` as one, which JSON has none of.
     if (holdsDate(code.type)) p.refuse(DUORYN.type('a `Date` in the props of an island'))
-    if (!made(code) && !code.from) p.needsExact()
   }
-  return jsonFields(p, fields, [])
+  return jsonFieldsOf(p, fields)
 }
