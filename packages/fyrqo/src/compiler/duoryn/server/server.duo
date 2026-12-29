@@ -76,8 +76,8 @@ private fn word(data: Bytes, from: Int) -> Result<ReadText> {
                     at += 6
                 }
             }
-            // Half of a character is no text here.
-            if code >= 55296 && code < 57344 { return Err("half of a character") }
+            // Half of a character is no text here, and only the JavaScript has one.
+            if code >= 55296 && code < 57344 { return Err("\u0004") }
             out += encoded(code)
         } else {
             let one = match e { 34 { 34 } 92 { 92 } 47 { 47 } 98 { 8 } 102 { 12 } 110 { 10 } 114 { 13 } 116 { 9 } else { -1 } }
@@ -190,6 +190,24 @@ fn readJson(data: Bytes) -> Result<Json> {
 fn fieldOf(names: List<Text>, values: List<Json>, name: Text) -> Json {
     let at = names.indexOf(name)
     return if at < names.len { values[at] } else { Json.Missing }
+}
+
+/// Whether an object has only names of `known`, in their order.
+fn inOrder(names: List<Text>, known: List<Text>) -> Bool {
+    var at = 0
+    for name in names {
+        while at < known.len && known[at] != name { at += 1 }
+        if at == known.len { return false }
+        at += 1
+    }
+    return true
+}
+
+/// How many names JSON has at most: those in it, and what looks like one in its texts.
+fn namesIn(data: Bytes) -> Int {
+    var all = 0
+    for i in 0..data.len { if data[i] == 58 { all += 1 } }
+    return all
 }
 
 // Addresses

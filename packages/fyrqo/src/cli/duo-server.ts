@@ -226,7 +226,7 @@ function runner(
   const reader = body && input && sure.reader(body.check, input)
   if (body) {
     const missing = schemas.bodyOptional === true ? '' : 'issues += issue("/body", "Required")'
-    const slowly = `match bodyJson(request.body) { Err(_wrong) { issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`
+    const slowly = `match bodyJson(request.body) { Err(wrong) { if wrong == ${text(HALF)} { return Err(wrong) } issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`
     lines.push(
       'var body = Checked { value: Json.Missing, issues: emptyList<Issue>() }',
       ...(reader
@@ -239,6 +239,12 @@ function runner(
     lines.push(
       `if issues.len > 0 { return Ok(invalid(${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
     )
+  }
+  for (const { part, exact } of inputs) {
+    if (!exact) continue
+    // What was read the quick way is exact.
+    const slowly = part === 'body' && reader ? 'read.isNone() && ' : ''
+    lines.push(`if ${slowly}!${exact}(${part}.value) { return Err(${text(HALF)}) }`)
   }
   const given = [
     givenTo(hooks),
@@ -728,6 +734,11 @@ export async function buildDuoServer(
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
+        schemas: (file, method) => {
+          const route = tried.find((one) => one.file === file && !one.page)
+          const schemas = route && parts.operations[`${method} ${route.pattern}`]
+          return isRecord(schemas) ? schemas : undefined
+        },
         hooks: parts.hooks
           ? { ...parts.hooks, text: readFileSync(parts.hooks.file, 'utf8') }
           : undefined,

@@ -25,6 +25,7 @@ import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { paramTypes } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
+import { inSchemaOrder } from './take.ts'
 
 /** The names at the top of a file that it does not import. */
 const topNames = ({ functions, constants, lets, others }: Scan): string[] => [
@@ -48,9 +49,16 @@ export interface Known {
   readonly inputs?: readonly Input[]
 }
 
+/** The JSON Schemas of what the endpoint `method` of a route's file takes, by its part of the request. */
+export type SchemasOf = (
+  file: string,
+  method: string,
+) => Readonly<Record<string, unknown>> | undefined
+
 /** What a file is compiled with when a server in Duoryn has its endpoints. */
 export interface Serving {
   readonly endpoints: boolean
+  readonly schemas?: SchemasOf | undefined
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
@@ -295,7 +303,11 @@ export class Unit {
     this.check(of)
     const ctx = this.context()
     const { fn, inputs } = this.walked(() => endpointOf(ctx, this.scope(), of, name, refuse))
-    const params = inputs.map(({ at }) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at))
+    const schemas = this.serving?.schemas?.(this.source.file, name)
+    const params = inputs.map(({ part, at }) => {
+      const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
+      return inSchemaOrder(type, schemas?.[part])
+    })
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
   }
 

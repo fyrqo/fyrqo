@@ -337,8 +337,17 @@ function declared(
 }
 
 /** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */
-const inferred = (says: Type, has: Type): boolean =>
-  says.is === 'record' && says.name === undefined && has.is === 'record' && sameNames(says, has)
+function inferred(says: Type, has: Type): boolean {
+  if (says.is === 'record')
+    return says.name === undefined && has.is === 'record' && sameNames(says, has)
+  if (says.is === 'list') return has.is === 'list' && inferred(says.of, has.of)
+  return (
+    says.is === 'maybe' &&
+    has.is === 'maybe' &&
+    says.empty === has.empty &&
+    inferred(says.of, has.of)
+  )
+}
 
 /** The next value of a variable that is always a whole number. */
 function counted(p: Printer, step: Extract<Step, { op: 'set' }>, held: Code): string {

@@ -68,6 +68,8 @@ export interface Called {
   readonly endpoint?: boolean
   /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
+  /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
+  readonly exact?: boolean | undefined
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -91,6 +93,8 @@ export interface Around {
   shares(): void
   /** The function may cut through a character, which only JavaScript can do. */
   cuts(): void
+  /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */
+  exact?(): boolean
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
   /** Whether `value` always shows something. */
@@ -225,6 +229,14 @@ export class Printer {
 
   refuse(refusal: Refusal, at = this.here): never {
     return this.around.refuse(refusal, at)
+  }
+
+  /**
+   * What is written shows all fields of an object that came from outside. Of the checked input of an endpoint, the program
+   * can make sure that it has those of its type and no others, before the endpoint begins.
+   */
+  needsExact(): void {
+    if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
   }
 
   /** The call of a helper in Duoryn. */
@@ -636,7 +648,7 @@ function functionOnce(
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER
     const code = p.fresh(nameIn(fn.body.takes, name, name))
-    p.hold(name, { code, type })
+    p.hold(name, { code, type, made: called.exact === true })
     return `${code}: ${p.typed(type)}`
   })
   params.unshift(...first)

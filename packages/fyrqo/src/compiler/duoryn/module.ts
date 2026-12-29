@@ -31,7 +31,7 @@ import {
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { Takers } from './take.ts'
-import { type Known, LIVE, type Serving, Unit } from './unit.ts'
+import { type Known, LIVE, type SchemasOf, type Serving, Unit } from './unit.ts'
 
 /** The functions of a file in Duoryn. */
 export interface DuorynModule {
@@ -60,6 +60,8 @@ class App {
   readonly shared = new Map<string, number>()
   /** The functions that may cut through a character, also in one that they call (`HALF`). */
   readonly cuts = new Set<string>()
+  /** The endpoints that show all fields of their input. */
+  readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
@@ -93,6 +95,7 @@ class App {
       const own = serving && {
         islands: this.hasIslands,
         endpoints: serving.files.has(source),
+        schemas: serving.asks.schemas,
         page: serving.pages.get(source.file),
         hooks: serving.hooks.filter((hook) => hook.in === source),
         duo: serving.duo,
@@ -217,7 +220,7 @@ class App {
 
   /** What is known of the module so far: it is written again when that grows, as it holds for all of it. */
   get learned(): number {
-    return this.shared.size + this.cuts.size + (this.locals?.learned ?? 0)
+    return this.shared.size + this.cuts.size + this.exact.size + (this.locals?.learned ?? 0)
   }
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
@@ -406,6 +409,8 @@ export interface EndpointInput {
   readonly part: InputPart
   /** The function that makes it of checked JSON. */
   readonly taker: string
+  /** The function that tells whether JSON has the fields of the type alone, where the endpoint shows them all. */
+  readonly exact?: string | undefined
   readonly type: Type
   /** What Duoryn calls the type, and those in it: `typeCode()`. */
   readonly named: (type: Type) => string
@@ -536,7 +541,9 @@ class ModuleText {
           const inputs = (known.inputs ?? []).map(({ part, at }, i) => {
             const type = known.params[i] ?? NEVER
             const taker = takers.taker(type, at)
-            return { part, taker, type, named: (of: Type) => typeCode(this.around(unit), of) }
+            const exact = this.app.exact.has(unit.path(name)) ? takers.exact(type) : undefined
+            const named = (of: Type): string => typeCode(this.around(unit), of)
+            return { part, taker, exact, type, named }
           })
           const [own = '', ...around] = [unit, ...(layouts ?? [])].map((of) => {
             open.add(of.path(name))
@@ -582,6 +589,13 @@ class ModuleText {
       cuts: () => {
         if (self !== undefined) this.app.cut(self)
       },
+      exact: () => {
+        const inputs = self === undefined ? undefined : this.app.knownOf(self)?.inputs
+        // It is written once more when one is found to need it.
+        if (self === undefined || !inputs?.length || functions.get(self)?.exact) return false
+        this.app.exact.add(self)
+        return true
+      },
       live: self?.endsWith(LIVE) === true,
       islands: this.app.hasIslands,
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
@@ -610,7 +624,8 @@ class ModuleText {
           const endpoint = known.inputs !== undefined
           const acts = endpoint || this.app.acts(path) || this.app.asks(path)
           const name = named('f_', to.name, taken)
-          called = { name, params, gives, throws, own, endpoint, acts }
+          const exact = this.app.exact.has(path)
+          called = { name, params, gives, throws, own, endpoint, acts, exact }
           functions.set(path, called)
         }
         return called
@@ -712,6 +727,7 @@ export interface Asks {
   readonly compared?: ReadonlySet<string> | undefined
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
+  readonly schemas?: SchemasOf | undefined
   /** The app's `src/hooks.ts` with its text, and which hooks it has. */
   readonly hooks?:
     | {

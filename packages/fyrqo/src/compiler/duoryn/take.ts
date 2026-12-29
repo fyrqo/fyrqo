@@ -1,8 +1,10 @@
 /** Functions that make a value of a type out of JSON that a schema has checked. */
 
+import { isRecord } from '#config/guards'
 import { missing, type Type, typeText } from '../targets/types.ts'
 import { HALF } from './errors.ts'
 import { text } from './names.ts'
+import { holdsRecord } from './origin.ts'
 import { type Around, fieldName, typeCode } from './print.ts'
 import { DUORYN } from './rules.ts'
 
@@ -14,11 +16,40 @@ function holdsMissing(type: Type, seen: readonly Type[] = []): boolean {
   return type.is === 'list' ? holdsMissing(type.of, seen) : missing(type) !== undefined
 }
 
+/**
+ * The type with the fields of its objects as `schema` has them, which is how the check gives them: TypeScript has those of
+ * a type that nobody wrote in the order of the alphabet.
+ */
+export function inSchemaOrder(type: Type, schema: unknown, root = schema): Type {
+  if (!isRecord(schema)) return type
+  if (typeof schema.$ref === 'string') {
+    const [, defs = '', name = ''] = /^#\/(\$defs|definitions)\/([^/~]+)$/.exec(schema.$ref) ?? []
+    const all = isRecord(root) ? root[defs] : undefined
+    const of = isRecord(all) ? all[name] : undefined
+    // One that is within itself has a type with a name.
+    return isRecord(of) && of !== schema && type.is === 'record' && type.name === undefined
+      ? inSchemaOrder(type, of, root)
+      : type
+  }
+  if (type.is === 'list') return { ...type, of: inSchemaOrder(type.of, schema.items, root) }
+  if (type.is === 'maybe') return { ...type, of: inSchemaOrder(type.of, schema, root) }
+  // One with a name has the order that is written there.
+  const { properties } = schema
+  if (type.is !== 'record' || type.name !== undefined || !isRecord(properties)) return type
+  const names = Object.keys(properties).filter((name) => type.fields.has(name))
+  const fields = [...new Set([...names, ...type.fields.keys()])].flatMap((name) => {
+    const of = type.fields.get(name)
+    return of ? [[name, inSchemaOrder(of, properties[name], root)] as const] : []
+  })
+  return { ...type, fields: new Map(fields) }
+}
+
 /** The takers of a module, one for each type. */
 export class Takers {
   private readonly names = new Map<string, string>()
   private readonly readers = new Map<string, string>()
   private readonly checks = new Map<string, string>()
+  private readonly exacts = new Map<string, string>()
   readonly code: string[] = []
 
   constructor(private readonly around: Around) {}
@@ -56,6 +87,38 @@ export class Takers {
       : `match fromJson<${of}>(_t) { Ok(_v) { return Ok(_v) } Err(_other) { ${slowly} } }`
     this.code.push(`private fn ${name}(_t: Text) -> Result<${of}> { ${quick} }`)
     return name
+  }
+
+  /**
+   * The name of the function that tells whether checked JSON has the fields of the type in its order and no others, or none
+   * when there is no object in it.
+   */
+  exact(type: Type): string | undefined {
+    if (!holdsRecord(type)) return undefined
+    const key = this.key(type)
+    const known = this.exacts.get(key)
+    if (known) return known
+    const name = `exact_${this.exacts.size}`
+    this.exacts.set(key, name)
+    this.code.push(
+      `private fn ${name}(_x: Json) -> Bool { return match _x { ${this.alone(type)} else { true } } }`,
+    )
+    return name
+  }
+
+  private alone(type: Type): string {
+    if (type.is === 'list') return `Items(_v) { _v.all(_i => ${this.exact(type.of)}(_i)) }`
+    if (type.is === 'maybe')
+      return ['Items(_)', 'Fields(_, _)']
+        .map((c) => `${c} { ${this.exact(type.of)}(_x) }`)
+        .join(' ')
+    const fields = type.is === 'record' ? [...type.fields] : []
+    const inner = fields.flatMap(([name, of]) => {
+      const check = this.exact(of)
+      return check ? [`${check}(fieldOf(_n, _v, ${text(name)}))`] : []
+    })
+    const names = `inOrder(_n, [${fields.map(([name]) => text(name)).join(', ')}])`
+    return `Fields(_n, _v) { ${[fields.length ? names : '_n.len == 0', ...inner].join(' && ')} }`
   }
 
   private key(type: Type): string {

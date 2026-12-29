@@ -10,7 +10,8 @@ import { wholeText } from './whole.ts'
 /** An object whose fields are those of its type. */
 function known(p: Printer, code: Code): RecordType {
   if (code.type.is !== 'record') return p.refuse(DUORYN.builtin('Object.keys()'))
-  return made(code) ? code.type : p.refuse(DUORYN.outsideFields())
+  if (!made(code)) p.needsExact()
+  return code.type
 }
 
 /** `Object.keys(value)` */
@@ -52,7 +53,7 @@ export function json(p: Printer, code: Code): Code {
   // What is `undefined` has no JSON, and gives no text.
   const empty = missing(code.type)
   if (empty && empty !== 'null') p.refuse(DUORYN.mayBeMissing('undefined'))
-  if (!made(code) && !code.from) p.refuse(DUORYN.outsideFields())
+  if (!made(code) && !code.from) p.needsExact()
   return { code: jsonOf(p, code, []), type: TEXT }
 }
 
@@ -121,6 +122,6 @@ function jsonFields(
 
 /** The JSON of an object that is nowhere but in its JSON, so that each field may have a type of its own. */
 export function jsonOfFields(p: Printer, fields: readonly (readonly [string, Code])[]): string {
-  for (const [, code] of fields) if (!made(code) && !code.from) p.refuse(DUORYN.outsideFields())
+  for (const [, code] of fields) if (!made(code) && !code.from) p.needsExact()
   return jsonFields(p, fields, [])
 }
