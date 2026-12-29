@@ -454,10 +454,12 @@ export function createAppHandler(app: App): Handler {
     if (record) record.route = route.pattern
     const { method } = request
     const read = method === 'GET' || method === 'HEAD'
-    // Beside an endpoint that answers no GET, the page is the one answer there is, whatever `Accept` says.
+    // `Accept` is read where it decides: between a page and an endpoint that answers GET, and for the reader's language.
+    // Else the page is the one answer there is.
+    const decides = route.endpoint ? route.endpoint.GET !== undefined : loc !== undefined
     const wantsPage =
       route.page !== undefined &&
-      ((read && (wantsHtml(request) || (route.endpoint !== undefined && !route.endpoint.GET))) ||
+      ((read && (!decides || wantsHtml(request))) ||
         (method === 'POST' && !!route.page.action && !route.endpoint?.POST))
     if (wantsPage && loc?.vary) localePages?.set(request, loc)
     if (wantsPage && loc?.notFound) remember(visit)
