@@ -1,11 +1,13 @@
 /** The endpoints of a server in Duoryn (RFC 0046): their text, and what stops the build. */
-import { expect, test } from 'bun:test'
-import { join, resolve } from 'node:path'
+import { afterAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { duorynServer } from '../../src/compiler/duoryn/module.ts'
 import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
 import { NUMBER, TEXT } from '../../src/compiler/targets/types.ts'
+import { typedApp } from '../cli/fixtures/app.ts'
 
-const root = resolve(import.meta.dir, '../..')
+const { root, remove } = typedApp()
+afterAll(remove)
 const PRIMES = {
   name: 'd0_primes',
   params: [NUMBER],

@@ -2,11 +2,13 @@
  * The pages of a server in Duoryn (`compiler/duoryn/page-part.ts`, `markup.ts`): what each form of a page becomes, and why
  * another one stays JavaScript. `e2e/duoryn-main.test.ts` asks the real program and Bun for the same pages.
  */
-import { expect, test } from 'bun:test'
-import { join, resolve } from 'node:path'
+import { afterAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { type Asks, duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { typedApp } from '../cli/fixtures/app.ts'
 
-const root = resolve(import.meta.dir, '../..')
+const { root, remove } = typedApp()
+afterAll(remove)
 const TYPES =
   "import type { JSX } from 'fyrqo'\nimport type { RequestContext } from 'fyrqo/server'\n"
 

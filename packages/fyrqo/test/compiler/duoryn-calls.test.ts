@@ -2,11 +2,13 @@
  * Calls to other servers in endpoints and pages that are compiled to Duoryn (`compiler/duoryn/outside.ts`, `deeds.ts`):
  * what each form becomes, and when it has to stay JavaScript. `e2e/duoryn-calls.test.ts` asks the real program and Bun.
  */
-import { expect, test } from 'bun:test'
-import { join, resolve } from 'node:path'
+import { afterAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { typedApp } from '../cli/fixtures/app.ts'
 
-const root = resolve(import.meta.dir, '../..')
+const { root, remove } = typedApp()
+afterAll(remove)
 const TYPES =
   "import { json } from 'fyrqo/server'\nimport type { RequestContext } from 'fyrqo/server'\ninterface User { name: string; age?: number }\n"
 

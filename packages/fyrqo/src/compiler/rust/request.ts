@@ -150,7 +150,7 @@ export const SET_COOKIE = refused(
 
 /** Headers set on the context that a target with types has no form for. */
 export const SET_HEADER = refused(
-  '`setHeader` with a name that is worked out',
+  'a header whose name is worked out or belongs to the connection',
   inEndpoint(
     "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { setHeader(name: string, value: string): void }) => {\n  const name = 'x-a'\n  ctx.setHeader(name, '1')\n  return json(1)\n}",
   ),
