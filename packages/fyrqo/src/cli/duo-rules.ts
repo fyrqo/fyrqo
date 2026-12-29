@@ -22,6 +22,8 @@ export interface AnswerRules {
   readonly cors?: CorsOptions | undefined
   /** `Cache-Control`, where the code of the route gives none. */
   readonly cache?: string | undefined
+  /** It has a time to answer in. That can only be over while a route waits, so the JavaScript answers one that does. */
+  readonly timed?: boolean | undefined
   /** Bytes of a body. The JavaScript refuses a longer one. */
   readonly bodyLimit?: number | undefined
   /** The request needs a credential of one of them. The JavaScript refuses one that has none. */
@@ -38,7 +40,7 @@ const OWN_HEADERS = [
 ]
 
 /** Rules that need what the JavaScript has: its counts, its cache, its clock, the hooks of plugins. */
-const ELSEWHERE = ['rateLimit', 'revalidate', 'timeout', 'prerender', 'plugins'] as const
+const ELSEWHERE = ['rateLimit', 'revalidate', 'prerender', 'plugins'] as const
 
 const code = (name: string): string => `\`${name}\``
 
@@ -145,7 +147,7 @@ export function rulesOfRoute(
     if (other) return `a rule for ${code(other)}`
     const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set
-    const { cache, bodyLimit } = all
+    const { cache, bodyLimit, timeout } = all
     const made: unknown = target === 'page' ? undefined : Reflect.get(endpoint ?? {}, target)
     const said = saidOf(made, api)
     const removed = new Set(set.flatMap(([name, value]) => (value === null ? [name] : [])))
@@ -158,6 +160,7 @@ export function rulesOfRoute(
       cors: all.cors || undefined,
       cache,
       bodyLimit,
+      ...(timeout === undefined ? {} : { timed: true }),
     })
   }
   return out

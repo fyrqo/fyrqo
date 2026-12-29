@@ -23,6 +23,7 @@ import {
   type Pages,
   type ServerText,
   text,
+  waitingIn,
 } from '#compiler/duoryn'
 import {
   CACHE_PAGE,
@@ -598,6 +599,21 @@ async function readDuoServer(
       })
     : NO_SERVER
   const { stays, around, closed } = compiled
+  const waits = waitingIn(compiled.code)
+  /** The files whose time to answer can be over, by the route. */
+  const timed = new Map(
+    tried
+      .filter(({ file, rules }) =>
+        compiled.endpoints.some(
+          (e) =>
+            e.file === file &&
+            rules?.get(e.method)?.timed &&
+            [e.name, ...(e.layouts ?? [])].some(waits),
+        ),
+      )
+      .map(({ file, pattern }) => [file, pattern]),
+  )
+  const endpoints = compiled.endpoints.filter(({ file }) => !timed.has(file))
   const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
   const [first] = around ?? []
   const says: DuoReading = {
@@ -612,8 +628,12 @@ async function readDuoServer(
     around:
       first &&
       `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
-    answers: compiled.endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
+    answers: endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
     stays: [
+      ...[...timed.values()].map((pattern) => ({
+        pattern,
+        why: 'a rule for `timeout`, and it waits for a call',
+      })),
       ...routes.flatMap(({ pattern, file: of, page }) => {
         const why = without.get(pattern)
         if (why) return [{ pattern, why }]
@@ -626,7 +646,7 @@ async function readDuoServer(
       }),
     ],
   }
-  return { compiled, tried, says }
+  return { compiled: { ...compiled, endpoints }, tried, says }
 }
 
 /** Compiles the server: the endpoints and pages that have a form in Duoryn, and the way to the JavaScript for the rest. */

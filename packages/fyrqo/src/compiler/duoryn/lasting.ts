@@ -1,4 +1,4 @@
-/** Which functions of a module that the compiler has written can take long. */
+/** Which functions of a module that the compiler has written can take long, and which wait for something. */
 
 const TEXTS = /"(?:\\.|[^"\\])*"/g
 /** What repeats something: a loop, and a function that is given away, as nobody knows how often that is called. */
@@ -59,4 +59,21 @@ export function lastingIn(code: string): (name: string) => boolean {
     return all
   }
   return (name) => size(name) > LONGEST
+}
+
+/** What waits while a program goes on: a call to another server, and a function of a `.duo` file (`callables()`). */
+const WAITS = /\b(?:callOut|d\d+_\w+)\(/
+
+/** Tells whether the function `name` of `code` can come to a place that waits, itself or through others. */
+export function waitingIn(code: string): (name: string) => boolean {
+  const parts = partsOf(code.replace(TEXTS, '""'))
+  return (name) => {
+    const seen = new Set([name])
+    for (const one of seen) {
+      const part = parts.get(one) ?? ''
+      if (WAITS.test(part)) return true
+      for (const [word] of part.matchAll(/\b[A-Za-z_]\w*\b/g)) if (parts.has(word)) seen.add(word)
+    }
+    return false
+  }
 }
