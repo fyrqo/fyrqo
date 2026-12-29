@@ -14,7 +14,7 @@ import {
 } from '../targets/form.ts'
 import { inComponent, refused } from '../targets/rule.ts'
 import { isCallback } from './callbacks.ts'
-import type { Node, Scope } from './emit.ts'
+import type { Binding, Node, Scope } from './emit.ts'
 import { ident, variable } from './names.ts'
 import type { PageEmitter } from './pages.ts'
 import { COMPONENTS } from './rules/context.ts'
@@ -36,7 +36,12 @@ interface Parts {
 }
 
 /** The properties of a component, with `children` when something stands between its tags. */
-function propsOf(em: PageEmitter, node: Node, scope: Scope, parts: Parts): Value {
+function propsOf(
+  em: PageEmitter,
+  node: Node,
+  scope: Scope,
+  parts: Parts,
+): Extract<Value, { op: 'record' }> {
   const out: RecordPart[] = []
   let fields: Field[] = []
   const flush = (): void => {
@@ -51,7 +56,7 @@ function propsOf(em: PageEmitter, node: Node, scope: Scope, parts: Parts): Value
       continue
     }
     const name = jsxAttrName(attr)
-    if (name.startsWith('client:')) return em.fail(attr, PAGE_PART('An island'))
+    if (name.startsWith('client:')) continue
     const written: Node | null = attr.value
     if (written === null) {
       fields.push({ name, value: { op: 'boolean', value: true } })
@@ -91,10 +96,41 @@ export function component(
     const props = propsOf(em, node, scope, parts)
     return { op: 'component', to: b.path, props, at: node.start }
   }
+  if (b?.kind === 'island') return island(em, node, b, propsOf(em, node, scope, parts))
   if (b?.kind === 'stays' && b.shared) return em.fail(node, b.shared)
   if (b?.kind === 'npm') return em.fail(node, PAGE_PART(`\`<${name}>\` of \`${b.source}\``))
   if (b?.kind === 'closure') return em.fail(node, COMPONENTS.inner(name))
   return em.fail(node, COMPONENTS.unknown(name))
+}
+
+const CLIENT = 'client:'
+
+/** A component that the browser brings to life: it gets its properties as JSON. */
+function island(
+  em: PageEmitter,
+  node: Node,
+  { path, name, file }: Extract<Binding, { kind: 'island' }>,
+  { parts, at }: Extract<Value, { op: 'record' }>,
+): Value {
+  const [first, ...more] = parts
+  const props = first && 'fields' in first ? first.fields : []
+  if (more.length || (first && !('fields' in first)))
+    return em.fail(node, PAGE_PART('An island with spread attributes'))
+  if (props.some((prop) => prop.name === 'children'))
+    return em.fail(node, PAGE_PART('An island with children'))
+  if (props.some((prop) => prop.name === 'url'))
+    return em.fail(node, PAGE_PART('An island with a `url`'))
+  let strategy = 'visible'
+  const attributes: Node[] = node.openingElement.attributes
+  for (const attr of attributes) {
+    const said = jsxAttrName(attr)
+    if (!said.startsWith(CLIENT)) continue
+    if (attr.value || said === 'client:only') return em.fail(attr, PAGE_PART(`\`${said}\``))
+    strategy = said.slice(CLIENT.length)
+  }
+  em.ctx.uses.add(path)
+  em.calls = true
+  return { op: 'island', to: path, props, name, file, strategy, at }
 }
 
 /** `<Show>` and `<For>`. */

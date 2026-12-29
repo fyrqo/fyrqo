@@ -20,7 +20,7 @@ import {
 import { each } from './each.ts'
 import type { HelperName } from './helpers.ts'
 import { json, keysOf, valuesOf } from './json.ts'
-import { component, flow, markup, part } from './markup.ts'
+import { component, flow, island, markup, part } from './markup.ts'
 import { method } from './methods.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
@@ -110,6 +110,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return markup(p, value)
     case 'component':
       return component(p, value)
+    case 'island':
+      return island(p, value)
     case 'part':
       return part(p, value)
     case 'shown':

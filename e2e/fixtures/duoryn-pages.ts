@@ -183,13 +183,98 @@ export default function Raw({ url }: { url: URL }) {
     </>
   )
 }\n`,
-  // These stay JavaScript.
-  'src/routes/stays/island/+page.tsx': `import { signal } from 'fyrqo'
-function Count() {
-  const n = signal(0)
-  return <button onClick={() => n.value++}>{n}</button>
+  'src/components/Islands.tsx': `import { computed, effect, onMount, signal } from 'fyrqo'
+import type { Line } from '../lib/lines.ts'
+export const Row = ({ line, on }: { line: Line; on: boolean }) => (
+  <li class={{ on }} title={line.name}>
+    {line.name}: {line.count}
+  </li>
+)
+export function Count(props: { start: number; label?: string | undefined }) {
+  const n = signal(props.start)
+  const twice = computed(() => n.value * 2)
+  effect(() => {
+    document.title = String(n.value)
+  })
+  onMount(() => {
+    console.log('here')
+  })
+  const more = () => {
+    n.value++
+  }
+  return (
+    <button type="button" class="count" onClick={more} data-n={n}>
+      {props.label ?? 'Count'} {n.value} / {twice.value} {n.value > 2 ? <b>many</b> : null}
+    </button>
+  )
 }
-export default () => <Count />\n`,
+export function Lines({ lines, first = '' }: { lines: Line[]; first?: string }) {
+  const q = signal(first)
+  const some = computed(() => lines.filter((line) => line.name.includes(q.value)))
+  return (
+    <div>
+      <input value={q} onInput={(e) => { q.value = e.currentTarget.value }} />
+      <ul>{some.value.map((line) => <Row line={line} on={line.name === q.value} />)}</ul>
+      <Count start={some.value.length} />
+      {some.value.length === 0 && <i>none</i>}
+    </div>
+  )
+}
+export default function Named(props: { of: { name: string } | null; list?: string[] | undefined; ok: boolean }) {
+  const open = signal(props.ok)
+  return <details open={open.value}>{props.of?.name}{props.list}</details>
+}\n`,
+  'src/lib/lines.ts': `export interface Line { name: string; count: number; note?: string | undefined }
+export const LINES: Line[] = [
+  { name: 'a "b" <c>', count: 1, note: "it's & so" },
+  { name: 'é☕', count: 2.5 },
+  { name: '', count: 0, note: undefined },
+]\n`,
+  'src/routes/islands/later/+page.tsx': `import type { RequestContext } from 'fyrqo/server'
+import Named, { Count, Lines, Row } from '../../../components/Islands.tsx'
+import { LINES } from '../../../lib/lines.ts'
+export const loader = ({ url }: RequestContext) => ({
+  q: url.searchParams.get('q') ?? '',
+  start: Number(url.searchParams.get('start') ?? '1'),
+  known: { name: 'n&' },
+})
+export default ({ data }: { data: { q: string; start: number; known: { name: string } } }) => (
+  <main>
+    <Count start={data.start} label={data.q || undefined} />
+    <Count start={3} client:idle />
+    {data.start > 1 && <Count start={data.start} client:interaction />}
+    <ul>{LINES.map((line) => <Row line={line} on={line.name === data.q} />)}</ul>
+    <Lines lines={LINES} first={data.q} client:visible />
+    <Named of={data.known} ok={data.start === 1} list={[data.q, '&']} />
+    <Named of={null} ok />
+  </main>
+)\n`,
+  'src/routes/islands/load/+page.tsx': `import type { RequestContext } from 'fyrqo/server'
+import { Count } from '../../../components/Islands.tsx'
+import { Other } from '../../../components/Other.tsx'
+export const loader = ({ url }: RequestContext) => ({ show: url.searchParams.get('show') ?? '' })
+export const head = { title: 'Loads' }
+export default ({ data }: { data: { show: string } }) => (
+  <main>
+    {data.show.includes('o') && <Other name={data.show} client:load />}
+    {data.show.includes('c') && <Count start={1} client:load />}
+    {data.show.includes('v') && <Count start={2} />}
+    {data.show.includes('a') && <Other name="again" client:load />}
+    <p>{data.show}</p>
+  </main>
+)\n`,
+  'src/components/Other.tsx': `import { signal } from 'fyrqo'
+export function Other({ name }: { name: string }) {
+  const on = signal(false)
+  return <button type="button" onClick={() => { on.value = !on.value }}>{on.value ? 'on' : 'off'} {name}</button>
+}\n`,
+  // These stay JavaScript.
+  'src/routes/stays/children/+page.tsx': `import { signal } from 'fyrqo'
+function Fold(props: { children?: JSX.Element }) {
+  const open = signal(true)
+  return <div onClick={() => { open.value = false }}>{open.value && props.children}</div>
+}
+export default () => <Fold><b>1</b></Fold>\n`,
   'src/routes/stays/waits/+page.tsx': `import { Suspense } from 'fyrqo'
 export default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>\n`,
   'src/routes/stays/browser/+page.tsx': `export const ssr = false
@@ -201,6 +286,8 @@ export default function Page() { return <b>1</b> }\n`,
 /** The pages that the program answers. */
 export const PAGES = [
   '/',
+  '/islands/later',
+  '/islands/load',
   '/pages/form',
   '/pages/list',
   '/pages/of/[name]',
@@ -210,7 +297,7 @@ export const PAGES = [
 
 /** Why the others stay. */
 export const PAGES_THAT_STAY = {
-  '/stays/island': /line 6: The island `<Count>` has no Duoryn form yet/,
+  '/stays/children': /line 6: An island with children has no Duoryn form yet/,
   '/stays/waits': /line 2: `<Suspense>` has no Duoryn form yet/,
   '/stays/browser': /the browser renders it/,
   '/stays/both': /a page and an endpoint at one address/,
@@ -251,7 +338,16 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/pages/of',
     '/pages/plain/',
     '/pages//plain',
-    '/stays/island',
+    '/islands/later',
+    '/islands/later?q=a&start=3',
+    '/islands/later?q=%3C%22&start=-0.5',
+    '/islands/later?start=NaN',
+    '/islands/load',
+    '/islands/load?show=o',
+    '/islands/load?show=v',
+    '/islands/load?show=ca',
+    '/islands/load?show=ocva',
+    '/stays/children',
     '/stays/waits',
     '/stays/browser',
     '/stays/both',

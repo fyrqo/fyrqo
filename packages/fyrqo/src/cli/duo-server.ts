@@ -70,8 +70,8 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
-import { pageCode } from './duo-pages.ts'
-import type { ServedRoute } from './duo-routes.ts'
+import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
+import type { ServedIslands, ServedRoute } from './duo-routes.ts'
 import { duoFile } from './duo-types.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck } from './validator-duoryn.ts'
@@ -254,6 +254,7 @@ export interface MainParts {
   /** The routes that Duoryn answers. */
   readonly routes: readonly ServedRoute[]
   readonly operations: Json
+  readonly islands?: ServedIslands | undefined
   readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
   /** Headers that all answers of this app have, or none may have (`null`). */
   readonly set: readonly (readonly [string, string | null])[]
@@ -467,7 +468,9 @@ function runnersOf(
       const name = `page_${i}`
       const all = [...(made.layouts ?? []), made.name]
       const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
-      runners.push(pageCode(name, all, page.frame, { cache: CACHE_PAGE, uses, limit }))
+      runners.push(
+        pageCode(name, all, page.frame, { cache: CACHE_PAGE, uses, limit, islands: made.islands }),
+      )
       const loaders = page.parts.filter(({ loader }) => loader)
       return [{ method: 'GET', name, page: true, alone: loaders.length < 2 }]
     }
@@ -500,6 +503,8 @@ export function serverMain(
   const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
   const asks = code.includes(`callOut(${CALLS}, `)
   const uses = effectsOf(duo.needs, asks)
+  const live = endpoints.some(({ islands }) => islands)
+  const scripts = endpoints.some(({ islands }) => islands === 'load') && parts.islands?.scripts
   const nodes = new Map<string, CheckNode>()
   const { emitted, roots } = checksOf(operations, (name, node) => {
     nodes.set(name, node)
@@ -524,9 +529,9 @@ use server
 use pass
 use files
 use gate
-${asks ? 'use calls\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
-${asks ? `${callsCode(parts.calls)}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
+${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
 
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
@@ -605,7 +610,7 @@ ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) {
     }
 }
 
-${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : [])])}
+${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : [])])}
 `
 }
 
@@ -641,7 +646,11 @@ export interface DuoServer {
 }
 
 /** The pages among the routes, with the text of their files. */
-function pagesIn(routes: readonly ServedRoute[]): Pages {
+function pagesIn(
+  root: string,
+  routes: readonly ServedRoute[],
+  islands: ServedIslands | undefined,
+): Pages {
   const files: [string, PageFile & { text: string }][] = []
   const pages: { page: string; layouts: string[] }[] = []
   for (const { file, page } of routes) {
@@ -650,7 +659,9 @@ function pagesIn(routes: readonly ServedRoute[]): Pages {
       files.push([part.file, { ...part, text: readFileSync(part.file, 'utf8') }])
     pages.push({ page: file, layouts: page.parts.slice(0, -1).map((part) => part.file) })
   }
-  return { files: new Map(files), routes: pages }
+  const urls = (file: string): string | undefined =>
+    islands?.urls[relative(root, file).replaceAll('\\', '/')]
+  return { files: new Map(files), routes: pages, urls }
 }
 
 /** Compiles the server: the endpoints and pages of `routes` that have a form in Duoryn, and the way to the JavaScript for the rest. */
@@ -661,7 +672,7 @@ export async function buildDuoServer(
   const { root } = config
   const without = unchecked(parts.operations)
   const tried = routes.filter(({ pattern }) => !without.has(pattern))
-  const pages = pagesIn(tried)
+  const pages = pagesIn(root, tried, parts.islands)
   const sources = new Map(
     tried.flatMap(({ file, page }) => (page ? [] : [[file, readFileSync(file, 'utf8')] as const])),
   )
@@ -689,6 +700,7 @@ export async function buildDuoServer(
       'files.duo': part('files.duo'),
       'gate.duo': part('gate.duo'),
       'calls.duo': part('calls.duo'),
+      'islands.duo': part('islands.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

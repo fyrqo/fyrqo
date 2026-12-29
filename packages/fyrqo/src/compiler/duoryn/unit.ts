@@ -1,7 +1,14 @@
 /** The functions and constants of one file on their way to Duoryn: walked, checked, and why the others stay JavaScript. */
 
 import { asNode, unwrapTs } from '../ast.ts'
-import { type Binding, type EmitContext, Emitter, type Node, Scope } from '../rust/emit.ts'
+import {
+  type Binding,
+  COMPONENT_CALLS,
+  type EmitContext,
+  Emitter,
+  type Node,
+  Scope,
+} from '../rust/emit.ts'
 import { functionOf } from '../rust/functions.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
 import type { Types } from '../targets/checker.ts'
@@ -9,6 +16,7 @@ import { PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { ANSWER, MARKUP, PART, type Type } from '../targets/types.ts'
+import { CALLS } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
@@ -43,9 +51,20 @@ export interface Serving {
   readonly endpoints: boolean
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
+  /** Some file of the app has a component that a browser brings to life. */
+  readonly islands: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
   duo(source: string, name: string): { path: string; params: number } | undefined
 }
+
+/**
+ * The end of the name of a function as an island draws it: with the marks that the browser finds its places by, and with
+ * the first values of its signals. No code can have it.
+ */
+export const LIVE = '+live'
+
+/** Only such a file has what an island draws in another way. */
+const drawsHtml = ({ file }: Source): boolean => file.endsWith('x')
 
 /** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
 function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
@@ -65,7 +84,7 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
     headers.length
   )
     out.throws = true
-  if ((op === 'call' || op === 'component') && 'to' in form) out.calls.add(String(form.to))
+  if (CALLS.has(op) && 'to' in form) out.calls.add(String(form.to))
   // An error in a `try` goes no further than its `catch`.
   const parts =
     op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
@@ -108,8 +127,14 @@ export class Unit {
     const page = serving?.page
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
     for (const item of functions.values())
-      if (!endpoints.has(item))
-        this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
+      if (!endpoints.has(item)) {
+        if (!source.scan.islands.has(item.name))
+          this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
+        if (serving?.islands && drawsHtml(source))
+          this.attempt(item.name + LIVE, () =>
+            this.known.set(item.name + LIVE, this.walk(item, true)),
+          )
+      }
     for (const item of constants.values())
       if (!endpoints.has(item))
         this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
@@ -168,19 +193,21 @@ export class Unit {
     }
   }
 
-  private scope(): Scope {
+  /** What the names of the file are to a function in it. `live`: to one that an island draws. */
+  private scope(live = false): Scope {
     const scope = new Scope()
     const { imports, answers } = this.source.scan
     for (const name of answers) scope.set(name, { kind: 'builtin', name })
     for (const name of topNames(this.source.scan))
-      scope.set(name, this.binding({ in: this.source, name }))
+      scope.set(name, this.binding({ in: this.source, name }, live))
     for (const [name, { source, imported = '' }] of imports) {
       const duo = this.serving?.duo(source, imported)
       if (duo) {
         scope.set(name, { kind: 'fn', async: true, ...duo })
         continue
       }
-      if (source === 'fyrqo' && BUILTIN_FLOW.has(imported)) {
+      const own = BUILTIN_FLOW.has(imported) || (this.serving && COMPONENT_CALLS.has(imported))
+      if (source === 'fyrqo' && own) {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
       }
@@ -189,19 +216,29 @@ export class Unit {
         continue
       }
       const link = linkOf(this.source, name)
-      scope.set(name, link && isFound(link) ? this.binding(link) : { kind: 'npm', source: name })
+      scope.set(
+        name,
+        link && isFound(link) ? this.binding(link, live) : { kind: 'npm', source: name },
+      )
     }
     return scope
   }
 
   /** What a name of this file or another one is to the walk. */
-  private binding(found: Found): Binding {
+  private binding(found: Found, live: boolean): Binding {
     const { name } = found
     const { functions, constants, lets } = found.in.scan
     const path = this.pathOf(found)
     const fn = functions.get(name)
-    if (found.in.scan.islands.has(name))
-      return { kind: 'stays', name, shared: DUORYN.pagePart(`The island \`<${name}>\``) }
+    const drawn = live && fn && drawsHtml(found.in)
+    if (found.in.scan.islands.has(name) && !drawn)
+      return fn
+        ? { kind: 'island', path: path + LIVE, name, file: found.in.file }
+        : { kind: 'stays', name, shared: DUORYN.pagePart(`The island \`<${name}>\``) }
+    if (drawn) {
+      const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
+      return { kind: 'fn', path: path + LIVE, async: fn.node.async === true, params: params.length }
+    }
     if (fn) {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
       return { kind: 'fn', path, async: fn.node.async === true, params: params.length }
@@ -227,7 +264,7 @@ export class Unit {
     if (wrong) this.refuse(DUORYN.typeError(wrong.text), wrong.start)
   }
 
-  private walk({ name, at, node }: Item): Known {
+  private walk({ name, at, node }: Item, live = false): Known {
     if (node.generator === true) this.refuse(DUORYN.generator(), node.start)
     if (at === node.start) this.refuse(DUORYN.unnamed(), at)
     const signature = this.types.signature(at)
@@ -236,7 +273,7 @@ export class Unit {
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
     const fn = this.walked(() =>
-      functionOf(ctx, this.scope(), node, name, node.async === true, undefined),
+      functionOf(ctx, this.scope(live), node, name, node.async === true, undefined, live),
     )
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(fn, signature.params)

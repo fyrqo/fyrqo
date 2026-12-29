@@ -89,6 +89,10 @@ export interface Around {
   shares(): void
   /** The function may cut through a character, which only JavaScript can do. */
   cuts(): void
+  /** The function draws a part of an island (`LIVE`). */
+  readonly live: boolean
+  /** Where the browser finds the code of the islands of a file. */
+  urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */
   readonly halves: boolean
   constant(path: string, at: number): Code

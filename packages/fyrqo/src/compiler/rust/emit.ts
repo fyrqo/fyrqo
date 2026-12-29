@@ -168,6 +168,8 @@ export type Binding =
   | { kind: 'accessor'; variable: string }
   /** `boxed`: it can come to call itself, so this function, which boxes its future, is called (`recursion.ts`). */
   | { kind: 'component'; path: string; boxed?: string }
+  /** For a target with types: a component that the browser brings to life, and the path of its file. */
+  | { kind: 'island'; path: string; name: string; file: string }
   /** `stays`: it runs in the JavaScript beside the program, so a call of it always waits. */
   | {
       kind: 'fn'
@@ -256,6 +258,8 @@ export interface FnState {
 
 const REACTIVE = new Set(['signal', 'computed'])
 const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
+/** What a component calls of `fyrqo` that has a form where the server draws it. */
+export const COMPONENT_CALLS: ReadonlySet<string> = new Set([...REACTIVE, ...IGNORED_CALLS])
 
 /** A value a member is read from, or a method is called on. */
 export interface Receiver {

@@ -3,10 +3,11 @@
  * at build time, with marks for what depends on the request, so a page is the same whichever server answers.
  */
 
-import { text } from '#compiler/duoryn'
+import { type Endpoint, text } from '#compiler/duoryn'
+import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
 import type { HeadData, RouteDef } from '#router'
-import type { App } from '#server'
-import { clientNavigation, document, resolveHead } from '#server/document'
+import type { App, IslandUse } from '#server'
+import { clientNavigation, document, resolveHead, resourceLink } from '#server/document'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
 const MARK = '\uf8ff'
@@ -16,12 +17,16 @@ const marked = (name: string): string => `${MARK}${name}${MARK}`
 export type Piece =
   | { readonly is: 'text'; readonly text: string }
   | { readonly is: 'title' | 'description' | 'body' }
+  /** The links to the scripts of the islands that start with the page. */
+  | { readonly is: 'preload' }
   /** What the `head` of the part at `from` lists: 0 is the outermost layout, and the last one the page. */
   | { readonly is: 'meta' | 'links'; readonly from: number }
 
 /** The document of a page. */
 export interface Frame {
   readonly pieces: readonly Piece[]
+  /** The same for a page with islands. */
+  readonly live: readonly Piece[]
   /** For each part of the page, what its `head` says of a field, or `undefined` where only the request tells it. */
   readonly heads: readonly (HeadData | undefined)[]
   /** Client navigation puts the page in an element of its own. */
@@ -52,12 +57,15 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     else if (heads.includes(undefined)) all[field] = marked(field)
   }
   const own = app.manifest.routeCss?.[route.id]
-  const html = document(app, all, marked('body'), [], null, undefined, pattern, undefined, own)
-  return { pieces: piecesOf(html), heads, outlet: clientNavigation(app.options ?? {}) !== null }
+  const piecesWith = (islands: IslandUse[]): Piece[] =>
+    piecesOf(document(app, all, marked('body'), islands, null, undefined, pattern, undefined, own))
+  const pieces = piecesWith([])
+  const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
+  return { pieces, live, heads, outlet: clientNavigation(app.options ?? {}) !== null }
 }
 
 const PLACES = new RegExp(
-  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|${MARK}(title|body)${MARK}`,
+  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body)${MARK}`,
   'g',
 )
 
@@ -70,14 +78,53 @@ function piecesOf(html: string): Piece[] {
   for (const found of html.matchAll(PLACES)) {
     add(found.index)
     at = found.index + found[0].length
-    const [, list, from, description, name] = found
+    const [, list, from, description, preload, name] = found
     if (list === 'meta' || list === 'links') out.push({ is: list, from: Number(from) })
     else if (description) out.push({ is: 'description' })
+    else if (preload) out.push({ is: 'preload' })
     else out.push({ is: name === 'title' ? 'title' : 'body' })
   }
   add(html.length)
   return out
 }
+
+/** The scripts of the app's islands, for `islands.duo`. */
+export function islandScripts({
+  manifest,
+  options = {},
+}: Pick<App, 'manifest' | 'options'>): string {
+  const { router, integrity, sharedImports = {}, islands } = manifest
+  const own = options.islands ?? {}
+  const nav = clientNavigation(options) !== null && router ? router : ''
+  const shared = Object.entries(sharedImports)
+  const files = [
+    ...new Set([...Object.values(islands), ...shared.flatMap(([, of]) => Object.keys(of))]),
+  ]
+  const list = (all: readonly string[], none: string): string =>
+    all.length ? `[${all.join(', ')}]` : `emptyList<${none}>()`
+  const texts = (all: readonly string[]): string => list(all.map(text), 'Text')
+  const most =
+    (own.preload ?? ISLAND_PRELOAD) ? (own.sharedPreloadBytes ?? ISLAND_SHARED_PRELOAD_BYTES) : 0
+  const links = files.map((file) => resourceLink('modulepreload', file, integrity))
+  return `private const ${ISLAND_SCRIPTS}: IslandScripts = islandScripts(${[
+    text(nav),
+    String(most),
+    texts(files),
+    texts(links),
+    texts(shared.map(([owner]) => owner)),
+    list(
+      shared.map(([, of]) => texts(Object.keys(of))),
+      'List<Text>',
+    ),
+    list(
+      shared.map(([, of]) => list(Object.values(of).map(String), 'Int')),
+      'List<Int>',
+    ),
+  ].join(', ')})`
+}
+
+/** The constant with `islandScripts`. */
+export const ISLAND_SCRIPTS = 'ISLAND_SCRIPTS'
 
 /** What the head of the document says of `field`: the last part that has one counts. */
 function lastOf({ heads }: Frame, field: 'title' | 'description'): string {
@@ -93,7 +140,12 @@ export function pageCode(
   name: string,
   parts: readonly string[],
   frame: Frame,
-  { cache, uses, limit }: { cache: string; uses: string; limit: string },
+  {
+    cache,
+    uses,
+    limit,
+    islands,
+  }: { cache: string; uses: string; limit: string; islands?: Endpoint['islands'] },
 ): string {
   const consts: string[] = []
   const last = parts.length - 1
@@ -106,7 +158,9 @@ export function pageCode(
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
-  const pieces = frame.pieces.map((piece) => {
+  const body = last === 0 ? inner : 'p0.html'
+  if (islands) lines.push(`let body = ${body}`)
+  const codeOf = (piece: Piece): string => {
     switch (piece.is) {
       case 'text': {
         const at = `${name.toUpperCase()}_${consts.length}`
@@ -118,22 +172,23 @@ export function pageCode(
       case 'description':
         return '(if about == "" { "" } else { "<meta name=\\"description\\" content=\\"" + escapeHtml(about) + "\\">" })'
       case 'body':
-        return last === 0 ? inner : 'p0.html'
+        return islands ? 'body' : body
+      case 'preload':
+        return islands === 'load' ? `preloads(${ISLAND_SCRIPTS}, body)` : '""'
       default:
         return `p${piece.from}.${piece.is}`
     }
-  })
+  }
+  const added = (pieces: readonly Piece[], indent: string): string =>
+    pieces.map((piece) => `${indent}html += ${codeOf(piece)}\n`).join('')
+  const written = islands
+    ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
+    : added(frame.pieces, '    ')
   const given = parts.map((_, i) => `p${i}.given`).join(', ')
-  const [first = '""', ...more] = pieces
   return `${consts.join('\n')}
 private fn ${name}(asked: Asked, _request: Request) -> Result<Answer> uses ${uses} {
     ${[...(limit ? [limit] : []), ...lines].join('\n    ')}
-    var html = ${first}
-${more
-  .map(
-    (piece) => `    html += ${piece}
-`,
-  )
-  .join('')}    return Ok(pageAnswer(html, [${given}], ${text(cache)}))
+    var html = ""
+${written}    return Ok(pageAnswer(html, [${given}], ${text(cache)}))
 }`
 }

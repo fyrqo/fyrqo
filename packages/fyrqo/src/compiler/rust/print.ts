@@ -157,6 +157,7 @@ export function rust(value: Value): string {
     case 'markup':
       return markup(value.pieces)
     case 'component':
+    case 'island':
     case 'part':
     case 'shown':
     case 'rows':

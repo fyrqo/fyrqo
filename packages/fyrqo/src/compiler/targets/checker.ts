@@ -156,6 +156,11 @@ class Reader {
     const properties = await type.getProperties()
     const { Method, Class } = this.symbols
     const symbol = await type.getSymbol()
+    // Where the server draws an island, a signal is the value that it begins with.
+    const holds = /^(Readonly)?Signal$/.test(symbol?.name ?? '') && properties.some(isPeek)
+    const value = holds ? properties.find((p) => p.name === 'value') : undefined
+    const [held] = value ? await this.checker.getTypeOfSymbol([value]) : []
+    if (held) return this.read(held)
     // Before the fields are read: those of an element of a page lead to all of the browser.
     if ((symbol && symbol.flags & Class) || properties.some((p) => p.flags & Method))
       return unclear('an object with methods')
@@ -188,6 +193,8 @@ class Reader {
     }
   }
 }
+
+const isPeek = ({ name }: { readonly name: string }): boolean => name === 'peek'
 
 /** What the checker says of one file. */
 async function answers(

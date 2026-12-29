@@ -184,6 +184,16 @@ export type Value =
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
   | { op: 'component'; to: string; props: Value; at: number }
+  /** The same for one that the browser brings to life. `name`: as its file exports it. `file`: the path of that file. */
+  | {
+      op: 'island'
+      to: string
+      props: readonly Field[]
+      name: string
+      file: string
+      strategy: string
+      at: number
+    }
   /** `<Show>` whose child takes the value, for a target with types. `name`: a variable for `when`. */
   | {
       op: 'shown'

@@ -28,7 +28,7 @@ import {
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { Takers } from './take.ts'
-import { type Known, type Serving, Unit } from './unit.ts'
+import { type Known, LIVE, type Serving, Unit } from './unit.ts'
 
 /** The functions of a file in Duoryn. */
 export interface DuorynModule {
@@ -72,14 +72,18 @@ class App {
     readonly serving?: Pick<Serving, 'duo'> & {
       /** `server.fetch.connectionsPerHost` is set. */
       readonly perHost: boolean
+      /** Where the browser finds the code of the islands of a file. */
+      urls(file: string): string | undefined
       readonly files: ReadonlySet<Source>
       readonly pages: ReadonlyMap<string, PageFile>
     },
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
+    const islands = sources.some(([{ scan }]) => scan.islands.size > 0)
     for (const [source, types] of sources) {
       const own = serving && {
+        islands,
         endpoints: serving.files.has(source),
         page: serving.pages.get(source.file),
         duo: serving.duo,
@@ -164,6 +168,11 @@ class App {
     return known
   }
 
+  /** The strategies of the islands that the function at `path` draws, also through others. */
+  islands(path: string): readonly string[] {
+    return [path, ...this.called(path)].flatMap((to) => strategiesIn(this.knownOf(to)?.fn))
+  }
+
   /** Refuses calls of other servers that JavaScript may have to do once more after something that must be done once. */
   private outside({ unit, name, layouts }: Wanted): void {
     const path = unit.path(name)
@@ -241,7 +250,7 @@ class App {
   stays(from: Unit, path: string): ReturnType<typeof DUORYN.staysJavaScript> {
     const { unit = from, name = path } = this.at(path) ?? {}
     const where = this.placed(unit.source, unit.stays.get(name)?.line)
-    return DUORYN.staysJavaScript(name, unit === from ? '' : where)
+    return DUORYN.staysJavaScript(name.replace(LIVE, ''), unit === from ? '' : where)
   }
 
   private unitOf(source: Source): Unit | undefined {
@@ -309,6 +318,13 @@ class App {
   }
 }
 
+/** The strategies of the islands in `form`. */
+function strategiesIn(form: unknown): string[] {
+  if (typeof form !== 'object' || form === null) return []
+  const own = Reflect.get(form, 'op') === 'island' ? [String(Reflect.get(form, 'strategy'))] : []
+  return [...own, ...Object.values(form).flatMap(strategiesIn)]
+}
+
 /** An endpoint to compile. */
 interface Wanted {
   readonly unit: Unit
@@ -333,6 +349,8 @@ export interface Endpoint {
   readonly inputs: readonly EndpointInput[]
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
+  /** It may have islands, and some of them start with the page (`client:load`). */
+  readonly islands?: 'load' | 'later' | undefined
 }
 
 /** A checked input of an endpoint. */
@@ -439,7 +457,11 @@ class ModuleText {
             return this.around(of).called(of.path(name), known.fn.at).name
           })
           const of = { file: unit.source.file, method, name: own, inputs }
-          endpoints.push(layouts ? { ...of, layouts: around } : of)
+          const drawn = [unit, ...(layouts ?? [])].flatMap((from) =>
+            this.app.islands(from.path(name)),
+          )
+          const islands = drawn.length ? (drawn.includes('load') ? 'load' : 'later') : undefined
+          endpoints.push(layouts ? { ...of, layouts: around, islands } : of)
         }) && whole
     }
     const { learned } = this.app
@@ -465,6 +487,8 @@ class ModuleText {
       cuts: () => {
         if (self !== undefined) this.app.cut(self)
       },
+      live: self?.endsWith(LIVE) === true,
+      urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
       outside: this.app.serving && {
         late: (at) => this.app.late.get(unit)?.has(at) ?? false,
@@ -583,6 +607,8 @@ export interface Pages {
   readonly files: ReadonlyMap<string, PageFile & { readonly text: string }>
   /** `layouts`: the outermost first. */
   readonly routes: readonly { readonly page: string; readonly layouts: readonly string[] }[]
+  /** Where the browser finds the code of the islands of a file, by its absolute path. */
+  readonly urls?: (file: string) => string | undefined
 }
 
 /**
@@ -619,6 +645,7 @@ export async function duorynServer(
   const app = new App(root, typed, [], 'duoryn', duo, {
     files: new Set(wanted),
     pages: pages.files,
+    urls: pages.urls ?? (() => undefined),
     perHost,
     duo: (from, name) => {
       const path = pathOf(from, name)

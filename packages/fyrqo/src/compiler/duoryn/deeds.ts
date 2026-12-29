@@ -22,6 +22,9 @@ export interface Order {
   readonly late: readonly Place[]
 }
 
+/** The operations that call a function of the form. */
+export const CALLS: ReadonlySet<unknown> = new Set(['call', 'component', 'island'])
+
 const REPEATS: ReadonlySet<unknown> = new Set(['loop', 'while', 'each'])
 
 /** Each operation of `form` that does something, and none of the functions that it calls. */
@@ -50,7 +53,7 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
     for (let turn = REPEATS.has(op) ? 2 : 1; turn > 0; turn--)
       for (const part of Object.values(of)) walk(part, path, around)
     const to: unknown = Reflect.get(of, 'to')
-    if ((op === 'call' || op === 'component') && typeof to === 'string') follow(to, around)
+    if (CALLS.has(op) && typeof to === 'string') follow(to, around)
     const deed = deedOf(of)
     if (!deed) return
     const place = { path, at: Number(Reflect.get(of, 'at')) }

@@ -18,7 +18,13 @@ const fieldKey = (p: Printer, key: string | Value): string => {
 /** JavaScript puts names like `1` before all others, in the order of the numbers. */
 export const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
 
-export function record(p: Printer, { parts, at }: Of<'record'>, want: Type | undefined): Code {
+/** `unseen`: nobody can tell the order of its fields. */
+export function record(
+  p: Printer,
+  { parts, at }: Of<'record'>,
+  want: Type | undefined,
+  unseen = false,
+): Code {
   const wanted = want && present(want)
   const type = wanted?.is === 'record' ? wanted : undefined
   const fields: Fields = new Map()
@@ -32,7 +38,7 @@ export function record(p: Printer, { parts, at }: Of<'record'>, want: Type | und
     // The place of the field depends on whether it was there.
     if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
     loose.delete(key)
-    if (!spreads) {
+    if (!spreads && !unseen) {
       fields.set(key, code)
       return
     }
@@ -42,11 +48,21 @@ export function record(p: Printer, { parts, at }: Of<'record'>, want: Type | und
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
   p.here = at
-  const record = finished(p, fields, before, type)
+  const record = finished(p, unseen && type ? inOrder(fields, type) : fields, before, type)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   return { ...record, ...origin, made: origin.made && sources.every(made) }
 }
+
+/** The fields in the order of `type`, as far as it has them. */
+const inOrder = (fields: Fields, type: RecordType): Fields =>
+  new Map([
+    ...[...type.fields.keys()].flatMap((key) => {
+      const code = fields.get(key)
+      return code ? [[key, code] as const] : []
+    }),
+    ...fields,
+  ])
 
 interface Putting {
   fields: Fields

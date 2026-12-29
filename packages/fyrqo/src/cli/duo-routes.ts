@@ -10,7 +10,7 @@ import { resolveHeaders, wantsNonce } from '#config/headers'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
-import { type Frame, frameOf } from './duo-pages.ts'
+import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 
 /** The app as its build made it: the server entry. */
 export interface BuiltRoutes {
@@ -32,6 +32,14 @@ export interface ServedPage {
   /** Its layouts, the outermost first, and then the page itself. */
   readonly parts: readonly (PageFile & { readonly file: string })[]
   readonly frame: Frame
+}
+
+/** The islands of an app. */
+export interface ServedIslands {
+  /** Where the browser finds their code, by the path of their file from the root of the app. */
+  readonly urls: Readonly<Record<string, string>>
+  /** What the program knows of their scripts (`islandScripts`). */
+  readonly scripts: string
 }
 
 /** A route that the JavaScript answers, and why. */
@@ -235,6 +243,7 @@ export function duoRoutes(
   headers: [string, string | null][]
   /** The program can send the app's files itself. */
   files: boolean
+  islands: ServedIslands | undefined
 } {
   const server = aroundServer(app)
   const around = [...aroundApp(config, app), ...server]
@@ -257,5 +266,9 @@ export function duoRoutes(
     stays,
     headers: sameHeaders(app.options ?? {}) ?? [],
     files: server.length === 0,
+    islands: app.manifest && {
+      urls: app.manifest.islands,
+      scripts: islandScripts({ manifest: app.manifest, options: app.options ?? {} }),
+    },
   }
 }

@@ -42,12 +42,13 @@ export function functionOf(
   name: string,
   waits: boolean,
   runs: Runs,
+  island = false,
 ): Fn {
   const list: Node[] = fn.params
   // What the runtime gives is a parameter of the Rust function whether the app's takes it or not.
   const params = Array.from({ length: Math.max(list.length, runs ? 1 : 0) }, (_, i) => `p${i}`)
   const async = waits || runs?.ctx !== undefined
-  const em = new Emitter(ctx, { async, ret: [{ kind: 'own' }], island: false })
+  const em = new Emitter(ctx, { async, ret: [{ kind: 'own' }], island })
   const inner = scope.child()
   if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx', app: runs.ctx === 'app' })
   const about: About = runs ? { shape: runs.shape, known: 'object' } : {}

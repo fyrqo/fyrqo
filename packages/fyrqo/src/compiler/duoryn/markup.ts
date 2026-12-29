@@ -5,10 +5,13 @@
 
 import { booleanText, cssProperty, escapeHtml } from '#config/text'
 import { filled } from '../rust/markup.ts'
-import type { Piece, Value } from '../targets/form.ts'
+import { type Field, held, type Piece, type Value } from '../targets/form.ts'
 import { MARKUP, missing, PART, present, type Type, typeText } from '../targets/types.ts'
 import { rowsWritten } from './each.ts'
+import { json } from './json.ts'
+import { originOf } from './origin.ts'
 import { type Code, fieldName, type Printer, unread } from './print.ts'
+import { record } from './records.ts'
 import { DUORYN } from './rules.ts'
 import { braces, returns, statements } from './steps.ts'
 import { asText, literal, type Of, truth } from './values.ts'
@@ -55,8 +58,13 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     }
     case 'rust':
       return p.refuse(DUORYN.unfinished())
-    default:
-      return child(p, piece.value, piece.is, to)
+    default: {
+      const lines = child(p, piece.value, piece.is, to)
+      // The browser tells what may change from what stands beside it by these marks.
+      return piece.is === 'child' && p.around.live
+        ? [...add(to, '"<!--[-->"'), ...lines, ...add(to, '"<!--]-->"')]
+        : lines
+    }
   }
 }
 
@@ -219,12 +227,13 @@ export function part(p: Printer, { data, loader, head, shown }: Of<'part'>): Cod
       return p.refuse(DUORYN.type(gives?.what ?? 'a function with several forms'), loader.at)
     const name = p.fresh('data')
     const { takes, gives: given } = loader.value
-    const code = p.scoped(() => {
+    const code = p.scoped((): Code => {
       const before = statements(p, takes)
-      return p.block(before, p.fit(p.value(given, gives), gives))
+      const value = p.value(given, gives)
+      return { ...originOf(value), code: p.block(before, p.fit(value, gives)), type: gives }
     })
-    lines.push(`let ${name} = ${code}`)
-    p.hold(data, { code: name, type: gives })
+    lines.push(`let ${name} = ${code.code}`)
+    p.hold(data, { ...code, code: name })
   }
   const fields = ['title: None<Text>()', 'description: None<Text>()', 'meta: ""', 'links: ""']
   if (head) {
@@ -273,16 +282,61 @@ export function flow(p: Printer, value: Of<'rows' | 'shown'>): Code {
   return { code: p.block([`var ${to} = ""`, ...lines], to), type: MARKUP }
 }
 
+/**
+ * Whether the properties have another order than their type. A component can't tell: no code sees the names of an object
+ * that it was given.
+ */
+function isMixed({ parts }: Of<'record'>, type: Type | undefined): boolean {
+  if (type?.is !== 'record') return false
+  const names = parts.flatMap((part) => ('fields' in part ? part.fields.map(({ name }) => name) : []))
+  const order = [...type.fields.keys()].filter((name) => names.includes(name))
+  return names.some((name, i) => name !== order[i])
+}
+
 /** The call of a component with its properties. */
 export function component(p: Printer, { to, props, at }: Of<'component'>): Code {
   const { name, params, gives, throws } = p.around.called(to, at)
   const [type, more] = params
   if (more) p.refuse(DUORYN.unfinished(), at)
-  const given = type ? p.fit(p.value(props, type), type) : ''
+  const own = (): Code =>
+    props.op === 'record' ? record(p, props, type, isMixed(props, type)) : p.value(props, type)
+  const given = type ? p.fit(own(), type) : ''
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
   const code = `${name}(${given})`
   return { code: throws ? p.risky(code) : code, type: gives }
+}
+
+/** A component that the browser brings to life, in the element that has its code and its properties. */
+export function island(p: Printer, value: Of<'island'>): Code {
+  const { to, name, file, strategy, at } = value
+  const url = p.around.urlOf(file) ?? p.refuse(DUORYN.pagePart(`The island \`<${name}>\``), at)
+  const { params } = p.around.called(to, at)
+  const type = params[0]?.is === 'record' ? params[0] : undefined
+  return p.scoped(() => {
+    const before: string[] = []
+    // The component and the JSON both have each value, which is made once.
+    const fields = value.props.map((field): Field => {
+      const is = typeof field.name === 'string' ? type?.fields.get(field.name) : undefined
+      const code = p.value(field.value, is)
+      const kept = p.fresh('prop')
+      before.push(`let ${kept} = ${code.code}`)
+      p.hold(kept, { ...code, code: kept, whole: undefined })
+      return { name: field.name, value: held(kept) }
+    })
+    const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
+    const html = asMarkup(p, component(p, { op: 'component', to, props, at }))
+    const data = json(p, p.shown(props)).code
+    const open = `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
+    const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}>`
+    const parts = [literal(p, open), p.js('js_html', data), literal(p, close), html]
+    return {
+      code: p.block(before, `(${[...parts, '"</fyrqo-island>"'].join(' + ')})`),
+      type: MARKUP,
+      made: true,
+      own: true,
+    }
+  })
 }
 
 /* ------------------------------------------------------------ attributes */

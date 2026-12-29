@@ -45,7 +45,8 @@ function tag(name: string, attrs: Record<string, string>): string {
   return `${html}>`
 }
 
-function resourceLink(
+/** The `<link>` of a file of the build. */
+export function resourceLink(
   rel: 'stylesheet' | 'modulepreload',
   href: string,
   sri: ClientManifest['integrity'],
