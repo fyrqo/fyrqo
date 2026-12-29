@@ -303,7 +303,7 @@ Not compiled:
 | `error()`, `notFound()` and `redirect()` as a value | `const a = [notFound()]` | `notFound()` must be thrown or returned: `throw notFound(…)`. |
 | `json()` as a value | `const a = [json(o)]` | `json()` is only portable as the return value of an endpoint. |
 | `file()` with something else than a response |  | A portable file download wraps a Response, for example file(new Response(text), { range:true }). |
-| An endpoint that returns another value | `return o` | Endpoints return `json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem`, `redirect`, `error` or `notFound` in portable code. Throw an answer a variable holds or a function of yours gives. |
+| An endpoint that returns another value | `return o` | Endpoints return `json(data)`, `Response.json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem`, `redirect`, `error` or `notFound` in portable code. Throw an answer a variable holds or a function of yours gives. |
 | `defer()` outside a loader |  | `defer()` is only portable in async code (loaders). |
 | The options of `verifyWebhook()` in a variable | `const a = await verifyWebhook(ctx.request, 'key', o)` | Portable `verifyWebhook` takes `ctx.request`, the secret (or a list of them) and an object literal of `tolerance` and `store` (`ctx.kv` or `false`). Write the options in the call. |
 | An app's own store for `verifyWebhook()` |  | A portable `store` is `ctx.kv` or `false`: a store of the app's own is TS-only (`portable: false`), or a `rust:` function. |

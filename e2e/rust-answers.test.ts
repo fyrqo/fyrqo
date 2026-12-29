@@ -9,7 +9,7 @@ import type { Subprocess } from 'bun'
 import { CRATE_VERSION, cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 import { type LocalServer, startLocal } from '../scripts/local-server.ts'
-import { HANDLER_FILES } from './fixtures/duoryn-handlers.ts'
+import { HANDLER_FILES, STANDARD_PATHS } from './fixtures/duoryn-handlers.ts'
 
 const { create, remove } = projects()
 const cargo = Bun.which(cargoBin()) !== null
@@ -645,10 +645,21 @@ const whole = (path: string, accept: string, init: RequestInit = {}) =>
     const text = await response.text()
     for (const name of ['connection', 'content-length', 'date', 'keep-alive', 'transfer-encoding'])
       response.headers.delete(name)
-    // Bun writes the charset of its own texts in small letters.
-    const sent = [...response.headers].map(([name, value]) => `${name}: ${value.toLowerCase()}`)
+    // Bun writes the charset of its own texts in small letters, and one after the type of `Response.json()`.
+    const sent = [...response.headers].map(
+      ([name, value]) =>
+        `${name}: ${value.toLowerCase().replace(/^(application\/json);charset=utf-8$/, '$1')}`,
+    )
     return { status: response.status, headers: sent, text }
   })
+
+test.skipIf(!cargo)('`Response.json()` is as the standard has it', async () => {
+  for (const path of STANDARD_PATHS) await whole(path, 'application/json')
+  const { status, headers, text } = await whole('/api/standard?q=made', 'application/json')
+  expect([status, text]).toEqual([201, '{"q":"made"}'])
+  expect(headers).toContain('content-type: application/json')
+  expect(headers).toContain('x-made: made')
+})
 
 test.skipIf(!cargo)('each cookie goes out, also those a hook of the crate sets', async () => {
   const { headers } = await whole('/api/cookies', 'application/json')

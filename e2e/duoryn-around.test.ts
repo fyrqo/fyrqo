@@ -55,6 +55,7 @@ import {
   HANDLER_FILES,
   HANDLER_OTHERS,
   HANDLER_PATHS,
+  STANDARD_PATHS,
 } from './fixtures/duoryn-handlers.ts'
 import { KEYED_FILES, KEYED_OTHERS, KEYED_PATHS } from './fixtures/duoryn-keyed.ts'
 import { LOOSE_FILES, LOOSE_OTHERS, LOOSE_PATHS } from './fixtures/duoryn-loose.ts'
@@ -493,6 +494,11 @@ describe.skipIf(!hasDuoryn)('functions for the browser, in a server in Duoryn', 
         const answer = await got(both.duo, path)
         expect(answer, path).toEqual(await got(both.alone, path))
         if (/^\/(amounts|given)/.test(path)) expect(answer.body).toContain('Max</button>')
+      }
+      for (const path of STANDARD_PATHS) {
+        const [here, there] = [await got(both.duo, path), await got(both.alone, path)]
+        for (const header of there.headers) header[1] = header[1].replace(/;charset=utf-8$/, '')
+        expect({ ...here, path }).toEqual({ ...there, path })
       }
     })
   }, 120_000)

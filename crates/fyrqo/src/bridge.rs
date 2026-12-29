@@ -89,6 +89,24 @@ pub fn json_response(data: &Value, init: &Value) -> Result<Response> {
     Ok(res)
 }
 
+/// `Response.json(data, init)` of Fetch: what `json()` sends, with the type that the standard gives it.
+///
+/// # Errors
+/// A value that has no JSON (`undefined`), and what Fetch throws for an `init` that cannot be sent.
+pub fn standard_json(data: &Value, init: &Value) -> Result<Response> {
+    let Some(text) = data.to_json() else {
+        return Err(crate::error::other("TypeError: Value is not JSON serializable"));
+    };
+    let mut res = crate::response::empty(200);
+    apply_init(&mut res, init)?;
+    if null_body_status(res.status()) {
+        return Err(crate::error::other("TypeError: Response with null body status cannot have body"));
+    }
+    *res.body_mut() = Body::from(text);
+    res.headers_mut().entry(CONTENT_TYPE).or_insert(HeaderValue::from_static("application/json"));
+    Ok(res)
+}
+
 /// `new Response(body, init)`: a string body (or none, also with a status that has none, such as 204).
 ///
 /// # Errors

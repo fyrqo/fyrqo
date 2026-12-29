@@ -122,6 +122,7 @@ import {
   requestCall,
   requestPart,
   responseValue,
+  standardJson,
 } from './request.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
@@ -1273,6 +1274,7 @@ export class Emitter {
       return { op: 'randomId', at: e.start }
     }
     if (global === 'Array.from' && this.ctx.typed) return this.listFrom(e, scope)
+    if (global === 'Response.json' && this.ctx.typed) return standardJson(this, e, scope)
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
       const args = this.args(e, scope)

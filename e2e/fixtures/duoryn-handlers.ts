@@ -1,6 +1,17 @@
 /** Components that are given functions for the browser, and show something only when they are. */
 
 export const HANDLER_FILES = {
+  'src/routes/api/standard/+server.ts': `import type { EndpointHandler } from 'fyrqo/server'
+export const GET: EndpointHandler = async (ctx) => {
+  const q = ctx.url.searchParams.get('q')
+  ctx.setHeader('x-asked', 'yes')
+  if (q === 'made') return Response.json({ q }, { status: 201, headers: { 'x-made': q } })
+  if (q === 'typed') return Response.json({ q }, { headers: { 'Content-Type': 'application/own+json' } })
+  if (q === 'null') return Response.json(null, { status: 418 })
+  if (q === 'list') return Response.json([1, 2.5, -0])
+  return q ? Response.json({ q, more: { n: q.length } }) : Response.json('none')
+}
+`,
   'src/components/Amount.tsx': `export interface AmountProps {
   label: string
   id?: string
@@ -430,6 +441,16 @@ import { parts, said } from '../../../lib/address.ts'
 export const GET = (ctx: { url: URL }) => json({ ...parts(ctx.url), at: ctx.url, q: said(ctx.url.searchParams, 'q') })
 `,
 }
+
+/** `Response.json()`, whose type Bun writes with a charset and the standard without one. */
+export const STANDARD_PATHS = [
+  '',
+  '?q=made',
+  '?q=typed',
+  '?q=null',
+  '?q=list',
+  '?q=%22%E2%82%AC',
+].map((query) => `/api/standard${query}`)
 
 export const HANDLER_PATHS = [
   '/amounts',

@@ -278,7 +278,7 @@ export const CONTEXT = {
     'an endpoint that returns another value',
     'return o',
     () =>
-      'Endpoints return `json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem`, `redirect`, `error` or `notFound` in portable code. Throw an answer a variable holds or a function of yours gives.',
+      'Endpoints return `json(data)`, `Response.json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem`, `redirect`, `error` or `notFound` in portable code. Throw an answer a variable holds or a function of yours gives.',
   ),
   resolveAwait: mistake(
     '`resolve(ctx)` that nothing waits for',

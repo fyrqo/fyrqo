@@ -416,6 +416,22 @@ function problemWith(
   return { op: 'answer', as: 'problem', value, status, headers: [], at }
 }
 
+/** The type that `Response.json()` gives its answer, on every host that keeps to Fetch. */
+const PLAIN_JSON = 'application/json'
+
+/** `Response.json(value, init)`: an answer with the text of the value, as `new Response(JSON.stringify(value), …)` is one. */
+export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {
+  const [data, given] = e.arguments
+  if (!data) return em.fail(e, CONTEXT.jsonValue())
+  const at: number = e.start
+  const args = [em.value(data, scope)]
+  const value: Value = { op: 'builtin', name: 'JSON.stringify', args, known: undefined, at }
+  const { status, headers } = initOf(em, given, scope)
+  const type = { name: 'content-type', value: { op: 'text', value: PLAIN_JSON } } as const
+  const typed = headers.some(({ name }) => name === type.name) ? headers : [type, ...headers]
+  return { op: 'answer', as: 'text', value, status, headers: typed, at }
+}
+
 /** `new Response(text, init)`, or `undefined` for what makes something else. */
 export function responseValue(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   if (e.callee.type !== 'Identifier' || e.callee.name !== 'Response' || scope.get('Response'))
