@@ -3,25 +3,35 @@
 import { unwrapTs } from '../ast.ts'
 import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.ts'
 import { bodyOf, param } from '../rust/functions.ts'
-import { bindBehind } from '../rust/request.ts'
-import type { Fn, Step } from '../targets/form.ts'
+import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Type } from '../targets/types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
+import { given, SEARCH, searchOf } from './search.ts'
 
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
-/** The parts of the input that `route()` checks. */
-export type InputPart = 'params' | 'query' | 'body'
+/** The parts of the input that `route()` checks, and what the `search` of a page makes of the query. */
+export type InputPart = 'params' | 'query' | 'body' | 'search'
 
-const isPart = (name: unknown): name is InputPart =>
+const isPart = (name: unknown): name is Exclude<InputPart, 'search'> =>
   name === 'params' || name === 'query' || name === 'body'
+
+/** A field that a function takes out of its checked input by its name. */
+export interface InputField {
+  readonly name: string
+  readonly at: number
+  /** It has a value of its own for a missing one, so the type at its name does not say that it can be missing. */
+  readonly filled: boolean
+}
 
 /** A checked input that an endpoint takes, and where the file names it. */
 export interface Input {
   readonly part: InputPart
   readonly at: number
+  /** Only these fields of it are named, each at its place. */
+  readonly fields?: readonly InputField[]
 }
 
 /** The endpoints that a file exports, by their method. */
@@ -77,7 +87,7 @@ export function endpointOf(
   ctx: EmitContext,
   scope: Scope,
   fn: Node,
-  name: string,
+  { name, search }: { name: string; search: boolean },
   refuse: Refuse,
 ): { fn: Fn; inputs: Input[] } {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: false })
@@ -86,10 +96,15 @@ export function endpointOf(
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, input, more] = fn.params
   if (more) refuse(DUORYN.builtin('this form of the input'), more.start)
-  const before: Step[] = context ? (bindBehind(em, context, '', inner) ?? []) : []
   const { inputs, takes } = inputsIn(em, input, inner, refuse)
+  const asked = search ? searchOf([fn], refuse) : undefined
+  const place = `p${inputs.length}`
+  if (asked) inputs.push(asked)
   const params = inputs.map((_, i) => `p${i}`)
-  const body = bodyOf(em, fn, inner, [...before, ...takes])
+  const values: Readonly<Record<string, Value>> = asked ? { [SEARCH]: param(place) } : {}
+  const own = { ...fn, params: context ? [context] : [] }
+  const { takes: before, fn: named } = given(em, own, inner, values, refuse)
+  const body = bodyOf(em, named, inner, [...before, ...takes])
   return { fn: { name, params, body, waits: false, at: fn.start }, inputs }
 }
 

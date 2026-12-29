@@ -20,12 +20,7 @@ describe.skipIf(!hasDuoryn)('the hooks of a method, in a server in Duoryn', () =
 
   for (const [path, init] of METHOD_CASES)
     test(`${init.method ?? 'GET'} ${path} ${JSON.stringify(init.headers)}`, async () => {
-      const [duo, alone] = [await got(both.duo, path, init), await got(both.alone, path, init)]
-      // Bun says nothing of the length of what it leaves out for HEAD.
-      const said = duo.headers.filter(
-        ([name]) => init.method !== 'HEAD' || name !== 'content-length',
-      )
-      expect({ ...duo, headers: said }).toEqual(alone)
+      expect(await got(both.duo, path, init)).toEqual(await got(both.alone, path, init))
     })
 
   test('the program itself runs them', () =>

@@ -26,6 +26,59 @@ export function queryCall(schema: Json): string {
 const checkOf = (schema: unknown, roots: ReadonlyMap<string, string>): string | undefined =>
   isRecord(schema) ? roots.get(JSON.stringify(schema)) : undefined
 
+/** The check of the `search` schema of a route, and the call of it. */
+function searchCheck(schemas: unknown, roots: ReadonlyMap<string, string>): string | undefined {
+  const schema = isRecord(schemas) ? schemas.query : undefined
+  if (!isRecord(schema)) return undefined
+  const check = roots.get(JSON.stringify(schema))
+  if (!check) throw new Error('A `search` has a schema that this trial does not compile.')
+  return `${check}(${queryCall(schema)}, "/search", 0, true)`
+}
+
+/**
+ * What a route does with its query when its code names `search`. A query that the schema does not take is for the
+ * JavaScript, which puts in what is missing, or refuses it.
+ */
+export function searchCode(
+  schemas: unknown,
+  roots: ReadonlyMap<string, string>,
+  inputs: readonly EndpointInput[],
+): { lines: string[]; given: string } | undefined {
+  const input = inputs.find(({ part }) => part === 'search')
+  const check = input && searchCheck(schemas, roots)
+  if (!check) return undefined
+  const exact = input.exact ? ` || !${input.exact}(search.value)` : ''
+  return {
+    lines: [
+      `let search = ${check}`,
+      `if search.issues.len > 0${exact} { return Err(${text(HALF)}) }`,
+    ],
+    given: `${input.taker}(search.value)`,
+  }
+}
+
+/** The name of the function with `searchRefused`. */
+export const REFUSED_SEARCH = 'isWrongSearch'
+
+/**
+ * Whether the query of a route does not fit its `search`, which the JavaScript answers with a 400 before all else of the
+ * route. `sorted`: the patterns of the routes. None: no route has one.
+ */
+export function searchRefused(
+  sorted: readonly string[],
+  schemas: (pattern: string) => unknown,
+  roots: ReadonlyMap<string, string>,
+): string | undefined {
+  const cases = sorted.flatMap((pattern, i) => {
+    const check = searchCheck(schemas(pattern), roots)
+    return check ? [`${i} { ${check}.issues.len > 0 }`] : []
+  })
+  return cases.length
+    ? `/// Whether the query does not fit the \`search\` of the route.
+private fn ${REFUSED_SEARCH}(route: Int) -> Bool uses net { return match route { ${cases.join(' ')} else { false } } }`
+    : undefined
+}
+
 /**
  * The function `name`, which compares what `made` answers with the schemas that the endpoint declares for each status
  * (`api.validateResponses`). `undefined` for one without any.
@@ -74,7 +127,14 @@ export function runner(
     lasts,
     hooks,
     cache,
-  }: { timeout: number; lasts: boolean; hooks: boolean; cache: string | undefined },
+    search,
+  }: {
+    timeout: number
+    lasts: boolean
+    hooks: boolean
+    cache: string | undefined
+    search: ReturnType<typeof searchCode>
+  },
 ): string {
   const lines: string[] = []
   const refusal = `invalid(400, ${text(statusTitle(400))}, "The request is invalid.", issues)`
@@ -116,12 +176,14 @@ export function runner(
     )
   }
   for (const { part, exact } of [...inputs, ...hooked]) {
-    if (!exact) continue
+    if (!exact || part === 'search') continue
     // What was read the quick way is exact.
     const slowly = part === 'body' && reader ? 'read.isNone() && ' : ''
     lines.push(`if ${slowly}!${exact}(${part}.value) { return Err(${text(HALF)}) }`)
   }
+  if (search) lines.unshift(...search.lines)
   const taken = ({ part, taker }: EndpointInput): string => {
+    if (part === 'search' && search) return search.given
     if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
     const slowly = `${taker}(${part}.value)`
     return part === 'body' && reader

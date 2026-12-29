@@ -22,6 +22,7 @@ import {
   number,
   type PageFile,
   type Pages,
+  SEARCH_OF,
   type ServerText,
   type Speech,
   text,
@@ -72,7 +73,7 @@ import { ISLAND_SCRIPTS, PageTexts, pageCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
-import { responseCheck, runner } from './duo-runner.ts'
+import { REFUSED_SEARCH, responseCheck, runner, searchCode, searchRefused } from './duo-runner.ts'
 import { filesCode, type Packs } from './duo-serving.ts'
 import { helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
@@ -117,6 +118,8 @@ export interface MainParts {
   readonly made?: boolean
   /** Its answers have a tag (`etag()`). */
   readonly tags?: boolean
+  /** A query that does not fit the `search` of its route is refused (`routes.invalidSearch`). */
+  readonly refusesSearch?: boolean
   /** The app's sessions. */
   readonly session?: SessionConfig | undefined
   /** The rate limits that the program counts. */
@@ -248,6 +251,7 @@ function runnersOf(
           cache: rules?.get('GET')?.cache ?? CACHE_PAGE,
           uses,
           limit,
+          search: searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, made.inputs),
           islands: made.islands,
           hooks,
           texts,
@@ -266,7 +270,8 @@ function runnersOf(
         const all = isRecord(schemas) ? schemas : {}
         const cache = rules?.get(method)?.cache
         const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
-        const more = { timeout, lasts: lasting, hooks, cache }
+        const search = searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, endpoint.inputs)
+        const more = { timeout, lasts: lasting, hooks, cache, search }
         const operation = `${method} ${pattern}`
         const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })
         runners.push(runner(check ? made : name, endpoint, all, roots, sure, uses, more))
@@ -414,6 +419,9 @@ export function serverMain(
   const matched = sorted.map(partsOf)
   const checks = { operations, roots, sure: new SureChecks(nodes) }
   const around = hooksByRoute(sorted, routes, endpoints)
+  const searched = parts.refusesSearch
+    ? searchRefused(sorted, (pattern) => operations[`${SEARCH_OF} ${pattern}`], roots)
+    : undefined
   const { own, runners } = runnersOf(
     sorted,
     endpoints,
@@ -464,11 +472,11 @@ ${calledCode({
 
 ${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
-${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${helpers(parts, uses)}
+${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ? `${searched}\n\n` : ''}${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (i18n && !i18n.site && paged) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
+${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (i18n && !i18n.site && paged) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
 ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -607,7 +615,7 @@ async function readDuoServer(
         lang: parts.lang,
         speech: parts.speech,
         schemas: (file, method) => {
-          const route = tried.find((one) => one.file === file && !one.page)
+          const route = tried.find((one) => one.file === file)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]
           return isRecord(schemas) ? schemas : undefined
         },

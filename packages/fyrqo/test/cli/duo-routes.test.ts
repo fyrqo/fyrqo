@@ -61,11 +61,17 @@ describe('the routes that a server in Duoryn may answer', () => {
       session: undefined,
       limits: undefined,
       tags: false,
+      refusesSearch: false,
       packs: undefined,
       profiled: false,
       versions: undefined,
       asked: [[]],
     })
+  })
+
+  test('a query that does not fit is refused only where the app says so', async () => {
+    expect((await said({ options: { invalidSearch: '400' } })).refusesSearch).toBe(true)
+    expect((await said({ options: { invalidSearch: 'defaults' } })).refusesSearch).toBe(false)
   })
 
   test('sessions in their cookies, with the defaults, and none with a store', async () => {
@@ -233,7 +239,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
       page('f', { page: { ...shown, ssr: false } }),
-      page('g', { page: { ...shown, search: {} } }),
+      page('g', { page: { ...shown, prerender: true } }),
       page('h', { layouts: [timed] }),
     ]
     expect((await said({ routes })).stays).toEqual([
@@ -243,7 +249,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
       { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
-      { pattern: '/g', why: 'it exports `search`' },
+      { pattern: '/g', why: 'it exports `prerender`' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
     ])
   })

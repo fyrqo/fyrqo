@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
-import { ETAG, SESSION_STORE } from '#config/defaults'
+import { ETAG, INVALID_SEARCH, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
@@ -181,6 +181,7 @@ const OF_PAGE = new Set([
   'loader',
   'rateLimit',
   'rules',
+  'search',
 ])
 
 /** What of a layout only wraps pages. */
@@ -263,7 +264,7 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
   if (!isRecord(endpoint)) return 'no endpoint'
   const exported = others(
     endpoint,
-    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules']),
+    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search']),
   )
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
@@ -299,6 +300,8 @@ export interface DuoRoutes {
   packs: Packs | undefined
   /** `profile()`: who has its token is told the times of a request. */
   profiled: boolean
+  /** A query that does not fit the `search` of its route is refused. */
+  refusesSearch: boolean
   /** `api.version`: the rule, and the endpoints that the program may answer by it. */
   versions: Versions | undefined
   /** `etag()`: its answers have a tag. */
@@ -348,6 +351,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     may: around.length ? [] : may,
     stays,
     tags: app.options?.etag ?? ETAG,
+    refusesSearch: (app.options?.invalidSearch ?? INVALID_SEARCH) === '400',
     session: app.options?.session && sessionsCode.config(app.options.session, false),
     limits,
     packs,

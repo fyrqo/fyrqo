@@ -134,9 +134,10 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
 /** What a visitor gets, without what differs from one moment or address to another. */
 export async function got(url: string, path: string, init: RequestInit = {}) {
   const answer = await fetch(url + path, { redirect: 'manual', ...init })
-  const headers = [...answer.headers].filter(
-    ([name]) => !['date', 'connection', 'keep-alive'].includes(name),
-  )
+  // Servers say differently how long the body is that they leave out for HEAD.
+  const own = ['date', 'connection', 'keep-alive']
+  if (init.method === 'HEAD') own.push('content-length', 'transfer-encoding')
+  const headers = [...answer.headers].filter(([name]) => !own.includes(name))
   const body = (await answer.text()).replaceAll(url, '')
   return { status: answer.status, headers, body }
 }

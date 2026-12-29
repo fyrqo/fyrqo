@@ -28,6 +28,7 @@ import {
   holdsFunction,
   LEAVING,
   MARKUP,
+  maybe,
   PART,
   PASSED,
   type Type,
@@ -43,6 +44,7 @@ import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
+import { SEARCH, SEARCH_OF } from './search.ts'
 import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
@@ -587,16 +589,23 @@ export class Unit {
     const of = functionIn(this.source.scan, node, refuse)
     this.check(of)
     const ctx = this.context()
-    const { fn, inputs } = this.walkedIn(ctx, () => endpointOf(ctx, this.scope(), of, name, refuse))
+    const search = this.searched()
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      endpointOf(ctx, this.scope(), of, { name, search: search !== undefined }, refuse),
+    )
     const schemas = this.serving?.schemas?.(this.source.file, name)
     const reads = bodyReads(fn.body)
     const [first, again = schemas?.body === undefined ? undefined : first] = reads
     if (again !== undefined) this.refuse(DUORYN.bodyAgain(), again)
-    const params = inputs.map(({ part, at }) => {
-      const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
-      return inSchemaOrder(type, schemas?.[part])
-    })
+    const params = inputs.map((input) =>
+      inSchemaOrder(this.inputType(input), input.part === SEARCH ? search : schemas?.[input.part]),
+    )
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
+  }
+
+  /** The schema of the query (`search`) that the route of this file exports. */
+  private searched(): unknown {
+    return this.serving?.schemas?.(this.source.file, SEARCH_OF)?.query
   }
 
   private hook({ item: { name, node }, list, method }: HookOf): Known {
@@ -648,12 +657,35 @@ export class Unit {
     const { head } = parts
     const drawn = head && { ...head, node: this.headed(head.node, scope) }
     const island = own === undefined ? undefined : { name: own, file: this.source.file }
-    const fn = this.walkedIn(ctx, () =>
-      partOf(ctx, scope, { ...parts, head: drawn }, { kind: file.kind, island }, refuse),
+    const search = this.searched()
+    if (live && search !== undefined)
+      this.refuse(DUORYN.pagePart('A page that is an island and has a `search`'), parts.shown.at)
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      partOf(
+        ctx,
+        scope,
+        { ...parts, head: drawn },
+        { kind: file.kind, island, search: search !== undefined },
+        refuse,
+      ),
     )
-    const params = fn.params.map(() => MARKUP)
-    const known = { fn, inputs: [], params, gives: PART, uses: ctx.uses, live }
+    const params = inputs.length
+      ? inputs.map((input) => inSchemaOrder(this.inputType(input), search))
+      : fn.params.map(() => MARKUP)
+    const known = { fn, inputs, params, gives: PART, uses: ctx.uses, live }
     return { ...known, ...risksOf(fn), throws: true }
+  }
+
+  /** The type of a checked input: of all of it, or of the fields that are named. */
+  private inputType({ at, fields }: Input): Type {
+    const typeAt = (place: number): Type =>
+      this.types.at(place) ?? this.refuse(DUORYN.unfinished(), place)
+    if (!fields) return typeAt(at)
+    const read = fields.map((of) => {
+      const type = typeAt(of.at)
+      return [of.name, of.filled ? maybe(type, 'undefined') : type] as const
+    })
+    return { is: 'record', name: undefined, fields: new Map(read) }
   }
 
   private constant({ at, node }: Item, live = false): Constant {

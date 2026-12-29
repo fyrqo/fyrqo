@@ -278,6 +278,7 @@ export function pageCode(
     cache,
     uses,
     limit,
+    search,
     islands,
     hooks,
     texts,
@@ -285,6 +286,8 @@ export function pageCode(
     cache: string
     uses: string
     limit: string
+    /** `searchCode` of a page with a `search`. */
+    search: { lines: readonly string[]; given: string } | undefined
     islands?: Endpoint['islands']
     hooks: boolean
     texts: PageTexts
@@ -295,7 +298,12 @@ export function pageCode(
   const inner = frame.outlet ? `"<fyrqo-outlet>" + ${page} + "</fyrqo-outlet>"` : page
   const lines = parts.map((_, n) => {
     const i = last - n
-    const given = i === last ? '' : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
+    const given =
+      i === last
+        ? search
+          ? `, ${search.given}`
+          : ''
+        : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
     return `let p${i} = ${parts[i]}(${givenTo(hooks)}${given})?`
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
@@ -339,7 +347,7 @@ export function pageCode(
       : added(frame.pieces, '    ')
   const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
   return `private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
-    ${[...(limit ? [limit] : []), ...lines].join('\n    ')}
+    ${[...(limit ? [limit] : []), ...(search?.lines ?? []), ...lines].join('\n    ')}
     var html = ""
 ${written}    return Ok(pageAnswer(html, [${given.join(', ')}], ${text(cache)}))
 }`

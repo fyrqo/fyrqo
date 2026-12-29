@@ -8,9 +8,10 @@ import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.t
 import { bindBehind } from '../rust/request.ts'
 import { type Fn, held, type Step, type Taken, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { rewritten } from './page-head.ts'
+import type { Input } from './endpoint.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
+import { given, SEARCH, searchOf } from './search.ts'
 
 /** What the build knows of a route file of a page from running it. */
 export interface PageFile {
@@ -52,68 +53,18 @@ export function partsIn(scan: Scan, file: PageFile, refuse: Refuse): Parts {
   }
 }
 
-/** `node` with each `props.data` as a name of its own, which `props` alone does not have in a form. */
-const withFields = (node: Node, props: string, fields: readonly string[]): Node =>
-  rewritten(node, (of) => {
-    if (of.type !== 'MemberExpression' || of.computed) return undefined
-    const { object, property } = of
-    const isField =
-      object.type === 'Identifier' && object.name === props && fields.includes(property.name)
-    return isField ? { ...property, name: fieldOf(props, property.name), end: of.end } : undefined
-  })
-
-const fieldOf = (props: string, field: string): string => `${props}.${field}`
-
-/**
- * Binds what a component or a `head` function is given. `values`: the fields that are values here. The others are parts of
- * the request.
- */
-function given(
-  em: Emitter,
-  fn: Node,
-  scope: Scope,
-  values: Readonly<Record<string, Value>>,
-  refuse: Refuse,
-): { takes: Step[]; fn: Node } {
-  const [pat, more] = fn.params
-  if (more) refuse(DUORYN.builtin('this form of the properties'), more.start)
-  if (!pat) return { takes: [], fn }
-  if (pat.type === 'Identifier') {
-    scope.set(pat.name, { kind: 'ctx', variable: 'ctx' })
-    const takes = Object.entries(values).map(([field, value]): Step => {
-      const name = fieldOf(pat.name, field)
-      const place = { is: 'variable', name, kept: 'copied' } as const
-      scope.set(name, { kind: 'value', at: place })
-      return { op: 'keep', name, value }
-    })
-    return { takes, fn: withFields(fn, pat.name, Object.keys(values)) }
-  }
-  if (pat.type !== 'ObjectPattern')
-    return refuse(DUORYN.builtin('this form of the properties'), pat.start)
-  const properties: Node[] = pat.properties
-  const isValue = (p: Node): boolean =>
-    p.type !== 'RestElement' && !p.computed && Object.hasOwn(values, String(p.key?.name))
-  const takes = properties.filter(isValue).flatMap((p) => {
-    const value = values[p.key.name]
-    return value ? em.bind(p.value, value, scope) : []
-  })
-  const others = properties.filter((p) => !isValue(p))
-  for (const p of others)
-    if (p.type === 'RestElement') refuse(DUORYN.builtin('`...rest` of the properties'), p.start)
-  return {
-    takes: [...takes, ...(bindBehind(em, { ...pat, properties: others }, '', scope) ?? [])],
-    fn,
-  }
-}
-
 /** What a page or a layout adds to the page, as a function that is given the page inside of it. */
 export function partOf(
   ctx: EmitContext,
   scope: Scope,
   { shown, loader, head }: Parts,
-  { kind, island }: Pick<PageFile, 'kind'> & Pick<PartValue, 'island'>,
+  {
+    kind,
+    search,
+    island,
+  }: Pick<PageFile, 'kind'> & Pick<PartValue, 'island'> & { search: boolean },
   refuse: Refuse,
-): Fn {
+): { fn: Fn; inputs: Input[] } {
   const inner = scope.child()
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: !!island })
@@ -123,7 +74,12 @@ export function partOf(
     const bound = given(em, fn, own, values, refuse)
     return { takes: bound.takes, gives: em.fnBodyValue(bound.fn, own) }
   }
+  const asked = search
+    ? searchOf([...(loader ? [loader.node] : []), shown.node], refuse)
+    : undefined
+  const searched = asked === undefined ? {} : { search: held(SEARCH) }
   const load = (of: Node): Taken => {
+    if (asked) return body(of, searched)
     const own = inner.child()
     const [context, more] = of.params
     if (more) refuse(DUORYN.builtin('this form of the context'), more.start)
@@ -133,7 +89,7 @@ export function partOf(
   const loaded: Value = loader ? held(data) : { op: 'undefined' }
   const props: Readonly<Record<string, Value>> =
     kind === 'page'
-      ? { data: loaded, form: { op: 'undefined' } }
+      ? { data: loaded, form: { op: 'undefined' }, ...searched }
       : { data: loaded, children: { op: 'helper', name: 'children', last: true } }
   const gives: Value = {
     op: 'part',
@@ -144,11 +100,12 @@ export function partOf(
     island,
     at: shown.at,
   }
-  return {
+  const fn: Fn = {
     name: PAGE_PART_NAME,
-    params: kind === 'layout' ? ['children'] : [],
+    params: kind === 'layout' ? ['children'] : asked ? [SEARCH] : [],
     body: { takes: [], does: { gives, ending: { from: 'function' } }, calls: true },
     waits: false,
     at: shown.at,
   }
+  return { fn, inputs: asked ? [asked] : [] }
 }
