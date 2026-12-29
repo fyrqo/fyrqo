@@ -28,7 +28,6 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
       routes: [{ pattern: '/a', file: 'a.ts' }],
       operations: { 'POST /a': { body } },
       duo: { modules: 0, code: [], needs: [] },
-      set: [],
       bodyLimit: 1000,
       timeout: 5000,
       workers: 4,

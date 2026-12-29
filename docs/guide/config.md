@@ -935,6 +935,7 @@ These can't be changed, and this is why.
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_BEGUN` | `"begun"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
 | `DUORYN_FILES_PART` | `64` | Bounds memory only. The files that do not fit are sent from the disk. |

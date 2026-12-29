@@ -77,7 +77,7 @@ export async function buildDuoryn(
   const { serverHooks }: Pick<BuiltRoutes, 'serverHooks'> = await import(join(dir, 'app.js') + now)
   const built: BuiltRoutes = await import(serverEntry + now)
   const app = { ...built, serverHooks }
-  const { around, may, stays, headers, files, ...more } = duoRoutes(config, app)
+  const { around, may, stays, files, ...more } = duoRoutes(config, app)
   const { limits, fetch } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
@@ -89,7 +89,6 @@ export async function buildDuoryn(
     patterns: app.routes.map(({ pattern }) => pattern),
     routes: may,
     operations: operationSchemas(app.routes),
-    set: headers,
     files,
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,

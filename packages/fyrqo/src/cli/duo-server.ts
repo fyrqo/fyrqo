@@ -41,6 +41,7 @@ import {
 } from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
+  DUORYN_BEGUN,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
   DUORYN_FILE_KEPT,
@@ -81,7 +82,7 @@ import {
   takenBy,
 } from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
-import type { ServedIslands, ServedRoute } from './duo-routes.ts'
+import type { ServedIslands, ServedRoute, SetHeaders } from './duo-routes.ts'
 import { duoFile } from './duo-types.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck } from './validator-duoryn.ts'
@@ -272,8 +273,6 @@ export interface MainParts {
   readonly operations: Json
   readonly islands?: ServedIslands | undefined
   readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
-  /** Headers that all answers of this app have, or none may have (`null`). */
-  readonly set: readonly (readonly [string, string | null])[]
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
@@ -283,6 +282,8 @@ export interface MainParts {
   readonly hooks?: AppHooks | undefined
   /** The app hears of errors (`handleError`), which only its JavaScript can tell it. */
   readonly told?: boolean
+  /** The app has `init`, which its JavaScript runs: nothing of the app answers before. */
+  readonly begins?: boolean
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -307,7 +308,7 @@ export interface Behind {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 const helpers = (
-  { timeout, waiting, paged, ahead, set, behind, told }: MainParts,
+  { timeout, waiting, paged, ahead, behind, told }: MainParts,
   uses: string,
 ): string => `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
@@ -387,11 +388,11 @@ private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return 
 private fn inTurn(request: Request) -> Response uses ${uses} { return if hasTurn(true) { beside(request) } else { full() } }
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
-private fn own(request: Request, answer: Answer) -> Response uses net, console {
+private fn own(route: Int, request: Request, answer: Answer) -> Response uses net, console {
     var response = answer.response
     let mine = answer.own && ["GET", "HEAD"].contains(request.method)
     for i in 0..answer.names.len {
-        if ${listText(set.flatMap(([name, value]) => (value === null ? [name] : [])))}.contains(answer.names[i]) { continue }
+        if isTaken(route, answer.names[i]) { continue }
         var value = answer.values[i]
         if mine && answer.names[i] == "cache-control" && tryText(value).getOr("") == ${text(CACHE_PAGE)} { value = ${text(CACHE_GUARDED)}.asBytes() }
         match tryResponseHeader(answer.names[i], value) {
@@ -402,8 +403,51 @@ private fn own(request: Request, answer: Answer) -> Response uses net, console {
             }
         }
     }
-${set.some(([name]) => name === 'cache-control') ? '' : '    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }\n'}${set.map(([name, value]) => (value === null ? '' : `    if !answer.names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }\n`)).join('')}${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
+    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
+    configured(route, answer.names)
+${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
+
+/** The headers of the config, by the numbers of the routes: which its rules take away, and which they set. */
+function configured(sets: readonly SetHeaders[]): string {
+  const groups = new Map<string, { set: SetHeaders; routes: number[] }>()
+  sets.forEach((set, i) => {
+    const key = JSON.stringify(set)
+    const group = groups.get(key) ?? { set, routes: [] }
+    group.routes.push(i)
+    groups.set(key, group)
+  })
+  const of = (code: (set: SetHeaders) => string, none: string): string => {
+    const all = [...groups.values()].map(({ set, routes }) => ({ routes, does: code(set) }))
+    const [first] = all
+    if (first && all.every(({ does }) => does === first.does)) return first.does || none
+    const some = all.filter(({ does }) => does)
+    return `match route { ${some.map(({ routes, does }) => `${routes.join(', ')} { ${does} }`).join(' ')} else { ${none} } }`
+  }
+  const removed = of((set) => {
+    const names = set.flatMap(([name, value]) => (value === null ? [name] : []))
+    return names.length ? `${listText(names)}.contains(name)` : ''
+  }, 'false')
+  const added = of(
+    (set) =>
+      set
+        .flatMap(([name, value]) =>
+          value === null
+            ? []
+            : [
+                `if !names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
+              ],
+        )
+        .join('\n    '),
+    '',
+  )
+  return `/// Whether the config takes the header \`name\` away from the answers of a route.
+private fn isTaken(route: Int, name: Text) -> Bool { return ${removed} }
+/// Sets the headers of the config that an answer has not set itself.
+private fn configured(route: Int, names: List<Text>) uses net {
+    ${added}
+}`
+}
 
 /** What the program does before its first request. */
 const start = (
@@ -413,6 +457,7 @@ const start = (
   uses: string,
   /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
   shared: readonly string[],
+  begins: boolean | undefined,
 ): string => `fn main() uses ${uses} {
     assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
@@ -423,9 +468,7 @@ const start = (
     // Each worker may be past the look at the limit with a request that does not wait yet.
     let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
     waitLimit(WAITING + BESIDE + 2 * workers)
-    if TARGET > 0 {
-        openGate()
-        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
+${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
 ${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`
@@ -589,7 +632,7 @@ private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names))
 private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
 /// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
-private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
+${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
 ${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
@@ -612,6 +655,8 @@ ${calledCode({
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
+${configured(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.set ?? []))}
+
 ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
@@ -625,8 +670,8 @@ ${paged ? '    // An endpoint runs once, so who has to answer its error is known
     let made = called(route, asked, request)
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
-        Ok(one) { match one { Some(response) { return own(request, response) } None { return inTurn(request) } } }
-        Err(reason) { match failed(route, reason) { Some(answer) { return own(request, answer) } None { return beside(request) } } }
+        Ok(one) { match one { Some(response) { return own(route, request, response) } None { return inTurn(request) } } }
+        Err(reason) { match failed(route, reason) { Some(answer) { return own(route, request, answer) } None { return beside(request) } } }
     }
 }
 
@@ -636,7 +681,7 @@ fn answer(request: Request) -> Response uses ${uses} {
     let sent = target.slice(0, target.indexOf("?"))
     // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request) }
-${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return inTurn(request) }
     let place = PLACES.getOr(sent, -1)
     if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>(), id: "", route: "" }, request) }
@@ -653,7 +698,7 @@ ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) {
     }
 }
 
-${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : [])])}
+${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(scripts ? [ISLAND_SCRIPTS] : [])], parts.begins)}
 `
 }
 

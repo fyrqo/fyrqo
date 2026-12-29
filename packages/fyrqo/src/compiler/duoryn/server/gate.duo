@@ -46,6 +46,8 @@ private const BEFORE = DUORYN_SHARED + 17
 private const SPENT = DUORYN_SHARED + 18
 private const SPENT_BEFORE = DUORYN_SHARED + 19
 private const WENT_BEFORE = DUORYN_SHARED + 20
+/// 1 once `init` of the app has run.
+private const BEGUN = DUORYN_SHARED + 21
 /// Then two numbers for each thing with a limit: what was used of it, and what there was.
 private const COUNTS = DUORYN_SHARED + 24
 /// Then the microseconds that each route usually takes, 0 before its first answer, and -1 for one that waits more than it
@@ -376,6 +378,14 @@ fn look(target: Int) uses clock, console, files, workspace {
 fn openGate() uses files, workspace {
     shareWork(DUORYN_SHARED, DUORYN_SHARES)
     workSet(ROOM, processors(textOf("/proc/stat"), lineOf(textOf("/proc/self/status"), "Cpus_allowed_list:")).cores)
+}
+
+/// Whether `init` of the app has run: the JavaScript beside this program makes the file `mark` then.
+fn hasBegun(mark: Text) -> Bool uses files, workspace {
+    if workGet(BEGUN) == 1 { return true }
+    if fileInfo(mark).isErr() { return false }
+    workSet(BEGUN, 1)
+    return true
 }
 
 /// Whether a route takes long as a rule. One that has not answered yet does.

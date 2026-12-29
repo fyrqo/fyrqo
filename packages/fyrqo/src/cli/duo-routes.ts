@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { PageFile } from '#compiler/duoryn'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
+import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
@@ -28,7 +29,12 @@ export interface ServedRoute {
   readonly pattern: string
   readonly file: string
   readonly page?: ServedPage
+  /** The headers that its answers get from the config, or may not have (`null`). */
+  readonly set?: SetHeaders
 }
+
+/** Headers of the config by name, in small letters: a value, or `null` for one that no answer may have. */
+export type SetHeaders = readonly (readonly [string, string | null])[]
 
 /** What a page has around it. */
 export interface ServedPage {
@@ -145,13 +151,20 @@ const others = (of: unknown, known: ReadonlySet<string>): string[] =>
 
 const code = (name: string): string => `\`${name}\``
 
-/** The headers that all answers get from the config, or may not have (`null`), or `undefined` where they differ from one to another. */
-function sameHeaders({ headers: rules = [] }: AppOptions): [string, string | null][] | undefined {
-  const some = rules.filter(({ set, remove }) => Object.keys(set ?? {}).length || remove?.length)
-  if (some.some(({ path }) => path !== '/*' && path !== '/') || wantsNonce(some)) return undefined
-  const all = resolveHeaders(some, '/')
-  if (OWN_HEADERS.some((name) => all.has(name))) return undefined
-  return [...all]
+/** The headers that all answers of the route `pattern` get from the config, or why they differ from one to another. */
+function headersOf(pattern: string, { headers: rules = [] }: AppOptions): SetHeaders | string {
+  const some = rules.filter(
+    (rule) => namedBy(rule).length && routeKept({ include: [rule.path] }, pattern),
+  )
+  const part = some.find(({ path }) => routeKept({ exclude: [path] }, pattern))
+  if (part) return `the header rule for ${code(part.path)} holds for some of its addresses only`
+  if (wantsNonce(some)) return 'its answers have a nonce (`security.cspNonce`)'
+  const all = resolveHeaders(
+    some.map((rule) => ({ ...rule, path: '/' })),
+    '/',
+  )
+  const own = OWN_HEADERS.find((name) => all.has(name))
+  return own ? `a header rule for ${code(own)}` : [...all]
 }
 
 /** The headers that a rule sets or removes, in small letters. */
@@ -162,7 +175,7 @@ const namedBy = ({ set, remove = [] }: HeaderRule): string[] =>
  * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before` and `after`; the others run
  * in the JavaScript beside it, when it starts, for its own work or when it is told of something.
  */
-const AROUND = ['codecs', 'handle', 'init'] as const
+const AROUND = ['codecs', 'handle'] as const
 
 const HOOKS = 'hooks.ts'
 
@@ -180,7 +193,6 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   if (api?.version) options.push('api.version')
   if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
-  if (!sameHeaders(rest)) options.push('headers')
   return [...files, ...own, ...options.map(code)]
 }
 
@@ -261,7 +273,6 @@ export function duoRoutes(
   around: string[]
   may: ServedRoute[]
   stays: Stay[]
-  headers: [string, string | null][]
   /** The program can send the app's files itself. */
   files: boolean
   islands: ServedIslands | undefined
@@ -271,6 +282,8 @@ export function duoRoutes(
   hooks: AppHooks | undefined
   /** The app has `handleError`. */
   told: boolean
+  /** It has `init`, which runs before the first answer. */
+  begins: boolean
 } {
   const server = aroundServer(app)
   const around = [...aroundApp(config, app), ...server]
@@ -280,12 +293,13 @@ export function duoRoutes(
     const why = needs(route)
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
-    if (why) stays.push({ pattern: route.pattern, why })
-    else if (typeof page === 'string') stays.push({ pattern: route.pattern, why: page })
-    else if (page) may.push(page)
-    else if (!existsSync(file))
-      stays.push({ pattern: route.pattern, why: 'it has no `+server.ts`' })
-    else may.push({ pattern: route.pattern, file })
+    const set = headersOf(route.pattern, app.options ?? {})
+    const { pattern } = route
+    if (why) stays.push({ pattern, why })
+    else if (typeof page === 'string') stays.push({ pattern, why: page })
+    else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
+    else if (typeof set === 'string') stays.push({ pattern, why: set })
+    else may.push({ ...(page ?? { pattern, file }), set })
   }
   const report = app.options?.securityReport
   const lists = (['before', 'after'] as const).filter((list) => app.serverHooks?.[list]?.length)
@@ -293,10 +307,10 @@ export function duoRoutes(
     around,
     hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,
     told: app.serverHooks?.handleError !== undefined,
+    begins: app.serverHooks?.init !== undefined,
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
-    headers: sameHeaders(app.options ?? {}) ?? [],
     files: server.length === 0,
     islands: app.manifest && {
       urls: app.manifest.islands,

@@ -105,6 +105,8 @@ export const DUORYN_ALL_BEHIND = 'FYRQO_BEHIND_ALL'
 /** The folder with the app's files, which the program sends itself, and the name of the table that says which. */
 export const DUORYN_FILES = 'FYRQO_FILES'
 export const DUORYN_FILE_TABLE = 'files'
+/** The file beside the sockets that says that `init` of the app has run. Until then its JavaScript answers all requests. */
+export const DUORYN_BEGUN = 'begun'
 /** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
 export const DUORYN_FILE_KEPT = 65_536
 export const DUORYN_FILES_PART = 64

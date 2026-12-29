@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { CSP_NONCE_SOURCE } from '#config/defaults'
+import type { HeaderRule } from '#config/headers'
 import type { RouteDef } from '#router'
 import { checkAdapter, loadConfig } from '../../src/cli/config.ts'
 import { checkDuorynServer } from '../../src/cli/duo-build.ts'
-import { type BuiltRoutes, duoRoutes } from '../../src/cli/duo-routes.ts'
+import { type BuiltRoutes, duoRoutes, type SetHeaders } from '../../src/cli/duo-routes.ts'
 import { duoryn } from '../../src/cli/languages/duoryn.ts'
 import { leads } from '../../src/cli/languages/matrix.ts'
 import { projects } from './fixtures/app.ts'
@@ -24,7 +26,7 @@ async function said(app: Partial<BuiltRoutes> = {}, files: Record<string, string
   const root = create({ 'src/routes/a/+server.ts': '', ...files })
   const config = await loadConfig(root, 'production')
   const { may, ...rest } = duoRoutes(config, { routes: [route('a')], ...app })
-  return { ...rest, may: may.map(({ pattern }) => pattern) }
+  return { ...rest, may: may.map(({ pattern }) => pattern), sets: may.map(({ set }) => set) }
 }
 
 describe('the routes that a server in Duoryn may answer', () => {
@@ -33,12 +35,13 @@ describe('the routes that a server in Duoryn may answer', () => {
       around: [],
       may: ['/a'],
       stays: [],
-      headers: [],
+      sets: [[]],
       files: true,
       islands: undefined,
       compared: undefined,
       hooks: undefined,
       told: false,
+      begins: false,
     })
   })
 
@@ -55,16 +58,46 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(server.files).toBe(false)
   })
 
-  test('headers that every answer has are no reason, others are', async () => {
-    const all = [{ path: '/*', set: { 'X-A': '1' } }]
-    expect((await said({ options: { headers: all } })).headers).toEqual([['x-a', '1']])
-    const removed = [...all, { path: '/', remove: ['x-a'] }]
-    expect((await said({ options: { headers: removed } })).headers).toEqual([['x-a', null]])
-    for (const rule of [
-      { path: '/a', set: { 'x-a': '1' } },
-      { path: '/*', set: { 'cache-control': 'no-store' } },
+  test('a route has the header rules that hold for all of its addresses', async () => {
+    const files = { 'src/routes/b/[id]/+server.ts': '', 'src/routes/b/new/+server.ts': '' }
+    const routes = [
+      route('a'),
+      route('b/[id]', { pattern: '/b/[id]' }),
+      route('b/new', { pattern: '/b/new' }),
+    ]
+    const setsOf = async (...headers: HeaderRule[]) => {
+      const { around, sets, stays } = await said({ routes, options: { headers } }, files)
+      expect(around).toEqual([])
+      return { sets, why: stays.map(({ pattern, why }) => `${pattern}: ${why}`) }
+    }
+    const all = { path: '/*', set: { 'X-A': '1' } }
+    const one: SetHeaders = [['x-a', '1']]
+    expect(await setsOf(all)).toEqual({ sets: [one, one, one], why: [] })
+    expect((await setsOf(all, { path: '/', remove: ['x-a'] })).sets[0]).toEqual([['x-a', null]])
+    // The last rule that names a header has the say.
+    const under = { path: '/b/*', set: { 'x-a': '2', 'X-B': 'b' } }
+    const two: SetHeaders = [
+      ['x-a', '2'],
+      ['x-b', 'b'],
+    ]
+    expect((await setsOf(all, under)).sets).toEqual([one, two, two])
+    expect((await setsOf(under, all)).sets[1]).toEqual([
+      ['x-a', '1'],
+      ['x-b', 'b'],
     ])
-      expect((await said({ options: { headers: [rule] } })).around).toEqual(['`headers`'])
+    expect(await setsOf({ path: '/b/new', set: { 'x-a': '3' } })).toEqual({
+      sets: [[], [['x-a', '3']]],
+      why: ['/b/[id]: the header rule for `/b/new` holds for some of its addresses only'],
+    })
+    // What an answer has of its own depends on the answer.
+    expect(await setsOf({ path: '/a', set: { 'cache-control': 'no-store' } })).toEqual({
+      sets: [[], []],
+      why: ['/a: a header rule for `cache-control`'],
+    })
+    const policy = { 'content-security-policy': `script-src ${CSP_NONCE_SOURCE}` }
+    expect((await setsOf({ path: '/a', set: policy })).why).toEqual([
+      '/a: its answers have a nonce (`security.cspNonce`)',
+    ])
   })
 
   test('`security.report` is no reason, and the compiler learns which headers it compares', async () => {

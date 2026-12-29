@@ -7,7 +7,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import cluster from 'node:cluster'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir, totalmem } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import {
   CAPACITY_INTERVAL,
@@ -22,6 +22,7 @@ import {
 } from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
+  DUORYN_BEGUN,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
   DUORYN_FILE_TABLE,
@@ -241,6 +242,16 @@ class Program implements InFront {
   done = (): void => rmSync(this.folder, { recursive: true, force: true })
 }
 
+/** Once `init` of the app has run, the program may answer too: `mark` is there then. */
+function tellBegun(app: AppLike, mark: string): void {
+  const { init } = app
+  if (!init) return
+  app.init = async (env) => {
+    await init(env)
+    writeFileSync(mark, '')
+  }
+}
+
 /** Runs the compiled server `file` with `app` beside it. */
 export async function serveDuoryn(
   app: AppLike,
@@ -250,8 +261,10 @@ export async function serveDuoryn(
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
   const path = process.env[DUORYN_SOCKET_ENV]
-  if (cluster.isWorker && path)
+  if (cluster.isWorker && path) {
+    tellBegun(app, join(dirname(path), DUORYN_BEGUN))
     return serveOn(app, { ...opts, addresses: [{ kind: 'unix', path }] }, true)
+  }
   if (opts.jobs === 'only') return serveBun(app, options, argv)
   const address = publicAddress(opts)
   if (listed(opts))

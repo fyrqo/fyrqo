@@ -4,6 +4,7 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
@@ -29,11 +30,13 @@ export interface Both {
 const configured = (options: string): string =>
   `import { defineConfig } from 'fyrqo/config'\nexport default defineConfig({ ${options} })\n`
 
-const isUp = (url: string): Promise<boolean> =>
-  fetch(url).then(
-    (answer) => answer.ok,
-    () => false,
-  )
+/** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
+const isUp = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => resolve(true)).once('error', () => resolve(false))
+    socket.once('connect', () => socket.destroy())
+  })
 
 /** The processes that `pid` has started, and theirs. */
 const below = (pid: number): number[] =>
@@ -74,7 +77,7 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
     })
     children.push(child)
     const url = `http://127.0.0.1:${port}`
-    for (let i = 0; !(await isUp(url)); i++) {
+    for (let i = 0; !(await isUp(port)); i++) {
       if (i > 200 || child.exitCode !== null) throw new Error(`${build} does not answer`)
       await Bun.sleep(50)
     }
