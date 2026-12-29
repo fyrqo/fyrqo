@@ -299,12 +299,13 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 | Option | Default | What it does |
 | --- | --- | --- |
 | `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). `--workers` or `FYRQO_WORKERS` set it at deploy time |
-| `server.reserve` | `0.1` | The part of the CPU left free. `0` turns it off |
-| `server.queue` | `1024` | Requests that may wait while the server is at its limit |
+| `server.reserve` | `0.1` | The part of the CPU and of the memory that stays free for what already runs: `0.1` is a limit of 90%, `0.05` of 95%, and `0` (100%) turns it off. `--usage=95%` or `--usage=full` set it at the start, without a new build |
+| `server.queue` | `1024` | Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime` |
+| `server.queueTime` | `5000` | Milliseconds that a request waits at most |
 | `server.limits.requests` | `0` | Requests that run at once; more wait in the queue. `0`: [no limit](#a-limit-of-your-own) |
 | `server.limits.connections` | `0` | Connections open at once, on Node and the Rust server. `0`: [no limit](#a-limit-of-your-own) |
-| `server.reserveInterval` | `1000` | Milliseconds between two measurements of the CPU the process used |
-| `server.retryAfter` | `1` | `Retry-After` seconds of the `503` a full queue answers |
+| `server.reserveInterval` | `1000` | Milliseconds between two looks at the CPU and the memory. Near the limit it looks four times as often |
+| `server.retryAfter` | `1` | `Retry-After` seconds of the `503` of a server at its limit |
 | `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again. Both runtimes: the pause before a failed [`init`](/docs/middleware#before-the-first-request-init) is tried again, then twice as long each time, up to 30 seconds |
 
 **Sizing.** One machine, nothing else on it: keep `'auto'`. Several servers or other services on one machine: give
@@ -312,6 +313,8 @@ each a count (`--workers 2`), or a container CPU limit. Processes need memory ea
 TypeScript worker); threads on Rust don't. Bun spreads a shared port over processes on Linux only, and Deno serves
 on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. Deno shares a port
 between threads only when it is started with `--unstable-net`: without it one thread serves, and the start says so.
+On Linux use Node 23.1 or later: each process then takes new connections from several sockets of its own. With an older
+one, new visitors of a busy server wait longer for their first answer.
 `fyrqo preview` on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
 **Deno's notice about `request.signal`.** Deno prints "request.signal aborts on successful responses (legacy behavior)" once
@@ -323,35 +326,56 @@ other host, and nothing is printed.
 server with SSE channels uses one process on `'auto'`. Explicit counts still apply. For multiple
 workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
 
-**The reserve.** Once a second (`server.reserveInterval`) the server measures the CPU that it used, all its workers together. While that is above `1 - reserve`
-(90%), a new request waits in the queue; running ones go on, and the queue moves as they finish. Health, readiness,
-metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
-waits: the check is one comparison.
+**The reserve.** One look in the background measures how full the machine is, whoever fills it: the processors that the
+server may use, and the memory. In a container its own limits count too, and the fuller of the two decides. From 90% on
+(`1 - reserve`):
 
-A TypeScript worker finishes quick requests one after the other, so there is never a second one to hold back. To keep the
-reserve with them, it rests: its thread sleeps for half a millisecond to a whole one at a time, and what comes meanwhile
-starts right after. Under full load this costs about a tenth of the requests. What another program gains depends on it: measured beside Bun, one that wants a third of a
-processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
-not at all.
+- **What runs goes on.** No request, stream or WebSocket is stopped or slowed down. The last 10% are for them.
+- **New requests wait** in the queue, for `server.queueTime` at most. The queue moves as soon as there is room.
+- **Then they get a `503`** with `Retry-After`, as they do at once when the queue is full.
+- **Health, readiness, metrics and profile** endpoints answer at once, so an orchestrator still sees a live server.
 
-A Rust server runs many requests at once, and its worker threads rest one by one: near the limit it measures every
-millisecond or two, and when it used more than its part, a thread that is about to start a request sleeps for a fifth of a
-millisecond first. The other threads go on, so nobody notices. When requests compute for longer than such naps make up
-for, there is a limit on how many run at once instead, until requests are quick again.
+Below the limit nothing waits: the check is a comparison or two. No thread sleeps for the reserve.
+
+*Quick requests* are over before a second one could be counted, so a limit on how many run does not hold them. A
+TypeScript worker starts them for a part of each ten milliseconds, and those that come in the rest wait for the next
+ones. A Rust server works out what one costs, and lets as many start in each millisecond or two as there is time for.
+For requests that take longer there is a limit on how many run at once, which follows the measurement.
+
+*Long calculations* hold up nobody on a Rust server and on one in Duoryn. A route that usually keeps a processor for more
+than a millisecond leaves the threads of the short requests, and only as many run at once as there are processors for, one
+of each route always. On four processors a Rust server gave 76,000 small answers a second beside 4, 16 or 64 connections
+that asked for a calculation of 100 ms all the time, the slowest 1% of them after 2.5 ms. A JavaScript process has one thread for all of its requests: put such work into a function in
+[Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
+
+*Other programs.* What they use leaves less for the server, down to half of its part: with a reserve of 0.1 it keeps 45%
+of the processors, however much the others want. It would not help the machine to give up more, as they would take that
+too. Programs with a lower priority (`nice`) don't count.
+
+*Memory.* Files that the system only keeps in the memory don't count as used. The fuller it is, the fewer requests run
+at once, down to one for each worker. When it is full and stays so whatever the server does, more run again, until half
+of the reserve is gone. The log says once that the memory passed the limit. On macOS the memory is not looked at, and the
+Rust server knows what other programs use on Linux only.
+
+*What it costs.* Holding back a server that could use everything takes 10% of the processors away from it, and some more
+for the waiting itself. Measured with 64 connections on four processors against `reserve: 0`, small JSON came 17% less
+often on Rust, 18% on Node and Deno, 23% on Duoryn and 24% on Bun. Answers with 50 rows, which take longer, came 6%
+(Duoryn) to 15% (Bun) less often. A server that is not at its limit loses nothing.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
 or because other programs use the same cores, requests wait in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
-database that has come meanwhile, goes before the next one. When that is not enough, fewer requests run at once.
+database that has come meanwhile, goes before the next one. A TypeScript worker starts several in a row when they are
+quick. When that is not enough, fewer requests run at once.
 
-**Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
+**Its 503.** When the queue is full, or a request has waited for too long, it gets `503` with `Retry-After: 1` (`server.retryAfter`) and
 `Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
 
 #### A limit of your own
 
-The reserve looks at the CPU. When something else runs out first, memory with large pages or the connections of the
+The reserve looks at the CPU and the memory. When something else runs out first, such as the connections of the
 database, say how much may happen at once:
 
 ```ts title="fyrqo.config.ts"

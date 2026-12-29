@@ -191,8 +191,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   CAPACITY_LATE: fixed(
     'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
   ),
-  CAPACITY_SLEEP: fixed(
-    'How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput.',
+  CAPACITY_NEAR: fixed(
+    'Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon.',
+  ),
+  CAPACITY_TURN: fixed(
+    'How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput.',
   ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
@@ -335,6 +338,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   LISTEN_BACKLOG: fixed(
     "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",
   ),
+  LISTEN_SOCKETS: fixed(
+    'It costs an idle server nothing in a turn, and more of them make no difference that was measured.',
+  ),
+  LISTEN_SOCKETS_NODE: fixed("Node's: the version that brought `reusePort`."),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
@@ -633,8 +640,19 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_DEEPEST: fixed(
     'A deeper body goes to the JavaScript, which answers it as without Duoryn.',
   ),
-  DUORYN_PRIORITY: fixed(
-    'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',
+  DUORYN_GATE: fixed(
+    'As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it.',
+  ),
+  DUORYN_GATE_INTERVAL: fixed('As `DUORYN_BEHIND`. The config has `server.reserveInterval`.'),
+  DUORYN_SHARED: fixed(
+    'A place in the memory of the program, away from those that a `.duo` file uses first.',
+  ),
+  DUORYN_SHARES: fixed('As `DUORYN_SHARED`: the fewest that Duoryn shares.'),
+  DUORYN_QUICK: fixed(
+    'Far more than a short answer takes, and so little that thousands of them fit into a second of each processor.',
+  ),
+  DUORYN_NAP: fixed(
+    'How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter.',
   ),
   DUORYN_PROGRAM: fixed('Names a file of the build, which its own entry starts.'),
   DUORYN_FRONT: fixed('Names a file of the build, which the Rust server beside it starts.'),

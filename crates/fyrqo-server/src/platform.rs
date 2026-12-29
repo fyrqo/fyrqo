@@ -1,6 +1,7 @@
 //! The platform `fyrqo-server` gives apps: what `ctx.platform` is on the native server.
 
-use fyrqo::platform::inherit;
+use crate::capacity::Capacity;
+use fyrqo::platform::{Place, inherit};
 use fyrqo::{BoxFuture, Platform};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -40,6 +41,8 @@ pub struct Host {
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
     /// The threads for work that holds one.
     pub(crate) apart: Arc<crate::apart::Apart>,
+    /// What lets requests in.
+    pub(crate) capacity: Option<Arc<Capacity>>,
     /// What `env` says of the routes to serve, once a request has asked.
     pub(crate) routes: Arc<std::sync::OnceLock<Option<Arc<fyrqo::spec::RouteLists>>>>,
 }
@@ -54,6 +57,7 @@ impl Host {
             beside: None,
             program: None,
             apart: Arc::default(),
+            capacity: None,
             routes: Arc::default(),
         }
     }
@@ -111,6 +115,15 @@ impl Platform for ServerPlatform {
     }
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         crate::lookout::block(quick, call);
+    }
+    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
+        self.host.apart.compute(usual, call);
+    }
+    fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
+        crate::lookout::computes(usual).then(|| {
+            let (aside, place) = (self.host.capacity.as_ref().map(Capacity::aside), self.host.apart.place(usual));
+            Box::pin(async move { Box::new((aside, place.await)) as Place }) as BoxFuture<'static, Place>
+        })
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.host.outbound.send(request)

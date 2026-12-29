@@ -3,7 +3,6 @@ import { answersAtOnce } from '#config/at-once'
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
-  CAPACITY_INTERVAL,
   CAPACITY_RETRY_AFTER,
   CHANNEL_PREFIX,
   COMPRESSION,
@@ -12,7 +11,6 @@ import {
   HEALTH_PATH,
   HEALTH_TIMEOUT,
   JOBS_MODE,
-  LIMIT_REQUESTS,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
@@ -27,8 +25,6 @@ import {
   PROFILE_TOKEN_ENV,
   READY_PATH,
   REQUEST_ID_HEADER,
-  SERVER_QUEUE,
-  SERVER_RESERVE,
   SHUTDOWN_TIMEOUT,
   START_RETRY_AFTER,
   TELEMETRY_SAMPLE,
@@ -46,7 +42,7 @@ import { startTimer } from '#config/timer'
 import type { TlsPeer } from '#spec'
 import { Arrival } from './arrival.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
+import { busy, type Capacity, clientLeft } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
@@ -55,6 +51,7 @@ import { type Files, listed, nodeFiles } from './files.ts'
 import { notFound, spanOf, withHeaders } from './finishing.ts'
 import { Init } from './init.ts'
 import { JobMetrics } from './job-metrics.ts'
+import { type CpuClocks, gateOf } from './load.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
@@ -284,17 +281,7 @@ export function serverWith(
   const marks = idHeader !== null || clocked || telemetry !== null
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
-  const reserve = options.reserve ?? SERVER_RESERVE
-  const requests = options.limits?.requests ?? LIMIT_REQUESTS
-  const capacity =
-    internals.capacity ??
-    (requests > 0 || (reserve > 0 && internals.cpu)
-      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined)
-      : null)
-  const unwatch =
-    capacity && internals.cpu && reserve > 0
-      ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
-      : null
+  const { capacity, unwatch } = gateOf(options, internals)
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 
   let draining = false

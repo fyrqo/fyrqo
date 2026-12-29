@@ -159,7 +159,7 @@ pub(crate) async fn serve_behind(
     let server = Arc::new(Server::new(app, options));
     send_telemetry(&server);
     if let Some(c) = server.capacity() {
-        crate::capacity::watch(c, crate::capacity::interval(&server.options));
+        crate::capacity::watch(c, crate::capacity::interval(&server.options), &server.apart);
     }
     if jobs_mode == crate::spec::JobsMode::Only {
         // `onStart` (RFC 0031 §5) before `init` and the jobs; an `Err` stops the start.

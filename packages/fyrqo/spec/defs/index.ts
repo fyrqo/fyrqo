@@ -1440,18 +1440,24 @@ const ServeOptions = s
       .max(0.9)
       .optional()
       .describe(
-        'The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.',
+        'The part of the CPU and of the memory that stays free for what already runs: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.',
       ),
     queue: u64()
       .optional()
       .describe(
-        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.',
+        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024, and as many as have their turn within `queueTime`.',
+      ),
+    queueTime: u64()
+      .min(1)
+      .optional()
+      .describe(
+        'Milliseconds that a request waits in the queue at most; then the same `503`. Default 5000.',
       ),
     reserveInterval: u64()
       .min(1)
       .optional()
       .describe(
-        'Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000.',
+        'Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000.',
       ),
     retryAfter: u64()
       .optional()

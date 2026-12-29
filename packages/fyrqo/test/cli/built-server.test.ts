@@ -70,7 +70,7 @@ test('the server has the answers of the app at once, and asks for no address tha
   })
 }, 60_000)
 
-test('over its share it sleeps for moments, and still has every answer at once', async () => {
+test('over its share its thread never sleeps, and it still has every answer at once', async () => {
   const { seen, answer } = await counted([], async (origin) => {
     const until = performance.now() + 400
     let wrong = 0
@@ -79,8 +79,7 @@ test('over its share it sleeps for moments, and still has every answer at once',
     return wrong
   })
   expect(answer).toBe(0)
-  expect(seen).toMatchObject({ later: 0, addresses: 0 })
-  expect(Reflect.get(Object(seen), 'sleeps')).toBeGreaterThan(3)
+  expect(seen).toMatchObject({ later: 0, sleeps: 0 })
 }, 60_000)
 
 test('an app finds the fields of its platform on it, and in a copy', async () => {

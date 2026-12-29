@@ -5,6 +5,7 @@
 //! ([`begin`]). And a function without `async` hands the place of its worker to another thread when it is slow
 //! ([`block`]): one that waits for a file has no use for a processor, and there may be one worker only.
 
+use crate::clocks::Clocks;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -67,7 +68,7 @@ pub(crate) fn block(calls: &AtomicU32, call: &mut dyn FnMut()) {
     let before = calls.load(Relaxed);
     let left = if before == 0 { FIRST_CALLS } else { before - 1 };
     let started = Instant::now();
-    if left > 0 && Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread) {
+    if left > 0 && has_others() {
         tokio::task::block_in_place(call);
     } else {
         call();
@@ -79,6 +80,62 @@ pub(crate) fn block(calls: &AtomicU32, call: &mut dyn FnMut()) {
         // Every worker reads it, so it is written only while it changes. A slow call that ended meanwhile goes first.
         let _ = calls.compare_exchange(before, left, Relaxed, Relaxed);
     }
+}
+
+/// Whether another thread can take this one's place.
+fn has_others() -> bool {
+    Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread)
+}
+
+/// The usual time of a route that waits for something with its thread more than it computes.
+const WAITS: u32 = u32::MAX;
+
+fn micros(time: Duration) -> u32 {
+    u32::try_from(time.as_micros()).unwrap_or(WAITS).min(WAITS - 1)
+}
+
+/// Whether a route computes for long as a rule: then so many run at once as there are places. A new one may, until its
+/// first piece is done.
+pub(crate) fn computes(usual: &AtomicU32) -> bool {
+    let time = usual.load(Relaxed);
+    time == 0 || time > micros(SLOW) && time != WAITS
+}
+
+/// Runs a piece of a route's work. `usual`: the microseconds that it computes as a rule, 0 for a new one. Another thread
+/// takes the place of one that takes long, or that is new, and `clocks` counts what it uses.
+///
+/// Each piece moves the time by an eighth. That of a quick one is measured by the clock, though other threads and programs
+/// may have had the processor meanwhile: it leads to `SLOW` at most, where the next piece is measured exactly.
+pub(crate) fn compute(usual: &AtomicU32, clocks: &Clocks, call: &mut dyn FnMut()) {
+    let (before, slow) = (usual.load(Relaxed), micros(SLOW));
+    let over = (before == 0 || before >= slow) && has_others();
+    let mut took = Duration::ZERO;
+    // Around the work alone: what it costs to hand the place over and to read the clocks is not the route's.
+    let mut timed = || {
+        let started = Instant::now();
+        call();
+        took = started.elapsed();
+    };
+    let exact = if over { tokio::task::block_in_place(|| clocks.count(timed)) } else { call_and(&mut timed) };
+    let time = micros(exact.map_or(took, |(used, _)| used));
+    let next = match before {
+        _ if took > SLOW && exact.is_some_and(|(used, waited)| used + waited < took / 8) => WAITS,
+        0 | WAITS => time.max(1),
+        _ if before == slow && exact.is_some() => time.max(1),
+        _ if time > before => before + before / 8 + 1,
+        _ => (before - before / 8).max(1),
+    };
+    let next = if over || next == WAITS { next } else { next.min(slow) };
+    // Every worker reads it: a quick answer of a quick route writes nothing.
+    if before == 0 || before.max(time) > slow / 4 {
+        usual.store(next, Relaxed);
+    }
+}
+
+/// Without a clock of its own.
+fn call_and(call: &mut dyn FnMut()) -> Option<(Duration, Duration)> {
+    call();
+    None
 }
 
 #[cfg(test)]
@@ -99,6 +156,7 @@ mod tests {
     #[test]
     fn a_function_that_is_slow_now_and_then_holds_up_the_others_once() {
         static QUICK: AtomicU32 = AtomicU32::new(0);
+        let _quiet = BUSY.blocking_read();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let held = runtime.block_on(async {
             let mut held = Vec::new();
@@ -112,5 +170,97 @@ mod tests {
             held
         });
         assert_eq!(held, [true, false, false, false]);
+    }
+
+    /// Those that measure a time hold it together, and the one that keeps all processors busy holds it alone.
+    static BUSY: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+    /// Computes for so long, however many others want the processor. By the clock where the system does not count that.
+    fn spin(ms: u64) {
+        let (start, begun) = (Instant::now(), crate::clocks::used());
+        let took = || crate::clocks::used().zip(begun).map_or_else(|| start.elapsed(), |(now, begun)| now - begun);
+        while took() < Duration::from_millis(ms) {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_route_is_as_slow_as_most_of_its_pieces() {
+        let _quiet = BUSY.read().await;
+        let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
+        tokio::spawn(async move {
+            // The first piece alone says what a new route is, and may be interrupted. The next ones correct it.
+            for _ in 0..60 {
+                compute(&usual, &clocks, &mut || ());
+            }
+            for i in 0..100 {
+                compute(&usual, &clocks, &mut || {
+                    if i % 20 == 0 {
+                        spin(3)
+                    }
+                });
+                assert!(!computes(&usual), "{i}: {}", usual.load(Relaxed));
+            }
+            for _ in 0..60 {
+                compute(&usual, &clocks, &mut || spin(2));
+            }
+            assert!(computes(&usual));
+            // It has waited often, and hardly computed.
+            let new = AtomicU32::new(micros(SLOW));
+            compute(&new, &clocks, &mut || ());
+            assert!(new.load(Relaxed) < 100);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_quick_route_whose_first_piece_was_interrupted_is_quick() {
+        let _quiet = BUSY.read().await;
+        let (clocks, usual) = (Clocks::default(), AtomicU32::new(WAITS));
+        compute(&usual, &clocks, &mut || ());
+        assert!(usual.load(Relaxed) < micros(SLOW), "{}", usual.load(Relaxed));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn who_waits_for_a_processor_does_not_sleep() {
+        // More threads than any machine has processors: each has a small part of one.
+        let threads = std::thread::available_parallelism().map_or(1, usize::from) * 12;
+        let clocks = Clocks::default();
+        let _alone = BUSY.blocking_write();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    let mut took = Duration::ZERO;
+                    let busy = || {
+                        let start = Instant::now();
+                        while took < Duration::from_millis(200) {
+                            took = start.elapsed();
+                        }
+                    };
+                    let (used, waited) = clocks.count(busy).unwrap();
+                    assert!(used + waited > took / 2, "{used:?} {waited:?} {took:?}");
+                });
+            }
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_route_that_waits_with_its_thread_needs_no_place() {
+        let _quiet = BUSY.read().await;
+        let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
+        tokio::spawn(async move {
+            // Long beside the time that it may wait for a processor afterwards.
+            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(500)));
+            assert!(!computes(&usual) && usual.load(Relaxed) == WAITS);
+            // It still leaves its thread to the others.
+            let other = tokio::spawn(async {});
+            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(50)));
+            assert!(other.is_finished());
+        })
+        .await
+        .unwrap();
     }
 }

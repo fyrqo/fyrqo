@@ -162,13 +162,16 @@ pub struct ServeOptions {
     /// How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workers: Option<serde_json::Value>,
-    /// The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.
+    /// The part of the CPU and of the memory that stays free for what already runs: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserve: Option<f64>,
-    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.
+    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024, and as many as have their turn within `queueTime`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<u64>,
-    /// Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000.
+    /// Milliseconds that a request waits in the queue at most; then the same `503`. Default 5000.
+    #[serde(rename = "queueTime", default, skip_serializing_if = "Option::is_none")]
+    pub queue_time: Option<u64>,
+    /// Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000.
     #[serde(rename = "reserveInterval", default, skip_serializing_if = "Option::is_none")]
     pub reserve_interval: Option<u64>,
     /// `Retry-After` seconds of the `503` a full `queue` answers. Default 1.

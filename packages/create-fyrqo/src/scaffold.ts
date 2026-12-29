@@ -220,6 +220,12 @@ export const DEV_DEPENDENCIES = {
   '@types/bun': '^1.5.0',
 }
 
+/** Each package that a new app may get, and the versions it takes. A release looks whether they have the newest. */
+export const starterPackages = (): [name: string, range: string][] =>
+  [DEV_DEPENDENCIES, CLOUDFLARE_DEV, ICON_DEV, ...Object.values(libraries)].flatMap((all) =>
+    Object.entries<string>(all),
+  )
+
 const sharedName = '@workspace/contracts'
 const format = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const pathFrom = (dir: string, file: string) => {

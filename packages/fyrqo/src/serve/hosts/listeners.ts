@@ -3,6 +3,7 @@
  * of each when `proxyProtocol` reads a PROXY header first, and the admin listener. Bun runs this too when it needs
  * what `Bun.serve` can't do (client certificates, PROXY headers).
  */
+import cluster from 'node:cluster'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { createServer as createHttpServer, Server as HttpServer } from 'node:http'
 import {
@@ -18,7 +19,7 @@ import {
   type Socket,
 } from 'node:net'
 import { LIMIT_UNREAD_BYTES, SHUTDOWN_LOOK } from '#config/defaults'
-import { LISTEN_BACKLOG } from '#config/defaults-hosts'
+import { LISTEN_BACKLOG, LISTEN_SOCKETS, LISTEN_SOCKETS_NODE } from '#config/defaults-hosts'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -148,8 +149,31 @@ export async function clearSocketFiles(addresses: readonly Address[]): Promise<v
   }
 }
 
+/** Whether this Node knows `reusePort`, and the system spreads connections over the sockets that share a port. */
+const SHARES_PORTS =
+  process.platform === 'linux' &&
+  !('Bun' in globalThis) &&
+  atLeast(process.versions.node, LISTEN_SOCKETS_NODE)
+
+function atLeast(version: string, least: string): boolean {
+  const [major = 0, minor = 0] = version.split('.').map(Number)
+  const [leastMajor = 0, leastMinor = 0] = least.split('.').map(Number)
+  return major > leastMajor || (major === leastMajor && minor >= leastMinor)
+}
+
+/**
+ * Whether this process opens sockets of its own for the port, which others may share. Workers that let the system pick
+ * the port get one from their supervisor, so that they all have the same.
+ */
+const sharesPort = (address: Address): boolean =>
+  SHARES_PORTS && address.kind === 'tcp' && (address.port !== 0 || !cluster.isWorker)
+
 /** Opens `server` on `address`; an address it can't open stops the start, naming it. */
-export async function listenOn(server: Server, address: Address): Promise<void> {
+export async function listenOn(
+  server: Server,
+  address: Address,
+  shared = sharesPort(address),
+): Promise<void> {
   await clearSocketFiles([address])
   return new Promise<void>((resolve, reject) => {
     const failed = (e: Error): void =>
@@ -158,12 +182,32 @@ export async function listenOn(server: Server, address: Address): Promise<void> 
     const options =
       address.kind === 'unix'
         ? { path: address.path }
-        : { port: address.port, host: address.host, ipv6Only: address.v6Only ?? false }
+        : {
+            port: address.port,
+            host: address.host,
+            ipv6Only: address.v6Only ?? false,
+            reusePort: shared,
+          }
     server.listen({ ...options, backlog: LISTEN_BACKLOG }, () => {
       server.off('error', failed)
       resolve()
     })
   })
+}
+
+/**
+ * Asks for each port alone, before it is opened to be shared: that would share it with another server of this user as
+ * well, and each of the two would get a part of the visitors. One that is taken stops the start.
+ */
+export async function refuseTaken({ addresses, admin, host }: Deployed): Promise<void> {
+  if (!SHARES_PORTS) return
+  const own: Address[] = admin ? [{ kind: 'tcp', host: admin.host ?? host, port: admin.port }] : []
+  for (const address of [...addresses, ...own]) {
+    if (address.kind === 'unix') continue
+    const probe = createNetServer()
+    await listenOn(probe, address, false)
+    await new Promise((closed) => probe.close(closed))
+  }
 }
 
 /** Where `server` listens now: its address with the port it got (`:0` picks one). */
@@ -179,7 +223,7 @@ export interface Front {
   http: HttpServer | Http2SecureServer
   /** The same server, when it is the TLS one: its certificate is replaced on a renewal. */
   secure?: Http2SecureServer
-  /** The `node:net` servers in front, when they read PROXY headers. */
+  /** The `node:net` servers in front: more sockets for its port, and those that read PROXY headers. */
   nets: Server[]
   sessions: Set<Http2Session>
   sockets: Set<Socket>
@@ -268,25 +312,46 @@ export function limitSession(session: Http2Session, idle: number, body: number):
 }
 
 /**
- * Puts a `node:net` server in front of `front` on `address`: one that reads a PROXY header first when `proxyTimeout`
- * is given (the longest it waits for it), or one that hands every connection over as it comes.
+ * Opens `address` for `front`, and gives the servers that listen, the first of them with the port. `proxyTimeout` is the
+ * longest that one waits for the PROXY header, when there is one to read first. `throughNet`: the HTTP server itself
+ * can't open this address.
+ *
+ * Node takes one new connection from each socket in a turn of its event loop, and with many visitors at once a turn is
+ * long. New ones waited for seconds behind a single socket, so there are several where the system shares a port.
  */
-export async function netFront(
+export async function openFront(
   front: Front,
   address: Address,
   proxyTimeout: number | undefined,
-): Promise<Server> {
-  // The HTTP server never listens itself: what it does when it starts to (tracking its connections, for the
+  throughNet = proxyTimeout !== undefined,
+): Promise<Server[]> {
+  const { http, nets } = front
+  const before = (): Server => {
+    // As the HTTP server makes its own.
+    const options = { allowHalfOpen: http instanceof HttpServer, noDelay: true }
+    const net = createNetServer(
+      options,
+      proxyTimeout === undefined
+        ? (socket: Socket) => http.emit('connection', socket)
+        : acceptProxied(http, proxyTimeout),
+    )
+    nets.push(net)
+    return net
+  }
+  // An HTTP server that never listens itself: what it does when it starts to (tracking its connections, for the
   // header and request timeouts and for closing idle ones) runs now.
-  if (front.nets.length === 0) front.http.emit('listening')
-  const net = createNetServer(
-    proxyTimeout === undefined
-      ? (socket: Socket) => front.http.emit('connection', socket)
-      : acceptProxied(front.http, proxyTimeout),
-  )
-  await listenOn(net, address)
-  front.nets.push(net)
-  return net
+  if (throughNet && nets.length === 0) http.emit('listening')
+  const first = throughNet ? before() : http
+  await listenOn(first, address)
+  const all = [first]
+  const info = first.address()
+  if (sharesPort(address) && address.kind === 'tcp' && info !== null && typeof info === 'object')
+    while (all.length < LISTEN_SOCKETS) {
+      const net = before()
+      await listenOn(net, { ...address, port: info.port })
+      all.push(net)
+    }
+  return all
 }
 
 /** The admin listener (`server.admin`): plain HTTP, internal endpoints only. */

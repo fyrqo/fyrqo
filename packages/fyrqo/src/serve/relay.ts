@@ -6,8 +6,8 @@
  */
 import { WORKER_TELL_TIMEOUT } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
-import type { ShareSum } from './capacity.ts'
 import { type Counts, readCounts, Tally } from './counts.ts'
+import type { ShareSum } from './load.ts'
 import type { WorkerLine } from './types.ts'
 
 type Message =

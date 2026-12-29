@@ -3,7 +3,7 @@
  * exact command that installs them, the one its docs give.
  */
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jsquash } from '../../src/cli/images/codecs.ts'
@@ -57,18 +57,37 @@ test('fyrqo add knows the five features, and nothing else by those means', () =>
     expect(isFeature(name)).toBe(false)
 })
 
-test('requirePackages: a missing package or file throws the feature command', () => {
+test('requirePackages: a missing package throws the feature command', () => {
   const root = app()
   // Installed in this workspace (fyrqo's dev dependencies), found from any app root.
   expect(() => requirePackages(root, 'images')).not.toThrow()
   expect(() => requirePackages(root, 'og')).not.toThrow()
   expect(() => requirePackages(root, 'icons', ['@resvg/resvg-wasm/index_bg.wasm'])).not.toThrow()
-  expect(() => requirePackages(root, 'icons', ['@resvg/resvg-wasm/missing.wasm'])).toThrow(
-    missingPackages('icons', ['@resvg/resvg-wasm']),
-  )
   expect(() =>
     requirePackages(root, 'tauri', ['@tauri-apps/api', 'fyrqo-no-such-package']),
   ).toThrow(missingPackages('tauri', ['fyrqo-no-such-package']))
+})
+
+test('requirePackages: a file that an installed package lacks is named, with the one it has instead', () => {
+  const root = app()
+  const files = join(root, 'node_modules', '@fontsource', 'inter', 'files')
+  mkdirSync(files, { recursive: true })
+  writeFileSync(
+    join(files, '..', 'package.json'),
+    JSON.stringify({ name: '@fontsource/inter', version: '6.0.1' }),
+  )
+  writeFileSync(join(files, 'inter-latin-400-normal.woff2'), '')
+  const font = (file: string) => () =>
+    requirePackages(root, 'og', ['satori', `@fontsource/inter/files/${file}`])
+  expect(font('inter-latin-400-normal.woff2')).not.toThrow()
+  expect(font('inter-latin-400-normal.woff')).toThrow(
+    '@fontsource/inter is installed, but has no file `files/inter-latin-400-normal.woff` in version 6.0.1. It has `@fontsource/inter/files/inter-latin-400-normal.woff2`.',
+  )
+  expect(font('inter-klingon-400-normal.woff')).toThrow(/in version 6\.0\.1\.$/)
+  // A package that nobody installed comes first: its command brings the file too.
+  expect(() =>
+    requirePackages(root, 'og', ['fyrqo-no-such-package', '@fontsource/inter/files/a.woff']),
+  ).toThrow(missingPackages('og', ['fyrqo-no-such-package']))
 })
 
 test('resolveFrom finds a package of the app, and nothing for one nobody installed', () => {

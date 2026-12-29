@@ -1,0 +1,584 @@
+// New requests wait while the machine is full, and what runs goes on (RFC 0026). One job looks at the processors and the
+// memory and says how many requests may start in a second. Each request takes a number, and one whose turn has not come
+// sleeps until then: that holds no worker, so the server does other work meanwhile.
+//
+// Long calculations take whatever time the others leave. With one number for all, fewer quick requests started with each
+// look, the long ones took over, and the machine stayed as full as before, until no quick one had an answer any more. So
+// there are three kinds: quick requests, those passed on to the server beside, and calculations, the routes that usually
+// take long. The first two have a gate each. Fewer of a kind start only when it uses more than the others leave it, and a
+// part is always its own (`leastOf`). Of the calculations it is limited how many run at once: more than there is room for only take the
+// processors from each other. One of each route may always run, so a route that never ends stops no other.
+
+/// The numbers that all processes of the server share, at the end of those that a program has.
+private const DUORYN_SHARED = 8387584
+private const DUORYN_SHARES = 512
+/// The longest sleep in milliseconds before a request looks again whether its turn has come: the rate may have changed.
+private const DUORYN_NAP = 250
+/// Requests start in turns of so many milliseconds: those of one turn in a row, and then all that wait have one pause.
+/// To let another process stand in for a worker costs more than a short request.
+private const CAPACITY_TURN = 10
+/// Up to so many microseconds a route is quick.
+private const DUORYN_QUICK = 1000
+
+/// How many requests may start in a second (0: all), and since when; the number that had its turn then, in thousandths as
+/// a look may leave less than one more, and the last one given away.
+private const RATE = DUORYN_SHARED
+private const SINCE = DUORYN_SHARED + 1
+private const TURN = DUORYN_SHARED + 2
+private const LAST = DUORYN_SHARED + 3
+/// What the job remembers from one look to the next: what the server had used, the part that other programs use, the
+/// most of the memory that was in use since it passed the target, and whether the log has it. All parts are in thousandths.
+private const OWN = DUORYN_SHARED + 4
+private const OTHERS = DUORYN_SHARED + 5
+private const FULLEST = DUORYN_SHARED + 6
+private const SAID = DUORYN_SHARED + 7
+/// The second gate has a rate, a turn and a last number of its own, so many places further.
+private const SLOW = SAID + 1 - RATE
+/// What the servers beside this program had used.
+private const BESIDE = DUORYN_SHARED + 12
+/// The calculations of this program: how many run, how many may at once, the last one that came, how many have begun
+/// or left, both at the last look too, and the time that all of them used, now and then.
+private const LONG = DUORYN_SHARED + 13
+private const ROOM = DUORYN_SHARED + 14
+private const CAME = DUORYN_SHARED + 15
+private const WENT = DUORYN_SHARED + 16
+private const BEFORE = DUORYN_SHARED + 17
+private const SPENT = DUORYN_SHARED + 18
+private const SPENT_BEFORE = DUORYN_SHARED + 19
+private const WENT_BEFORE = DUORYN_SHARED + 20
+/// Then two numbers for each thing with a limit: what was used of it, and what there was.
+private const COUNTS = DUORYN_SHARED + 24
+/// Then the microseconds that each route usually takes, 0 before its first answer, and -1 for one that waits more than it
+/// calculates. With more routes some share a number.
+private const ROUTES = DUORYN_SHARES / 2
+private const TIMES = DUORYN_SHARED + ROUTES
+/// And two numbers for each process that calculates: which one it is, and how much of its time is in `SPENT`.
+private const PLACES = DUORYN_SHARES / 8
+private const WORKS = DUORYN_SHARED + PLACES
+/// How many calculations of each route run.
+private const RUNS = WORKS + 2 * PLACES
+
+/// The numbers in a line, whatever is between them.
+private fn numbers(line: Text) -> List<Int> {
+    var all = emptyList<Int>()
+    for word in line.split(" ") { match parseInt(word.trim()) { Ok(number) { all.push(number) } Err(_no) { } } }
+    return all
+}
+
+private fn textOf(path: Text) -> Text uses files {
+    return match readFile(path, 1048576) { Ok(data) { data.asText() } Err(_no) { "" } }
+}
+
+/// The rest of the line that begins with `name`.
+private fn lineOf(text: Text, name: Text) -> Text {
+    for line in text.split("\n") { if line.startsWith(name) { return line.slice(name.len).trim() } }
+    return ""
+}
+
+/// Whether a list as `0-3,8` names this processor.
+private fn listed(list: Text, cpu: Int) -> Bool {
+    for part in list.split(",") {
+        let ends = part.split("-")
+        let first = parseInt(ends[0]).getOr(-1)
+        let last = if ends.len > 1 { parseInt(ends[1]).getOr(-1) } else { first }
+        if first >= 0 && cpu >= first && cpu <= last { return true }
+    }
+    return false
+}
+
+/// What was used of something since it began to count, how much there was, and of how many processors.
+private record Count { used: Int, all: Int, cores: Int }
+
+/// The time of the processors that this program may run on. Work with a lower priority gives way by itself.
+private fn processors(stat: Text, allowed: Text) -> Count {
+    var sum = Count { used: 0, all: 0, cores: 0 }
+    for line in stat.split("\n") {
+        if !line.startsWith("cpu") || line.startsWith("cpu ") { continue }
+        let at = line.indexOf(" ")
+        if allowed != "" && !listed(allowed, parseInt(line.slice(3, at)).getOr(-1)) { continue }
+        let times = numbers(line.slice(at))
+        if times.len < 8 { continue }
+        let used = times[0] + times[2] + times[5] + times[6] + times[7]
+        sum.used += used
+        sum.all += used + times[1] + times[3] + times[4]
+        sum.cores += 1
+    }
+    return sum
+}
+
+/// The folders of the groups that this program is in, as `/proc/self/cgroup` says.
+private fn groupsOf(membership: Text) -> List<Text> {
+    let own = lineOf(membership, "0::")
+    var paths = ["/sys/fs/cgroup"]
+    if own.contains("..") { return paths }
+    for part in own.split("/") { if part != "" { paths.push(paths[paths.len - 1] + "/" + part) } }
+    return paths
+}
+
+/// The part in use, in thousandths, of what a limit allows.
+private fn part(used: Int, all: Int) -> Int { return if all > 0 { min(1000, max(0, used) * 1000 / all) } else { 0 } }
+
+/// The part of the memory in use that nothing can give back at once.
+private fn memoryUse(groups: List<Text>) -> Int uses files {
+    let about = textOf("/proc/meminfo")
+    let total = numbers(lineOf(about, "MemTotal:"))
+    let free = numbers(lineOf(about, "MemAvailable:"))
+    var most = if total.len > 0 && free.len > 0 { part(total[0] - free[0], total[0]) } else { 0 }
+    for group in groups {
+        let limit = numbers(textOf(group + "/memory.max"))
+        if limit.len == 0 { continue }
+        let used = numbers(textOf(group + "/memory.current"))
+        let files = numbers(lineOf(textOf(group + "/memory.stat"), "inactive_file "))
+        if used.len > 0 { most = max(most, part(used[0] - (if files.len > 0 { files[0] } else { 0 }), limit[0])) }
+    }
+    return most
+}
+
+/// The time that a process and those it has waited for have used, in ticks. Its name can have any sign, so the numbers
+/// begin after the last bracket.
+private fn ticksOf(id: Int) -> Int uses files {
+    let stat = textOf("/proc/" + intText(id) + "/stat").split(") ")
+    let fields = stat[stat.len - 1].split(" ")
+    if fields.len < 15 { return 0 }
+    var sum = 0
+    for i in 11..15 { sum += parseInt(fields[i]).getOr(0) }
+    return sum
+}
+
+/// This process.
+private fn processId() -> Int uses files { return numbers(lineOf(textOf("/proc/self/status"), "Pid:"))[0] }
+
+private fn parentOf(id: Int) -> Int uses files {
+    let own = numbers(lineOf(textOf("/proc/" + intText(id) + "/status"), "PPid:"))
+    return if own.len > 0 { own[0] } else { 0 }
+}
+
+private fn childrenOf(id: Int) -> List<Int> uses files {
+    return numbers(textOf("/proc/" + intText(id) + "/task/" + intText(id) + "/children"))
+}
+
+/// What the whole server has used: this program with its workers, and what started it with the processes beside.
+private fn ownTicks() -> List<Int> uses files {
+    let main = parentOf(processId())
+    let starter = parentOf(main)
+    var mine = ticksOf(main)
+    var beside = 0
+    for id in childrenOf(main) { mine += ticksOf(id) }
+    if starter > 1 {
+        beside = ticksOf(starter)
+        for id in childrenOf(starter) { if id != main { beside += ticksOf(id) } }
+    }
+    return [mine, beside]
+}
+
+/// The server's part as it would be if it had the machine alone: what other programs use leaves less for it, but never
+/// less than half of its own.
+private fn beside(others: Int, own: Int, target: Int) -> Int { return own * target / max(target - others, max(1, target / 2)) }
+
+/// How the memory changes the rate, in thousandths. Fuller than ever since it passed the target: the less is left, the
+/// fewer. Else the requests are not what fills it, and more may start, until half of the reserve is gone.
+private fn memoryPart(fullest: Int, used: Int, target: Int) -> Int {
+    if used > fullest { return (1000 - used) * 1000 / max(1, 1000 - target) }
+    return if used < (1000 + target) / 2 { 1100 } else { 1000 }
+}
+
+/// How many may start in a second from now on (0: all), after so many did in the last one. `share` of the processors was
+/// busy with them, and `memory` is what a full one changes. It leaves at least one for each turn.
+private fn nextRate(rate: Int, started: Int, share: Int, target: Int, memory: Option<Int>) -> Int {
+    // Far below its part there may soon be many more: eight times as many with each look.
+    let fit = max(if share > target { 1 } else { 1000 / CAPACITY_TURN }, max(1, started) * target / max(share, target / 8))
+    return match memory {
+        None {
+            // Fewer came than could start: nobody waits.
+            if share <= target && (rate == 0 || started < rate * 4 / 5) { 0 } else { max(1, fit) }
+        }
+        Some(part) {
+            let from = if rate == 0 { started } else { min(rate, 1000000000) }
+            let most = max(1000 / CAPACITY_TURN, from * part / 1000)
+            if share > target { max(1, min(fit, most)) } else { most }
+        }
+    }
+}
+
+/// A process that had to end took its calculation along, and nobody counted it out. With time left on the machine, no more
+/// of those that began before the last look can run than use a processor.
+private fn lostOf(counted: Int, fresh: Int, most: Int) -> Int { return max(0, counted - fresh - most) }
+
+/// Where a process has its two numbers, or -1. A new one takes the first that is free, from a place that its number gives.
+private fn placeOf(id: Int, new: Bool) -> Int uses workspace {
+    for i in 0..PLACES {
+        let place = WORKS + 2 * ((id + i) % PLACES)
+        if if new { workSwap(place, 0, id) } else { workGet(place) == id } { return place }
+    }
+    return -1
+}
+
+/// Adds the time that the process at this place has used for its calculation since it was asked last.
+private fn spend(place: Int, id: Int) uses files, workspace {
+    let now = ticksOf(id)
+    workAdd(SPENT, now - workGet(place + 1))
+    workSet(place + 1, now)
+}
+
+/// How many calculations may run at once from now on. On a full machine that is what the other requests leave them, if they
+/// use more, and else no more than now. With time left there may be more with each look, as long as they are in use.
+private fn roomFor(room: Int, running: Int, full: Bool, over: Bool, others: Int, least: Int, cores: Int, target: Int) -> Int {
+    if over { return max(1, cores * max(least, target - others) / 1000) }
+    if full { return room }
+    return if running < room { cores } else { room + room / 4 + 1 }
+}
+
+/// What each kind of requests used of the machine: the quick ones, those passed on to the server beside, and calculations.
+private record Uses { quick: Int, passed: Int, long: Int }
+
+/// `behind` and `long` are measured. The rest is of the requests that started, by how many of each kind did: to pass one
+/// on costs this program time, too.
+private fn usesOf(own: Int, behind: Int, long: Int, quick: Int, passed: Int) -> Uses {
+    let rest = max(0, own - behind - long)
+    let started = quick + passed
+    let on = if started == 0 { 0 } else { rest * passed / started }
+    return Uses { quick: if quick == 0 { 0 } else { rest - on }, passed: behind + on, long: long }
+}
+
+/// The least that each kind keeps, whatever the others want. Quick ones have half of the server's part. The other two have
+/// the rest, one half each when both and quick ones want it.
+private fn leastOf(uses: Uses, target: Int) -> Int {
+    return if uses.quick > 0 && uses.passed > 0 && uses.long > 0 { target / 4 } else { target / 2 }
+}
+
+/// How full the machine is for one kind of requests: what they use of what the others leave them.
+private fn fullness(used: Int, others: Int, least: Int, target: Int) -> Int { return used * target / max(1, max(target - others, least)) }
+
+/// The time that a route usually takes after one more answer, of which each moves it by an eighth. `exact`: so much was
+/// calculated, -1 when it only waited. Without that there is the time of the clock, in which other processes may have had
+/// the processor: it leads to `DUORYN_QUICK` at most, where the next answer is measured exactly.
+private fn usual(before: Int, micros: Int, exact: Bool) -> Int {
+    if micros < 0 { return -1 }
+    if before <= 0 || (exact && before == DUORYN_QUICK) { return max(1, micros) }
+    let next = if micros > before { before + before / 8 + 1 } else { max(1, before - before / 8) }
+    return if exact { next } else { min(DUORYN_QUICK, next) }
+}
+
+/// The last number that may start in the turn of this moment, in thousandths.
+private fn turnAt(now: Int, rate: Int, gate: Int) -> Int uses workspace {
+    let turns = (now - workGet(SINCE)) / (CAPACITY_TURN * 1000000) + 1
+    return workGet(TURN + gate) + turns * CAPACITY_TURN * rate
+}
+
+/// The milliseconds until so many more (in thousandths) may have started, from this moment on.
+private fn untilTurn(before: Int, rate: Int, into: Int) -> Int {
+    let turns = (before + CAPACITY_TURN * rate - 1) / (CAPACITY_TURN * rate)
+    return turns * CAPACITY_TURN - into % CAPACITY_TURN
+}
+
+/// One look at the machine: what it finds sets the rate until the next one. `target` in thousandths.
+fn look(target: Int) uses clock, console, files, workspace {
+    let now = monotonicNanos()
+    let wall = now - workGet(SINCE)
+    let first = workGet(SINCE) == 0
+    let groups = groupsOf(textOf("/proc/self/cgroup"))
+    var counts = [processors(textOf("/proc/stat"), lineOf(textOf("/proc/self/status"), "Cpus_allowed_list:"))]
+    for group in groups {
+        let most = numbers(textOf(group + "/cpu.max"))
+        let used = numbers(lineOf(textOf(group + "/cpu.stat"), "usage_usec "))
+        // Its quota for each period: so much time there was until now.
+        if most.len == 2 && most[1] > 0 && used.len > 0 {
+            counts.push(Count { used: used[0], all: now / 1000 * most[0] / most[1], cores: max(1, most[0] / most[1]) })
+        }
+    }
+    var share = 0
+    var cores = 1
+    for i in 0..min(counts.len, (PLACES - 24) / 2) {
+        let count = counts[i]
+        let place = COUNTS + 2 * i
+        let one = part(count.used - workGet(place), count.all - workGet(place + 1))
+        if i == 0 || one > share { share = one cores = count.cores }
+        workSet(place, count.used)
+        workSet(place + 1, count.all)
+    }
+    let used = memoryUse(groups)
+    let memory = if used < target { None<Int>() } else { Some(memoryPart(workGet(FULLEST), used, target)) }
+    workSet(FULLEST, if used < target { 0 } else { max(used, workGet(FULLEST)) })
+    if used >= target && workGet(SAID) == 0 {
+        workSet(SAID, 1)
+        eprint("[fyrqo] " + intText(used / 10) + "% of the memory is in use: new requests wait (server.reserve)")
+    }
+    // Only near the limit it matters who uses the processors.
+    var behind = 0
+    let all = cores * (wall / 1000000) / 10
+    if share > target / 2 {
+        let own = ownTicks()
+        if workGet(OWN) > 0 {
+            // The system counts in hundredths of a second: the mean of two looks is steadier.
+            let mine = part(own[0] + own[1] - workGet(OWN), all)
+            workSet(OTHERS, (workGet(OTHERS) + max(0, share - mine)) / 2)
+            behind = part(own[1] - workGet(BESIDE), all)
+        }
+        workSet(OWN, own[0] + own[1])
+        workSet(BESIDE, own[1])
+    } else {
+        workSet(OWN, 0)
+        workSet(OTHERS, 0)
+    }
+    let others = workGet(OTHERS)
+    let own = max(0, share - others)
+    let came = workGet(CAME)
+    let counted = workGet(LONG)
+    let lost = if share < target { lostOf(counted, came - workGet(BEFORE), share * cores / 1000 + 1) } else { 0 }
+    let long = max(0, counted - lost)
+    if lost > 0 {
+        workAdd(LONG, -lost)
+        if long == 0 { for i in 0..PLACES { workSet(RUNS + i, 0) } }
+    }
+    workSet(BEFORE, came)
+    var turns = emptyList<Int>()
+    var starts = emptyList<Int>()
+    for gate in [0, SLOW] {
+        let rate = workGet(RATE + gate)
+        let last = workGet(LAST + gate) * 1000
+        let turn = if rate == 0 { last } else { min(last, turnAt(now, rate, gate)) }
+        turns.push(turn)
+        starts.push(if first { 0 } else { (turn - workGet(TURN + gate)) / max(1, wall / 1000000) })
+    }
+    if long > 0 {
+        var ids = emptyList<Int>()
+        for i in 0..PLACES { ids.push(workGet(WORKS + 2 * i)) }
+        // After the places, so that a process which came meanwhile is in it.
+        let running = childrenOf(parentOf(processId()))
+        for i in 0..PLACES {
+            let place = WORKS + 2 * i
+            if running.contains(ids[i]) { spend(place, ids[i]) } else if ids[i] != 0 { workSwap(place, ids[i], 0) }
+        }
+    }
+    let spent = workGet(SPENT)
+    let uses = usesOf(own, behind, part(spent - workGet(SPENT_BEFORE), all), starts[0], starts[1])
+    workSet(SPENT_BEFORE, spent)
+    let least = leastOf(uses, target)
+    let short = uses.quick + uses.passed
+    let over = share > target && fullness(uses.long, short, least, target) > target
+    let room = roomFor(workGet(ROOM), long, share > target, over, short, least, cores, target)
+    // One that ended while it waited is still counted before the others: nobody begins then, though there is room.
+    let went = workGet(WENT)
+    if long < room && went < came && went == workGet(WENT_BEFORE) { workAdd(WENT, 1) }
+    workSet(WENT_BEFORE, went)
+    workSet(ROOM, room)
+    for i in 0..2 {
+        let kind = if i == 0 { fullness(uses.quick, uses.passed + uses.long, target / 2, target) } else { fullness(uses.passed, uses.quick + uses.long, least, target) }
+        let full = beside(others, kind, target)
+        workSet(TURN + i * SLOW, turns[i])
+        workSet(RATE + i * SLOW, if first { 0 } else { nextRate(workGet(RATE + i * SLOW), starts[i], full, target, memory) })
+    }
+    workSet(SINCE, now)
+}
+
+/// Before the server starts: its processes share these numbers.
+fn openGate() uses files, workspace {
+    shareWork(DUORYN_SHARED, DUORYN_SHARES)
+    workSet(ROOM, processors(textOf("/proc/stat"), lineOf(textOf("/proc/self/status"), "Cpus_allowed_list:")).cores)
+}
+
+/// Whether a route takes long as a rule. One that has not answered yet does.
+fn isSlow(route: Int) -> Bool uses workspace {
+    let time = workGet(TIMES + route % ROUTES)
+    return time == 0 || time > DUORYN_QUICK
+}
+
+/// Counts a calculation of this process, and what the process has used until now (nanoseconds).
+private fn begins() uses files, workspace {
+    workAdd(WENT, 1)
+    workAdd(LONG, 1)
+    let id = processId()
+    let used = ticksOf(id)
+    let place = placeOf(id, true)
+    if place >= 0 { workSet(place + 1, used) }
+}
+
+/// Lets a calculation begin once it is the next one and there is room: `Some(true)`. `None` when it has waited for longer
+/// than `patience` milliseconds, or as one of more than `most`. `Some(false)`: the route has answered meanwhile, and is
+/// none that takes long. Its first requests are then no calculations, and need not wait behind those that are.
+fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock, files, net, workspace {
+    let number = workAdd(CAME, 1)
+    if workAdd(RUNS + route % PLACES, 1) == 1 {
+        begins()
+        return Some(true)
+    }
+    workAdd(RUNS + route % PLACES, -1)
+    let begun = monotonicNanos()
+    let nap = if workGet(TIMES + route % ROUTES) == 0 { CAPACITY_TURN } else { DUORYN_NAP }
+    while true {
+        let free = workGet(ROOM) - workGet(LONG)
+        let ahead = number - workGet(WENT) - max(0, free)
+        if free > 0 && ahead <= 0 {
+            workAdd(RUNS + route % PLACES, 1)
+            begins()
+            return Some(true)
+        }
+        if !isSlow(route) {
+            workAdd(WENT, 1)
+            return Some(false)
+        }
+        if (monotonicNanos() - begun) / 1000000 >= patience || waitingRequests() > most {
+            workAdd(WENT, 1)
+            return None
+        }
+        sleepMillis(min(nap, max(1, ahead) * CAPACITY_TURN))
+    }
+}
+
+/// The nanoseconds that this process has used of a processor, and those it has waited for one. The rest it slept. Empty
+/// where the system does not say.
+private fn awake() -> List<Int> uses files {
+    let line = numbers(textOf("/proc/self/schedstat"))
+    return if line.len > 1 { line.slice(0, 2) } else { emptyList<Int>() }
+}
+
+/// The same before an answer of this route. Empty for one that is quick: that costs more than its answer.
+fn awakeBefore(route: Int) -> List<Int> uses files, workspace {
+    let time = workGet(TIMES + route % ROUTES)
+    return if time > 0 && time < DUORYN_QUICK { emptyList<Int>() } else { awake() }
+}
+
+/// A route has answered, after what began then (`monotonicNanos` and `awakeBefore`).
+fn hasTaken(route: Int, slow: Bool, begun: Int, since: List<Int>) uses clock, files, workspace {
+    var micros = (monotonicNanos() - begun) / 1000
+    if slow {
+        let id = processId()
+        let place = placeOf(id, false)
+        if place >= 0 {
+            spend(place, id)
+            workSet(place, 0)
+        }
+        workAdd(LONG, -1)
+        workAdd(RUNS + route % PLACES, -1)
+    }
+    let place = TIMES + route % ROUTES
+    let before = workGet(place)
+    let now = if since.len > 0 { awake() } else { emptyList<Int>() }
+    if now.len > 0 {
+        let used = (now[0] - since[0]) / 1000
+        let waited = (now[1] - since[1]) / 1000
+        micros = if micros > DUORYN_QUICK && used + waited < micros / 8 { -1 } else { used }
+    }
+    // Nothing is written for a quick answer of a quick route: all processes read these numbers.
+    if before <= 0 || max(before, micros) > DUORYN_QUICK / 4 { workSet(place, usual(before, micros, now.len > 0)) }
+}
+
+/// Whether this request may start, once it has had its turn. False when it would wait for longer than `patience`
+/// milliseconds, or as one of more than `most`. `slow` says at which gate.
+fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, net, workspace {
+    let gate = if slow { SLOW } else { 0 }
+    let number = workAdd(LAST + gate, 1)
+    if workGet(RATE + gate) == 0 { return true }
+    let begun = monotonicNanos()
+    while true {
+        let rate = workGet(RATE + gate)
+        let now = monotonicNanos()
+        if rate == 0 { return true }
+        let before = number * 1000 - turnAt(now, rate, gate)
+        if before <= 0 { return true }
+        let wait = untilTurn(before, rate, (now - workGet(SINCE)) / 1000000)
+        if (now - begun) / 1000000 + wait > patience || waitingRequests() > most {
+            workAdd(LAST + gate, -1)
+            return false
+        }
+        sleepMillis(max(1, min(wait, DUORYN_NAP)))
+    }
+}
+
+test "a list names processors" {
+    assert(listed("0-3,8", 2) && listed("0-3,8", 8) && !listed("0-3,8", 5) && listed("7", 7))
+}
+
+test "the processors that the program may use count" {
+    let stat = "cpu  9 9 9 9 9 9 9 9 0 0\ncpu0 10 5 20 100 1 2 3 4 0 0\ncpu1 90 0 0 10 0 0 0 0 0 0\nintr 5\n"
+    let one = processors(stat, "0")
+    assert(one.cores == 1 && one.used == 39 && one.all == 145)
+    let both = processors(stat, "")
+    assert(both.cores == 2 && both.used == 129)
+}
+
+test "a program is in its group and those around it" {
+    let paths = groupsOf("0::/a.slice/b.scope\n")
+    assert(paths.len == 3 && paths[2] == "/sys/fs/cgroup/a.slice/b.scope")
+    assert(groupsOf("0::/../x\n").len == 1)
+}
+
+test "other programs leave at least half" {
+    assert(beside(0, 900, 900) == 900)
+    assert(beside(450, 450, 900) == 900)
+    assert(beside(900, 450, 900) == 900)
+}
+
+test "the rate follows the share, and goes when fewer come" {
+    let room = None<Int>()
+    assert(nextRate(0, 1000, 500, 900, room) == 0)
+    assert(nextRate(0, 1000, 1000, 900, room) == 900)
+    assert(nextRate(900, 900, 450, 900, room) == 1800)
+    assert(nextRate(900, 700, 450, 900, room) == 0)
+}
+
+test "a full memory leaves less, and more again while it is not fuller than before" {
+    assert(memoryPart(0, 925, 900) == 750 && memoryPart(925, 950, 900) == 500)
+    assert(memoryPart(950, 940, 900) == 1100 && memoryPart(960, 950, 900) == 1000)
+    assert(nextRate(0, 1000, 100, 900, Some(750)) == 750)
+    assert(nextRate(750, 10, 100, 900, Some(1100)) == 825)
+    assert(nextRate(750, 0, 100, 900, Some(0)) == 100)
+    assert(nextRate(750, 500, 1000, 900, Some(1100)) == 450)
+}
+
+test "a request waits for the turn that has room for it" {
+    assert(untilTurn(1000, 1000, 0) == 10 && untilTurn(1000, 1000, 9) == 1)
+    assert(untilTurn(10000, 1000, 4) == 6 && untilTurn(11000, 1000, 4) == 16)
+    assert(untilTurn(1000, 5, 0) == 200)
+}
+
+test "a rate of less than one for each look still gives turns" uses workspace {
+    var turn = 0
+    for look in 0..8 {
+        workSet(TURN, turn)
+        workSet(SINCE, look * 250000000)
+        turn = turnAt((look + 1) * 250000000 - 1, 1, 0)
+    }
+    assert(turn == 2000)
+}
+
+test "each kind of requests keeps half, and only the one that uses more has fewer" {
+    // The slow ones fill the machine: the quick ones go on.
+    assert(fullness(100, 900, 450, 900) == 200 && fullness(900, 100, 450, 900) > 900)
+    // Both want all: the one over its half is held.
+    assert(fullness(600, 400, 450, 900) > 900 && fullness(400, 600, 450, 900) < 900)
+    // Three kinds: those passed on don't stand still because others calculate.
+    let three = Uses { quick: 500, passed: 200, long: 300 }
+    assert(leastOf(three, 900) == 225 && leastOf(Uses { quick: 0, passed: 200, long: 800 }, 900) == 450)
+    assert(fullness(200, 800, 225, 900) == 800 && fullness(300, 700, 225, 900) == 1200)
+}
+
+test "what nobody counted belongs to those that started" {
+    let page = usesOf(900, 400, 0, 0, 7000)
+    assert(page.quick == 0 && page.passed == 900)
+    let mixed = usesOf(900, 300, 200, 3000, 1000)
+    assert(mixed.quick == 300 && mixed.passed == 400 && mixed.long == 200)
+    let none = usesOf(900, 0, 700, 0, 0)
+    assert(none.quick == 0 && none.passed == 0 && none.long == 700)
+}
+
+test "a calculation that ended with its process is counted out" {
+    assert(lostOf(5, 1, 2) == 2 && lostOf(5, 4, 1) == 0 && lostOf(0, 0, 1) == 0)
+}
+
+test "calculations have the room that quick requests leave, and half at least" {
+    assert(roomFor(4, 9, true, true, 0, 450, 4, 900) == 3 && roomFor(4, 9, true, true, 800, 450, 4, 900) == 1)
+    assert(roomFor(9, 9, true, true, 800, 450, 16, 900) == 7 && roomFor(2, 2, true, false, 600, 450, 4, 900) == 2)
+    assert(roomFor(8, 8, false, false, 0, 450, 4, 900) == 11 && roomFor(8, 3, false, false, 0, 450, 4, 900) == 4)
+}
+
+test "a route is as slow as most of its answers" {
+    var time = usual(0, 20, true)
+    assert(time == 20)
+    for i in 0..100 { time = usual(time, if i % 4 == 0 { 9000 } else { 20 }, false) }
+    assert(time < 100)
+    // By the clock it is never slow, however long it waits for a processor. What it calculates says it.
+    for _ in 0..60 { time = usual(time, 9000, false) }
+    assert(time == DUORYN_QUICK && usual(time, 200, true) == 200 && usual(time, 9000, true) == 9000)
+    assert(usual(9000, 200, true) == 7875 && usual(200, -1, true) == -1 && usual(-1, 50, false) == 50)
+}

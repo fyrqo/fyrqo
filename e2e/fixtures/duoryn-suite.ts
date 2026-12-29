@@ -17,7 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { getPriority, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
@@ -147,6 +147,15 @@ fn taxed(cents: Int) -> Result<Int> uses clock {
     return Ok(if unixMillis() > 0 { cents * 119 / 100 } else { 0 })
 }
 `,
+  // One that keeps a number in the memory of its process.
+  'src/lib/keep.duo': `fn kept(number: Int) -> Int uses workspace {
+    workSet(1000, number)
+    return workGet(1000)
+}
+`,
+  'src/routes/api/kept/+server.ts': `import { kept } from 'duo:lib/keep'
+import { type EndpointHandler, json } from 'fyrqo/server'
+export const GET: EndpointHandler = async ({ url }) => json(await kept(Number(url.searchParams.get('n'))))\n`,
   'src/lib/bill.ts': `import { taxed } from 'duo:lib/shop'
 export const total = async (cents: number[]): Promise<number> => {
   let sum = 0
@@ -398,6 +407,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar',
         'GET /api/jar/late',
         'GET /api/jar/set',
+        'GET /api/kept',
+        'GET /api/new',
         'GET /api/text',
         'GET /api/users/[id]',
         'POST /api/cut',
@@ -502,6 +513,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ),
       ['/api/bill?cents=100,250'],
       ['/api/bill?cents=100,-1'],
+      ['/api/kept?n=41'],
       ['/api/guarded'],
       ['/api/guarded', { headers: { 'x-key': 'open' } }],
       ['/api/cookies'],
@@ -793,7 +805,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
       }
     }, 30_000)
 
-    loadTests(() => start('duoryn'), programOf, until)
+    loadTests(
+      (...args) => start('duoryn', {}, () => [...behind.start(join(work, 'duoryn')), ...args]),
+      programOf,
+      until,
+    )
     rawTests(() => ({ duo, alone }))
     bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
@@ -829,14 +845,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       },
       20_000,
     )
-
-    test('the rest of the machine goes first, without `server.reserve: 0`', () => {
-      const program = programOf(duo)
-      const [worker] = readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').split(' ')
-      // Five steps behind what started it: these tests may run behind others themselves.
-      expect(getPriority(program)).toBe(getPriority() + 5)
-      expect(getPriority(Number(worker))).toBe(getPriority() + 5)
-    })
 
     test('port 0 is a free one, which the start names, also after the program stopped', async () => {
       const [program = '', ...args] = behind.start(join(work, 'duoryn'))

@@ -25,6 +25,9 @@ pub fn process_env() -> impl Iterator<Item = (String, Value)> {
     vars.filter_map(|(name, value)| Some((name.into_string().ok()?, Value::str(value.into_string().ok()?))))
 }
 
+/// What [`Platform::place`] gives.
+pub type Place = Box<dyn Send>;
+
 /// The host a request runs on: `fyrqo-server` (tokio), a Cloudflare Worker, Tauri, a test.
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
@@ -71,6 +74,18 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         let _ = quick;
         call();
+    }
+    /// Runs a piece of a route's work. A host that has other requests on this thread lets them go on when it takes long.
+    /// `usual` is for the host, one number for each route.
+    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
+        let _ = usual;
+        call();
+    }
+    /// The place that a route needs for its next [`Platform::compute`], when it computes for long as a rule. It has to be
+    /// dropped after it. `None`: it needs none.
+    fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
+        let _ = usual;
+        None
     }
     /// Sends one request of a `fetch` call (RFC 0025): no redirect followed, the body left for the code to read.
     /// [`crate::fetch`] does the rest (redirects, limits, the deadline), the same on every host. `Err`: why the

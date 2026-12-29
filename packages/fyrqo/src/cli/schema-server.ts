@@ -119,15 +119,20 @@ export const serverSpec: Spec = {
       default: d.SERVER_WORKERS,
     },
     reserve: num(
-      'The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off.',
+      'The part of the CPU and of the memory that stays free for what already runs, of the machine or the container: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off, and `--usage` sets it at the start.',
       d.SERVER_RESERVE,
     ),
     queue: num(
-      'Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics.',
+      'Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime`. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics.',
       d.SERVER_QUEUE,
     ),
+    queueTime: whole(
+      'Milliseconds that a request waits in `queue` at most. Then it gets the same `503`.',
+      d.SERVER_QUEUE_TIME,
+      1,
+    ),
     reserveInterval: whole(
-      'Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often.',
+      'Milliseconds between two looks at the CPU and the memory, for `reserve`: shorter follows a peak sooner, and measures more often. Near the limit it looks four times as often.',
       d.CAPACITY_INTERVAL,
       1,
     ),

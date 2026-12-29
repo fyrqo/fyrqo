@@ -34,9 +34,9 @@ export const libraries: Record<Schema | 'prismora', Record<string, string>> = {
   none: {},
   zod: { zod: '^4' },
   valibot: { valibot: '^1', '@valibot/to-json-schema': '^1' },
-  arktype: { arktype: '^2' },
+  arktype: { arktype: '^3' },
   typebox: { '@sinclair/typebox': '^0.34' },
-  prismora: { '@prismora/elements': '^0.15.0 || ^0.16.0' },
+  prismora: { '@prismora/elements': '^0.21.0' },
 }
 
 /** The Trusted Types policies that Prismora's elements write their HTML through: Lit's and their own. */

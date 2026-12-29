@@ -134,9 +134,10 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
-| `server.reserve` | `number` | `0.1` | The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off. |
-| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
-| `server.reserveInterval` | `number` | `1000` | Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often. |
+| `server.reserve` | `number` | `0.1` | The part of the CPU and of the memory that stays free for what already runs, of the machine or the container: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off, and `--usage` sets it at the start. |
+| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime`. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
+| `server.queueTime` | `number` | `5000` | Milliseconds that a request waits in `queue` at most. Then it gets the same `503`. |
+| `server.reserveInterval` | `number` | `1000` | Milliseconds between two looks at the CPU and the memory, for `reserve`: shorter follows a peak sooner, and measures more often. Near the limit it looks four times as often. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
 | `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
@@ -773,7 +774,8 @@ These can't be changed, and this is why.
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
-| `CAPACITY_SLEEP` | `0.5` | How long a TypeScript server sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput. |
+| `CAPACITY_NEAR` | `4` | Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon. |
+| `CAPACITY_TURN` | `10` | How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput. |
 | `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
@@ -818,6 +820,8 @@ These can't be changed, and this is why.
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
 | `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
 | `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
+| `LISTEN_SOCKETS` | `128` | It costs an idle server nothing in a turn, and more of them make no difference that was measured. |
+| `LISTEN_SOCKETS_NODE` | `"23.1"` | Node's: the version that brought `reusePort`. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
@@ -949,7 +953,12 @@ These can't be changed, and this is why.
 | `DUORYN_PAUSE` | `50` | As `DUORYN_TRIES`. |
 | `DUORYN_LOOK` | `1000` | How soon a request ends whose visitor has gone. An answer is passed on at once all the same. |
 | `DUORYN_DEEPEST` | `512` | A deeper body goes to the JavaScript, which answers it as without Duoryn. |
-| `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
+| `DUORYN_GATE` | `"FYRQO_FRONT_GATE"` | As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it. |
+| `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
+| `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
+| `DUORYN_SHARES` | `512` | As `DUORYN_SHARED`: the fewest that Duoryn shares. |
+| `DUORYN_QUICK` | `1000` | Far more than a short answer takes, and so little that thousands of them fit into a second of each processor. |
+| `DUORYN_NAP` | `250` | How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter. |
 | `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |
 | `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |

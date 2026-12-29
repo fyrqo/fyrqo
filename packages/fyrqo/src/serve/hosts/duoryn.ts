@@ -10,10 +10,14 @@ import { availableParallelism, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import {
+  CAPACITY_INTERVAL,
+  CAPACITY_NEAR,
+  CAPACITY_RETRY_AFTER,
   ENV_HOST,
   ENV_PORT,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
+  SERVER_QUEUE_TIME,
   SERVER_RESERVE,
 } from '#config/defaults'
 import {
@@ -22,9 +26,10 @@ import {
   DUORYN_BEHIND_COUNT,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
+  DUORYN_GATE,
+  DUORYN_GATE_INTERVAL,
   DUORYN_LISTENS,
   DUORYN_MOST_WORKERS,
-  DUORYN_PRIORITY,
   DUORYN_SOCKET_ENV,
   DUORYN_WAITING_BYTES,
   DUORYN_WAITING_ENV,
@@ -38,6 +43,7 @@ import {
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
+import { internalPaths, stageOf } from '../features.ts'
 import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
@@ -69,13 +75,23 @@ function publicAddress(opts: Deployed): Address {
 const listed = ({ env }: Deployed): boolean =>
   [ENV_ROUTES_INCLUDE, ENV_ROUTES_EXCLUDE].some((name) => env?.[name] || process.env[name])
 
-/**
- * What starts the program so that all its processes have a lower priority. It can't measure what it uses, so that is
- * what `server.reserve` is here: whatever else the machine has to do goes first.
- */
-function givesWay({ reserve = SERVER_RESERVE }: Deployed): string[] {
-  const nice = reserve > 0 && tool('nice')
-  return nice ? [nice, '-n', String(DUORYN_PRIORITY)] : []
+/** What the program keeps new requests waiting by. The paths that are always answered follow in lines of their own. */
+export function frontGate(opts: ServeOptions): Record<string, string> {
+  const { reserve = SERVER_RESERVE, queue = 0 } = opts
+  const { healthPath, readyPath, metricsPath, profilePath } = internalPaths(opts, stageOf())
+  const lines = [
+    Math.max(1, Math.round((1 - reserve) * 1000)),
+    opts.queueTime ?? SERVER_QUEUE_TIME,
+    queue,
+    opts.retryAfter ?? CAPACITY_RETRY_AFTER,
+    ...[healthPath, readyPath, metricsPath, profilePath].filter((path) => path !== null),
+  ]
+  // Near the limit is where it matters how soon it looks again, and one look costs a program next to nothing.
+  const interval = (opts.reserveInterval ?? CAPACITY_INTERVAL) / CAPACITY_NEAR
+  return {
+    [DUORYN_GATE]: reserve > 0 ? lines.join('\n') : '',
+    [DUORYN_GATE_INTERVAL]: String(Math.max(1, Math.round(interval))),
+  }
 }
 
 /**
@@ -143,7 +159,7 @@ class Program implements InFront {
   start(): Promise<number> {
     const { address } = this
     const tcp = address.kind === 'tcp'
-    const [command, ...args] = [...endsWithThis(), ...givesWay(this.opts), this.file]
+    const [command, ...args] = [...endsWithThis(), this.file]
     const child = spawn(command, args, {
       env: {
         ...process.env,
@@ -157,6 +173,7 @@ class Program implements InFront {
         ),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
+        ...frontGate(this.opts),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })

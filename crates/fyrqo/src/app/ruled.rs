@@ -53,6 +53,8 @@ pub struct Ruled {
     /// The route's name, as every request of it has it.
     id: std::sync::OnceLock<Arc<str>>,
     operations: std::sync::OnceLock<ByMethod>,
+    /// How long its answers compute.
+    pub(super) long: super::long::Long,
 }
 
 /// What the build knows of a route's methods (`operations.json`).

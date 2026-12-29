@@ -392,6 +392,7 @@ impl Inner {
                 Ok(this.keep(&copy, id, answer?).await)
             };
             // A panic fails this render alone: an error to all who wait for it, and the next request renders anew.
+            let work = copy.route.ruled.long.run(&copy.ctx.platform, work);
             let made = unless_panic("the route", work).await.map_err(|e| Arc::new(Mutex::new(e)));
             let mut renders = locked(&this.regenerating);
             // Not the render a later request started for the same copy.

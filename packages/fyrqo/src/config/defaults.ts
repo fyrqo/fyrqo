@@ -131,7 +131,7 @@ export const WEBSOCKET_FRAGMENTS = 1024
 export const WEBSOCKET_IDLE_TIMEOUT = 120
 /** How many run requests in parallel (RFC 0026): `'auto'` is every core the process may use. */
 export const SERVER_WORKERS = 'auto' as const
-/** The part of the machine's CPU the server leaves free: above `1 - reserve`, new requests wait. */
+/** The part of the machine's CPU and memory that stays free for what already runs: above `1 - reserve`, new requests wait. */
 export const SERVER_RESERVE = 0.1
 /** Requests that may wait while the server is at its limit; past it, 503 with `Retry-After`. */
 export const SERVER_QUEUE = 1024
@@ -146,11 +146,15 @@ export const CAPACITY_LATE = 100
  * in a row, the next requests of a server at its limit.
  */
 export const LOOP_TURN = 10
+/** How many times as often as `server.reserveInterval` the load is measured near the limit. */
+export const CAPACITY_NEAR = 4
 /**
- * How long (ms) the thread of a TypeScript server at its limit sleeps at a time, to keep the reserve. Longer, and more of
- * the visitors notice; shorter, and a typical answer takes longer, as more of them meet such a sleep.
+ * A TypeScript server at its limit starts requests for a part of each so many milliseconds, and those that come in the
+ * rest of them wait. Longer, and they wait longer; shorter, and the timer that ends the wait costs more than it saves.
  */
-export const CAPACITY_SLEEP = 0.5
+export const CAPACITY_TURN = 10
+/** `server.queueTime`: milliseconds that a request waits in the queue at most; then 503 with `Retry-After`. */
+export const SERVER_QUEUE_TIME = 5000
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
 /**

@@ -215,7 +215,7 @@ On a read-only root filesystem, mount a volume at that path.
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
 | readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, while [`ready`](/docs/deployment#your-own-check-ready) in `src/hooks.ts` fails, and during shutdown |
 
-- **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
+- **Probes don't wait in the queue.** At the limit of CPU or memory (`server.reserve`), requests wait in a queue, but probes,
   metrics and profiles answer at once. A busy pod is not restarted for being busy. A probe still waits for the page that
   is being made right now, and in the first seconds of a peak for several of them: give it more time than the one second
   that Kubernetes has as the default (`timeoutSeconds`, below).
@@ -380,7 +380,9 @@ The requests above are examples, not measurements. Measure your app instead: tur
 On Linux with cgroup v2, the TypeScript and Rust servers check the visible CPU quotas at startup.
 The tightest readable quota limits the CPU time used to calculate `server.reserve`. For a pod
 limited to 500 millicores, using 250 millicores counts as 50% of its allocation. Worker counts
-remain whole numbers. If the quota files are unavailable, the runtime's CPU count applies.
+remain whole numbers. If the quota files are unavailable, the runtime's CPU count applies. The memory limit of the
+container counts too: from 90% of it new requests wait, so that those that run can end before the system stops the
+container. Files that the system keeps in the memory are not counted.
 
 Without a CPU limit, a pod may see every core of the node. Set `FYRQO_WORKERS` to the CPU you request, as above, so
 the count doesn't depend on the node. On the TypeScript runtime, `1` with more replicas is the simplest choice:

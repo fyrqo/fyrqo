@@ -879,11 +879,13 @@ export interface ServeOptions {
   host?: string
   /** How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`. */
   workers?: 'auto' | number
-  /** The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1. */
+  /** The part of the CPU and of the memory that stays free for what already runs: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1. */
   reserve?: number
-  /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024. */
+  /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024, and as many as have their turn within `queueTime`. */
   queue?: number
-  /** Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000. */
+  /** Milliseconds that a request waits in the queue at most; then the same `503`. Default 5000. */
+  queueTime?: number
+  /** Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000. */
   reserveInterval?: number
   /** `Retry-After` seconds of the `503` a full `queue` answers. Default 1. */
   retryAfter?: number

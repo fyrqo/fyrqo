@@ -173,6 +173,7 @@ Does the server run on another system than the one that builds? Say it with [`ba
 | What | Program | WebAssembly, or in a Rust server |
 | --- | --- | --- |
 | console, clock, random numbers | yes | yes |
+| numbers that it keeps in memory (`workspace`) | yes, each process its own | yes |
 | files, network, databases, other programs, environment variables | yes | no |
 | the standard input, arguments of the command line | no | no |
 
@@ -201,6 +202,8 @@ export default defineConfig({
 ## A server in Duoryn
 
 `fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+
+A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 
@@ -234,17 +237,18 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the machine or the container: as many as fit into a quarter of the memory, which is about 1,990 requests for each GB, and into half of the processes that the system allows (`ulimit -u`, the `pids` limit of a container), and at least 256. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes none of these places, only two of the files that the system lets the server open (`ulimit -n`). An eighth of those stays free for requests, and the next WebSocket gets a 503. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. When long calculations hold all of these places, other processes stand in for them, a few more each time. With 32 workers and 64 calculations that never end, other requests waited half a second once. With 256 of them at the same moment some waited 13 seconds. Each such calculation ends when its time is over. More workers answer more short requests beside many long calculations. Fewer answer more evenly when all processors are busy, as they share them.
+`duoryn.workers` is how many requests can compute at once: 8 for each processor of the machine that the server runs on, and at least 8, or what you set. Long calculations do not hold them all: a route that usually needs a processor for more than a millisecond is slow, and on a full machine the quick ones keep at least half of the processors. What the JavaScript answers and the calculations share the rest. So many calculations run at once as there is room for, one of each route always, and the others wait in turn for [`server.queueTime`](/docs/deployment#capacity) at most. A calculation that never ends is stopped when its time is over. With `reserve: 0` all of them run at the same time.
 
-Requests a second for small JSON with 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time:
+Small JSON on 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time (the median of three runs):
 
-| Workers | Nothing beside it | 16 long calculations | 32 long calculations | Slowest of 1,000, nothing beside it |
-| --- | --- | --- | --- | --- |
-| 16 | 209,000 | 114,000 | 77,000 | 12 ms |
-| 32, the default there | 213,000 | 147,000 | 109,000 | 24 ms |
-| 64 | 213,000 | 171,000 | 136,000 | 50 ms |
+| Connections with calculations | Small answers a second | Slowest 1% of them | Calculations a second |
+| --- | --- | --- | --- |
+| none | 173,000 | 10 ms | |
+| 4 | 120,000 | 10 ms | 17 |
+| 16 | 120,000 | 10 ms | 16 |
+| 64 | 109,000 | 11 ms | 17 |
 
-The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
+The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program keeps [`server.reserve`](/docs/deployment#capacity) as the other servers do: while the machine is full, new requests wait and those that run go on. A request that waits holds no worker. All that wait start together every 10 milliseconds, so under full load the slowest 1% of small answers took about 10 milliseconds, measured with 64 connections on four processors. There were 23% fewer of them than with `reserve: 0`.
 
 **Where it runs.** On the systems with a native form in [the table above](#where-they-run), as a server or in a container. On the other systems, and on hosts such as Cloudflare, the build stops and names what works there: the TypeScript or Rust server, with your `.duo` files in the form for that place.
 
