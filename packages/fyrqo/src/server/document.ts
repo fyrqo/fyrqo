@@ -29,7 +29,8 @@ export function resolveHead(
   data: unknown,
   into: HeadData,
 ): void {
-  const given = typeof mod.head === 'function' ? mod.head({ ...ctx, data }) : mod.head
+  // The context itself with this one's data: a copy would read what is only made when the app asks, such as its address.
+  const given = typeof mod.head === 'function' ? mod.head(Object.assign(ctx, { data })) : mod.head
   const h = dataOf(unlessError(given)) as HeadData | undefined
   if (!h) return
   if (h.title !== undefined) into.title = h.title

@@ -311,3 +311,37 @@ test('an async page in an async layout: each is called once', async () => {
   expect(await answer.text()).toContain('<main><h1><li>1</li></h1></main>')
   expect(called).toEqual(['page', 'layout'])
 })
+
+test('each `head` gets the data of its own loader, and the context as it is', async () => {
+  const seen: unknown[] = []
+  const layout = (name: string): LayoutModule => ({
+    loader: () => name,
+    head: (ctx) => {
+      seen.push([ctx.data, ctx.params, ctx.url.pathname])
+      return { description: String(ctx.data) }
+    },
+    default: (p) => p.children,
+  })
+  const page: PageModule = {
+    loader: () => 'page',
+    head: (ctx) => {
+      seen.push([ctx.data, { ...ctx }.data, ctx.route.id])
+      return { title: String(ctx.data) }
+    },
+    default: () => 'body',
+  }
+  const handler = createHandler({
+    routes: [
+      { id: '/p/[id]', pattern: '/p/[id]', layouts: [layout('outer'), layout('inner')], page },
+    ],
+    manifest: { islands: {}, loader: '' },
+  })
+  const text = await (await handler(new Request('http://localhost/p/7'))).text()
+  expect(seen).toEqual([
+    ['outer', { id: '7' }, '/p/7'],
+    ['inner', { id: '7' }, '/p/7'],
+    ['page', 'page', '/p/[id]'],
+  ])
+  expect(text).toContain('<title>page</title>')
+  expect(text).toContain('content="inner"')
+})
