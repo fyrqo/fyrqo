@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import {
   AROUND_FILES,
   CODINGS,
+  CREDENTIALS,
   GUARD_ASKS,
   GUARD_FILES,
   HEADER_ASKS,
@@ -20,6 +21,8 @@ import {
   RULE_ASKS,
   RULE_FILES,
   RULES,
+  SAID_FILES,
+  SAID_PATHS,
   TAG_FILES,
   TAG_PATHS,
   VERSION_FILES,
@@ -315,6 +318,67 @@ describe.skipIf(!hasDuoryn)('an app with `api.version`, in a server in Duoryn', 
       expect(headers).toContainEqual(['vary', 'Api-Version'])
     })
   })
+})
+
+describe.skipIf(!hasDuoryn)('what `route()` says of a method, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  let both: Both
+  beforeAll(async () => {
+    app = bothServers('duoryn-said', SAID_FILES)
+    both = await app.serve(
+      'said',
+      `api: {
+        securityCheck: 'enforce',
+        security: {
+          bearer: { type: 'http', scheme: 'Bearer' },
+          basic: { type: 'http', scheme: 'basic' },
+          key: { type: 'apiKey', in: 'header', name: 'X-Key' },
+          query: { type: 'apiKey', in: 'query', name: 'key' },
+          cookie: { type: 'apiKey', in: 'cookie', name: 'key' },
+          login: { type: 'openIdConnect', openIdConnectUrl: 'https://login.example.com' },
+          wire: { type: 'mutualTLS' },
+        },
+        defaultSecurity: ['basic'],
+      },
+      headers: { '/ruled': { Deprecation: 'of the config', Sunset: null } },`,
+    )
+  }, 600_000)
+  afterAll(() => app?.end())
+
+  test('the program answers all routes', () => expect(both.log).not.toContain('JavaScript answers'))
+
+  for (const path of SAID_PATHS)
+    test(`${path}: the same requests get through, with the same headers`, async () => {
+      const seen = new Set<number>()
+      for (const method of ['GET', 'POST', 'PUT'])
+        for (const [headers, query] of CREDENTIALS) {
+          const init = { method, headers }
+          const about = { method, sent: headers, query }
+          const alone = await got(both.alone, path + query, init)
+          seen.add(alone.status)
+          expect({ ...(await got(both.duo, path + query, init)), ...about }).toEqual({
+            ...alone,
+            ...about,
+          })
+        }
+      if (/asks|plain/.test(path) && !path.endsWith('wire')) expect(seen).toContain(401)
+      expect(seen).toContain(200)
+    })
+
+  test('the program itself answers who has a credential, and nobody else', () =>
+    both.withoutJavaScript(async () => {
+      const ask = async (path: string, headers: Record<string, string> = {}) => {
+        const signal = AbortSignal.timeout(300)
+        return fetch(both.duo + path, { headers, signal }).then(
+          ({ status }) => status,
+          () => 'waits for the JavaScript',
+        )
+      }
+      expect(await ask('/asks/bearer', { authorization: 'Bearer abc' })).toBe(200)
+      expect(await ask('/asks/key', { 'x-key': 'k' })).toBe(200)
+      expect(await ask('/asks/bearer', { 'x-key': 'k' })).toBe('waits for the JavaScript')
+      expect(await ask('/late')).toBe(200)
+    }))
 })
 
 describe.skipIf(!hasDuoryn)('an app with `init`, in a server in Duoryn', () => {

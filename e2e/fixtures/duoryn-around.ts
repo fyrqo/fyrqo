@@ -374,3 +374,57 @@ export const VERSION_PATHS = [
 ]
 
 export const VERSIONS = ['', '1', '2', '3.1', ' 2 ', '2, 2', '../v2', '2/users', '.', '9', 'é']
+
+const SAID = `import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+`
+
+/** An app whose methods ask for a credential, and say how long they will be there. */
+export const SAID_FILES = {
+  ...Object.fromEntries(
+    ['bearer', 'basic', 'key', 'query', 'cookie', 'login', 'wire'].map((name) => [
+      `src/routes/asks/${name}/+server.ts`,
+      `${SAID}export const GET = route({ security: ['${name}'] }, () => json({ asks: '${name}' }))\n`,
+    ]),
+  ),
+  'src/routes/asks/either/+server.ts': `${SAID}export const GET = route({ security: ['bearer', 'key'] }, () => json({ asks: 'either' }))
+export const POST = route({ security: [] }, () => json({ asks: 'nothing' }))
+export const PUT = route({ summary: 'as all of them' }, () => json({ asks: 'the usual' }))\n`,
+  'src/routes/plain/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ asks: 'the usual' })\n`,
+  'src/routes/late/+server.ts': `${SAID}export const GET = route({ security: [], deprecated: '2026-12-01', sunset: new Date('2027-06-30T10:00:00Z') }, () => json({ late: true }))
+export const POST = route({ security: [], deprecated: true, sunset: '2027-06-30' }, () => json({ late: true }, { headers: { Sunset: 'my own' } }))\n`,
+  'src/routes/ruled/+server.ts': `${SAID}export const GET = route({ security: [], deprecated: '2026-12-01', sunset: '2027-06-30' }, () => json({ ruled: true }))\n`,
+}
+
+export const SAID_PATHS = Object.keys(SAID_FILES).map((file) =>
+  file.replace(/^src\/routes|\/\+server\.ts$/g, ''),
+)
+
+/** What a request may bring along: the headers, and what stands behind the address. */
+export const CREDENTIALS: [Record<string, string>, string][] = [
+  [{}, ''],
+  ...[
+    'Bearer abc',
+    'bearer  abc',
+    'BEARER abc',
+    'Bearer',
+    'Bearer ',
+    'Bearer\tabc',
+    'Basic YTpi',
+    'Basic',
+    ' Basic x',
+    'Digest a b',
+    ' ',
+  ].map((authorization): [Record<string, string>, string] => [{ authorization }, '']),
+  [{ 'x-key': 'k' }, ''],
+  [{ 'x-key': '' }, ''],
+  [{}, '?key=k'],
+  [{}, '?key='],
+  [{}, '?key'],
+  [{}, '?key=&key=k'],
+  [{}, '?KEY=k'],
+  [{ cookie: 'key=k' }, ''],
+  [{ cookie: 'key=' }, ''],
+  [{ cookie: 'key=""; a=b' }, ''],
+  [{ cookie: 'a=b; key=k' }, ''],
+]

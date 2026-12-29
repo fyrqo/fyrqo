@@ -800,6 +800,13 @@ fn askedCookie(name: Text) -> Option<Text> uses net {
     return None
 }
 
+/// Whether `Authorization` has something of the scheme `name`, which is in small letters.
+fn hasScheme(name: Text) -> Bool uses net {
+    let value = headerList("authorization").trim()
+    let at = value.indexOf(" ")
+    return at > 0 && at < value.len && value.slice(0, at).asciiLower() == name && value.slice(at + 1).trim() != ""
+}
+
 /// The value as `encodeURIComponent` writes it.
 private fn percent(value: Text) -> Text {
     let data = value.asBytes()

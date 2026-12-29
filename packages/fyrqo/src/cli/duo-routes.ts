@@ -96,6 +96,8 @@ const QUIET = new Set([
 /** What of `route({ … })` only describes the operation, or is checked by the compiled server too. */
 const DESCRIBES = new Set([
   'body',
+  // `askedOf` in `duo-rules.ts`.
+  'deprecated',
   'description',
   'group',
   'method',
@@ -105,9 +107,11 @@ const DESCRIBES = new Set([
   'query',
   'responses',
   'rules',
+  'security',
   'status',
   'successor',
   'summary',
+  'sunset',
   'tags',
 ])
 
@@ -142,9 +146,8 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
     (name) => `${code(name)} in ${code(HOOKS)}`,
   )
   const { api, ...rest } = app.options ?? {}
-  const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'session']))
+  const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'rateLimit', 'session']))
   if (rest.session && !readable(rest.session)) options.push('session.store')
-  if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
   return [...files, ...own, ...options.map(code)]
 }
@@ -295,7 +298,8 @@ export function duoRoutes(
     }
   }
   const report = app.options?.securityReport
-  const { headers = [], rules = [], api } = app.options ?? {}
+  const { headers = [], rules = [], rateLimit = {}, api } = app.options ?? {}
+  const paths = [...[...headers, ...rules].map(({ path }) => path), ...Object.keys(rateLimit)]
   const rule = api?.version
   const own = may.filter(({ page }) => !page).map(({ pattern }) => pattern)
   const lists = listsIn(app.serverHooks, LISTS)
@@ -311,13 +315,7 @@ export function duoRoutes(
     session: app.options?.session && sessionsCode.config(app.options.session, false),
     packs,
     profiled,
-    versions:
-      rule &&
-      versionsOf(
-        rule,
-        own,
-        [...headers, ...rules].map(({ path }) => path),
-      ),
+    versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
     islands: app.manifest && {
       urls: app.manifest.islands,

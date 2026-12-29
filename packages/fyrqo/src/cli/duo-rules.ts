@@ -3,12 +3,15 @@
  * by the build once for each route, and written into the program.
  */
 import { listText, text } from '#compiler/duoryn'
+import { lifecycleHeaders } from '#config/api'
+import { API_SECURITY_CHECK } from '#config/defaults'
+import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
 import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
 import { buildRules, ENDPOINT_METHODS, type ResolvedRules } from '#router/rules'
 import type { AppOptions } from '#server'
-import type { CorsOptions } from '#spec'
+import type { ApiOptions, CorsOptions, SecurityCheck } from '#spec'
 
 /** Headers of the config by name, in small letters: a value, or `null` for one that no answer may have. */
 export type SetHeaders = readonly (readonly [string, string | null])[]
@@ -21,6 +24,8 @@ export interface AnswerRules {
   readonly cache?: string | undefined
   /** Bytes of a body. The JavaScript refuses a longer one. */
   readonly bodyLimit?: number | undefined
+  /** The request needs a credential of one of them. The JavaScript refuses one that has none. */
+  readonly asks?: readonly SecurityCheck[] | undefined
 }
 
 /** Headers that an answer has of its own, so a rule for them depends on the answer. */
@@ -72,10 +77,42 @@ function headersBy(
   return answers ? `a header rule for ${code(answers)}` : [...all]
 }
 
+/** What `route()` says of one method: `Deprecation` and `Sunset`, which stand before the rules, and `security`. */
+function saidOf(
+  method: unknown,
+  { securityCheck = API_SECURITY_CHECK, defaultSecurity, security: schemes = {} }: ApiOptions = {},
+): { headers: Map<string, string>; asks: SecurityCheck[] | undefined } {
+  const spec: unknown = typeof method === 'function' ? Reflect.get(method, 'openapi') : undefined
+  const { deprecated, sunset, security = defaultSecurity } = isRecord(spec) ? spec : {}
+  const date = (value: unknown) =>
+    value instanceof Date || typeof value === 'string' ? value : undefined
+  const headers = new Map(Object.entries(lifecycleHeaders(date(deprecated), date(sunset))))
+  const names: unknown[] = Array.isArray(security) ? security : []
+  if (method === undefined || !names.length || securityCheck === 'document')
+    return { headers, asks: undefined }
+  // A name that the config does not know lets nobody through.
+  const asks = names.flatMap((name) => {
+    const scheme = typeof name === 'string' && Object.hasOwn(schemes, name) && schemes[name]
+    return scheme ? [scheme] : []
+  })
+  return { headers, asks }
+}
+
+/** The condition that a request has a credential for `scheme`, as `hasCredential` in `config/api.ts` asks for it. */
+function credential({ type, scheme = '', in: place, name = '' }: SecurityCheck): string {
+  if (type === 'mutualTLS') return 'true'
+  if (type !== 'apiKey')
+    return `hasScheme(${text((type === 'http' ? scheme : 'bearer').toLowerCase())})`
+  if (name === '') return 'false'
+  if (place === 'query') return `askedQuery(${text(name)}).getOr("") != ""`
+  if (place === 'cookie') return `askedCookie(${text(name)}).getOr("") != ""`
+  return `headerList(${text(name)}) != ""`
+}
+
 /** What the rules say of the answers of `route`, by the method, or why the JavaScript has to give them. */
 export function rulesOfRoute(
   route: RouteDef,
-  { headers = [], rules = [], cors }: AppOptions,
+  { headers = [], rules = [], cors, rateLimit = {}, api }: AppOptions,
   /** Answers are compressed, which their headers say. */
   packs = false,
 ): Map<string, AnswerRules> | string {
@@ -85,6 +122,9 @@ export function rulesOfRoute(
     pattern,
   )
   const byPath = covering(rules, pattern)
+  // The counts are shared with the JavaScript, which has them.
+  if (Object.keys(rateLimit).some((path) => routeKept({ include: [path] }, pattern)))
+    return `a rule for ${code('rateLimit')}`
   if (typeof named === 'string') return partly(named)
   if (typeof byPath === 'string') return partly(byPath)
   const everywhere = [
@@ -102,8 +142,15 @@ export function rulesOfRoute(
     const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set
     const { cache, bodyLimit } = all
+    const made: unknown = target === 'page' ? undefined : Reflect.get(endpoint ?? {}, target)
+    const said = saidOf(made, api)
+    const removed = new Set(set.flatMap(([name, value]) => (value === null ? [name] : [])))
     out.set(target === 'page' ? 'GET' : target, {
-      set,
+      set: [
+        ...set.filter(([name]) => removed.has(name) || !said.headers.has(name)),
+        ...[...said.headers].filter(([name]) => !removed.has(name)),
+      ],
+      asks: said.asks,
       cors: all.cors || undefined,
       cache,
       bodyLimit,
@@ -189,10 +236,17 @@ export function rulesCode(all: RulesByRoute): string {
     ({ bodyLimit }) => (bodyLimit === undefined ? undefined : String(bodyLimit)),
     'WHOLE',
   )
+  const asks = chosen(
+    all,
+    ({ asks: schemes }) => schemes && (schemes.map(credential).join(' || ') || 'false'),
+    'true',
+  )
   return `${lists.map((made, i) => `private const CORS_${i}: Cors = ${made}\n`).join('')}/// More bytes than any body has.
 private const WHOLE = 9007199254740991
 /// How many bytes a body may have by the rules of a route.
 private fn mostOf(route: Int, method: Text) -> Int { return ${most} }
+/// Whether a request has a credential, where \`security\` asks for one.
+private fn mayAsk(route: Int, method: Text) -> Bool uses net { return ${asks} }
 /// The answer with what \`cors\` says of it.
 private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net { return ${crossed} }
 /// Whether a rule takes the header \`name\` away from the answers of a route.
