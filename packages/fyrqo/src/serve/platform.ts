@@ -54,6 +54,9 @@ export class RequestPlatform implements Platform {
     const peer = this.arrival.connection?.peer
     return peer && { peer }
   }
+  get counted(): Platform['counted'] {
+    return this.arrival.connection?.counted
+  }
   get requestId(): string | undefined {
     return this.arrival.id
   }
@@ -83,7 +86,7 @@ export class RequestPlatform implements Platform {
    * visitor's address is asked for when something reads it: that takes some hosts as long as a small answer.
    */
   [PLAIN_KEY](): Platform {
-    const { ctx, requestId, trace, observe, tls, upgradeWebSocket, arrival } = this
+    const { ctx, requestId, trace, observe, tls, counted, upgradeWebSocket, arrival } = this
     const { env, waitUntil, timer, host, watchBody, writeLine, jsonLog } = this.server
     return Object.assign(withAddress({ env, ctx, waitUntil, timer }, arrival), {
       requestId,
@@ -95,6 +98,7 @@ export class RequestPlatform implements Platform {
       jsonLog,
       ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
       ...(tls ? { tls } : {}),
+      ...(counted ? { counted } : {}),
     })
   }
 }

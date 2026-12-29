@@ -12,6 +12,7 @@ import type { RouteDef } from '#router'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
+import { limitsOf, type ServedLimits } from './duo-limits.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
 import { type Packs, servingOf } from './duo-serving.ts'
@@ -162,7 +163,16 @@ const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store 
 const ASKS = ['guard', 'before', 'after'] as const
 
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
-const OF_PAGE = new Set([...ASKS, 'action', 'cache', 'default', 'head', 'loader', 'rules'])
+const OF_PAGE = new Set([
+  ...ASKS,
+  'action',
+  'cache',
+  'default',
+  'head',
+  'loader',
+  'rateLimit',
+  'rules',
+])
 
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
@@ -236,7 +246,10 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
   if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
-  const exported = others(endpoint, new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rules']))
+  const exported = others(
+    endpoint,
+    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules']),
+  )
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
@@ -249,11 +262,8 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
   return undefined
 }
 
-/** The endpoints and pages that Duoryn may answer when their code compiles, and the routes that stay JavaScript already now. */
-export function duoRoutes(
-  config: ResolvedConfig,
-  app: BuiltRoutes,
-): {
+/** The endpoints and pages that Duoryn may answer when their code compiles, and what the app has around them. */
+export interface DuoRoutes {
   around: string[]
   may: ServedRoute[]
   stays: Stay[]
@@ -280,9 +290,15 @@ export function duoRoutes(
   tags: boolean
   /** Its sessions, which are in their cookies. */
   session: SessionConfig | undefined
-} {
+  /** The rate limits that the program counts. */
+  limits: ServedLimits | undefined
+}
+
+/** Reads the app for a server in Duoryn: `may` compile, and `stays` are the routes that are JavaScript already now. */
+export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
   const { around: server, packs, profiled } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
+  const limits = around.length ? undefined : limitsOf(config, app.routes, app.options ?? {})
   const may: ServedRoute[] = []
   const stays: Stay[] = []
   for (const route of app.routes) {
@@ -290,7 +306,9 @@ export function duoRoutes(
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
-    const rules = why ? '' : rulesOfRoute(route, app.options ?? {}, packs !== undefined)
+    const rules = why
+      ? ''
+      : rulesOfRoute(route, app.options ?? {}, packs !== undefined, limits?.routes.has(pattern))
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
@@ -316,6 +334,7 @@ export function duoRoutes(
     stays,
     tags: app.options?.etag ?? ETAG,
     session: app.options?.session && sessionsCode.config(app.options.session, false),
+    limits,
     packs,
     profiled,
     versions: rule && versionsOf(rule, own, paths),

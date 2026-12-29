@@ -59,6 +59,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       told: false,
       begins: false,
       session: undefined,
+      limits: undefined,
       tags: false,
       packs: undefined,
       profiled: false,

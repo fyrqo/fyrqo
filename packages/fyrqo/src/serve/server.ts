@@ -122,6 +122,8 @@ export interface Connection {
    * address when it is read says so from then on.
    */
   readonly gone?: boolean | undefined
+  /** What a server of ours in front has counted for each rate limit of the request. */
+  readonly counted?: readonly number[] | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 

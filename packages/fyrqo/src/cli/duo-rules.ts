@@ -70,6 +70,7 @@ function headersBy(
   const answers = [...all.keys()].find(
     (name) =>
       OWN_HEADERS.includes(name) ||
+      name.startsWith('ratelimit') ||
       ((cors || packs) && name === 'vary') ||
       (packs && name === 'content-encoding') ||
       (cors && name.startsWith('access-control-')),
@@ -115,6 +116,8 @@ export function rulesOfRoute(
   { headers = [], rules = [], cors, rateLimit = {}, api }: AppOptions,
   /** Answers are compressed, which their headers say. */
   packs = false,
+  /** The program counts the route's rate limits. */
+  counts = false,
 ): Map<string, AnswerRules> | string {
   const { pattern, endpoint } = route
   const named = covering(
@@ -122,8 +125,7 @@ export function rulesOfRoute(
     pattern,
   )
   const byPath = covering(rules, pattern)
-  // The counts are shared with the JavaScript, which has them.
-  if (Object.keys(rateLimit).some((path) => routeKept({ include: [path] }, pattern)))
+  if (!counts && Object.keys(rateLimit).some((path) => routeKept({ include: [path] }, pattern)))
     return `a rule for ${code('rateLimit')}`
   if (typeof named === 'string') return partly(named)
   if (typeof byPath === 'string') return partly(byPath)
@@ -137,7 +139,9 @@ export function rulesOfRoute(
   const out = new Map<string, AnswerRules>()
   for (const target of targets) {
     const all = buildRules(route, target, everywhere)
-    const other = ELSEWHERE.find((key) => all[key] !== undefined && all[key] !== false)
+    const other = ELSEWHERE.find(
+      (key) => all[key] !== undefined && all[key] !== false && !(counts && key === 'rateLimit'),
+    )
     if (other) return `a rule for ${code(other)}`
     const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set

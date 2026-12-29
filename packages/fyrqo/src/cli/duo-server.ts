@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { EnvOptions } from '#compiler'
 import {
-  ANSWER,
   CALLS,
   type DuoCallable,
   duorynServer,
@@ -15,7 +14,6 @@ import {
   GIVEN,
   type GivenConstant,
   givenCode,
-  HALF,
   type HookFile,
   lastingIn,
   listText,
@@ -27,39 +25,22 @@ import {
   text,
 } from '#compiler/duoryn'
 import {
-  CACHE_GUARDED,
   CACHE_PAGE,
-  CAPACITY_RETRY_AFTER,
-  CLEAR_PAGES_AHEAD,
   FETCH_REDIRECTS,
   FETCH_RESPONSE_BYTES,
   FETCH_TIMEOUT,
   FETCH_USER_AGENT,
   PROFILE_TOKEN_ENV,
-  SERVER_HOST,
-  SERVER_PORT,
-  SERVER_QUEUE_TIME,
 } from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
   DUORYN_BEGUN,
   DUORYN_BEHIND,
-  DUORYN_BEHIND_COUNT,
   DUORYN_COPIES,
   DUORYN_FILE_KEPT,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
   DUORYN_FILES_KEPT_ENV,
-  DUORYN_GATE,
-  DUORYN_GATE_INTERVAL,
-  DUORYN_KEPT,
-  DUORYN_LISTENS,
-  DUORYN_PATIENCE,
-  DUORYN_SERVER_SECONDS,
-  DUORYN_WAITING_ENV,
-  DUORYN_WAITING_LEAST,
-  DUORYN_WORKERS_ENV,
-  DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
@@ -82,11 +63,13 @@ import {
   lastOf,
   STATE,
 } from './duo-hooks.ts'
+import { limitsCode, type ServedLimits } from './duo-limits.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
 import { responseCheck, runner } from './duo-runner.ts'
-import { filesCode, type Packs, packedCode } from './duo-serving.ts'
+import { filesCode, type Packs } from './duo-serving.ts'
+import { helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
 import { VERSION_ROUTE, type Versions, versionsCode } from './duo-versions.ts'
 import { checksOf } from './validator-code.ts'
@@ -153,6 +136,8 @@ export interface MainParts {
   readonly tags?: boolean
   /** The app's sessions. */
   readonly session?: SessionConfig | undefined
+  /** The rate limits that the program counts. */
+  readonly limits?: ServedLimits | undefined
   /** The values that are part of the build (`import.meta.env`). */
   readonly env?: EnvOptions | undefined
   /** The language of the app (`app.lang`). */
@@ -178,141 +163,6 @@ export interface Behind {
   readonly name: string
   readonly start: string
 }
-
-/** An answer with its tag, and with the headers of its route. */
-function crossed({ tags, versions }: MainParts): string {
-  // Another header may give another answer: so says an endpoint, whatever it is.
-  const says = versions && `varied(made, ${text(versions.rule.header)})`
-  const said = says ? `if isPage(route) { made } else { ${says} }` : 'made'
-  return `crossed(route, request.method, ${tags ? `tagged(request, ${said})` : said})`
-}
-
-/** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
-function helpers(parts: MainParts, uses: string): string {
-  const { timeout, waiting, paged, ahead, behind, told, packs } = parts
-  return `/// The sockets of what answers behind this program.
-private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
-
-/// The requests that may wait for them, and the places beside: for those that wait or compute for long in this program.
-private const WAITING: Int uses env = ${waiting ?? `parseInt(environment("${DUORYN_WAITING_ENV}").getOr("")).getOr(${DUORYN_WAITING_LEAST})`}
-private const BESIDE: Int uses env = (WAITING + ${DUORYN_KEPT - 1}) / ${DUORYN_KEPT}
-
-/// Whether another WebSocket fits. It waits in no process, but takes two connections, and some stay free for requests.
-/// This looks at every open connection, so only who opens one asks.
-private fn roomForSocket() -> Bool uses net {
-    let now = serverState()
-    return 2 * now.joined + now.webSockets + 2 <= now.socketPlaces
-}
-
-/// What the server that started this program says of \`server.reserve\` and the options beside it, then the paths that are
-/// always answered. Without a reserve there is nothing.
-private const GATE: List<Text> uses env = environment("${DUORYN_GATE}").getOr("").split("\\n")
-/// How full the machine may be, in thousandths. 0: there is no gate.
-private const TARGET: Int uses env = parseInt(GATE[0]).getOr(0)
-private const PATIENCE: Int uses env = parseInt(GATE.tryGet(1).getOr("")).getOr(${SERVER_QUEUE_TIME})
-private const QUEUE: Int uses env = parseInt(GATE.tryGet(2).getOr("")).getOr(0)
-private const MOST: Int uses env = if QUEUE > 0 { min(QUEUE, WAITING) } else { WAITING }
-private const RETRY_AFTER: Text uses env = GATE.tryGet(3).getOr("${CAPACITY_RETRY_AFTER}")
-private const OPEN: List<Text> uses env = if GATE.len > 4 { GATE.slice(4) } else { emptyList<Text>() }
-
-/// One look at the machine: \`gate.duo\` lets as many requests start as there is room for.
-private fn watch() uses clock, console, env, files, workspace { look(TARGET) }
-
-private fn full() -> Response uses env, net {
-    responseHeader("retry-after", RETRY_AFTER)
-    return refused(503, title(503))
-}
-
-/// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
-/// free: past the last one no request is answered at all, one for this program neither.
-private fn beside(request: Request) -> Response uses ${uses} {
-    // What may stay open for hours leaves some places to the requests that end.
-    let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
-    if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
-    match passed(request, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
-        Ok(response) { return response }
-        Err(reason) {
-            if isFull(reason) { return full() }
-            if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
-            return refused(502, title(502))
-        }
-    }
-}
-
-/// What an endpoint threw, as an answer. The text of other errors is for the log alone.
-private fn thrown(route: Int, text: Text) -> Answer uses console, net {
-    let error = thrownWith(text)
-    let reason = error.reason
-    if reason.startsWith(${text(ANSWER)}) {
-        let end = reason.indexOf(" ")
-        let status = parseInt(reason.slice(1, end)).getOr(500)
-        return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(status, title(status), reason.slice(end + 1)), error.given))
-    }
-    eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
-    return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
-}
-
-/// The answer of this program for what a route threw, or none where the JavaScript makes it.
-private fn failed(route: Int, reason: Text) -> Option<Answer> uses console, net {
-    // The page of an error is made by the JavaScript, which knows all of the app's.
-    if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
-    let why = thrownWith(reason).reason
-    // A cut may go through a character, and only the JavaScript has halves of one.
-    return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }
-}
-
-/// Whether a request has had its turn. False: the machine is full and too many wait.
-private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
-
-/// Lets the JavaScript answer once the request has had its turn.
-private fn inTurn(request: Request) -> Response uses ${uses} { return if hasTurn(true) { beside(request) } else { full() } }
-
-/// An answer of this program with its headers, and what the app's config adds to each or takes away.
-private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console {
-    let answer = ${packs ? packedCode(packs, crossed(parts)) : crossed(parts)}
-    var response = answer.response
-    let mine = answer.own && ["GET", "HEAD"].contains(request.method)
-    for i in 0..answer.names.len {
-        if isTaken(route, request.method, answer.names[i]) { continue }
-        var value = answer.values[i]
-        if mine && answer.names[i] == "cache-control" && tryText(value).getOr("") == ${text(CACHE_PAGE)} { value = ${text(CACHE_GUARDED)}.asBytes() }
-        match tryResponseHeader(answer.names[i], value) {
-            Ok(_done) { }
-            Err(reason) {
-                eprint("[fyrqo] header " + answer.names[i] + ": " + reason)
-                response = failure(500, title(500), "Something went wrong").response
-            }
-        }
-    }
-    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
-    configured(route, request.method, answer.names)
-${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
-}`
-}
-
-/** What the program does before its first request. */
-const start = (
-  workers: number | undefined,
-  bodyLimit: number,
-  behind: Behind,
-  uses: string,
-  /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
-  shared: readonly string[],
-  begins: boolean | undefined,
-): string => `fn main() uses ${uses} {
-    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
-    let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
-    let host = environment("HOST").getOr("${SERVER_HOST}")
-    bodyLimit(${bodyLimit}, true)
-    let at = listenOn(host, port)?
-    print("${DUORYN_LISTENS}" + intText(at))
-    // Each worker may be past the look at the limit with a request that does not wait yet.
-    let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
-    waitLimit(WAITING + BESIDE + 2 * workers)
-${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
-    }
-${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
-}`
 
 /** For each route, the methods that this program answers and the function for each. */
 type OwnRoutes = readonly (readonly {
@@ -453,16 +303,74 @@ const TIMED = 'PROFILE_TOKEN'
 const SESSION_KEYS = 'SESSION_KEYS'
 
 /** Reads the session of the request. The JavaScript gets the request when it has to look, and writes a cookie anew. */
-const visitCode = ({ cookie, maxAge, idle }: SessionConfig): string => `    var asked = came
-    match visitOf(${SESSION_KEYS}, ${text(cookie)}, ${number(maxAge)}, ${number(Math.floor(idle / 4))}) { Some(visit) { asked.visit = visit } None { return inTurn(request) } }
+const visitCode = (
+  { cookie, maxAge, idle }: SessionConfig,
+  seen: string,
+): string => `    var asked = came
+    match visitOf(${SESSION_KEYS}, ${text(cookie)}, ${number(maxAge)}, ${number(Math.floor(idle / 4))}) { Some(visit) { asked.visit = visit } None { return inTurn(request, ${seen}) } }
 `
+
+const REFUSED = `private fn title(status: Int) -> Text { return match status { ${Object.entries(
+  STATUS_TITLES,
+)
+  .map(([status, title]) => `${status} { ${text(title)} }`)
+  .join(' ')} else { "Error" } } }
+
+private fn refused(status: Int, detail: Text) -> Response uses net {
+    responseHeader("cache-control", "no-store")
+    return failure(status, title(status), detail).response
+}`
+
+/** The modules of the main beside those that each has. */
+function usedBy(
+  { versions, packs, session, limits, tags, profiled, routes, duo }: MainParts,
+  code: { modules: readonly string[]; matches: boolean; calls: boolean; live: boolean },
+): string {
+  const { modules } = code
+  const names = [
+    ...(versions ? ['versions'] : []),
+    ...(!modules.includes('pattern') && (packs || code.matches) ? ['pattern'] : []),
+    ...(code.calls ? ['calls'] : []),
+    ...(code.live ? ['islands'] : []),
+    ...(session ? ['session'] : []),
+    ...(limits ? ['limits'] : []),
+    ...(tags ? ['tags'] : []),
+    ...(packs ? ['packed'] : []),
+    ...(profiled ? ['crypto'] : []),
+    ...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])]),
+    ...Array.from({ length: duo.modules }, (_, i) => `m${i}`),
+  ]
+  return names.map((name) => `use ${name}`).join('\n')
+}
+
+/** The constants of the main that its workers share: each makes those anew that are not there when it starts. */
+const sharedIn = (
+  { files, session, limits }: MainParts,
+  given: ServerText['given'],
+  scripts: unknown,
+): string[] => [
+  'ROUTES',
+  'NAMES',
+  'PATTERNS',
+  'PLACES',
+  'BEHIND',
+  'OPEN',
+  ...(files ? ['FILES'] : []),
+  ...(given.length ? [GIVEN, ...given.map((one) => one.own)] : []),
+  ...(scripts ? [ISLAND_SCRIPTS] : []),
+  ...(session ? [SESSION_KEYS] : []),
+  ...(limits ? ['LIMITED', 'TRUST'] : []),
+]
 
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
+  const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind, limits } =
+    parts
+  /** What the program has counted for the request, for the server behind it. */
+  const seen = limits ? 'counts.seen' : '""'
   const asks = code.includes(`callOut(${CALLS}, `)
   const wants = asksFor(code)
   const uses = effectsOf(duo.needs, asks || wants.id || code.includes('js_uuid()'))
@@ -487,9 +395,6 @@ export function serverMain(
     { ...parts, uses, lasts, hooks: hooks.locals },
     checks,
   )
-  const titles = Object.entries(STATUS_TITLES).map(
-    ([status, title]) => `${status} { ${text(title)} }`,
-  )
   return `// Generated by fyrqo. Do not edit.
 use http
 use web
@@ -497,7 +402,7 @@ use server
 use pass
 use files
 use gate
-${parts.versions ? 'use versions\n' : ''}${!modules.includes('pattern') && (parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern('))) ? 'use pattern\n' : ''}${asks || wants.body ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body, live })}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
@@ -509,12 +414,7 @@ private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
 ${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
-private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
-
-private fn refused(status: Int, detail: Text) -> Response uses net {
-    responseHeader("cache-control", "no-store")
-    return failure(status, title(status), detail).response
-}
+${REFUSED}
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
 ${whetherOf('isMine', own, () => true)}
@@ -531,14 +431,14 @@ ${calledCode({
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
-${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
+${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
 ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request) }
-${parts.session ? visitCode(parts.session) : ''}${paged ? '    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request) }\n' : ''}    var slow = TARGET > 0 && isSlow(route)
+${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
+${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
@@ -546,35 +446,38 @@ ${parts.session ? visitCode(parts.session) : ''}${paged ? '    // An endpoint ru
     let made = called(route, asked, request)
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
-        Ok(one) { match one { Some(response) { return own(route, request, response) } None { return inTurn(request) } } }
-        Err(reason) { match failed(route, reason) { Some(answer) { return own(route, request, answer) } None { return beside(request) } } }
+        Ok(one) { match one { Some(response) { return ${limits ? 'limited(own(route, request, response), counts)' : 'own(route, request, response)'} } None { return inTurn(request, ${seen}) } } }
+        Err(reason) { match failed(route, reason) { Some(answer) { return ${limits ? 'limited(own(route, request, answer), counts)' : 'own(route, request, answer)'} } None { return beside(request, ${seen}) } } }
     }
 }
+
+/// Whether only the JavaScript may look at what was sent.
+private fn isElsewhere(request: Request) -> Bool uses net { return isForm(request.method) && (request.body.len > 0 || mayCross()) }
 
 fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
-${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request) }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
-    if OPEN.contains(sent) { return beside(request) }
-${files ? filesCode(parts.packs) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
-    if ALL_BEHIND || (isForm(request.method) && (request.body.len > 0 || mayCross())) { return inTurn(request) }
+${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
+    if OPEN.contains(sent) { return beside(request, "") }
+${files ? filesCode(parts.packs) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+    if ALL_BEHIND${limits ? '' : ' || isElsewhere(request)'} { return inTurn(request, "") }
 ${parts.versions ? VERSION_ROUTE : ''}    let place = PLACES.getOr(sent, -1)
     if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
     let path = webPath(sent)
-    if withoutSlash(path).isSome() { return inTurn(request) }
+    if withoutSlash(path).isSome() { return inTurn(request, "") }
     match matchPath(ROUTES, path) {
-        Err(_reason) { return inTurn(request) }
+        Err(_reason) { return inTurn(request, "") }
         Ok(found) {
             match found {
-                None { return inTurn(request) }
+                None { return inTurn(request, "") }
                 Some(at) { return routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) }
             }
         }
     }
 }
 
-${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACES', 'BEHIND', 'OPEN', ...(files ? ['FILES'] : []), ...(given.length ? [GIVEN, ...given.map((one) => one.own)] : []), ...(scripts ? [ISLAND_SCRIPTS] : []), ...(parts.session ? [SESSION_KEYS] : [])], parts.begins)}
+${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts), parts)}
 `
 }
 
@@ -750,6 +653,7 @@ export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Pro
       'gate.duo': part('gate.duo'),
       'calls.duo': part('calls.duo'),
       'islands.duo': part('islands.duo'),
+      'limits.duo': part('limits.duo'),
       'session.duo': part('session.duo'),
       'tags.duo': part('tags.duo'),
       'packed.duo': part('packed.duo'),

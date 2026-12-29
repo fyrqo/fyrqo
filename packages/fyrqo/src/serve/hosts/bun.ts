@@ -3,7 +3,7 @@ import cluster from 'node:cluster'
 import { closeSync, existsSync, fstatSync, statSync } from 'node:fs'
 import { fileAnswers } from '#config/at-once'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
-import { PEER_HEADER } from '#config/defaults-duoryn'
+import { COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
@@ -154,9 +154,12 @@ function visitorBehind(
 ): Connection {
   const remoteAddress = request.headers.get(PEER_HEADER) || undefined
   request.headers.delete(PEER_HEADER)
+  const counted = request.headers.get(COUNTED_HEADER)?.split(',').map(Number)
+  if (counted) request.headers.delete(COUNTED_HEADER)
   return {
     remoteAddress,
     gone: remoteAddress === undefined && tcp,
+    counted,
     upgradeWebSocket: bunUpgrader(srv, request),
   }
 }

@@ -46,10 +46,11 @@ describe('what the app says of its constants', () => {
       [1, , 2],
       () => 1,
       Symbol('s'),
-      1n,
       undefined,
     ]
     for (const value of values) expect(says({ 0: () => value, 1: () => [value] })).toEqual({})
+    // The type says that it is a `bigint`.
+    expect(says({ 0: () => 12345678901234567890n })).toEqual({ 0: '12345678901234567890' })
   })
 
   test('a value that can not be read leaves the others', () => {
