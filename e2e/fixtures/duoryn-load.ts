@@ -130,24 +130,34 @@ export function loadTests<S extends Started>(
   }, 60_000)
 
   test('on a full machine new requests wait or are refused, and what runs goes on', async () => {
+    /** What 200 visitors get in a time, who ask again as soon as they have an answer. */
+    const asked = async (url: string): Promise<Map<number, number>> => {
+      const seen = new Map<number, number>()
+      const end = performance.now() + 2000
+      const visitor = async (): Promise<void> => {
+        while (performance.now() < end) {
+          const answer = await fetch(`${url}/api/hello`)
+          await answer.text()
+          seen.set(answer.status, (seen.get(answer.status) ?? 0) + 1)
+          if (answer.status !== 503) continue
+          expect(answer.headers.get('retry-after')).toBe('1')
+          await Bun.sleep(20)
+        }
+      }
+      await Promise.all(Array.from({ length: 200 }, visitor))
+      return seen
+    }
+    const without = await asked((await start('--usage=full')).url)
+    expect([...without.keys()]).toEqual([200])
     // One part of a hundred is less than these visitors need.
     const { url } = await start('--usage=1%')
     const [stream] = visits(url, 1, '/api/open')
     await until(() => stream?.got().includes('data: open') === true, 'the stream is open')
-    const seen = new Map<number, number>()
-    const end = performance.now() + 3000
-    const visitor = async (): Promise<void> => {
-      while (performance.now() < end) {
-        const answer = await fetch(`${url}/api/hello`)
-        await answer.text()
-        seen.set(answer.status, (seen.get(answer.status) ?? 0) + 1)
-        if (answer.status !== 503) continue
-        expect(answer.headers.get('retry-after')).toBe('1')
-        await Bun.sleep(20)
-      }
-    }
-    await Promise.all(Array.from({ length: 200 }, visitor))
-    expect([...seen.keys()].sort()).toEqual([200, 503])
+    const seen = await asked(url)
+    // Whether some wait for too long and are refused depends on how fast the machine is. That they wait does not.
+    expect([...seen.keys()].filter((status) => status !== 200 && status !== 503)).toEqual([])
+    expect(seen.get(200) ?? 0).toBeGreaterThan(0)
+    expect(seen.get(200) ?? 0).toBeLessThan((without.get(200) ?? 0) / 2)
     expect(stream?.socket.closed).toBe(false)
     stream?.socket.destroy()
     // Nobody has to start it again.
