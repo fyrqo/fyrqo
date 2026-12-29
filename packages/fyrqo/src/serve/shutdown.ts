@@ -167,9 +167,11 @@ function exit(code: number): void {
 
 /** Runs `stop`, then ends the process. Called again, it changes nothing. */
 function thenExit(stop: () => Promise<void>): () => void {
-  let begun: Promise<void> | undefined
+  let begun = false
   return () => {
-    begun ??= stop().finally(() => exit(0))
+    if (begun) return
+    begun = true
+    void stop().finally(() => exit(0))
   }
 }
 

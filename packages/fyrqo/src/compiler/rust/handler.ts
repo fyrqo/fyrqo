@@ -1,7 +1,6 @@
 import { PortableError } from '../targets/errors.ts'
 import { type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
 import { param } from './functions.ts'
-import { CTX_OPAQUE, shapeOfName } from './members.ts'
 import { taking } from './print.ts'
 import { answers, responseOf } from './responses.ts'
 import { MODULES } from './rules/modules.ts'

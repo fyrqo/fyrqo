@@ -2,7 +2,7 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
-import type { RequestPart, Value } from '../targets/form.ts'
+import type { Value } from '../targets/form.ts'
 import {
   ANSWER,
   FLAG,

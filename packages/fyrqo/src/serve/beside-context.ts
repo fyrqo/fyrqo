@@ -1,9 +1,3 @@
-/**
- * `ctx` of a route that is JavaScript beside a Rust server. The context itself is the server's own
- * (`#server/context`). What it stands on is here: the stores, the jobs and the channels are the program's, which is
- * asked, and what the route does to its request is told to it (`crates/fyrqo/src/beside/state.rs`).
- */
-import process from 'node:process'
 import { hasMethods } from '#config/guards'
 import { readLate } from '#config/read-late'
 import type { Jobs } from '#jobs'

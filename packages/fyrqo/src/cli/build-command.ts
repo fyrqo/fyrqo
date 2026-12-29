@@ -2,12 +2,11 @@
  * `fyrqo build`: one app, or with `services` (RFC 0031 §3) each service into `dist/<name>/` (`fyrqo build billing`
  * builds one), each deployable alone with its adapter.
  */
-import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { builtEndpoints, endpointRules } from '#adapters/utils/endpoints'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
-import { isRecord } from '#config/guards'
 import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'

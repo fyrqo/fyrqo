@@ -5,7 +5,6 @@ import { INHERITED } from '../targets/rules/values.ts'
 import {
   FLAG,
   listOf,
-  maybe,
   missing,
   NEVER,
   type RecordType,

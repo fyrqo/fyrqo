@@ -1,5 +1,5 @@
 /** What values become in the attributes of an element. */
-import { cssProperty, escapeHtml, unescapeHtml } from '#config/text'
+import { cssProperty, escapeHtml } from '#config/text'
 
 /**
  * Keys a spread never writes as attributes: events in any case (`onClick` is a handler, and `onclick: "…"` from data

@@ -7,7 +7,6 @@ import {
   FLAG,
   type FunctionType,
   holdsFunction,
-  JSON_TEXT,
   maybe,
   missing,
   mix,
@@ -24,14 +23,7 @@ import { leaving } from './after.ts'
 import { handedOver, recordsIn } from './carried.ts'
 import { type Around, type Called, type Code, type Loop, NOTHING, unread } from './code.ts'
 import { HALF } from './errors.ts'
-import {
-  functionOnce,
-  givesNothing,
-  has,
-  type Mixed,
-  OWN_TAKES,
-  paramTypes,
-} from './function-code.ts'
+import { functionOnce, givesNothing, type Mixed, OWN_TAKES, paramTypes } from './function-code.ts'
 import type { HelperName } from './helpers.ts'
 import { goesOn } from './hooks.ts'
 import { item } from './items.ts'

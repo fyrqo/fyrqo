@@ -2,9 +2,7 @@
 
 import { type Failure, held, type Step, type Value } from '../targets/form.ts'
 import {
-  type Empty,
   holdsFunction,
-  join,
   listOf,
   missing,
   mix,
@@ -35,7 +33,7 @@ import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { setPart } from './tables.ts'
-import { asText, equals, math, type Of, truth } from './values.ts'
+import { equals, math, type Of, truth } from './values.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */

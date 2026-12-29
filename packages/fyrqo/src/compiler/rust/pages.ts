@@ -5,7 +5,7 @@
  */
 
 import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
-import { booleanText, escapeHtml } from '#config/text'
+import { booleanText } from '#config/text'
 import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,

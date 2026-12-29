@@ -3,14 +3,12 @@
  * its text, for which `-0` is `0` and `NaN` itself, as they are for JavaScript.
  */
 
-import type { Step, Value } from '../targets/form.ts'
+import type { Step } from '../targets/form.ts'
 import {
   FLAG,
   type KeyedType,
   keyedOf,
   listOf,
-  maybe,
-  missing,
   NEVER,
   present,
   type Type,

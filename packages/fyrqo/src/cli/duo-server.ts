@@ -31,7 +31,6 @@ import {
   waitingIn,
 } from '#compiler/duoryn'
 import {
-  CACHE_PAGE,
   FETCH_REDIRECTS,
   FETCH_RESPONSE_BYTES,
   FETCH_TIMEOUT,
@@ -56,32 +55,18 @@ import { byPrecedence } from '#router/match'
 import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
-import {
-  type AppHooks,
-  asksFor,
-  calledCode,
-  type HooksByRoute,
-  lastOf,
-  STATE,
-} from './duo-hooks.ts'
+import { type AppHooks, asksFor, calledCode, type HooksByRoute, lastOf } from './duo-hooks.ts'
 import { limitsCode, type ServedLimits, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
 import { type Notes, notesCode, notesShared } from './duo-notes.ts'
 import { callsOf, DRAWN, innerOf, runnersOf, whether, whetherOf } from './duo-own.ts'
-import { hasImages, ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
+import { hasImages, ISLAND_SCRIPTS, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
-import {
-  actionCode,
-  REFUSED_SEARCH,
-  responseCheck,
-  runner,
-  searchCode,
-  searchRefused,
-} from './duo-runner.ts'
+import { REFUSED_SEARCH, searchRefused } from './duo-runner.ts'
 import { filesCode, type Packs } from './duo-serving.ts'
 import { helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
@@ -385,7 +370,7 @@ export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
+  const { patterns, routes, operations, duo, bodyLimit, workers, files, behind } = parts
   const { limits, i18n, notes } = parts
   const trust = limits?.trust ?? notes?.trust
   /** What the program has counted for the request, for the server behind it. */

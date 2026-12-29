@@ -13,7 +13,6 @@ import {
   type Owner,
   onCleanup,
   rootEach,
-  runWithOwner,
   Signal,
   untrack,
 } from './reactive.ts'

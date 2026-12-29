@@ -1,5 +1,5 @@
 /** The function of the program that checks the input of one endpoint and calls it. */
-import { type Endpoint, type EndpointInput, HALF, listText, text } from '#compiler/duoryn'
+import { type Endpoint, type EndpointInput, HALF, text } from '#compiler/duoryn'
 import { DUORYN_SHORT_BODY } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { statusTitle } from '#config/http'

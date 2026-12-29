@@ -11,11 +11,9 @@ import {
   tupleOf,
 } from '../targets/types.ts'
 import type { Code } from './code.ts'
-import { each } from './each.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
-import { part } from './markup.ts'
-import { itemsOf, made, originOf } from './origin.ts'
+import { itemsOf, originOf } from './origin.ts'
 import { letterOf } from './positions.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'

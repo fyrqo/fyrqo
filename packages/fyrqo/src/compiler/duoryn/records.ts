@@ -1,14 +1,7 @@
 /** Object literals of the form as records of Duoryn. */
 
 import type { RecordPart, Value } from '../targets/form.ts'
-import {
-  mayLack,
-  missing,
-  present,
-  type RecordType,
-  type Type,
-  typeText,
-} from '../targets/types.ts'
+import { mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
 import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
 import { originOf } from './origin.ts'

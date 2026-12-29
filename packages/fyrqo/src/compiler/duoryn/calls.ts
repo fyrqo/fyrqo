@@ -8,7 +8,7 @@ import { holdsRecord, made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
 import { passed } from './speech.ts'
-import { field, given, name, type Of } from './values.ts'
+import type { Of } from './values.ts'
 
 /** A function where a value of the type `want` is wanted. */
 export function lifted(

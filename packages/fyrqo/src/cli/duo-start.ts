@@ -1,6 +1,4 @@
-/** The parts of the generated main around its routes: how it starts, passes requests on and sends its answers. */
-import { join } from 'node:path'
-import { ANSWER, HALF, number, PLAIN, text } from '#compiler/duoryn'
+import { ANSWER, HALF, PLAIN, text } from '#compiler/duoryn'
 import {
   CACHE_GUARDED,
   CACHE_PAGE,

@@ -13,14 +13,6 @@ import {
   JOBS_MODE,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
-  OTEL_ENDPOINT_ENV,
-  OTEL_HEADERS_ENV,
-  OTEL_RESOURCE_ATTRIBUTES_ENV,
-  OTEL_SERVICE_NAME_ENV,
-  OTLP_BATCH,
-  OTLP_ENDPOINT,
-  OTLP_INTERVAL,
-  OTLP_QUEUE,
   OTLP_STOP_TIMEOUT,
   PROFILE_TOKEN_ENV,
   READY_PATH,
@@ -28,7 +20,6 @@ import {
   SHUTDOWN_TIMEOUT,
   START_RETRY_AFTER,
   TELEMETRY_SAMPLE,
-  TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId, methodRefusal } from '#config/http'

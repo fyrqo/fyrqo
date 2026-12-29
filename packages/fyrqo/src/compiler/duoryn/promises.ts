@@ -3,7 +3,7 @@
  * calls one waits as for an async function, so the compiler takes it for one.
  */
 
-import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { EnvBound } from '../rust/typed-bound.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'

@@ -60,7 +60,7 @@ import {
 } from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
-import { each, type Item, nameOf, type Scan } from './scan.ts'
+import type { Item, Scan } from './scan.ts'
 import { SEARCH, SEARCH_OF } from './search.ts'
 import type { Natives } from './server-text.ts'
 import { SPEECH_FROM } from './speech-constants.ts'

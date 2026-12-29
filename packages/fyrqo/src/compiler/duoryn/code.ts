@@ -7,7 +7,6 @@ import type { RecordType, Type } from '../targets/types.ts'
 import type { Said } from './contexts.ts'
 import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
-import { made, own } from './origin.ts'
 import type { Speech } from './speech.ts'
 
 /** An expression in Duoryn and what it always is. */

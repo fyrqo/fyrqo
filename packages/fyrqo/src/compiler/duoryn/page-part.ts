@@ -6,7 +6,7 @@
 
 import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.ts'
 import { bindBehind } from '../rust/request.ts'
-import { type Fn, held, type Step, type Taken, type Value } from '../targets/form.ts'
+import { type Fn, held, type Taken, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Input } from './endpoint.ts'
 import { DUORYN } from './rules.ts'

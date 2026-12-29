@@ -9,7 +9,6 @@ import {
   type ServerHooks,
   text,
 } from '#compiler/duoryn'
-import { REQUEST_ID_HEADER } from '#config/defaults'
 import { inLanguage } from './duo-locale.ts'
 import { idCode, type Notes } from './duo-notes.ts'
 

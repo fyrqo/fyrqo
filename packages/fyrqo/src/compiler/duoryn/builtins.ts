@@ -1,7 +1,7 @@
 /** Functions that JavaScript has itself: `Math.max()`, `Number()`, `JSON.stringify()`. */
 import type { Builtin } from '../targets/builtins.ts'
 import type { Value } from '../targets/form.ts'
-import { NUMBER, same, TEXT, typeText } from '../targets/types.ts'
+import { NUMBER, TEXT, typeText } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'
 import { entries, hasName, json, keysOf, valuesOf } from './json.ts'
@@ -13,8 +13,6 @@ import {
   asText,
   eitherWay,
   flag,
-  given,
-  name,
   numeric,
   type Of,
   power,
