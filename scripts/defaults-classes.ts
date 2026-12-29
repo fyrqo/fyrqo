@@ -615,6 +615,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_BEGUN: fixed('a file that the server and its program know, and nobody else sees'),
   DUORYN_GIVEN: fixed('a file that the server and its program know, and nobody else sees'),
   DUORYN_COPIES: fixed('a folder that the server and its program know, and nobody else sees'),
+  DUORYN_SHELF: fixed('As `DUORYN_COPIES`.'),
+  DUORYN_SHELVED: fixed('As `DUORYN_COPIES`.'),
+  DUORYN_SHELF_KEY: fixed(
+    'a file system takes no longer names. The JavaScript answers a longer address',
+  ),
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
   ),

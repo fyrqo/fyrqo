@@ -167,6 +167,8 @@ export const start = (
   /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
   shared: readonly string[],
   { begins, limits, notes }: Pick<MainParts, 'begins' | 'limits' | 'notes'>,
+  /** More that it does. */
+  more = '',
 ): string => `fn main() uses ${uses} {
     assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
@@ -179,5 +181,5 @@ export const start = (
     waitLimit(WAITING + BESIDE + 2 * workers)
 ${limits ? '    openLimits()\n' : ''}${notes?.counts ? notesStart : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
-${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
+${more}${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`

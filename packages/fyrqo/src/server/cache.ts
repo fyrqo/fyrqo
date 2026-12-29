@@ -4,6 +4,7 @@ import { canonicalPath, escapedPath } from '#config/paths'
 import { type Bindings, kvCache } from '#data'
 import type { CacheStoreOptions } from '#spec'
 import type { Writing } from './cache-io.ts'
+import { shelfOf } from './shelf.ts'
 /**
  * The response cache: pages and GET endpoints with `revalidate` are rendered once, cached, and served from the
  * cache. Past `after` seconds, the stale copy is still served (fast) while a fresh one renders in the background.
@@ -264,6 +265,8 @@ export async function dropPath(written: string): Promise<void> {
     if (!store.keys) continue
     for (const key of [...(await store.keys())]) if (holds(key)) await store.delete(key)
   }
+  // Last: until the stores have lost a copy, a request could put it there again.
+  for (const app of apps) shelfOf()?.drop(holder(app, path, countedPaths(app, path)))
 }
 
 /**
@@ -296,6 +299,7 @@ export async function dropTag(tag: string): Promise<void> {
     drop.push([app, keys])
   }
   for (const [app, keys] of drop) for (const key of keys) await app.store.delete(key)
+  shelfOf()?.drop((_, tags) => tags.includes(tag))
 }
 
 /** `path` under a locale's prefix: `/blog` → `/es/blog`, `/` → `/es`. */

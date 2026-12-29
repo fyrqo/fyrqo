@@ -49,6 +49,8 @@ export interface Starts {
   page?(request: Request, address: string, platform: unknown): PageFile | null
   /** With several workers on one machine: the app's line to the others, awaited before this one listens. */
   workers?(line: WorkerLine): Promise<void>
+  /** With a program in front of the app that gives out fresh copies of routes with `revalidate`: where they go. */
+  shelf?(shelf: CopyShelf): void
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
   jobs?: {
     readonly driver: string
@@ -68,6 +70,30 @@ export interface Starts {
    * from, so the server writes the error to its log itself.
    */
   failed?(error: unknown, where: 'stream' | 'background', what: string): boolean
+}
+
+/** A copy of an answer, for a program in front of the app. */
+export interface ShelvedCopy {
+  /** The route that made it. */
+  readonly route: string
+  readonly status: number
+  readonly headers: readonly (readonly [name: string, value: string])[]
+  readonly body: string
+  /** When it was made, and until when it is fresh: milliseconds since 1970. */
+  readonly time: number
+  readonly until: number
+  readonly tags: readonly string[]
+  /** How many copies the app keeps. */
+  readonly most: number
+}
+
+/** The copies that a program in front of the app gives out. A key is the address: host, path, query and language. */
+export interface CopyShelf {
+  put(key: string, copy: ShelvedCopy): void
+  /** One that is there no longer, whichever worker has put it there. */
+  take(key: string): void
+  /** Takes away all that this worker has put there and that `is` one of those meant. */
+  drop(is: (key: string, tags: readonly string[]) => boolean): void
 }
 
 /** What a worker tells the other workers of its machine (`server.workers`), through the main process. */

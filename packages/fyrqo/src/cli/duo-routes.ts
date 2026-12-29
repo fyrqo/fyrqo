@@ -13,6 +13,7 @@ import { ACTION, ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
+import { besideKept, KEPT_FILE, type Kept, keptBy } from './duo-kept.ts'
 import { limitsOf, type ServedLimits, type Trusted } from './duo-limits.ts'
 import type { Notes } from './duo-notes.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
@@ -41,6 +42,8 @@ export interface ServedRoute {
   readonly asked?: readonly AppHooks[] | undefined
   /** What the rules say of its answers, by the method (`GET` for a page). */
   readonly rules?: ReadonlyMap<string, AnswerRules>
+  /** The program gives out the copies of it, which the JavaScript makes (`revalidate`). */
+  readonly kept?: Kept | undefined
   /** Of a page: why the rules leave its forms to the JavaScript. */
   readonly action?: string | undefined
 }
@@ -191,6 +194,9 @@ const OF_PAGE = new Set([
   'search',
 ])
 
+/** What of an endpoint's file the program has. */
+const OF_ENDPOINT = new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search'])
+
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
 
@@ -199,6 +205,22 @@ const exports = (names: readonly string[]): string =>
   names.every((name) => name === 'prerender')
     ? 'only for addresses that `prerender` made no file for'
     : `it exports ${names.map(code).join(', ')}`
+
+/** What else may stand in the file of a route whose answers the JavaScript makes. */
+const OF_KEPT = ['prerender', 'revalidate']
+
+/** The file of `route`, when the program can give out its copies. */
+function keptFile(config: ResolvedConfig, route: RouteDef): string | undefined {
+  const known = route.page ? OF_PAGE : OF_ENDPOINT
+  if (others(route.page ?? route.endpoint, new Set([...known, ...OF_KEPT])).length) return undefined
+  if (wrapsMore(route)) return undefined
+  const file = join(config.routesDir, route.id, route.page ? '+page.tsx' : '+server.ts')
+  return existsSync(file) ? file : undefined
+}
+
+/** Whether a layout above `route` does more than the program knows of. */
+const wrapsMore = (route: RouteDef): boolean =>
+  (route.ruleLayouts ?? route.layouts).some((layout) => others(layout, OF_LAYOUT).length > 0)
 
 /** Why the page of `route` needs more than its own code and that of its layouts. */
 function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
@@ -267,13 +289,9 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
   if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
-  const exported = others(
-    endpoint,
-    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search']),
-  )
+  const exported = others(endpoint, OF_ENDPOINT)
   if (exported.length) return exports(exported)
-  for (const layout of route.ruleLayouts ?? route.layouts)
-    if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
+  if (wrapsMore(route)) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
     const spec: unknown = typeof endpoint[method] === 'function' ? endpoint[method] : undefined
     if (checked && answersByLibrary(spec)) return 'only its library can check an answer of it'
@@ -321,6 +339,24 @@ export interface DuoRoutes {
   limits: ServedLimits | undefined
 }
 
+/** `route` with the hooks in front of its copies, when the program gives those out. */
+function servedCopies(
+  config: ResolvedConfig,
+  app: BuiltRoutes,
+  route: RouteDef,
+): ServedRoute | undefined {
+  const kept = config.backend.runtime === 'rust' ? undefined : keptBy(app, route)
+  const file = kept && keptFile(config, route)
+  if (!file) return undefined
+  const asked = askedBy(config, route, file)?.filter(({ method }) => method === undefined)
+  return {
+    pattern: route.pattern,
+    file: join(config.routesDir, route.id, KEPT_FILE),
+    kept,
+    asked: asked?.length ? asked : undefined,
+  }
+}
+
 /** Reads the app for a server in Duoryn: `may` compile, and `stays` are the routes that are JavaScript already now. */
 export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
   const { around: server, packs, profiled, notes, trust } = servingOf(app.serveOptions)
@@ -329,9 +365,10 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
   const may: ServedRoute[] = []
   const stays: Stay[] = []
   for (const route of app.routes) {
-    const why = needs(route, config.api.validateResponses)
+    const copies = servedCopies(config, app, route)
+    const why = copies ? undefined : needs(route, config.api.validateResponses)
     const file = join(config.routesDir, route.id, '+server.ts')
-    const page = why || !route.page ? undefined : servedPage(config, app, route)
+    const page = why || copies || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
     const rulesFor = (targets?: readonly string[]) =>
       rulesOfRoute(
@@ -341,11 +378,18 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
         limits?.routes.has(pattern),
         targets,
       )
-    const rules = why ? '' : rulesFor()
+    const rules = why ? '' : rulesFor(copies && [route.page ? 'page' : 'GET'])
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
-    else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
+    else if (!page && !copies && !existsSync(file))
+      stays.push({ pattern, why: 'it has no `+server.ts`' })
     else if (typeof rules === 'string') stays.push({ pattern, why: rules })
+    else if (copies) {
+      may.push({ ...copies, id: route.id, rules })
+      for (const method of besideKept(route))
+        stays.push({ pattern: `${method} ${pattern}`, why: 'beside answers with `revalidate`' })
+    } else if ([...rules.values()].some(({ revalidate }) => revalidate))
+      stays.push({ pattern, why: 'a rule for `revalidate`' })
     else {
       const served = page ?? { pattern, file }
       const posts = route.page?.action ? rulesFor([ACTION]) : undefined

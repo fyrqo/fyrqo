@@ -104,6 +104,7 @@ export { securityCode } from './security.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
 export { kvSessionStore, memorySessionStore, sessionsCode } from './session.ts'
 export { endSessions } from './session-owner.ts'
+export { useShelf } from './shelf.ts'
 export type {
   SignOptions,
   VerifyWebhookOptions,

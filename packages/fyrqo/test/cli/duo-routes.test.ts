@@ -234,11 +234,10 @@ describe('the routes that a server in Duoryn may answer', () => {
     )
     expect(await rulesAt('/c', { timeout: 5 })).toHaveProperty('GET')
     expect(await rulesAt('/**', { timeout: 5 })).toMatchObject({ GET: { timed: true } })
-    for (const [name, rule] of [
-      ['rateLimit', { rateLimit: { limit: 1, window: 1 } }],
-      ['revalidate', { revalidate: 5 }],
-    ] as const)
-      expect(await rulesAt('/**', rule)).toBe(`a rule for \`${name}\``)
+    const limited = { rateLimit: { limit: 1, window: 1 } }
+    expect(await rulesAt('/**', limited)).toBe('a rule for `rateLimit`')
+    // Its GET has copies, which the program gives out.
+    expect(await rulesAt('/**', { revalidate: 5 })).toBe('beside answers with `revalidate`')
     expect(await rulesAt('/**', { headers: { a: 'b' } })).toHaveProperty('GET')
   })
 

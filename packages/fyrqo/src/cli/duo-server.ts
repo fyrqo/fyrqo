@@ -56,6 +56,7 @@ import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
 import { type AppHooks, asksFor, calledCode, type HooksByRoute, lastOf } from './duo-hooks.ts'
+import { KEPT_CODE, SHELF_SHARED, shelfCode, shelvesCode } from './duo-kept.ts'
 import { limitsCode, type ServedLimits, type Trusted, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
@@ -214,6 +215,7 @@ function usedBy(
     calls: boolean
     live: boolean
     images: boolean
+    kept: boolean
   },
 ): string {
   const { modules } = code
@@ -224,6 +226,7 @@ function usedBy(
     ...(code.calls ? ['calls'] : []),
     ...(code.live ? ['islands'] : []),
     ...(code.images ? ['images'] : []),
+    ...(code.kept ? ['shelf'] : []),
     ...(session ? ['session'] : []),
     ...(limits || notes || trust?.trustProxy ? ['limits'] : []),
     ...(notes ? ['logs'] : []),
@@ -243,6 +246,7 @@ const sharedIn = (
   { files, session, limits, notes, trust, i18n }: MainParts,
   given: ServerText['given'],
   scripts: unknown,
+  kept: boolean,
 ): string[] => [
   'ROUTES',
   'NAMES',
@@ -252,6 +256,7 @@ const sharedIn = (
   'BEHIND',
   'OPEN',
   ...(files ? ['FILES'] : []),
+  ...(kept ? [SHELF_SHARED] : []),
   ...(given.length ? [GIVEN, ...given.map((one) => one.own)] : []),
   ...(scripts ? [ISLAND_SCRIPTS] : []),
   ...(session ? [SESSION_KEYS] : []),
@@ -374,6 +379,10 @@ ${parts.session || site ? '    var asked = came\n' : ''}${site ? `    asked.site
 }`
 }
 
+/** Whether a page says its own address, or a language is that of the host. */
+const saysSite = ({ i18n, paged, slashes }: MainParts): boolean =>
+  i18n?.routing === 'domain' || (paged && (i18n ? !i18n.site : slashes === 'ignore'))
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
@@ -383,13 +392,11 @@ export function serverMain(
   const { limits, i18n, notes, trust } = parts
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
+  /** The routes whose copies it gives out. */
+  const kept = routes.filter(({ kept, file }) => kept && endpoints.some((e) => e.file === file))
   const asks = new RegExp(`\\bcallOut(?:All)?\\(${CALLS}, `).test(code)
   const wants = asksFor(code)
-  /** Some code asks where a request was sent, or a page says its own address. */
-  const site =
-    wants.site ||
-    i18n?.routing === 'domain' ||
-    (parts.paged && (i18n ? !i18n.site : parts.slashes === 'ignore'))
+  const site = kept.length > 0 || wants.site || saysSite(parts)
   const random = asks || wants.id || notes !== undefined || code.includes('js_uuid()')
   const uses = effectsOf(duo.needs, random)
   const lasts = lastingIn(code)
@@ -413,7 +420,19 @@ export function serverMain(
   const { own, runners } = runnersOf(
     sorted,
     endpoints,
-    { ...parts, uses, lasts, hooks: hooks.locals, images },
+    {
+      ...parts,
+      uses,
+      lasts,
+      hooks: hooks.locals,
+      images,
+      kept: {
+        uses,
+        hooks: hooks.locals,
+        language: i18n && `${LANGUAGES}.codes[asked.lang]`,
+        counts: notes?.counts === true,
+      },
+    },
     checks,
   )
   const acts = own.some((all) => all.some(({ action }) => action))
@@ -424,7 +443,7 @@ use server
 use pass
 use files
 use gate
-${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body || duo.code.some((one) => one.includes('boundError(')), live, images })}
+${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body || duo.code.some((one) => one.includes('boundError(')), live, images, kept: kept.length > 0 })}
 
 ${parts.preferences ? `${preferencesCode(parts.preferences)}\n\n` : ''}${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${
@@ -436,7 +455,7 @@ ${
 
 ${placesCode(sorted, routes)}
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${kept.length ? `${shelfCode}\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
 ${REFUSED}
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
@@ -479,7 +498,7 @@ ${files ? filesCode(parts.packs, i18n, parts.slashes) : ''}${parts.begins ? '   
     if ALL_BEHIND${limits ? '' : ' || mayBeCross(request)'} { return inTurn(request, "") }
 ${routeCode(parts)}}
 
-${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts), parts)}
+${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts, kept.length > 0), parts, kept.length ? shelvesCode(kept.map(({ pattern }) => pattern)) : '')}
 `
 }
 
@@ -573,10 +592,13 @@ async function readDuoServer(
   called: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
 ): Promise<{ compiled: ServerText; tried: readonly ServedRoute[]; says: DuoReading }> {
   const without = unchecked(parts.operations)
-  const tried = routes.filter(({ pattern }) => !without.has(pattern))
+  // What comes in and goes out is the JavaScript's to check where that makes the answers.
+  const tried = routes.filter(({ pattern, kept }) => kept || !without.has(pattern))
   const pages = pagesIn(root, tried, parts.islands)
   const sources = new Map(
-    tried.flatMap(({ file, page }) => (page ? [] : [[file, readFileSync(file, 'utf8')] as const])),
+    tried.flatMap(({ file, page, kept }) =>
+      page ? [] : [[file, kept ? KEPT_CODE : readFileSync(file, 'utf8')] as const],
+    ),
   )
   const read = ({ file, lists, method }: AppHooks): HookFile => ({
     file,
@@ -650,8 +672,8 @@ async function readDuoServer(
         pattern,
         why: 'a rule for `timeout`, and it waits for a call',
       })),
-      ...routes.flatMap(({ pattern, file: of, page }) => {
-        const why = without.get(pattern)
+      ...routes.flatMap(({ pattern, file: of, page, kept }) => {
+        const why = kept ? undefined : without.get(pattern)
         if (why) return [{ pattern, why }]
         // The first reason of a file that has no other: one is enough to know where to look.
         const files = page ? page.parts.map((part) => part.file) : [of]
@@ -681,7 +703,7 @@ async function readDuoServer(
 /** The files of the program beside its main. */
 const PARTS = [
   ...['server', 'pass', 'files', 'gate', 'calls', 'islands', 'images', 'limits', 'logs', 'counts'],
-  ...['traces', 'locale', 'session', 'tags', 'packed', 'versions'],
+  ...['traces', 'locale', 'session', 'tags', 'packed', 'versions', 'shelf'],
 ]
 
 /** Compiles the server: the endpoints and pages that have a form in Duoryn, and the way to the JavaScript for the rest. */

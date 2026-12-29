@@ -36,6 +36,12 @@ writeFileSync(
   join(app, 'src', 'routes', 'plain', '+page.tsx'),
   'export const ssr = false\nexport default function Plain() {\n  return <p>plain</p>\n}\n',
 )
+// The program of a built server gives out the copies of it, so this one is not said to stay JavaScript.
+mkdirSync(join(app, 'src', 'routes', 'kept'))
+writeFileSync(
+  join(app, 'src', 'routes', 'kept', '+page.tsx'),
+  'export const revalidate = 60\nexport default () => <p>kept</p>\n',
+)
 const port = 4996
 const origin = `http://localhost:${port}`
 const proc = Bun.spawn(

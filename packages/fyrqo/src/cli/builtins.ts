@@ -442,6 +442,7 @@ export function builtinsEntry(use: BuiltinUse, ttl?: number): { imports: string[
   }
 }
 
+const USE_SHELF = "import { useShelf } from '@fyrqo/server'"
 const JOIN_WORKERS = "import { joinWorkers } from '@fyrqo/server'"
 
 /**
@@ -455,10 +456,12 @@ export function serverEntryBuiltins(
   const use = builtinUse(config)
   // Vercel's and Cloudflare's hosts start no workers of their own.
   const own = config.adapter?.serverTarget !== 'browser'
+  // A program in front of it gives out fresh copies of its answers.
+  const front = own && config.backend.runtime === 'duoryn'
   const { imports, arg } = builtinsEntry(use, config.idempotency?.ttl)
   return {
-    imports: own ? [...imports, JOIN_WORKERS] : imports,
-    arg: own ? `, workers: joinWorkers${arg}` : arg,
+    imports: own ? [...imports, JOIN_WORKERS, ...(front ? [USE_SHELF] : [])] : imports,
+    arg: own ? `, workers: joinWorkers${front ? ', shelf: useShelf' : ''}${arg}` : arg,
     compressor: `/** The compression() plugin's code, for the production server. */\n${own && use.compression ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
   }
 }

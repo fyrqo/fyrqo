@@ -946,6 +946,9 @@ These can't be changed, and this is why.
 | `DUORYN_BEGUN` | `"begun"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_GIVEN` | `"given"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_COPIES` | `"copies"` | a folder that the server and its program know, and nobody else sees |
+| `DUORYN_SHELF` | `"shelf"` | As `DUORYN_COPIES`. |
+| `DUORYN_SHELVED` | `"shelved"` | As `DUORYN_COPIES`. |
+| `DUORYN_SHELF_KEY` | `200` | a file system takes no longer names. The JavaScript answers a longer address |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
 | `DUORYN_FILES_PART` | `64` | Bounds memory only. The files that do not fit are sent from the disk. |

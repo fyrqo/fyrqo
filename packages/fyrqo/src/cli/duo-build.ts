@@ -153,10 +153,12 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
 /** What of the app would stay JavaScript beside a server in Duoryn, one line for each. */
 export async function staysInDuoryn(
   config: ResolvedConfig,
-  { serverEntry, ...given }: DevBundle,
+  { serverEntry, options, ...given }: DevBundle,
 ): Promise<string[]> {
   const { parts, around, stays, prerendered } = await duorynParts(config, serverEntry, {
     ...given,
+    // A server that is built keeps copies (`revalidate`), and development keeps none.
+    options: { ...options, dev: false },
     serveOptions: config.server,
   })
   const { checkDuoServer } = await import('./duo-server.ts')

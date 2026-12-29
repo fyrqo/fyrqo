@@ -109,6 +109,11 @@ export const DUORYN_BEGUN = 'begun'
 export const DUORYN_GIVEN = 'given'
 /** The folder beside the sockets with the compressed copies of files, which the process that made them puts there. */
 export const DUORYN_COPIES = 'copies'
+/** The folder beside the sockets with the fresh copies of routes with `revalidate`, and the file with the routes that have some. */
+export const DUORYN_SHELF = 'shelf'
+export const DUORYN_SHELVED = 'shelved'
+/** The longest address of a copy there, in bytes: it is the name of its file. */
+export const DUORYN_SHELF_KEY = 200
 /** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
 export const DUORYN_FILE_KEPT = 65_536
 export const DUORYN_FILES_PART = 64

@@ -63,6 +63,7 @@ import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
+import { clearShelf, duorynShelf } from './duoryn-shelf.ts'
 import { frontTelemetry } from './duoryn-traces.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
@@ -196,6 +197,11 @@ class Program implements InFront {
   /** Where it answers, when that is a socket. */
   get socket(): string {
     return this.address.kind === 'unix' ? this.address.path : ''
+  }
+
+  /** What the worker let the program give out goes with it: nobody else would take it back. */
+  lost(): void {
+    clearShelf(this.folder)
   }
 
   /** Says that `init` of the app has run. */
@@ -332,6 +338,7 @@ export async function serveDuoryn(
     const folder = dirname(path)
     tellBegun(app, join(folder, DUORYN_BEGUN))
     tellGiven(folder)
+    app.shelf?.(duorynShelf(folder))
     const { compress } = opts
     const copies = join(folder, DUORYN_COPIES)
     const packs = compress && {

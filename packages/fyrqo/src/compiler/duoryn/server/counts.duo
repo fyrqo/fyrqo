@@ -12,6 +12,8 @@ private const RUNNING = DUORYN_COUNTS + 2
 private const FASTEST = DUORYN_COUNTS + 3
 /// The bounds that fit there.
 private const DUORYN_COUNT_BOUNDS = 500
+/// Copies of routes with `revalidate` that were answered.
+private const HITS = FASTEST + DUORYN_COUNT_BOUNDS
 /// An answer and its count: two numbers each.
 private const ANSWERS = DUORYN_COUNTS + 512
 private const METHODS: List<Text> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "OTHER"]
@@ -20,6 +22,9 @@ private const METHODS: List<Text> = ["GET", "HEAD", "POST", "PUT", "PATCH", "DEL
 fn openCounts() uses workspace { shareWork(DUORYN_COUNTS, 512 + 2 * DUORYN_COUNT_PLACES) }
 
 fn countRunning(by: Int) uses workspace { let _now = workAdd(RUNNING, by) }
+
+/// Counts a copy of a route with `revalidate`.
+fn countHit() uses workspace { let _hits = workAdd(HITS, 1) }
 
 /// Counts an answer. `bounds`: nanoseconds, the shortest first. `route`: its number and one more, or 0.
 fn countAnswer(bounds: List<Int>, route: Int, method: Text, status: Int, nanos: Int) uses workspace {
@@ -58,6 +63,7 @@ private fn countsText(bounds: List<Int>, patterns: List<Text>, asks: Int) -> Tex
         all += workGet(FASTEST + i)
         out += number("bucket " + intText(i), intText(all))
     }
+    if workGet(HITS) > 0 { out += number("isr HIT", intText(workGet(HITS))) }
     for at in 0..DUORYN_COUNT_PLACES {
         let mark = workGet(ANSWERS + 2 * at) - 1
         if mark < 0 { continue }

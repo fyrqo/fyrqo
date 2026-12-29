@@ -3,6 +3,7 @@ import { ENDPOINT_NEEDS, FORM, SEARCH_OF, type ServerText, text } from '#compile
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { STATE } from './duo-hooks.ts'
+import { type KeptWith, keptCode } from './duo-kept.ts'
 import { PageTexts, pageCode } from './duo-pages.ts'
 import { actionCode, responseCheck, runner, searchCode } from './duo-runner.ts'
 import type { MainParts } from './duo-server.ts'
@@ -85,6 +86,7 @@ export function runnersOf(
     lasts: (name: string) => boolean
     hooks: boolean
     images: boolean
+    kept: KeptWith
   },
   {
     operations,
@@ -92,11 +94,18 @@ export function runnersOf(
     sure,
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
-  const { routes, timeout, uses, lasts, hooks, images } = parts
+  const { routes, timeout, uses, lasts, hooks, images, kept: copies } = parts
   const runners: string[] = []
   const texts = new PageTexts()
   const own = sorted.map((pattern, i) => {
-    const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
+    const { file, page, rules, kept } = routes.find((route) => route.pattern === pattern) ?? {}
+    if (kept) {
+      if (!endpoints.some((e) => e.file === file)) return []
+      const name = `kept_${i}`
+      runners.push(keptCode(name, kept, copies))
+      // Whoever draws the pages of the app answers when there is no copy.
+      return [{ method: 'GET', name, page: true, alone: true }]
+    }
     if (page) {
       const made = endpoints.find((e) => e.file === file && e.method === 'GET')
       if (!made) return []

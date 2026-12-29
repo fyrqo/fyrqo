@@ -68,6 +68,7 @@ import { routeHeaderRules, rulesOf, within } from './rules.ts'
 import { keepInner } from './rust-request.ts'
 import { securityCode } from './security.ts'
 import { type LoadedSession, sessionsCode } from './session.ts'
+import { useShelf } from './shelf.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 import {
@@ -96,6 +97,7 @@ const NO_SUCH_ROUTE = notFound()
 export function createHandler(app: App): Handler {
   return createAppHandler({
     workers: joinWorkers,
+    shelf: useShelf,
     senders: channelSenders,
     ...app,
     builtins: {
@@ -677,6 +679,7 @@ export function createAppHandler(app: App): Handler {
   if (app.channels) respond.closeChannels = () => closeChannels(app.channels ?? {})
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
+  if (app.shelf) respond.shelf = app.shelf
   respond.failed = (error, where, what) => {
     const at = askedOf(app)
     if (at) report(error, at.ctx, where, at.status, what)
