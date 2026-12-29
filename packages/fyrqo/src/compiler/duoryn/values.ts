@@ -237,7 +237,7 @@ function worked(
       return entry(p, value)
     case 'mostOf': {
       const all = p.as(value.of, listOf(NUMBER))
-      return { code: p.js(value.way === 'max' ? 'js_max_of' : 'js_min_of', all), type: NUMBER }
+      return { code: p.js(`js_${value.way}_of`, all), type: NUMBER }
     }
     case 'localText':
       return localText(p, value)

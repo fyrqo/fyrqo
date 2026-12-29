@@ -61,7 +61,7 @@ Not compiled:
 | The `retry` of an `<ErrorBoundary>` as a value |  | `retry` is a function. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a value that is not a function of the app | `const f = o.a; f()` | `f` can't be called here. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a function without a name | `(() => 1)()` | This call is not portable: give the function a name, `const f = () => …`, and call `f()`. |
-| An assignment used as a value | `let a = 0; const b = [(a = 1)]` | Assignments are only portable as statements (`x = y;`, `x++;`). |
+| An assignment as a value, when the expression reads the variable elsewhere too or the function does not own it | `let a = 0; const b = [a, (a = 1)]` | An assignment is only portable as a value when nothing beside it in the expression reads the variable, and the variable is one of the function: make it a statement (`x = y;`, `x++;`). |
 | The comma operator | `const a = (n, 2)` | Comma expressions are not portable. |
 | `import.meta` | `const here = [import.meta]` | `import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines. |
 | BigInt | `const big = 1n` | BigInt is not portable. |

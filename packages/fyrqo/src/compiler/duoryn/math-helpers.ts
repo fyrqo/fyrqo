@@ -15,6 +15,30 @@ export const MATH_HELPERS = {
     uses,
   },
   js_cos: ofOne('js_cos', 'cos'),
+  /** As the engines do it: no square is too large for a number, and what a sum loses is added again. */
+  js_hypot_of: {
+    code: `private fn js_hypot_of(_all: List<Float>) -> Float {
+    var _most = 0.0
+    var _none = false
+    for _one in _all {
+        let _size = abs(_one)
+        if _size != _size { _none = true } else if _size > _most { _most = _size }
+    }
+    if _most == 1.0 / 0.0 { return _most }
+    if _none { return 0.0 / 0.0 }
+    if _most == 0.0 { return 0.0 }
+    var _sum = 0.0
+    var _lost = 0.0
+    for _one in _all {
+        let _part = _one / _most
+        let _adds = _part * _part - _lost
+        let _next = _sum + _adds
+        _lost = (_next - _sum) - _adds
+        _sum = _next
+    }
+    return sqrt(_sum) * _most
+}`,
+  },
   js_exp: ofOne('js_exp', 'exp'),
   js_log: ofOne('js_log', 'ln'),
   js_log10: ofOne('js_log10', 'log10'),

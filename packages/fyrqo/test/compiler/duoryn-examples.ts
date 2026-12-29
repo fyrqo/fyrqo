@@ -203,7 +203,47 @@ export function square(n: number): number { let i = 0; while (true) { i++; if (i
 export function passing(xs: number[]): number[] { let out: number[] = []; let i = 0; while (i < xs.length) { const x = xs[i] ?? 0; i++; switch (x) { case 1: continue; case 2: break; default: out = [...out, x] } if (x === 7) break } return out }
 export function kinds(xs: number[]): string[] { return xs.map((x) => { switch (x) { case 1: return 'one'; case 2: case 3: { const t = 'few'; return t + x } case 5: break; default: if (x > 50) return 'many' } const t = x * 2; if (t > 20) { if (t > 40) return 'big' } return \`r\${t}\` }) }
 export function sizes(xs: Thing[]): (number | null)[] { return xs.map(({ name, ok }) => { switch (name.length) { default: return ok ? 1 : null; case 0: return 0; case 1: { switch (ok) { case true: return 10 } return 11 } } }) }
-export function waves(x: number): string[] { return [Math.sin(x), Math.cos(x), Math.tan(x), Math.atan(x), Math.atan2(x, -2), Math.asin(x / 9), Math.acos(x / 9), Math.exp(x), Math.log(x), Math.log2(x), Math.log10(x)].map((n) => n.toFixed(9)) }
+export function waves(x: number): string[] { const xs = [x, 3, -4]; return [Math.hypot(...xs), Math.hypot(x, 4), Math.hypot(), Math.sin(x), Math.cos(x), Math.tan(x), Math.atan(x), Math.atan2(x, -2), Math.asin(x / 9), Math.acos(x / 9), Math.exp(x), Math.log(x), Math.log2(x), Math.log10(x)].map((n) => n.toFixed(9)) }
+export function dust(count: number): string[] {
+  let seed = 8572
+  function rand() { return (seed = (seed * 16807) % 2147483647) / 2147483647 }
+  const out = ['', '', '']
+  for (let n = 0; n < count; n++) { const a = rand() * 6, r = rand() * rand(); out[n % 3] += 'M' + Math.round(a) + ' ' + Math.round(r * 9) }
+  return out
+}
+export function untilLarge(xs: number[]): number[] {
+  let i = 0
+  const next = (): number | null => (i < xs.length ? (xs[i++] ?? null) : null)
+  const out: number[] = []
+  let x: number | null
+  while ((x = next()) !== null && x < 50) out.push(x)
+  return out
+}
+export function setsInside(a: string | null, n: number): string {
+  let id = n
+  let t: string | null = a
+  let k = 0
+  const first = id++
+  const second = ++id
+  const text = (t ??= 'none') + '!'
+  const twice = [(k += 2), n]
+  const minus = -(k = n)
+  let on = n > 1
+  const and = (on &&= n > 2) ? 'big' : 'small'
+  let c = 0, d = 0
+  c = d = n + 1
+  return \`\${first} \${second} \${id--} \${text} \${twice.join()} \${minus} \${and} \${k} \${c} \${d} \${t}\`
+}
+export function writtenInPlace(xs: number[], n: number): string {
+  let out = ''
+  let count = 0
+  const add = (t: string, times = 1) => { if (t === '') return; out += t.repeat(times); count++ }
+  function label(x: number) { if (x > 2) return 'big'; return x > 1 ? 'mid' : 'small' }
+  for (const x of xs) add(label(x), x > 3 ? 2 : 1)
+  add('')
+  add('end')
+  return out + count + label(n)
+}
 export function turns(xs: number[]): string { let t = ''; xs.forEach((x, i) => { if (x < 0) return; if (x === 5) { t += 'five'; return } t += \`\${i}:\${x},\` }); return t }
 export function lastOk(xs: Thing[]): string | null { let last: string | null = null; xs.forEach((x) => { if (x.ok) last = x.name }); return last }
 export function added(xs: number[]): number { let n = 0; xs.forEach((x) => { n += above(x) }); return n }
@@ -483,6 +523,19 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [[1, 2, 3].map((id) => ({ id, name: id > 1 ? 'x' : '', tags: [], ok: id > 2 }))],
   ],
   waves: [[0], [1], [-2.5], [9], [10], [1000], [1e300]],
+  dust: [[0], [1], [7]],
+  untilLarge: [[[]], [[1, 2, 60, 3]], [[1, 2]]],
+  setsInside: [
+    [null, 1],
+    ['a', 2],
+    ['', 3],
+    ['b', -1.5],
+  ],
+  writtenInPlace: [
+    [[], 1],
+    [[1, 2, 3, 4], 2],
+    [[9], 3],
+  ],
   turns: SOME,
   lastOk: [[THINGS], [[]]],
   added: SOME,

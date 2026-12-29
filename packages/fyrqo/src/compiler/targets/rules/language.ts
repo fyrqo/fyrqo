@@ -165,9 +165,10 @@ export const LANGUAGE = {
       'This call is not portable: give the function a name, `const f = () => …`, and call `f()`.',
   ),
   assignmentValue: refused(
-    'an assignment used as a value',
-    'let a = 0; const b = [(a = 1)]',
-    () => 'Assignments are only portable as statements (`x = y;`, `x++;`).',
+    'an assignment as a value, when the expression reads the variable elsewhere too or the function does not own it',
+    'let a = 0; const b = [a, (a = 1)]',
+    () =>
+      'An assignment is only portable as a value when nothing beside it in the expression reads the variable, and the variable is one of the function: make it a statement (`x = y;`, `x++;`).',
   ),
   comma: refused(
     'the comma operator',

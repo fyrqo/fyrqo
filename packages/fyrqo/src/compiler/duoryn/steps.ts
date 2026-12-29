@@ -100,7 +100,8 @@ function statement(p: Printer, step: Step): string[] {
     case 'let':
       return declared(p, step)
     case 'keep': {
-      const value = p.value(step.value)
+      const says = step.says === undefined ? undefined : p.around.types.at(step.says)
+      const value = p.value(step.value, says)
       const name = p.fresh('part')
       p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
       return [`let ${name} = ${value.whole ?? value.code}`]
@@ -366,6 +367,9 @@ function declared(
   }
   if (value.op !== 'caught') p.typed(says, at)
   const word = changes ? 'var' : 'let'
+  // `let row: Row | null`: TypeScript lets nobody read it before it has a value.
+  if (value.op === 'undefined' && missing(says) === 'null')
+    return declared(p, { op: 'let', place, changes, value: { op: 'null' }, at })
   if (value.op === 'undefined' && !missing(says)) {
     const code = unset(p, says)
     return [`${word} ${p.declare(place.name, says)} = ${code}`]
@@ -621,8 +625,10 @@ interface Tail {
 }
 
 /** A function's body where it stands. Each `return` has to be the last thing on its way, as Duoryn has blocks for. */
-export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type): Code {
-  const tail = p.scoped(() => tailOf(p, label, steps, want))
+export function bodyValue(p: Printer, { label, steps, says }: Of<'body'>, want?: Type): Code {
+  const fn = says === undefined ? undefined : p.around.types.at(says)
+  const like = fn?.is === 'function' ? fn.gives : want
+  const tail = p.scoped(() => tailOf(p, label, steps, like))
   const type = typesOf(p, tail)
   const lines = tailCode(p, tail, type)
   const code = p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING)

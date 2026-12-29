@@ -41,6 +41,7 @@ import type { Refusal } from '../targets/rule.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/language.ts'
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
+import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
 import {
   collectionCall,
@@ -70,6 +71,7 @@ import {
 } from './given.ts'
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
+import { changesAround, Inlines, type Inner } from './inlined.ts'
 import { isFresh, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
 import { ENTERING, GROWING, GROWS, listsAlone, ORDERS, orderedAlone } from './lists-alone.ts'
@@ -235,6 +237,8 @@ export type Binding =
       node: Node
       /** For a target with types: its value for code that runs on the server. */
       use?: ((from: Node) => Value) | undefined
+      /** Where it stands, when its code is written where it is called: see `inlined.ts`. */
+      inner?: Inner | undefined
     }
   /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
   | { kind: 'npm'; source: string; whole?: true }
@@ -481,6 +485,12 @@ export class Emitter {
   private tries = 0
   /** The declarators whose text a loop adds to: see `growing.ts`. */
   private grows = new Set<AnyNode>()
+  /** The statements of the block that is written now. */
+  private standing: readonly Node[] = []
+  /** The calls of functions in this one that are written where they are called. */
+  private readonly inlines = new Inlines(this)
+  /** What is worked out together with an assignment or a call in an expression: see `assigned.ts`. */
+  readonly beside = new Map<AnyNode, readonly AnyNode[]>()
   /** The declarators whose list nobody else has while it grows. */
   private alone = new Set<AnyNode>()
   /** The calls that order such a list, of which nothing but what they give is seen after. */
@@ -852,7 +862,10 @@ export class Emitter {
         return this.ctx.ran ? functionValue(this, e, scope) : this.fail(e, LANGUAGE.functionValue())
       case 'AssignmentExpression':
       case 'UpdateExpression':
-        return this.fail(e, LANGUAGE.assignmentValue())
+        // An answer in a variable is a value of another kind.
+        if (this.leaving?.has(unwrapTs(e.left ?? e.argument).name))
+          this.fail(e, LANGUAGE.assignmentValue())
+        return assigned(this, e, scope) ?? this.fail(e, LANGUAGE.assignmentValue())
       case 'SequenceExpression':
         return this.fail(e, LANGUAGE.comma())
       case 'ClassExpression':
@@ -1069,7 +1082,7 @@ export class Emitter {
     return { op: 'item', of: value, known, index, items, at: e.property.start }
   }
 
-  private args(e: Node, scope: Scope): Value[] {
+  args(e: Node, scope: Scope): Value[] {
     return e.arguments.map((a: Node) => {
       if (a.type === 'SpreadElement') this.fail(a, LANGUAGE.spreadArguments())
       return this.value(a, scope)
@@ -1123,7 +1136,7 @@ export class Emitter {
     const callee = unwrapTs(e.callee)
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
     // that is not a string or an array has no Rust equivalent to look for.
-    const applied = this.ctx.ran && this.applied(e, callee, scope)
+    const applied = this.inlines.call(e, scope) ?? (this.ctx.ran && this.applied(e, callee, scope))
     if (applied) return applied
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
     const part =
@@ -1266,10 +1279,11 @@ export class Emitter {
   /** `Math.max(a, b)`, `JSON.parse(text)`, `console.log(…)`: a function of a global object. */
   private staticCall(obj: string, method: string, e: Node, scope: Scope): Value | undefined {
     const global = `${obj}.${method}`
-    const isMost = global === 'Math.max' || global === 'Math.min'
-    if (isMost && this.ctx.typed && e.arguments.some((a: Node) => a.type === 'SpreadElement')) {
+    const way = this.ctx.typed && obj === 'Math' && operatorIn(['max', 'min', 'hypot'], method)
+    const spreads = e.arguments.some((a: Node) => a.type === 'SpreadElement')
+    if (way && (way === 'hypot' || spreads)) {
       const all = this.array({ ...e, type: 'ArrayExpression', elements: e.arguments }, scope)
-      return { op: 'mostOf', way: global === 'Math.max' ? 'max' : 'min', of: all, at: e.start }
+      return { op: 'mostOf', way, of: all, at: e.start }
     }
     if (global === 'crypto.randomUUID' && this.ctx.typed) {
       this.arity(e, 0, `${global}()`)
@@ -1863,6 +1877,17 @@ export class Emitter {
     for (const declarator of growing(stmts)) this.grows.add(declarator)
     if (this.ctx.typed) for (const declarator of listsAlone(stmts)) this.alone.add(declarator)
     if (this.ctx.typed) for (const call of orderedAlone(stmts)) this.ordered.add(call)
+    besideIn(stmts, this.beside)
+    const around = this.standing
+    this.standing = stmts
+    try {
+      return this.written(stmts, scope)
+    } finally {
+      this.standing = around
+    }
+  }
+
+  private written(stmts: Node[], scope: Scope): Step[] {
     if (!this.ctx.ran) return stmts.flatMap((s) => this.stmt(s, scope))
     const body = new Body(stmts)
     // A `function` is there before the statements around it run.
@@ -1973,7 +1998,13 @@ export class Emitter {
   /** A function in this one, which is made where it stands when code of the server uses it. */
   private local(node: Node, id: Node, own: number, body: Body, scope: Scope): void {
     const use = localFunction(this, { node, id, name: ident(id.name), own }, body, scope)
-    scope.set(id.name, { kind: 'closure', node, use })
+    // One that changes nothing around it is a function there as well.
+    const inner = changesAround(node).length > 0 ? this.innerOf(node, scope) : undefined
+    scope.set(id.name, { kind: 'closure', node, use, inner })
+  }
+
+  private innerOf(node: Node, scope: Scope): Inner {
+    return { node, scope, block: this.standing }
   }
 
   /** Declares a text that a loop adds to: see `growing.ts`. */
@@ -2050,8 +2081,7 @@ export class Emitter {
     if (name !== undefined && isFn(init)) {
       if (this.within) this.local(init, d.id, this.within.at, this.within, scope)
       if (this.within) return []
-      // A local function: fine as long as only dropped positions (event handlers) use it.
-      scope.set(name, { kind: 'closure', node: init })
+      scope.set(name, { kind: 'closure', node: init, inner: this.innerOf(init, scope) })
       return []
     }
     if (name !== undefined && kind === 'const' && this.ctx.ran && isTool(init, scope)) {
@@ -2165,7 +2195,8 @@ export class Emitter {
         return this.throwStmt(s, scope)
       case 'FunctionDeclaration':
         // It is there already in a target that has functions in others.
-        if (!this.within) scope.set(s.id.name, { kind: 'closure', node: s })
+        if (!this.within)
+          scope.set(s.id.name, { kind: 'closure', node: s, inner: this.innerOf(s, scope) })
         return NOTHING
       case 'EmptyStatement':
       case 'TSTypeAliasDeclaration':
@@ -2390,6 +2421,12 @@ export class Emitter {
     } finally {
       this.fn.ret.pop()
     }
+  }
+
+  /** The variable of the function that an assignment changes. */
+  changed(target: Node, scope: Scope): Place | undefined {
+    const b = target.type === 'Identifier' ? scope.get(target.name) : undefined
+    return b?.kind === 'value' && b.mutable && b.at.is !== 'text' ? b.at : undefined
   }
 
   /** What of an object that nobody else has yet an assignment or a call changes. */

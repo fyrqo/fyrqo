@@ -261,8 +261,9 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 
 - Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type.
 - Tuples, objects used as tables (`Record<string, Row>`), `Map` and `Set` with texts or numbers as keys, `Object.entries()`, `Object.fromEntries()`, `Array.from()` and `key in table`.
-- Functions as values: callbacks with a `return` anywhere but in a loop, functions that you hand to a component, and functions inside others, which may call themselves. Type parameters, where each call makes clear what they are.
-- `BigInt` with all of its operators, bit operators on numbers, `**`, `Math.max(...list)`, `Number.isFinite()` and the like. `Math.sin()`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2` and `log10` are exact but for the last digit or two, in which Bun and Node differ from each other too.
+- Functions as values: callbacks with a `return` anywhere but in a loop, functions that you hand to a component, and functions inside others, which may call themselves or change a variable around them, but not both. Type parameters, where each call makes clear what they are.
+- Assignments that give a value, `while ((row = next()) !== null)` or `return (seed = step(seed))`, where nothing beside them in the expression reads the variable.
+- `BigInt` with all of its operators, bit operators on numbers, `**`, `Math.max(...list)`, `Number.isFinite()` and the like. `Math.sin()`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `log10` and `hypot` are exact but for the last digit or two, in which Bun and Node differ from each other too.
 - Dates in UTC: `new Date(value)`, `Date.now()`, `toISOString()` and the methods with `UTC` in their name. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DisplayNames`, `toLocaleString()` and `fyrqo/fmt` with options that stand in the code, in each language that Bun has. The build works out what they need.
 - Regular expressions, with the same limits as [in Rust](/docs/rust-backend#portable-ts).
 - `value as Type` and `value!`. The program checks that they are true. When they are not, the JavaScript answers.

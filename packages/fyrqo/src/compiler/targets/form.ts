@@ -148,8 +148,11 @@ export type Value =
       start: Value | undefined
       at: number
     }
-  /** The value of a function's body, run where it stands: each `return` in it leaves `label` with a value. */
-  | { op: 'body'; label: string; steps: readonly Step[] }
+  /**
+   * The value of a function's body, run where it stands: each `return` in it leaves `label` with a value. `says`: where
+   * the function has its name, whose type tells what `null` or `[]` in it is.
+   */
+  | { op: 'body'; label: string; steps: readonly Step[]; says?: number }
   /** `Math.floor(x)`, `String(x)`, `Math.PI`: see `builtins.ts`. `known`: of the first argument. */
   | {
       op: 'builtin'
@@ -225,7 +228,7 @@ export type Value =
   /** `map.get(key)`, `map.has(key)` and `set.has(key)`, and those of `url.searchParams`, with `getAll(key)` */
   | { op: 'entry'; way: 'get' | 'has' | 'getAll'; of: Value; key: Value; at: number }
   /** `Math.max(...list)` */
-  | { op: 'mostOf'; way: 'max' | 'min'; of: Value; at: number }
+  | { op: 'mostOf'; way: 'max' | 'min' | 'hypot'; of: Value; at: number }
   /** `value.toLocaleString('en', { … })`: `number` and `date` say how one and the other are written. */
   | {
       op: 'localText'
@@ -602,8 +605,8 @@ export type Step =
       /** In the browser it is a function that gives the value: a row of `<For key>`. */
       accessor?: true
     }
-  /** A new helper variable. */
-  | { op: 'keep'; name: string; value: Value }
+  /** A new helper variable. `says`: a name whose type tells what `null` or `[]` is. */
+  | { op: 'keep'; name: string; value: Value; says?: number }
   /** What one statement or pattern comes to: nothing at all for one that only the compiler needs. */
   | { op: 'group'; steps: readonly Step[] }
   /** Without an `operator`, `place = value`. */

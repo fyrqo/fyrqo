@@ -266,13 +266,29 @@ test('a function that is a value has copies of what it reads, and only works som
     get('const f = (g: () => number) => g() + 1; return json(f(() => 2))'),
     get('const f = (n: number): number => n ? f(n - 1) : 0; return json(f(2))'),
     get('const f = () => m + 1; const m = 2; return json(f())'),
+    // One that changes a variable is written where it is called.
+    get('let n = 1; const f = () => { n++ }; f(); return json(n)'),
+    get('let n = 1; const f = (by = 2) => (n += by); return json([f(), f(3)])'),
   ]
   const good = await made(fine)
   expect(good.stays).toEqual([])
   expect(good.endpoints).toHaveLength(fine.length)
   const bad: [string, RegExp][] = [
     [get('let n = 1; const f = () => n; n = 2; return json(f())'), /`n` changes after this/],
-    [get('let n = 1; const f = () => { n++ }; f(); return json(n)'), /`n` changes after this/],
+    [
+      get('let n = 1; const f = (x: number) => { n += x }; [1].map(f); return json(n)'),
+      /`n` changes after this/,
+    ],
+    [
+      get('let n = 1; const f = () => (n += 1); return json(n + f())'),
+      /reads the variable elsewhere/,
+    ],
+    [
+      get(
+        'let n = 9; const f = (): number => { n--; const m: number = f(); return m }; return json(f())',
+      ),
+      /calling a value that is not a function/,
+    ],
     [
       get('const all: number[] = []; const f = () => all.length; all.push(1); return json(f())'),
       /`all.push\(\)` changes the list/,
