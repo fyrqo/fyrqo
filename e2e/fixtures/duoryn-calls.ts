@@ -69,7 +69,7 @@ export const GET: EndpointHandler = () => {
     "import type { User } from '../../../lib/user'\n",
   ),
   'src/routes/out/mixed/+server.ts': asking(
-    "const [length, answer, words] = await Promise.all([sizeOf(path), fetch(base + path), Promise.all(['a', path].map((word) => upper(word)))])\n  const sizes = await Promise.all(words.map(async (word, i) => {\n    const size = await sizeOf(word)\n    return size + i\n  }))\n  const same = await Promise.all(words.map((word) => sizeOf(word)))\n  return json({ length, status: answer.status, words, sizes, same })",
+    "const [length, answer, words] = await Promise.all([sizeOf(path), fetch(base + path), Promise.all(['a', path].map((word) => upper(word)))])\n  const sizes = await Promise.all(words.map(async (word, i) => {\n    const size = await sizeOf(word)\n    return size + i\n  }))\n  const same = await Promise.all(words.map(sizeOf))\n  return json({ length, status: answer.status, words, sizes, same })",
     'const sizeOf = async (text: string) => text.length\nconst upper = async (text: string) => text.toUpperCase()\n',
   ),
   'src/routes/out/each/+server.ts': asking(

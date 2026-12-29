@@ -100,13 +100,15 @@ export function namedCallback(
   node: Node,
   { method, given, scope }: { method: string; given: readonly Value[]; scope: Scope },
 ): Value | undefined {
-  const e: Node = unwrapTs(node)
+  // `Promise.all(ids.map(load))` waits for what each call gives.
+  const isWaited = node.type === 'AwaitExpression'
+  const e: Node = unwrapTs(isWaited ? node.argument : node)
   const at = e.start
   const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
   const make = !b && operatorIn(['String', 'Number', 'Boolean'], e.name)
   if (make) return { op: 'builtin', name: make, args: given.slice(0, 1), known: undefined, at }
   if (b?.kind === 'fn')
-    return b.async || b.params > given.length
+    return (b.async && !isWaited) || b.params > given.length
       ? undefined
       : called(em, b, given.slice(0, b.params), at)
   if (!b && e.type !== 'MemberExpression') return undefined

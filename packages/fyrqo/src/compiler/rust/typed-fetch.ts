@@ -9,6 +9,7 @@ import type { Received, SentHeader, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { isFetchCall, isResponse } from './fetch.ts'
+import { isFn } from './nodes.ts'
 import { literalOf } from './options.ts'
 import { behindContext } from './request.ts'
 import { FETCH } from './rules/fetch.ts'
@@ -183,7 +184,7 @@ export function together(em: CallEmitter, call: Node, scope: Scope): Value {
     const isMap = of.type === 'CallExpression' && unwrapTs(of.callee).property?.name === 'map'
     const back: Node | undefined = isMap && of.arguments[0] ? unwrapTs(of.arguments[0]) : undefined
     if (!back) return em.fail(call, FETCH.allList())
-    if (!/^(Arrow)?FunctionExpression$/.test(back.type)) return of
+    if (!isFn(back)) return { ...of, arguments: [awaited(back)] }
     const body = back.body.type === 'BlockStatement' ? back.body : awaited(back.body)
     return { ...of, arguments: [{ ...back, async: false, body }] }
   }
