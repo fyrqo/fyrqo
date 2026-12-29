@@ -127,6 +127,10 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
       '"\\u0005307 "',
       'js_uri(',
     ],
+    'an island whose child may be nothing': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
+      '= "null"',
+    ],
   }
   const made = await pages(Object.values(forms).map(([source]) => source))
   for (const [i, [name, [, ...has]]] of Object.entries(forms).entries()) {
@@ -137,9 +141,9 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
 
 test('a page that needs more stays JavaScript, with the line and the reason', async () => {
   const forms: Record<string, [source: string, why: RegExp]> = {
-    'an island whose child may be nothing': [
-      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
-      /^3: An island with children that may be nothing has no Duoryn form yet/,
+    'an island whose child is a component that may draw nothing': [
+      `${COUNT}const Half = ({ on }: { on: boolean }) => on ? <b>1</b> : null\nexport default ({ url }: { url: URL }) => <Count of={1}><Half on={url.search === ''} /></Count>`,
+      /^4: An island with children that may be nothing has no Duoryn form yet/,
     ],
     'an island whose start is worked out': [
       `${COUNT}export default ({ url }: { url: URL }) => <Count of={1} client:load={url.search === ''} />`,

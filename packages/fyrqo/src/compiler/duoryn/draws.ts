@@ -20,6 +20,8 @@ export function draws(
   // Several children are a list, which is something even when each of them is nothing.
   if (value.op === 'list') return value.items.length > 1
   if (value.op === 'markup' || value.op === 'island') return true
+  if (value.op === 'choice')
+    return draws(value.then, find, around) && draws(value.otherwise, find, around)
   if (value.op !== 'component' || around.includes(value.to)) return false
   const does = find(value.to)?.body.does
   if (!does) return false

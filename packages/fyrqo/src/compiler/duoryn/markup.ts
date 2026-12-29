@@ -11,6 +11,7 @@ import {
   FLAG,
   JSON_TEXT,
   MARKUP,
+  maybe,
   missing,
   PART,
   present,
@@ -20,6 +21,7 @@ import {
 } from '../targets/types.ts'
 import { type Code, unread } from './code.ts'
 import { rowsWritten } from './each.ts'
+import { type Children, islandChildren } from './island-children.ts'
 import { json, jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -292,7 +294,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
 }
 
 /** `if test`, without the sides that write nothing. */
-function either(test: string, yes: readonly string[], no: readonly string[]): string[] {
+export function either(test: string, yes: readonly string[], no: readonly string[]): string[] {
   if (yes.length) return [`if ${test} ${braces(yes)}${no.length ? ` else ${braces(no)}` : ''}`]
   return no.length ? [`if !${test} ${braces(no)}`] : unread(test)
 }
@@ -562,17 +564,6 @@ export function image(p: Printer, { to, src, props, at }: Of<'image'>): Code {
   })
 }
 
-/** The children of an island between the marks that the browser, which has no code of them, finds them by. */
-const marked = (children: Value, at: number): Value => ({
-  op: 'markup',
-  pieces: [
-    { is: 'html', html: '<!--{-->' },
-    { is: 'inside', value: children },
-    { is: 'html', html: '<!--}-->' },
-  ],
-  at,
-})
-
 /** A component that the browser brings to life, in the element that has its code and its properties. */
 export function island(p: Printer, value: Of<'island'>): Code {
   const { to, name, file, strategy, at } = value
@@ -582,32 +573,35 @@ export function island(p: Printer, value: Of<'island'>): Code {
   return p.scoped(() => {
     const before: string[] = []
     const shown: [string, Code][] = []
-    let children = false
+    let children: Children | undefined
     // The component and the JSON both have each value, which is made once.
     const fields = value.props.map((field): Field => {
       if (typeof field.name !== 'string') return p.refuse(DUORYN.computedField(), at)
-      const isChildren = field.name === 'children'
-      if (isChildren && !p.around.draws(field.value))
-        p.refuse(DUORYN.pagePart('An island with children that may be nothing'), at)
-      children ||= isChildren
-      const code = p.value(
-        isChildren ? marked(field.value, at) : field.value,
-        type?.fields.get(field.name),
-      )
       const kept = p.fresh('prop')
+      if (field.name === 'children') {
+        children = islandChildren(p, field.value, kept, at)
+        before.push(...children.lines)
+        p.hold(kept, children.code)
+        return { name: field.name, value: held(kept) }
+      }
+      const code = p.value(field.value, type?.fields.get(field.name))
       before.push(p.bound(kept, code))
       const own = { ...code, code: kept, whole: undefined }
       p.hold(kept, own)
       // JSON has nothing for a function, and the browser makes its own.
-      if (!isChildren && present(own.type).is !== 'function') shown.push([field.name, own])
+      if (present(own.type).is !== 'function') shown.push([field.name, own])
       return { name: field.name, value: held(kept) }
     })
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
     const drawn = asMarkup(p, component(p, { op: 'component', to, props, at }))
     const [html, kids] = [p.fresh('drawn'), p.fresh('kids')]
     before.push(`let ${html} = ${later(p, drawn)}`)
-    if (children) before.push(`let ${kids} = islandChildren(${html})`)
-    const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
+    const gone = children?.gone
+    if (children) before.push(`let ${kids} = islandChildren(${html}${gone ? `, ${gone}` : ', ""'})`)
+    // One that is not there at all has no field.
+    const last: Code = gone
+      ? { code: `childrenField(${kids})`, type: maybe(JSON_TEXT, 'undefined'), made: true }
+      : { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
     const close = strategy === 'visible' ? '' : ` data-s="${strategy}"`
     const parts = [literal(p, opening(url, name)), p.js('js_html', data), ...closing(p, url)]

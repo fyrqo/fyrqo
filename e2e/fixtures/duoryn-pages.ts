@@ -337,6 +337,29 @@ export default ({ url }: { url: URL }) => {
     </main>
   )
 }\n`,
+  'src/routes/islands/maybe/+page.tsx': `import { Fold, Twice } from '../../../components/Fold.tsx'
+export default ({ url }: { url: URL }) => {
+  const q = url.searchParams.get('q') ?? ''
+  const open = url.searchParams.has('open')
+  const names = (url.searchParams.get('names') ?? '').split(',').filter((name) => name !== '')
+  const user = open ? { name: q } : undefined
+  return (
+    <main>
+      <Fold title="flag">{open && <b>{q}</b>}</Fold>
+      <Fold title="text">{q && <b>{q}</b>}</Fold>
+      <Fold title="object">{user && <b>{user.name}</b>}</Fold>
+      <Fold title="null">{open ? <b>1</b> : null}</Fold>
+      <Fold title="undefined">{open ? undefined : <i>{q}</i>}</Fold>
+      <Fold title="deep">{open ? (q !== '' && <b>{q}</b>) : <i>no</i>}</Fold>
+      <Fold title="either">{open ? <b>1</b> : <i>2</i>}</Fold>
+      <Fold title="two">{open && q !== '' && <b>{q}</b>}</Fold>
+      <Fold title="rows">{names.map((name) => <li>{name}</li>)}</Fold>
+      <Fold title="same" client:load>{open && <>same</>}</Fold>
+      <Fold title="never">{null}</Fold>
+      <Twice name="flag">{!open && <b>{q}</b>}</Twice>
+    </main>
+  )
+}\n`,
   'src/components/Raw.tsx': `import { signal } from 'fyrqo'
 export function Raw(props: { html: string }) {
   const html = signal(props.html)
@@ -362,7 +385,8 @@ export function Other({ name }: { name: string }) {
 }\n`,
   // These stay JavaScript.
   'src/routes/stays/children/+page.tsx': `import { Fold } from '../../../components/Fold.tsx'
-export default ({ url }: { url: URL }) => <Fold>{url.search === '' ? <b>1</b> : null}</Fold>\n`,
+const Half = ({ on }: { on: boolean }) => on ? <b>1</b> : null
+export default ({ url }: { url: URL }) => <Fold><Half on={url.search === ''} /></Fold>\n`,
   'src/routes/stays/waits/+page.tsx': `import { Suspense } from 'fyrqo'
 const later = async () => 1
 const Late = async () => {
@@ -381,6 +405,7 @@ export const PAGES = [
   '/',
   '/islands/changes',
   '/islands/children',
+  '/islands/maybe',
   '/islands/flow',
   '/islands/later',
   '/islands/load',
@@ -394,7 +419,7 @@ export const PAGES = [
 
 /** Why the others stay. */
 export const PAGES_THAT_STAY = {
-  '/stays/children': /line 2: An island with children that may be nothing has no Duoryn form yet/,
+  '/stays/children': /line 3: An island with children that may be nothing has no Duoryn form yet/,
   '/stays/waits': /line 7: Visitors see the `\+loading` page or the `fallback` of a `<Suspense>`/,
   '/stays/browser': /the browser renders it/,
   '/stays/both': /a page and an endpoint at one address/,
@@ -455,6 +480,10 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/islands/raw?island&html=%3Cfyrqo-island+data-c=%22',
     '/islands/children',
     '/islands/children?shut&q=%3Cb%3E',
+    '/islands/maybe',
+    '/islands/maybe?open',
+    '/islands/maybe?q=%3Cb%3E&names=a',
+    '/islands/maybe?open&q=%C3%A9%E2%98%95&names=a,b,%3Cc%3E',
     '/islands/children?q=%C3%A9%E2%98%95%F0%9F%8E%89',
     '/stays/children',
     '/stays/children?a',
