@@ -7,7 +7,7 @@ import { GROWING } from '../rust/lists-alone.ts'
 import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
 import { OPEN_FORMAT } from '../rust/rules/formats.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
-import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
+import { BODY_READ, FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
 import { STORE_SCOPE } from '../rust/typed-stores.ts'
 import {
@@ -192,6 +192,15 @@ export const DUORYN = {
     'a header that `security.report` compares, or HTML from an endpoint, in an app with it',
     (name: string) =>
       `\`security.report\` compares pages with \`${name}\` set here with what the build knows, which the JavaScript does.`,
+  ),
+  bodyRead: BODY_READ,
+  bodyAgain: refused(
+    'reading the body of a request twice',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const first = await ctx.request.text()\n  return json([first, await ctx.request.text()])\n}",
+    ),
+    () =>
+      'The body can be read once, by the endpoint itself. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
   ),
   fetchForm: FETCH_FORM,
   fetchAnswer: FETCH_ANSWER,

@@ -10,6 +10,29 @@ const ROUTE = "import { route, s } from 'fyrqo/openapi'\nimport { json } from 'f
 
 /** Routes for these tests, all compiled but the two for large bodies. */
 export const BODY_FILES = {
+  'src/routes/api/read/+server.ts': `import { error, type EndpointHandler, json } from 'fyrqo/server'
+interface Order { name: string; price: number; parts?: { id: number }[]; note: string | null }
+export const POST: EndpointHandler = async ({ request, url }) => {
+  if (url.searchParams.has('all')) throw error(400, 'Not all')
+  const { name, price, parts = [], note }: Order = await request.json()
+  if (price < 0) return json({ wrong: 'price' }, { status: 422 })
+  return json({ name, price, count: parts.length, first: parts[0]?.id ?? null, note })
+}
+export const PUT: EndpointHandler = async (ctx) => {
+  const text = await ctx.request.text()
+  return json({ size: text.length, start: text.slice(0, 20), lines: text.split('\\n').length })
+}
+export const PATCH: EndpointHandler = async ({ request }) => json(await request.json())
+export const GET: EndpointHandler = async ({ request }) => json({ is: await request.text() })
+export const DELETE: EndpointHandler = async ({ request }) => {
+  try {
+    const { ids } = (await request.json()) as { ids: string[] }
+    return json(ids.map((id) => id.toUpperCase()))
+  } catch {
+    return json({ wrong: 'no list' }, { status: 400 })
+  }
+}
+`,
   'src/routes/api/goods/+server.ts': `${ROUTE}const Goods = s.object({
   name: s.string().min(1),
   price: s.number(),
@@ -159,6 +182,38 @@ export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolea
         expect(is, name).toEqual(wants)
         expect(is?.status, name).toBe(200)
       }
+    },
+    60_000,
+  )
+
+  test.skipIf(!js)(
+    'an endpoint that reads the body itself gets what JavaScript gets',
+    async () => {
+      const { duo, alone } = both()
+      const good = '{"name":"tea","price":2,"parts":[{"id":4}],"note":null}'
+      const bodies = { ...STRANGE_BODIES, ...HALVES, good, list: '{"ids":["a","é"]}', all: '[1]' }
+      const asked = async (
+        { url }: Server,
+        method: string,
+        body: string | Uint8Array<ArrayBuffer>,
+      ) => {
+        const answer = await fetch(`${url}/api/read`, { method, body: new Blob([body]) })
+        return { status: answer.status, body: await answer.text() }
+      }
+      for (const [name, body] of Object.entries(bodies))
+        for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+          const [is, wants] = await Promise.all([duo, alone].map((s) => asked(s, method, body)))
+          expect(is, `${method} ${name}`).toEqual(wants)
+        }
+      expect(await asked(duo, 'POST', good)).toEqual({
+        status: 200,
+        body: '{"name":"tea","price":2,"count":1,"first":4,"note":null}',
+      })
+      const [is, wants] = await Promise.all(
+        [duo, alone].map(async ({ url }) => (await fetch(`${url}/api/read`)).text()),
+      )
+      expect(is).toBe('{"is":""}')
+      expect(is).toBe(wants)
     },
     60_000,
   )

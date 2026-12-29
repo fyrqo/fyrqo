@@ -1,7 +1,15 @@
 /** What stands at the top of a TypeScript file: its functions and constants, and what it takes from other files. */
 
 import { type Program, parseSync } from 'oxc-parser'
-import { type AnyNode, asNode, asNodes, isNode, isSafeClaim, unwrapTs } from '../ast.ts'
+import {
+  type AnyNode,
+  asNode,
+  asNodes,
+  isNode,
+  isSafeClaim,
+  patternType,
+  unwrapTs,
+} from '../ast.ts'
 import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
 import type { Questions } from '../targets/checker.ts'
@@ -232,6 +240,8 @@ export function questionsOf(
       if (part.type === 'Identifier') names.add(part.start)
       const type = part.type === 'TSAsExpression' ? asNode(part.typeAnnotation) : undefined
       if (type && !isSafeClaim(part)) claims.push(type.start)
+      const says = part.type === 'VariableDeclarator' ? patternType(part) : undefined
+      if (says) claims.push(says.start)
       const name = asNode(part.type === 'JSXOpeningElement' ? part.name : part.callee)
       const isCall = part.type === 'JSXOpeningElement' || part.type === 'CallExpression'
       // What Fyrqo and packages have is never compiled.

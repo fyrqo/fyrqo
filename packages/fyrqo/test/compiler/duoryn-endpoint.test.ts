@@ -78,7 +78,8 @@ export async function POST() { return json({ n: (await primes(9)) + 0 }) }`,
 
 test('what has no form is said, with its place', async () => {
   const wrong = [
-    'export async function GET(ctx: Ctx) { return json(await ctx.request.json()) }',
+    'export async function GET(ctx: Ctx) { return json((await ctx.request.json()).a) }',
+    'export async function GET(ctx: Ctx) { return json([await ctx.request.text(), await ctx.request.text()]) }',
     'export const GET = () => json({ at: 1 }, { status: 204 })',
     "export const GET = () => json({ at: 1 }, { headers: { 'content-length': '3' } })",
     "export const GET = () => json({ at: 1 }, { headers: { a: 'b', A: 'c' } })",

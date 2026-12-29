@@ -29,7 +29,10 @@ export const takenBy = (hooks: boolean, request = 'request'): string =>
   `asked: Asked, ${hooks ? `${STATE}: Passed, ` : ''}${request}: Request`
 
 /** Whether the code asks for the id of its request, for that of its route, or for the host that it was sent to. */
-export const asksFor = (code: string): { id: boolean; route: boolean; site: boolean } => ({
+export const asksFor = (
+  code: string,
+): { id: boolean; route: boolean; site: boolean; body: boolean } => ({
+  body: code.includes('askedBody('),
   id: /\b_ctx\.id\b/.test(code),
   route: /\b_ctx\.route\b/.test(code),
   site: /\basked(Host|Href|Port)\(/.test(code),
@@ -218,7 +221,7 @@ export function calledCode({
   hooks: ServerHooks
   routes: HooksByRoute
   calls: string
-  asks: { id: boolean; route: boolean }
+  asks: { id: boolean; route: boolean; body: boolean }
   ids: readonly string[]
   uses: string
   limit: (hooks: readonly string[]) => string
@@ -226,6 +229,7 @@ export function calledCode({
   const own = [
     ...(asks.id ? [`asked.id = requestId(${text(REQUEST_ID_HEADER)})`] : []),
     ...(asks.route ? ['asked.route = ROUTE_IDS[route]'] : []),
+    ...(asks.body ? ['asked.body = request.body'] : []),
   ]
   const first = own.length ? ['var asked = sent', ...own] : []
   const given = own.length ? 'sent' : 'asked'

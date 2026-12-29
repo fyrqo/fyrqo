@@ -593,10 +593,10 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit }
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit() }
+    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0) }
 }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.

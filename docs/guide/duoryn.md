@@ -243,6 +243,8 @@ An answer is `json()`, [`problem()`](/docs/openapi), `new Response()` with a tex
 
 **Checked input.** A [contract](/docs/openapi#contract-first) and `route()` with schemas compile. An endpoint may show all that was sent, as in `json(body)`. Where a visitor sends fields that the schema does not name, the JavaScript answers that request, as only JavaScript has them. `security`, `deprecated` and `sunset` hold in the program too: a request without the credential gets its 401 from the JavaScript.
 
+**A body without a schema.** `await request.json()` and `await request.text()` have a form in an endpoint, once in each request. Say what the JSON is, as in `const { name }: Order = await request.json()` or `(await request.json()) as Order`. The program checks that it is so. A body that is something else, or no JSON, goes to the JavaScript, which gives the same answer as on Bun. `request.formData()`, and a body that a hook reads, stay JavaScript.
+
 **Addresses.** `url.pathname`, `url.search`, `url.href`, `url.origin`, `url.host`, `url.hostname`, `url.port` and `url.protocol` have a form. The whole `url` and its `searchParams` may be given to your functions and components, as in `<Menu url={props.url} />`. The host is the one of the request. One in an unusual form, such as with capitals or an IPv6 address, goes to the JavaScript.
 
 **Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()` and an async function that calls itself leave the endpoint to the JavaScript.

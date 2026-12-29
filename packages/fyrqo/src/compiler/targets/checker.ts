@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { Expression, TypeNode } from 'typescript/ast'
 import type {
   Checker,
   Program,
@@ -494,10 +495,16 @@ async function answers(
   const claimed = new Map<number, Claimed>()
   for (const at of tree ? claims : []) {
     let node = tree && tokenAt(tree, at)
-    while (node && !(is.isAsExpression(node.parent) && node.parent.type === node))
-      node = node.parent
-    if (!node || !is.isAsExpression(node.parent)) continue
-    const { type, expression } = node.parent
+    let said: { type: TypeNode; from: Expression } | undefined
+    for (; node && !said; node = node.parent) {
+      const { parent } = node
+      if (is.isAsExpression(parent) && parent.type === node)
+        said = { type: parent.type, from: parent.expression }
+      else if (is.isVariableDeclaration(parent) && parent.type === node && parent.initializer)
+        said = { type: parent.type, from: parent.initializer }
+    }
+    if (!said) continue
+    const { type, from: expression } = said
     const says = await checker.getTypeFromTypeNode(type)
     const has = await checker.getNonNullableType(await checker.getTypeAtLocation(expression))
     const only = (await checker.isTypeAssignableTo(has, says))

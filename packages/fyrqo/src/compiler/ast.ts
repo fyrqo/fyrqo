@@ -79,17 +79,12 @@ const nameIn = (node: unknown): unknown => asNode(node)?.name
 
 /**
  * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
- * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives. Whether JSON of another
- * server is what `(await answer.json()) as User` says, the program looks at.
+ * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives.
  */
 export function isSafeClaim(node: Spanned): boolean {
   const type = nameIn(asNode(Reflect.get(node, 'typeAnnotation'))?.typeName)
   const of = asNode(Reflect.get(node, 'expression'))
-  if (type === 'const' || (type === 'Error' && of?.type === 'Identifier')) return true
-  const read = of && unwrapTs(of)
-  const call = read?.type === 'AwaitExpression' ? asNode(read.argument) : undefined
-  const callee = asNode(call?.callee)
-  return callee?.type === 'MemberExpression' && nameIn(callee.property) === 'json'
+  return type === 'const' || (type === 'Error' && of?.type === 'Identifier')
 }
 
 /** The outermost claim about `node`, below parentheses. */
@@ -103,6 +98,13 @@ export function claimOf<T extends Spanned>(node: T): Claim<T> | undefined {
       return { of: inner, type: asNode(Reflect.get(e, 'typeAnnotation'))?.start }
     e = inner
   }
+}
+
+/** What `const { name }: Order = …` says that the value is. TypeScript takes its word where the value is `any`. */
+export function patternType(declared: object): Spanned | undefined {
+  const id = asNode(Reflect.get(declared, 'id'))
+  if (!id || id.type === 'Identifier' || !Reflect.get(declared, 'init')) return undefined
+  return asNode(asNode(Reflect.get(id, 'typeAnnotation'))?.typeAnnotation)
 }
 
 /** The value of a literal, and of a template without expressions. */

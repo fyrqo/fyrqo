@@ -40,6 +40,7 @@ import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { givesHead, HEAD, headType, withElements } from './page-head.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
+import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
 import { type StoreIn, storeIn } from './stores.ts'
@@ -564,6 +565,9 @@ export class Unit {
     const ctx = this.context()
     const { fn, inputs } = this.walkedIn(ctx, () => endpointOf(ctx, this.scope(), of, name, refuse))
     const schemas = this.serving?.schemas?.(this.source.file, name)
+    const reads = bodyReads(fn.body)
+    const [first, again = schemas?.body === undefined ? undefined : first] = reads
+    if (again !== undefined) this.refuse(DUORYN.bodyAgain(), again)
     const params = inputs.map(({ part, at }) => {
       const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
       return inSchemaOrder(type, schemas?.[part])

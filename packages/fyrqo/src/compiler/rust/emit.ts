@@ -1706,14 +1706,22 @@ export class Emitter {
         ]
       }
       case 'ObjectPattern':
-        return this.bindFields(pat, value, scope, about)
+        return this.bindFields(pat, this.saidOf(pat, value), scope, about)
       case 'ArrayPattern':
-        return this.bindItems(pat, value, scope, about.mutable ?? false)
+        return this.bindItems(pat, this.saidOf(pat, value), scope, about.mutable ?? false)
       case 'RestElement':
         return this.fail(pat, LANGUAGE.restParameter())
       default:
         return this.fail(pat, LANGUAGE.pattern())
     }
+  }
+
+  /** JSON from outside as what `const { name }: Order = await request.json()` says that it is. */
+  private saidOf(pat: Node, value: Value): Value {
+    const says = value.op === 'received' && asNode(pat.typeAnnotation?.typeAnnotation)
+    if (!says) return value
+    const written = `: ${this.ctx.source.slice(says.start, says.end)}`
+    return { op: 'claimed', value, written, at: says.start }
   }
 
   private bindName(pat: Node, value: Value, scope: Scope, about: About): Step {

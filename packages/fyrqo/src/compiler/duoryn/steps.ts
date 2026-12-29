@@ -335,8 +335,9 @@ function declared(
     return []
   }
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
-  if (value.op === 'fetch' || value.op === 'received') {
-    const lines = changes ? undefined : keptOutside(p, place.name, value, says)
+  const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
+  if (from.op === 'fetch' || from.op === 'received') {
+    const lines = changes ? undefined : keptOutside(p, place.name, from, says)
     if (lines) return lines
   }
   const isEmpty = value.op === 'null' || value.op === 'undefined'

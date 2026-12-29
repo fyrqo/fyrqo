@@ -50,6 +50,9 @@ export function received(p: Printer, value: Of<'received'>, want: Type | undefin
     case 'text':
       return { code: `receivedText(${answer})`, type: TEXT }
     case 'json':
+      // The JavaScript, which says what is wrong with the body of a request, may do so only when nothing is done yet.
+      if (value.of.op === 'request' && outsideOf(p, value.at).late(value.at))
+        p.refuse(DUORYN.askedAgain(), value.at)
       return typed(p, passed(p, answer, value.at), want, value.at)
   }
 }

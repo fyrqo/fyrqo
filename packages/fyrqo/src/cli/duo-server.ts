@@ -497,7 +497,7 @@ use server
 use pass
 use files
 use gate
-${parts.versions ? 'use versions\n' : ''}${!modules.includes('pattern') && (parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern('))) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${parts.versions ? 'use versions\n' : ''}${!modules.includes('pattern') && (parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern('))) ? 'use pattern\n' : ''}${asks || wants.body ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}

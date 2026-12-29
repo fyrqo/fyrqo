@@ -10,6 +10,7 @@ import {
   maybe,
   NEVER,
   present,
+  RECEIVED,
   SEARCH,
   TEXT,
   type Type,
@@ -58,6 +59,11 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
+  if (part === 'body') {
+    // The code of the route could not read it once more.
+    if (p.gives?.is !== 'answer') return p.refuse(DUORYN.bodyAgain(), at)
+    return { code: `askedBody(${REQUEST})`, type: RECEIVED }
+  }
   if (part === 'url') return { code: REQUEST, type: URL }
   if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
   if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
@@ -145,6 +151,15 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
     `let ${kept} = ${to}`,
     `${p.answers()} = ${p.risky(`setHeader(${p.answers()}, ${text(name)}, ${kept})`)}`,
   ]
+}
+
+/** Where the form reads the body of the request, with one that does it more than once twice. */
+export function bodyReads(form: unknown, loop = false): number[] {
+  if (typeof form !== 'object' || form === null) return []
+  const [op, part, at] = ['op', 'part', 'at'].map((name): unknown => Reflect.get(form, name))
+  if (op === 'request' && part === 'body' && typeof at === 'number') return loop ? [at, at] : [at]
+  const inner = loop || op === 'loop' || op === 'while' || op === 'each'
+  return Object.values(form).flatMap((child) => bodyReads(child, inner))
 }
 
 /**

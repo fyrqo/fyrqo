@@ -388,6 +388,8 @@ export type RequestPart =
   | 'hostname'
   | 'port'
   | 'method'
+  /** `ctx.request`, as far as its body is read. */
+  | 'body'
   /** What a hook added: `ctx.locals.NAME`. */
   | 'local'
   /** `ctx.requestId` */
