@@ -545,7 +545,7 @@
     "dist"
   ],
   "dependencies": {
-    "oxc-parser": "0.164.0"
+    "oxc-parser": "0.165.0"
   },
   "engines": {
     "bun": ">=1.4.5"
@@ -554,7 +554,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@fontsource/inter": "^6.0.0",
+    "@fontsource/inter": "^6.0.1",
     "@happy-dom/global-registrator": "^21.0.4",
     "@jsquash/avif": "^2.1.1",
     "@jsquash/jpeg": "^1.6.0",
