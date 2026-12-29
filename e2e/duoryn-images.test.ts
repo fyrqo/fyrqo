@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
-import { IMAGE_APPS, IMAGE_FILES, IMAGE_PATHS } from './fixtures/duoryn-images.ts'
+import { IMAGE_APPS, IMAGE_FILES, IMAGE_LIKE, IMAGE_PATHS } from './fixtures/duoryn-images.ts'
 
 for (const [name, config] of Object.entries(IMAGE_APPS))
   describe.skipIf(!hasDuoryn)(`<Image> in a server in Duoryn: ${name}`, () => {
@@ -20,7 +20,7 @@ for (const [name, config] of Object.entries(IMAGE_APPS))
     test('the program answers all routes', () =>
       expect(both.log).not.toContain('JavaScript answers'))
 
-    for (const path of IMAGE_PATHS)
+    for (const path of [...IMAGE_PATHS, ...IMAGE_LIKE])
       test(path, async () => {
         const [duo, alone] = [await got(both.duo, path), await got(both.alone, path)]
         expect(duo.body.replaceAll('<', '\n<')).toBe(alone.body.replaceAll('<', '\n<'))

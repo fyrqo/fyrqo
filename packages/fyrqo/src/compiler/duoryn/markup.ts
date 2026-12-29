@@ -69,11 +69,15 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     }
     case 'raw': {
       const code = p.value(piece.value)
-      // The islands of a page are found in its HTML, so there may be no other text that looks like one.
+      // The islands and the images of a page are found in its HTML, so there may be no other text that looks like one.
       const cut = (when: unknown, name: 'js_raw' | 'js_raw_script', html: string): string =>
         when ? p.cut(p.js(name, html)) : html
       const raw = (html: string): string =>
-        cut(p.around.compared, 'js_raw_script', cut(p.around.islands, 'js_raw', html))
+        cut(
+          p.around.compared,
+          'js_raw_script',
+          cut(p.around.islands || p.around.images, 'js_raw', html),
+        )
       const { inside } = piece
       const held = (html: string): string =>
         raw(

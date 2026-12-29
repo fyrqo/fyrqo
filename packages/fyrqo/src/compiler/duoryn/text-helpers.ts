@@ -27,10 +27,10 @@ export const TEXT_HELPERS = {
     return _even.split(" ").filter(_w => _w != "").join(" ")
 }`,
   },
-  /** HTML by its author's word. Only the JavaScript can tell an island in it from one of the page. */
+  /** HTML by its author's word. Only the JavaScript can tell an island or an image in it from one of the page. */
   js_raw: {
     code: `private fn js_raw(_t: Text) -> Result<Text> {
-    if _t.contains("<fyrqo-island") { return Err("\\u0004") }
+    if _t.contains("<fyrqo-i") || _t.contains("</fyrqo-i") { return Err("\\u0004") }
     return Ok(_t)
 }`,
   },

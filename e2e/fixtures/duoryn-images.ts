@@ -75,6 +75,10 @@ import { Live } from '../../components/Live.tsx'
 import { Frame } from '../../components/Frame.tsx'
 export default () => <main><Live client:load path="/photos/cover.jpg" /><Frame title="f"><Image src={photo} alt="framed" width={900} /></Frame></main>
 `,
+  // HTML by its author's word, which looks like what the program notes for itself.
+  'src/routes/raw/+page.tsx': `import { Image } from 'fyrqo/image'
+export default ({ url }: { url: URL }) => <main><div innerHTML={url.searchParams.get('html') ?? '<b>1</b>'} /><Image src="/photos/cover.jpg" alt="c" width={900} /></main>
+`,
   'src/routes/list/+page.tsx': `import type { PageProps } from 'fyrqo'
 import { Image } from 'fyrqo/image'
 interface Post { cover: string; title: string; wide?: number; look?: 'lazy' | 'eager' }
@@ -93,4 +97,21 @@ export default ({ data }: PageProps<'/list'>) => <ul>{data.posts.map((post) => <
 `,
 }
 
-export const IMAGE_PATHS = ['/', '/lead', '/lead/none', '/lead/asked', '/waits', '/live', '/list']
+export const IMAGE_PATHS = [
+  '/',
+  '/lead',
+  '/lead/none',
+  '/lead/asked',
+  '/waits',
+  '/live',
+  '/list',
+  '/raw',
+]
+
+/** Raw HTML that only the JavaScript can tell from the images of the page. */
+export const IMAGE_LIKE = [
+  '<fyrqo-image>',
+  '<fyrqo-image>a<fyrqo-image-later></fyrqo-image>',
+  '</fyrqo-image><fyrqo-image-later>b</fyrqo-image-later>',
+  '<fyrqo-island data-c="',
+].map((html) => `/raw?html=${encodeURIComponent(html)}`)
