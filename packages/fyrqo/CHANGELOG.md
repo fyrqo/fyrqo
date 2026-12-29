@@ -1,5 +1,47 @@
 # fyrqo
 
+## 0.35.0
+
+### Minor Changes
+
+- 390d0a3: Changes (Servers): a server in Duoryn follows `etag()`, `compression()`, `profile()` and `api.version` itself, and `server.fetch` keeps no route from it. An app with one of them had all of its routes answered by the JavaScript. The options that only the JavaScript can follow still do that: `encodings`, a `dynamic` level and some patterns for `types` of the compression, and `profile({ slow })`. The program also sends the app's files with `compression()` on: the process beside it compresses a file once, and from then on the program sends the copy itself. Prerendered pages and endpoints are files for the program too, unless the app has `i18n`. `api.validateResponses` is checked by the program, with the same answer and the same line in the log. `security`, `deprecated` and `sunset` of `route()` keep no endpoint from it either, and `rateLimit` keeps only the routes that it counts.
+  
+  Changes (Languages): more code compiles to Duoryn: public variables (`import.meta.env.FYRQO_PUBLIC_…`), `process.env` and `ctx.locale`, `<style>` and `<script type="application/ld+json">` with a text that is worked out, and lists that grow in a loop with `push()` and `unshift()`. Pages with custom elements are compiled too. The build names the first reason why a route stays JavaScript, with its file and line, where it named only the function in between.
+  
+  Changes (Servers): `compression()` on Bun, Node and Deno keeps the compressed copy of each file, also of those in `public/` and of prerendered pages, as the Rust server does. It compressed them anew for each visitor. A file that is replaced while the server runs gets a new copy.
+- 390d0a3: Changes (Requests): `handle` in `src/hooks.ts` compiles to Duoryn. It may keep values from before `await resolve(ctx)` for the lines after it, answer itself, and change the headers of the answer.
+  
+  Changes (Languages): hooks in a server in Duoryn may write `ctx.locals.name = value`, and its endpoints, pages and hooks may use `Date.now()` and `performance.now()`.
+  
+  Changes (API): schemas with `pattern` and `format`, such as `s.string().email()`, are checked by a server in Duoryn itself. A build for Duoryn stopped at them, and at a schema for a file. A route whose pattern looks ahead or behind, or whose schema has a file, stays JavaScript.
+  
+  Changes (Requests): the `guard`, `before` and `after` of layouts, pages and endpoints compile to Duoryn. Such routes were answered by the JavaScript. A visitor whom a guard refuses still gets the answer from there. A hook may also return `{ locals: { ...(user ? { user } : {}) } }`.
+- 390d0a3: Changes (Languages): `fyrqo build --runtime duoryn` compiles pages to Duoryn too, and the program answers them without Bun. The HTML is the same as from the other runtimes, to the byte.
+  
+  - A page is compiled with its layouts, `loader`, `head` and components. The build names each page that stays JavaScript, with the line and the reason: `<Suspense>` and spread attributes have no Duoryn form yet.
+  - An [island](https://www.fyrqo.com/docs/islands) in such a page, with its children, is drawn with the first values of its signals and computed values, and starts in the browser as before. A page may be an island itself. `signal.peek()` of an island also compiles to Rust now.
+  - Pages and endpoints may name parts of the request, as in `const { id } = ctx.params` or `({ url: { searchParams } })`, and may use `url.search`, the other parts of the address such as `url.href` and `url.origin`, and `encodeURIComponent()`. These sent an endpoint to the JavaScript before.
+  - An answer whose header was made from a cookie says `private`, as on the other runtimes.
+  - `security.report`, which the preset `strict` of `securityHeaders()` turns on, no longer sends all routes of an app to the JavaScript. Pages with a script of their own, and those that set a header the report compares, still go there.
+  
+  Changes (Requests): `before` and `after` in `src/hooks.ts` compile to Duoryn as well, with `ctx.locals`, `ctx.requestId`, `ctx.route.id` and the headers of the answer. An app with such hooks had all of its routes answered by the JavaScript, and so had one with `init`: that still runs in the JavaScript, and the program waits for it. `codecs` keeps all routes there.
+  
+  Changes (Servers): route rules with `headers`, `cors`, `bodyLimit` or `cache` hold in a server in Duoryn too, at every level. A header rule for some paths, or `cors()`, had all routes of the app answered by the JavaScript.
+  
+  Changes (API): an endpoint in Duoryn may be the implementation of a contract (`implement()`), and may send back its whole checked body, parameters or query, as in `json(body)`. Where a visitor sends fields that the schema does not name, the JavaScript answers, so that they are shown as on the other runtimes.
+  
+  Changes (Languages): endpoints and loaders with `fetch()` and `ctx.platform.env` compile to Duoryn. The program makes these calls itself, with the rules of `server.fetch`, and a call that waits holds up no other request. JSON that gets a type (`const user: User = await answer.json()`) is checked, and JSON without one can be passed on. An endpoint may also answer with a list of values of different kinds, as in `json([1, 'a', null])`.
+  
+  Changes (Servers): a server in Duoryn keeps the app's small files in memory: up to 64 KB each, in a sixty-fourth of the memory at most. It still looks at the file on the disk for each request.
+- 390d0a3: Changes (State): a server in Duoryn reads sessions itself: `ctx.session.get()`, `has()`, `isNew`, `id` and `authAge()` in guards, hooks, loaders and endpoints. An app with `sessions()` had all of its routes answered by the JavaScript. What changes a session still is, and so is an app whose sessions have a `store`.
+
+### Patch Changes
+
+- cf48e0c: Changes (Requests): a request with a body costs the JavaScript server less before the app has it: whether its type is one that a form of another site can send is one look at the text, and the clear errors for a body that cannot be read are put on the request in one step. On Bun, a small order that a schema checks gives 6% more requests per second.
+- cf48e0c: Changes (Pages): a page whose `head` is a function is rendered faster on the JavaScript servers. For each `head`, also that of a layout, the server made a copy of the context, and for that it parsed the address, read the cookies and made an ID for the request, although nobody had asked for them. A small page with a title from its data now gives 15% more requests per second on Bun, 9% on Node and 5% on Deno.
+  
+  Changes (Pages): a page whose title comes from a function no longer says `private, no-cache` to visitors with a cookie when nothing of it reads one. Its `cache-control` is `no-cache`, as on a page without such a function. It is still private when the function, a loader or the page reads a cookie or the session.
+
 ## 0.34.0
 
 ### Minor Changes
