@@ -1,5 +1,40 @@
 # fyrqo
 
+## 0.36.0
+
+### Minor Changes
+
+- dff7d2d: Changes (Languages): a callback that compiles to Duoryn may have a `return` in a `switch` and in an `if` without `else`, as in `items.map((item) => { if (!item.open) return null; … })`. Before, such a callback kept its route in the JavaScript.
+- dff7d2d: Changes (Languages): An app with `i18n` runs in a server in Duoryn. The program finds the language of each request, and answers pages, endpoints, links, redirects and prerendered files in it. Until now the option `i18n` left all routes to the JavaScript. A visitor who is sent to the page in their language, and one of a page that is not published in it, still get the answer from the JavaScript.
+  
+  Changes (Servers): On Duoryn, an endpoint may end with a choice between an answer and a redirect, `return found ? json(found) : redirect('/search')`, and a loader or a `before` hook with one that has an error, `return user ? { user } : error(401)`. Each may also be the only expression of the function.
+  
+  Changes (Build): A build for Duoryn says when the program is too large for the portable edition of the compiler, and that the edition for Linux takes it.
+- dff7d2d: Changes (Languages): `Math.sin()`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2` and `log10` compile to Rust and to Duoryn. The rest of `Math` compiles to Rust too, all but `random()`, as the guide said already. The last digit may be another one than in JavaScript, as it is between Bun and Node.
+- dff7d2d: Changes (Servers): Rate limits run in a server in Duoryn: `rateLimit()` by path, and `rateLimit` of routes, methods and layouts. The program counts once for all its processes and for the JavaScript beside it. Until now such a route was answered by the JavaScript. A limit by the session, a store of your own in `ctx.kv` and an app with `api.version` still leave the counting to the JavaScript.
+- dff7d2d: Changes (Languages): `await request.json()` and `await request.text()` in an endpoint compile to Duoryn. The type may stand on the names that are taken out, as in `const { name }: Order = await request.json()`, and in the middle of an expression. The same holds for the JSON of other servers.
+- dff7d2d: Changes (Rust): `Response.json(data, init)` of the web standard compiles to Rust and to Duoryn, beside `json()` of Fyrqo. Its type is `application/json`, as on Node and Deno. Bun writes `application/json;charset=utf-8`.
+- dff7d2d: `fyrqo dev` says what of your app would stay JavaScript on a server in Duoryn or Rust, whatever it runs on: how much when it starts, and after a save what is new, with the place and the reason. The check runs in a process of its own after the page is updated. `fyrqo check --targets` lists everything, `--json` for tools, and `dev.targets` chooses the targets (`[]` checks none).
+- dff7d2d: Changes (Servers): A route with a `timeout` rule runs in a server in Duoryn when it waits for nothing. Until now each one was answered by the JavaScript. A route that calls another server or a `.duo` function stays there, as only a route that waits can be late.
+- dff7d2d: Changes (Languages): much more TypeScript compiles to Duoryn, in endpoints, pages, hooks and the functions that they call:
+  
+  - Lists, objects, maps and sets that a function builds up in place. Tuples, objects used as tables, unions of objects, unions of texts and numbers, and values that may be `null` as well as `undefined`.
+  - Functions as values, functions in others that call themselves, and type parameters.
+  - Bit operators, `BigInt`, dates in UTC, regular expressions, and the formats of `Intl` and `fyrqo/fmt` in every language.
+  - `value as Type` and `value!`, which the program checks.
+  - `problem()`, a status that is worked out, functions that give an answer, and the `url` of a request in the hands of functions and components.
+  - Stores with `scope: 'browser'`, data for custom elements, a `<For>` with a `key`, and values that come from a package.
+  
+  Changes (Servers): code without a Duoryn form that stands on one side of a test, as in `{open && <Code />}`, no longer keeps a route in the JavaScript. The program answers the route, and only a request that gets to such code goes to the JavaScript. The build lists these places.
+  
+  Changes (Rust): a component sees that it was given a function for the browser. `props.onClear && <button onClick={props.onClear}>` drew no button on a Rust server. The bit operators, `text.replace('a', 'b')`, `Object.fromEntries()`, `Object.hasOwn()`, `Object.freeze()`, `Number.isSafeInteger()`, `Number.isFinite()` and `Number.isNaN()` compile to Rust now.
+
+### Patch Changes
+
+- dff7d2d: Changes (Pages): a link that is under the mouse when a page appears is loaded ahead. The focus that the new page got cancelled it. <!-- docs: none, a repair -->
+- dff7d2d: Changes (Build): the parser is `oxc-parser` 0.165.1, the newest one.
+- dff7d2d: Changes (Pages): Back and Forward open a page exactly where it was left, also without a view transition (`navigation.viewTransition: false`, or a visitor who asks for less motion). Custom elements that draw themselves a moment after they are on the page pushed it down. <!-- docs: none, a repair -->
+
 ## 0.35.0
 
 ### Minor Changes
