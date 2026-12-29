@@ -392,6 +392,8 @@ export type RequestPart =
   /** A variable of the environment: `ctx.platform.env.NAME`. */
   | 'env'
   | 'path'
+  /** `ctx.path`: the path that the route was found by. */
+  | 'place'
   /** The address as a whole, and all that it asks for. */
   | 'url'
   | 'searchParams'

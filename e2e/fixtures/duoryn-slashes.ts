@@ -41,17 +41,17 @@ export default ({ params }: PageProps<'/items/[id]'>) => <p>{params.id}</p>
 export default () => <p>${'still '.repeat(400)}</p>
 `,
   'src/routes/files/[...rest]/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
-export const GET: EndpointHandler<'/files/[...rest]'> = (ctx) => json({ rest: ctx.params.rest, path: ctx.url.pathname, href: ctx.url.href })
+export const GET: EndpointHandler<'/files/[...rest]'> = (ctx) => json({ rest: ctx.params.rest, path: ctx.url.pathname, at: ctx.path, href: ctx.url.href })
 `,
   'src/routes/api/echo/+server.ts': `import { type EndpointHandler, json, redirect } from 'fyrqo/server'
 export const GET: EndpointHandler = (ctx) => {
   if (ctx.url.searchParams.has('go')) throw redirect('/about')
-  return json({ path: ctx.url.pathname, search: ctx.url.search })
+  return json({ path: ctx.url.pathname, at: ctx.path, search: ctx.url.search })
 }
 export const POST: EndpointHandler = (ctx) => json({ path: ctx.url.pathname, method: ctx.request.method })
 `,
   'src/routes/api/v1/echo/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
-export const GET: EndpointHandler = (ctx) => json({ version: 1, path: ctx.url.pathname })
+export const GET: EndpointHandler = (ctx) => json({ version: 1, path: ctx.url.pathname, at: ctx.path })
 `,
   'public/notes.txt': 'notes\n',
   'public/deep/read.me': 'read\n',

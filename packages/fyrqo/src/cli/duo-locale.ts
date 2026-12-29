@@ -123,6 +123,7 @@ private fn told(route: Int, sent: Asked, spoken: Spoken, request: Request) -> Re
     if leads || (isPage(route) && !isHere(spoken)) { return inTurn(request, "") }
     var asked = sent
     asked.lang = spoken.lang
+    asked.place = spoken.path
     asked.vary = spoken.vary
     return routed(route, asked, request)
 }

@@ -144,12 +144,14 @@ export default (props: PageProps<'/'>) => (
 )
 `,
   'src/routes/terms/+page.tsx': `import type { PageProps } from 'fyrqo'
+import type { RequestContext } from 'fyrqo/server'
 export const head = ({ url }: PageProps<'/terms'>) => ({
   title: url.searchParams.has('long') ? 'All that we sell' : 'Our terms',
   meta: [{ name: 'description', content: 'All that we sell' }],
   links: url.searchParams.has('own') ? [{ rel: 'canonical', href: 'https://example.com/terms' }] : [],
 })
-export default (props: PageProps<'/terms'>) => <main>Our terms <code>{props.url.pathname}|{props.url.search}</code></main>
+export const loader = (ctx: RequestContext<'/terms'>) => ({ at: ctx.path })
+export default (props: PageProps<'/terms'>) => <main>Our terms <code>{props.url.pathname}|{props.url.search}|{props.data.at}</code></main>
 `,
   'src/routes/goods/[id]/+page.tsx': `import type { PageProps } from 'fyrqo'
 import { nameOf } from '../../../lib/goods.ts'

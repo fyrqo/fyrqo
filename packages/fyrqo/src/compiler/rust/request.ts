@@ -92,7 +92,7 @@ export function bindBehind(
 export const CONTEXT_PART = refused(
   'other parts of `ctx`',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { path: string }) => json(ctx.path)",
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { nonce: string }) => json(ctx.nonce)",
   ),
   (name: string) => `\`${name}\` has no Duoryn form yet.`,
 )
@@ -109,6 +109,7 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.hostname', 'hostname'],
   ['url.port', 'port'],
   ['request.method', 'method'],
+  ['path', 'place'],
   ['requestId', 'id'],
   ['route.id', 'route'],
   ['session.id', 'sessionId'],
@@ -127,7 +128,7 @@ const PARTS: ReadonlyMap<string, RequestPart> = new Map([
 /** The language of an app that has several, of which each request has one. */
 export const SEVERAL = ''
 
-/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the language of the app. */
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.path`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the language of the app. */
 export function requestPart(e: Node, scope: Scope, lang?: string): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined

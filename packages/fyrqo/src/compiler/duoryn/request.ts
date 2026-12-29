@@ -54,12 +54,16 @@ const ADDRESS = {
   port: 'askedPort()',
 } as const
 
+/** What the record of a request has under the same name. */
+const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
+
+const isField = (part: string): part is keyof typeof FIELDS => Object.hasOwn(FIELDS, part)
+
 const isAddress = (part: string): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
-  if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
-    return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (isField(part)) return { code: `${REQUEST}.${part}`, type: TEXT }
   if (part === 'local') return localRead(p, name, at)
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)

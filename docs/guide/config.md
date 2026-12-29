@@ -875,6 +875,7 @@ These can't be changed, and this is why.
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `DEV_TARGETS_DELAY` | `500` | Joins the edits of one moment into one check, which runs beside the app. |
+| `DUORYN_OWN_SOCKET` | `"front"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `DEV_SOCKET_LOOK` | `10` | A look at a file while a server starts on this machine, not at each request. |
 | `API_WRAPPER_PREFIX` | `"__fyrqo_api_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `NOT_PUBLIC` | `["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","…` | The special-purpose ranges of the IANA registries, which `fetchPublic` refuses. |
