@@ -48,6 +48,7 @@ import {
 } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
+import type { TrailingSlash } from '#config/paths'
 import { checkedByLibrary, onlyInJavaScript } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
 import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
@@ -120,6 +121,8 @@ export interface MainParts {
   readonly tags?: boolean
   /** A query that does not fit the `search` of its route is refused (`routes.invalidSearch`). */
   readonly refusesSearch?: boolean
+  /** `app.trailingSlash`. */
+  readonly slashes: TrailingSlash
   /** The app's reader preferences, in one that has some. */
   readonly preferences?: PreferencesOptions | undefined
   /** The app's sessions. */
@@ -372,12 +375,13 @@ const sharedIn = (
   ...(i18n ? [LANGUAGES] : []),
 ]
 
-/** The way from the address to a route. */
-const ROUTE = `    let place = PLACES.getOr(sent, -1)
-    if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
-    let path = webPath(sent)
-    if withoutSlash(path).isSome() { return inTurn(request, "") }
-    match matchPath(ROUTES, path) {
+/** The way to a route without parameters. */
+const PLACED = (at: 'path' | 'sent'): string => `    let place = PLACES.getOr(${at}, -1)
+    if place >= 0 { return routed(place, askedFor(${at}, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
+`
+
+/** The way from the `path` to a route. */
+const MATCHED = `    match matchPath(ROUTES, path) {
         Err(_reason) { return inTurn(request, "") }
         Ok(found) {
             match found {
@@ -387,6 +391,31 @@ const ROUTE = `    let place = PLACES.getOr(sent, -1)
         }
     }
 `
+
+/** `app.trailingSlash`: the `path` that routes see. The JavaScript sends a visitor to the other form. */
+const PATHS: Readonly<Record<TrailingSlash, string>> = {
+  never:
+    '    let path = webPath(sent)\n    if withoutSlash(path).isSome() { return inTurn(request, "") }\n',
+  ignore: '    let path = barePath(webPath(sent))\n',
+  always:
+    '    let slashed = webPath(sent)\n    if !hasItsSlash(slashed) { return inTurn(request, "") }\n    let path = barePath(slashed)\n',
+}
+
+/** The way from the address that was `sent` to a route. */
+function routeCode({
+  i18n,
+  versions,
+  slashes,
+}: Pick<ServerParts, 'i18n' | 'versions' | 'slashes'>): string {
+  const path = PATHS[slashes]
+  if (versions)
+    return (
+      path + versionRoute(i18n !== undefined) + (i18n ? SPOKEN_ROUTE : PLACED('path') + MATCHED)
+    )
+  if (i18n) return path + SPOKEN_ROUTE
+  // Most addresses are looked up as they were sent.
+  return slashes === 'always' ? path + PLACED('path') + MATCHED : PLACED('sent') + path + MATCHED
+}
 
 /** The generated main of the server. */
 export function serverMain(
@@ -478,7 +507,7 @@ ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ?
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (i18n && !i18n.site && paged) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
+${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
 ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -501,9 +530,9 @@ fn answer(request: Request) -> Response uses ${uses} {
     let sent = target.slice(0, target.indexOf("?"))
 ${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request, "") }
-${files ? filesCode(parts.packs, i18n) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${files ? filesCode(parts.packs, i18n, parts.slashes) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND${limits ? '' : ' || isElsewhere(request)'} { return inTurn(request, "") }
-${parts.versions ? versionRoute(i18n !== undefined) : ''}${i18n ? SPOKEN_ROUTE : ROUTE}}
+${routeCode(parts)}}
 
 ${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts), parts)}
 `

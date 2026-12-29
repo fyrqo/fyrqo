@@ -90,9 +90,14 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(hooks.around).toEqual(['`hooks.ts`'])
     expect(hooks.may).toEqual([])
     const options = await said({
-      options: { trailingSlash: 'ignore', lang: 'de', prerender: false },
+      options: {
+        cdn: { host: 'cloudflare' },
+        trailingSlash: 'ignore',
+        lang: 'de',
+        prerender: false,
+      },
     })
-    expect(options.around).toEqual(['`trailingSlash`'])
+    expect(options.around).toEqual(['`cdn`'])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
     const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })

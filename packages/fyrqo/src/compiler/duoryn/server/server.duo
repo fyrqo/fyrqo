@@ -307,6 +307,29 @@ fn withoutSlash(path: Text) -> Option<Text> {
     return Some(to)
 }
 
+/// The path that routes see, with `trailingSlash: 'always'` or `'ignore'`.
+fn barePath(path: Text) -> Text { return withoutSlash(path).getOr(path) }
+
+/// Whether the last part of a path has an ending, as a file has.
+fn hasEnding(path: Text) -> Bool { return path.split("/").reversed()[0].contains(".") }
+
+/// Whether `path` is as `trailingSlash: 'always'` has it: files have no slash.
+fn hasItsSlash(path: Text) -> Bool { return path.endsWith("/") || hasEnding(path) }
+
+/// `slashHref()` of `config/paths.ts` with `always`: a link to a page as it is answered without a redirect.
+fn slashHref(link: Text) -> Text {
+    let scheme = link.indexOf("://")
+    let from = if link.startsWith("http") && scheme < link.len { scheme + 3 + link.slice(scheme + 3).indexOf("/") } else { 0 }
+    let to = min(link.indexOf("?"), link.indexOf("#"))
+    let path = if from < to { link.slice(from, to) } else { "/" }
+    return if path == "/" || hasItsSlash(path) { link } else { link.slice(0, to) + "/" + link.slice(to) }
+}
+
+/// The link of a page that says which of its two addresses counts. `own`: the page has one itself.
+fn canonicalLink(asked: Asked, own: Bool) -> Text uses net {
+    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml("http://" + askedHost() + asked.path + askedSearch()) + "\">" }
+}
+
 // Routes
 
 /// A part of a route's pattern: `users`, `[id]`, `[[lang]]` or `[...path]`.

@@ -3,7 +3,7 @@ import { copyFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
-import { BODY_LIMIT, LANG, REQUEST_TIMEOUT } from '#config/defaults'
+import { BODY_LIMIT, LANG, REQUEST_TIMEOUT, TRAILING_SLASH } from '#config/defaults'
 import {
   DUORYN_BODY_LIMIT,
   DUORYN_FILE_TABLE,
@@ -113,6 +113,7 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     lang: config.app?.lang ?? LANG,
     speech: speechOf(config, app.options?.i18n, app.manifest),
     i18n: app.options?.i18n,
+    slashes: app.options?.trailingSlash ?? TRAILING_SLASH,
     preferences: app.options?.preferences?.declared?.length ? app.options.preferences : undefined,
     env: {
       ...publicEnv(config.env, process.env),

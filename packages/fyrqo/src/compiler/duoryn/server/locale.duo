@@ -341,8 +341,8 @@ fn languageAsked(l: Languages, path: Text, search: Text, cookie: Text, accept: T
 }
 
 /// The links of a page in all of its languages for its head. `path`: without the language. `canonical`: the page has a link
-/// of its own to say which address counts.
-fn languageLinks(l: Languages, path: Text, lang: Int, search: Text, origin: Text, protocol: Text, canonical: Bool) -> Text {
+/// of its own to say which address counts. `slashed`: `trailingSlash: 'always'`.
+fn languageLinks(l: Languages, path: Text, lang: Int, search: Text, origin: Text, protocol: Text, canonical: Bool, slashed: Bool) -> Text {
     let page = spelledIn(l, path, lang, true)
     var index = true
     var alternates = true
@@ -355,7 +355,8 @@ fn languageLinks(l: Languages, path: Text, lang: Int, search: Text, origin: Text
     let has = languagesOf(l, page)
     var links = emptyList<Text>()
     for i in has {
-        let own = pageIn(l, page, rest, i, -1, scheme, false)
+        let bare = pageIn(l, page, rest, i, -1, scheme, false)
+        let own = if slashed { slashHref(bare) } else { bare }
         links.push(if own.startsWith("http:") || own.startsWith("https:") { own } else { base + own })
     }
     var html = if index { "" } else { "<meta name=\"robots\" content=\"noindex\">" }

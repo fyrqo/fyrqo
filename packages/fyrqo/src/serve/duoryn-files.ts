@@ -9,6 +9,7 @@ import { readdirSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { INDEX_FILE, STATIC_HTML_EXTENSION } from '#config/defaults'
 import { fileEtag } from '#config/download'
+import { slashHref } from '#config/paths'
 import type { StaticOptions } from '#spec'
 import type { Files } from './files.ts'
 import { serveStatic } from './static.ts'
@@ -48,6 +49,16 @@ function entryOf(
   return address && !isIndex && !extname(address)
     ? { address, entry: `>${address} ${name}` }
     : undefined
+}
+
+/** With `trailingSlash: 'always'` a page is at the address with the slash. */
+function slashed<E extends { address: string; entry: string }>(
+  file: E | undefined,
+  { trailingSlash: mode }: StaticOptions,
+): E | undefined {
+  if (!file || extname(file.address)) return file
+  const address = slashHref(file.address, mode)
+  return { ...file, address, entry: file.entry.replace(file.address, () => address) }
 }
 
 /** The headers of a file as lines, or `undefined` when the program can't make them. */
@@ -103,7 +114,7 @@ export async function fileTable(
   const sets = new Map<string, string[]>()
   for (const name of plainNames(dir)) {
     const said = besideOf(name, options, languages)
-    const file = said ?? entryOf(name, options)
+    const file = slashed(said ?? entryOf(name, options), options)
     if (!file) continue
     const lines = await linesOf(file.address, options, said?.locale)
     if (lines === undefined) continue

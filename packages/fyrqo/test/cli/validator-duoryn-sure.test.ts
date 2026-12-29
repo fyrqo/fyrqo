@@ -36,6 +36,7 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
       files: false,
       paged: false,
       ahead: false,
+      slashes: 'never',
       behind: { name: 'it', start: '' },
     },
   )

@@ -128,10 +128,8 @@ private fn told(route: Int, sent: Asked, spoken: Spoken, request: Request) -> Re
 }
 `
 
-/** The way from the address to a route, in an app with languages. */
-export const SPOKEN_ROUTE = `    let path = webPath(sent)
-    if withoutSlash(path).isSome() { return inTurn(request, "") }
-    let spoken = spokenAt(path)
+/** The way from the `path` to a route, in an app with languages. */
+export const SPOKEN_ROUTE = `    let spoken = spokenAt(path)
     let fixed = PLACES.getOr(spoken.path, -1)
     if fixed >= 0 { return told(fixed, askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>()), spoken, request) }
     match matchPath(ROUTES, spoken.path) {

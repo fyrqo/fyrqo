@@ -4,7 +4,8 @@
  */
 
 import { type Endpoint, LANGUAGES, listText, PREFERENCES, tableOf, text } from '#compiler/duoryn'
-import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES, LANG } from '#config/defaults'
+import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES, LANG, TRAILING_SLASH } from '#config/defaults'
+import type { TrailingSlash } from '#config/paths'
 import type { HeadData, RouteDef } from '#router'
 import { type App, escapeHtml, type IslandUse, renderToString } from '#server'
 import {
@@ -32,6 +33,8 @@ export type Piece =
   | { readonly is: 'languages' }
   /** The attributes of `<html>` with what the reader has chosen. */
   | { readonly is: 'preferences' }
+  /** The link to the one of two addresses that counts. */
+  | { readonly is: 'canonical' }
   /** What the `head` of the part at `from` lists: 0 is the outermost layout, and the last one the page. */
   | { readonly is: 'meta' | 'links'; readonly from: number }
 
@@ -48,6 +51,7 @@ export interface Frame {
   readonly elements: readonly string[]
   /** Client navigation puts the page in an element of its own. */
   readonly outlet: boolean
+  readonly slashes: TrailingSlash
 }
 
 type Heads = readonly (HeadData | undefined)[]
@@ -95,7 +99,14 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     resolveHead({ head }, Object.create(null), undefined, own)
     return own
   })
-  const { i18n, preferences, lang = LANG } = app.options ?? {}
+  const {
+    i18n,
+    preferences,
+    lang = LANG,
+    trailingSlash: slashes = TRAILING_SLASH,
+  } = app.options ?? {}
+  // `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
+  const twice = slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
   const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
@@ -114,6 +125,7 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
               ? { html: ` lang="${escapeHtml(lang)}"${chosen}`, scripts: '', seo: '' }
               : undefined
         const head = headOf(said[i] ?? [])
+        if (twice) head.links = [...(head.links ?? []), { [marked('canonical')]: '' }]
         const html = document(
           app,
           head,
@@ -132,7 +144,15 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
   const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
   const outlet = clientNavigation(app.options ?? {}) !== null
   const elements = languages.map((language) => elementsOf(app, pattern, language))
-  return { pieces, live, heads, said, elements: elements.some(Boolean) ? elements : [], outlet }
+  return {
+    pieces,
+    live,
+    heads,
+    said,
+    elements: elements.some(Boolean) ? elements : [],
+    outlet,
+    slashes,
+  }
 }
 
 /** The documents of all languages as one: they differ in their texts alone. */
@@ -174,7 +194,7 @@ function elementsOf({ manifest }: App, pattern: string, language: string | undef
 }
 
 const PLACES = new RegExp(
-  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages|preferences)${MARK}`,
+  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<link ${MARK}(canonical)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages|preferences)${MARK}`,
   'g',
 )
 
@@ -187,8 +207,9 @@ function piecesOf(html: string): Piece[] {
   for (const found of html.matchAll(PLACES)) {
     add(found.index)
     at = found.index + found[0].length
-    const [, list, from, description, preload, name] = found
+    const [, list, from, address, description, preload, name] = found
     if (list === 'meta' || list === 'links') out.push({ is: list, from: Number(from) })
+    else if (address) out.push({ is: 'canonical' })
     else if (description) out.push({ is: 'description' })
     else if (preload) out.push({ is: 'preload' })
     else if (name === 'title' || name === 'languages' || name === 'preferences')
@@ -282,7 +303,7 @@ export class PageTexts {
 }
 
 /** Whether a part of the page has a link of its own to say which address counts. */
-const canonical = ({ heads }: Frame): string =>
+const canonical = (heads: Heads): string =>
   heads.some((head) => head?.links?.some(({ rel }) => rel === 'canonical'))
     ? 'true'
     : heads
@@ -345,7 +366,9 @@ export function pageCode(
       case 'text':
         return kept(piece.text)
       case 'languages':
-        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame)})`
+        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame.heads)}, ${frame.slashes === 'always'})`
+      case 'canonical':
+        return `canonicalLink(asked, ${canonical(frame.heads)})`
       case 'preferences':
         return `preferenceAttributes(${PREFERENCES})`
       case 'title':

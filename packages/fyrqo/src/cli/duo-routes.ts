@@ -153,7 +153,7 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   const { api, ...rest } = app.options ?? {}
   const options = others(
     rest,
-    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session']),
+    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session', 'trailingSlash']),
   )
   if (rest.session && !readable(rest.session)) options.push('session.store')
   return [...files, ...own, ...options.map(code)]
@@ -198,11 +198,6 @@ function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
   return undefined
 }
 
-/** What of the app's options the program can't do for a page. */
-function aroundPages({ trailingSlash }: AppOptions): string | undefined {
-  return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
-}
-
 /** Which of `lists` a file exports. */
 const listsIn = <L extends HookList>(of: object | undefined, lists: readonly L[]): L[] =>
   lists.filter((list) => {
@@ -238,8 +233,6 @@ function servedPage(
   route: RouteDef,
 ): ServedRoute | string {
   const { manifest, options = {} } = app
-  const why = aroundPages(options)
-  if (why) return why
   if (!manifest) return 'a page'
   const { page, layouts, layoutIds = [] } = route
   const frame = frameOf({ manifest, options, routes: [] }, route)
