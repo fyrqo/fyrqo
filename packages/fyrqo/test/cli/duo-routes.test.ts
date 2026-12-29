@@ -254,7 +254,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
       { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
-      { pattern: '/g', why: 'it exports `prerender`' },
+      { pattern: '/g', why: 'only for addresses that `prerender` made no file for' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
     ])
   })

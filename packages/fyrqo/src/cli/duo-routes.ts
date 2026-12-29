@@ -189,11 +189,17 @@ const OF_PAGE = new Set([
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
 
+/** What `names` ask for that the program does not do. The program sends the files that a build made ahead of requests. */
+const exports = (names: readonly string[]): string =>
+  names.every((name) => name === 'prerender')
+    ? 'only for addresses that `prerender` made no file for'
+    : `it exports ${names.map(code).join(', ')}`
+
 /** Why the page of `route` needs more than its own code and that of its layouts. */
 function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
   if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
   const exported = others(page, OF_PAGE)
-  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (exported.length) return exports(exported)
   if (endpoint) return 'a page and an endpoint at one address'
   for (const layout of layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
@@ -260,7 +266,7 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
     endpoint,
     new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search']),
   )
-  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (exported.length) return exports(exported)
   for (const layout of route.ruleLayouts ?? route.layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
