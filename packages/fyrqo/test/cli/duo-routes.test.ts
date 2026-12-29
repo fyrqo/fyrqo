@@ -35,6 +35,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       stays: [],
       headers: [],
       files: true,
+      islands: undefined,
     })
   })
 

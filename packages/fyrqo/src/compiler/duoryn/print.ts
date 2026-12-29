@@ -91,6 +91,8 @@ export interface Around {
   cuts(): void
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
+  /** Pages of the app may have islands. */
+  readonly islands: boolean
   /** Where the browser finds the code of the islands of a file. */
   urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */

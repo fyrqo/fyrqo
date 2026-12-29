@@ -8,7 +8,7 @@ import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
 import { MARKUP, missing, PART, present, type Type, typeText } from '../targets/types.ts'
 import { rowsWritten } from './each.ts'
-import { json } from './json.ts'
+import { jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
 import { type Code, fieldName, type Printer, unread } from './print.ts'
 import { record } from './records.ts'
@@ -43,7 +43,10 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     }
     case 'raw': {
       const code = p.value(piece.value)
-      return some(p, code, (value) => add(to, asText(p, value)))
+      // The islands of a page are found in its HTML, so there may be no other text that looks like one.
+      const raw = (html: string): string =>
+        p.around.islands ? p.cut(p.js('js_raw', html)) : html
+      return some(p, code, (value) => add(to, raw(asText(p, value))))
     }
     case 'attribute': {
       const { name, value } = piece
@@ -288,7 +291,9 @@ export function flow(p: Printer, value: Of<'rows' | 'shown'>): Code {
  */
 function isMixed({ parts }: Of<'record'>, type: Type | undefined): boolean {
   if (type?.is !== 'record') return false
-  const names = parts.flatMap((part) => ('fields' in part ? part.fields.map(({ name }) => name) : []))
+  const names = parts.flatMap((part) =>
+    'fields' in part ? part.fields.map(({ name }) => name) : [],
+  )
   const order = [...type.fields.keys()].filter((name) => names.includes(name))
   return names.some((name, i) => name !== order[i])
 }
@@ -315,18 +320,21 @@ export function island(p: Printer, value: Of<'island'>): Code {
   const type = params[0]?.is === 'record' ? params[0] : undefined
   return p.scoped(() => {
     const before: string[] = []
+    const shown: [string, Code][] = []
     // The component and the JSON both have each value, which is made once.
     const fields = value.props.map((field): Field => {
-      const is = typeof field.name === 'string' ? type?.fields.get(field.name) : undefined
-      const code = p.value(field.value, is)
+      if (typeof field.name !== 'string') return p.refuse(DUORYN.computedField(), at)
+      const code = p.value(field.value, type?.fields.get(field.name))
       const kept = p.fresh('prop')
       before.push(`let ${kept} = ${code.code}`)
-      p.hold(kept, { ...code, code: kept, whole: undefined })
+      const own = { ...code, code: kept, whole: undefined }
+      p.hold(kept, own)
+      shown.push([field.name, own])
       return { name: field.name, value: held(kept) }
     })
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
     const html = asMarkup(p, component(p, { op: 'component', to, props, at }))
-    const data = json(p, p.shown(props)).code
+    const data = jsonOfFields(p, shown)
     const open = `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
     const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}>`
     const parts = [literal(p, open), p.js('js_html', data), literal(p, close), html]

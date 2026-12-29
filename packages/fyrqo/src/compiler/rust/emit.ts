@@ -957,6 +957,9 @@ export class Emitter {
       if (given) return leaf(given)
       const method = callee.property.name as string
       const obj = unwrapTs(callee.object)
+      const held = obj.type === 'Identifier' ? scope.get(obj.name) : undefined
+      if (held?.kind === 'signal' && method === 'peek' && e.arguments.length === 0)
+        return signalValue(held.variable, e)
       if (obj.type === 'Identifier' && !scope.get(obj.name)) {
         const g = this.staticCall(obj.name, method, e, scope)
         if (g) return g

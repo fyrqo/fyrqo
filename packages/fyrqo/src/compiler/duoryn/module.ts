@@ -48,6 +48,8 @@ type Typed = readonly [Source, Types]
 
 /** The files of an app, each of which becomes a module of its own with what it uses of the others. */
 class App {
+  /** Some file of a server has a component that a browser brings to life. */
+  readonly hasIslands: boolean
   private readonly units: Unit[] = []
   private readonly bySource = new Map<Source, number>()
   private readonly recursive = new Map<string, boolean>()
@@ -80,10 +82,10 @@ class App {
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
-    const islands = sources.some(([{ scan }]) => scan.islands.size > 0)
+    this.hasIslands = !!serving && sources.some(([{ scan }]) => scan.islands.size > 0)
     for (const [source, types] of sources) {
       const own = serving && {
-        islands,
+        islands: this.hasIslands,
         endpoints: serving.files.has(source),
         page: serving.pages.get(source.file),
         duo: serving.duo,
@@ -488,6 +490,7 @@ class ModuleText {
         if (self !== undefined) this.app.cut(self)
       },
       live: self?.endsWith(LIVE) === true,
+      islands: this.app.hasIslands,
       urlOf: (file) => this.app.serving?.urls(file),
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
       outside: this.app.serving && {

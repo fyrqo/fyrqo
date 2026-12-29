@@ -263,6 +263,61 @@ export default ({ data }: { data: { show: string } }) => (
     <p>{data.show}</p>
   </main>
 )\n`,
+  'src/components/Flow.tsx': `import { batch, computed, For, type JSX, onCleanup, Show, signal, untrack } from 'fyrqo'
+const Box = (props: { title: string; children?: JSX.Element }) => (
+  <section title={props.title}>{props.children}</section>
+)
+export function Flow({ names, on }: { names: string[]; on: boolean }) {
+  const open = signal(on)
+  const all = signal(names)
+  const long = computed(() => all.value.filter((name) => name.length > 1))
+  const count = computed(() => long.value.length + 1)
+  onCleanup(() => {
+    open.value = false
+  })
+  const close = () => batch(() => {
+    open.value = false
+    all.value = []
+  })
+  return (
+    <>
+      <Show when={open.value} fallback={<i>shut</i>}><b>open</b> {count.value}</Show>
+      <ul><For each={all.value}>{(name) => <li class={['row', name === 'b' && 'b']}>{name}</li>}</For></ul>
+      <Box title={'t' + count.value}>{long.value.join('+')}{open.value && <u>!</u>}</Box>
+      <Box title="none" />
+      <p style={{ width: count.value + 'px', color: open.value ? 'red' : undefined }} hidden={!open.value}>
+        a{' '}b{all.value[0]}
+      </p>
+      <button type="button" onClick={close} disabled={count.value === 1}>{untrack(() => all.value.length)}</button>
+    </>
+  )
+}\n`,
+  'src/components/Changes.tsx': `import { signal } from 'fyrqo'
+export function Changes({ to }: { to: number }) {
+  const n = signal(1)
+  let seen = 0
+  for (let i = 0; i < to; i++) seen += i
+  if (to === 7) return null
+  return <p onClick={() => { n.value++ }}>{n.value}, {n.peek()}, {seen}</p>
+}\n`,
+  'src/components/Raw.tsx': `import { signal } from 'fyrqo'
+export function Raw(props: { html: string }) {
+  const html = signal(props.html)
+  return <div innerHTML={html.value} onClick={() => { html.value = '' }} />
+}\n`,
+  'src/routes/islands/flow/+page.tsx': `import type { RequestContext } from 'fyrqo/server'
+import { Flow } from '../../../components/Flow.tsx'
+export const loader = ({ url }: RequestContext) => ({ names: (url.searchParams.get('names') ?? '').split(',').filter((name) => name !== ''), on: url.searchParams.has('on') })
+export default ({ data }: { data: { names: string[]; on: boolean } }) => <Flow names={data.names} on={data.on} client:load />\n`,
+  'src/routes/islands/changes/+page.tsx': `import { Changes } from '../../../components/Changes.tsx'
+export default ({ url }: { url: URL }) => <main><Changes to={Number(url.searchParams.get('to'))} /></main>\n`,
+  'src/routes/islands/raw/+page.tsx': `import { Raw } from '../../../components/Raw.tsx'
+export default ({ url }: { url: URL }) => (
+  <main>
+    {url.searchParams.has('island') && <Raw html={url.searchParams.get('html') ?? ''} client:load />}
+    <div innerHTML={url.searchParams.get('html') ?? '<b>1</b>'} />
+  </main>
+)\n`,
   'src/components/Other.tsx': `import { signal } from 'fyrqo'
 export function Other({ name }: { name: string }) {
   const on = signal(false)
@@ -286,8 +341,11 @@ export default function Page() { return <b>1</b> }\n`,
 /** The pages that the program answers. */
 export const PAGES = [
   '/',
+  '/islands/changes',
+  '/islands/flow',
   '/islands/later',
   '/islands/load',
+  '/islands/raw',
   '/pages/form',
   '/pages/list',
   '/pages/of/[name]',
@@ -347,6 +405,15 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/islands/load?show=v',
     '/islands/load?show=ca',
     '/islands/load?show=ocva',
+    '/islands/flow',
+    '/islands/flow?on&names=a,b,%3Clong%3E',
+    '/islands/changes',
+    '/islands/changes?to=3',
+    '/islands/changes?to=7',
+    '/islands/raw',
+    '/islands/raw?island&html=%3Ci%3E%22',
+    '/islands/raw?html=%3Cfyrqo-island+data-c=%22',
+    '/islands/raw?island&html=%3Cfyrqo-island+data-c=%22',
     '/stays/children',
     '/stays/waits',
     '/stays/browser',
