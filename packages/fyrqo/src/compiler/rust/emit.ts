@@ -62,6 +62,7 @@ import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
+import { GROWING, GROWS, listsAlone } from './lists-alone.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   asValue,
@@ -103,6 +104,7 @@ import {
   answerOf,
   behindContext,
   bindBehind,
+  CONTEXT_PART,
   cookieCall,
   headerCall,
   localIn,
@@ -150,6 +152,8 @@ export type Binding =
       mutable?: boolean
       /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
       form?: boolean
+      /** A list that nobody else has as long as it grows (`lists-alone.ts`). */
+      grows?: boolean
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
       forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -334,6 +338,10 @@ export interface EmitContext {
    * what Rust has no form for is walked as well: `while`, `forEach`, `sort`, what `catch` gives.
    */
   typed?: true
+  /** What the build puts in the place of `import.meta.env.X`, where the code that is read has it still. */
+  built?: ((e: Node) => Value | undefined) | undefined
+  /** `ctx.locale` of every request, in an app with one language. */
+  lang?: string | undefined
   /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
@@ -394,6 +402,8 @@ export class Emitter {
   private tries = 0
   /** The declarators whose text a loop adds to: see `growing.ts`. */
   private grows = new Set<AnyNode>()
+  /** The declarators whose list nobody else has while it grows. */
+  private alone = new Set<AnyNode>()
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
   private counted: ReturnType<typeof counting> | undefined
   /** The statements of the function. */
@@ -762,7 +772,10 @@ export class Emitter {
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
-        return (this.ctx.typed && requestPart(e, scope)) || this.fail(e, VALUES.notCopied(name))
+        return (
+          (this.ctx.typed && requestPart(e, scope, this.ctx.lang)) ||
+          this.fail(e, VALUES.notCopied(name))
+        )
       case 'enum':
         return this.fail(e, LANGUAGE.enumValue())
       case 'accessor':
@@ -834,7 +847,10 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): Value {
-    const part = this.ctx.typed && (requestPart(e, scope) ?? fetchMember(this, e, scope))
+    const built = this.ctx.built?.(e)
+    if (built) return built
+    const part =
+      this.ctx.typed && (requestPart(e, scope, this.ctx.lang) ?? fetchMember(this, e, scope))
     if (part) return part
     const stored =
       storeMember(this, e, scope) ??
@@ -846,7 +862,8 @@ export class Emitter {
     this.checkMember(e, scope)
     responseMember(this, e, scope)
     const given = ctxMember(this, e, scope) || connMember(this, e, scope)
-    if (given) return leaf(given)
+    if (given)
+      return this.ctx.typed ? this.fail(e, CONTEXT_PART(this.sourceOf(e, 'this'))) : leaf(given)
     const obj = unwrapTs(e.object)
     if (!e.computed) {
       const prop = e.property.name as string
@@ -1259,13 +1276,17 @@ export class Emitter {
     const table = this.table(e, scope)
     if (table) return leaf(table)
     const elements: (Node | null)[] = e.elements
-    const items = elements.map((el): Item => {
-      if (!el) return this.fail(e, LANGUAGE.arrayHole())
-      if (el.type !== 'SpreadElement') return { spread: false, value: this.value(el, scope) }
-      this.checkIterable(el.argument, scope)
-      return { spread: true, value: this.value(el.argument, scope) }
-    })
+    const items = elements.map((el) =>
+      el ? this.item(el, scope) : this.fail(e, LANGUAGE.arrayHole()),
+    )
     return { op: 'list', items, at: e.start }
+  }
+
+  /** `value` or `...values`, for a list. */
+  private item(el: Node, scope: Scope): Item {
+    if (el.type !== 'SpreadElement') return { spread: false, value: this.value(el, scope) }
+    this.checkIterable(el.argument, scope)
+    return { spread: true, value: this.value(el.argument, scope) }
   }
 
   /**
@@ -1541,6 +1562,7 @@ export class Emitter {
     // A target with types of its own needs no help to tell a number.
     if (!this.ctx.typed) this.counted ??= counting(stmts, scope)
     for (const declarator of growing(stmts)) this.grows.add(declarator)
+    if (this.ctx.typed) for (const declarator of listsAlone(stmts)) this.alone.add(declarator)
     return stmts.flatMap((s) => this.stmt(s, scope))
   }
 
@@ -1730,6 +1752,12 @@ export class Emitter {
     if (counts) return [this.countedNumber(d.id, init, scope, kind !== 'const', counts.whole)]
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
+    if (name !== undefined && this.alone.has(d) && isFresh(init, scope)) {
+      const steps = this.declare(d.id, init, scope, true)
+      const b = scope.get(name)
+      if (b?.kind === 'value') scope.set(name, { ...b, grows: true })
+      return steps
+    }
     return this.declare(d.id, init, scope, kind !== 'const')
   }
 
@@ -1986,6 +2014,23 @@ export class Emitter {
     }
   }
 
+  /** `list.push(item)` and `list.unshift(item)`. */
+  private grow(e: Node, scope: Scope): Step | undefined {
+    const method = String(calledMethod(e))
+    const callee = unwrapTs(e.callee)
+    const list = GROWS.has(method) ? unwrapTs(callee.object) : undefined
+    const b = list?.type === 'Identifier' ? scope.get(list.name) : undefined
+    if (!list || b?.kind !== 'value') return undefined
+    if (!b.grows) this.fail(callee.property, GROWING(list.name, method))
+    const now: Item = { spread: true, value: this.value(list, scope) }
+    const more = e.arguments.map((el: Node) => this.item(el, scope))
+    const items = method === 'push' ? [now, ...more] : [...more, now]
+    const [only, second] = more
+    const adds = method === 'push' && only && !only.spread && !second ? only.value : undefined
+    const value: Value = { op: 'list', items, at: e.start }
+    return { op: 'set', place: b.at, operator: undefined, value, adds, at: e.start }
+  }
+
   /** `[...list].sort((a, b) => a.price - b.price)`. */
   private sort(e: Node, callee: Node, scope: Scope): Value {
     if (!isFresh(callee.object, scope)) this.fail(callee.property, VALUES.changesArray('sort'))
@@ -2014,9 +2059,10 @@ export class Emitter {
         this.unused = e
         return { op: 'do', value: this.value(e, scope) }
       case 'CallExpression':
-        return this.ctx.typed && calledMethod(e) === 'forEach'
+        if (!this.ctx.typed) return this.callStmt(e, scope)
+        return calledMethod(e) === 'forEach'
           ? this.forEach(e, scope)
-          : this.callStmt(e, scope)
+          : (this.grow(e, scope) ?? this.callStmt(e, scope))
       case 'UnaryExpression':
         if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
         if (e.operator === 'void') return this.exprStmt(e.argument, scope)

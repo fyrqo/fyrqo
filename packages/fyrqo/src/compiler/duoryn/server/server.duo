@@ -1120,9 +1120,29 @@ fn failure(status: Int, title: Text, detail: Text) -> Answer {
 }
 
 /// The answer to an input that is not as its schema says.
-fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Answer {
+fn invalid(status: Int, title: Text, detail: Text, issues: List<Issue>) -> Answer {
     let all = issues.map(i => "{\"path\":" + toJson(i.path) + ",\"message\":" + toJson(i.message) + "}").join(",")
-    return problem(400, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":400,\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
+    return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
+}
+
+/// Whether an answer with this type is compared with its schema (`openapi/check-response.ts`).
+fn isJsonType(kind: Text) -> Bool {
+    let name = kind.split(";")[0].trim().asciiLower()
+    return name == "application/json" || (name.startsWith("application/") && name.endsWith("+json"))
+}
+
+/// What of the JSON of an answer breaks the schema that `check` looks for.
+fn wrongIn(body: Bytes, check: fn(Json) -> List<Issue>) -> Result<List<Issue>> {
+    return match bodyJson(body) {
+        Err(wrong) { if wrong == "\u0004" { Err(wrong) } else { Ok(issue("", "Invalid JSON")) } }
+        Ok(json) { Ok(if json == Json.Missing { issue("", "Invalid JSON") } else { check(json) }) }
+    }
+}
+
+/// The answer in place of one that does not match its schema, which the log names.
+fn mismatch(title: Text, detail: Text, issues: List<Issue>) -> Answer uses console {
+    eprint("[fyrqo] " + detail + issues.map(i => "\n  " + (if i.path == "" { "/" } else { i.path }) + ": " + i.message).join(""))
+    return invalid(500, title, detail, issues)
 }
 
 /// Whether a page of another site can send this request without asking first.

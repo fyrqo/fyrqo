@@ -3,7 +3,7 @@
  * also say at once what they have at once. That is known by the function itself and is no field of anything: an app that
  * wraps a handler and takes its fields along has its own function, which is the one to ask.
  */
-import { AT_ONCE_KEY, COMPRESS_KEY } from './keys-server.ts'
+import { AT_ONCE_KEY, COMPRESS_KEY, FILES_KEY } from './keys-server.ts'
 import type { Maybe } from './maybe.ts'
 
 /**
@@ -27,3 +27,12 @@ export const compressesAtOnce =
   /* @__PURE__ */ known<
     (request: Request, response: Response, immutablePrefix?: string) => Maybe<Response>
   >(COMPRESS_KEY)
+
+/** Which file an answer is: its name from the folder of the files, and its version as `fileEtag` writes it. */
+export interface FileVersion {
+  readonly name: string
+  readonly tag: string
+}
+
+/** The answers that are a file as it lies there: while one goes out, the server waits for nobody but the client. */
+export const fileAnswers = /* @__PURE__ */ known<FileVersion>(FILES_KEY)

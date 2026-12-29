@@ -129,11 +129,11 @@ test('what stays JavaScript', async () => {
     ],
     'a method that is worked out': [
       get('return json((await fetch(url, { method: ctx.url.pathname })).status)'),
-      'that are worked out',
+      'Write the method and the names of the headers where',
     ],
     'a signal': [
       get('return json((await fetch(url, { signal: ctx.request.signal })).status)'),
-      'that are worked out',
+      'Write the method and the names of the headers where',
     ],
     'the words of a status': [get('return json((await fetch(url)).statusText)'), '`'],
     'a field of JSON without a type': [

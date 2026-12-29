@@ -606,6 +606,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_FILES: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_BEGUN: fixed('a file that the server and its program know, and nobody else sees'),
+  DUORYN_COPIES: fixed('a folder that the server and its program know, and nobody else sees'),
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
   ),

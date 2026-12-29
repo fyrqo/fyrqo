@@ -83,6 +83,10 @@ pub(crate) mod front {
                 "[fyrqo] This build has a server in Duoryn in front, and this one was built without the feature `beside`. `fyrqo build` turns it on.",
             ))
         }
+        #[cfg(feature = "compression")]
+        pub fn copies(&self) -> PathBuf {
+            match *self {}
+        }
         pub fn socket(&self) -> Address {
             match *self {}
         }

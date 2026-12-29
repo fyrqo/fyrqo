@@ -25,6 +25,7 @@ import {
   DUORYN_BEGUN,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_COPIES,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
   DUORYN_FILES_KEPT_ENV,
@@ -49,7 +50,7 @@ import { fileTable } from '../duoryn-files.ts'
 import { internalPaths, stageOf } from '../features.ts'
 import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
-import type { AppLike, ServeOptions } from '../types.ts'
+import type { AppLike, CompressionOptions, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
 import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
@@ -262,8 +263,14 @@ export async function serveDuoryn(
   const opts = withDeployArgs(options, argv)
   const path = process.env[DUORYN_SOCKET_ENV]
   if (cluster.isWorker && path) {
-    tellBegun(app, join(dirname(path), DUORYN_BEGUN))
-    return serveOn(app, { ...opts, addresses: [{ kind: 'unix', path }] }, true)
+    const folder = dirname(path)
+    tellBegun(app, join(folder, DUORYN_BEGUN))
+    const { compress } = opts
+    const copies = join(folder, DUORYN_COPIES)
+    const packs = compress && {
+      compress: (settings: CompressionOptions) => compress(settings, copies),
+    }
+    return serveOn(app, { ...opts, ...packs, addresses: [{ kind: 'unix', path }] }, true)
   }
   if (opts.jobs === 'only') return serveBun(app, options, argv)
   const address = publicAddress(opts)

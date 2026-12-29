@@ -4,7 +4,7 @@
  * runtime gives. The emitter compiles the expressions in them.
  */
 
-import { booleanText, escapeHtml } from '#config/text'
+import { booleanText, escapeHtml, JSON_TYPE, KEPT_OUT } from '#config/text'
 import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
@@ -14,7 +14,15 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { held, itemOf, leaf, type Piece, type Step, type Value } from '../targets/form.ts'
+import {
+  type HoldsRaw,
+  held,
+  itemOf,
+  leaf,
+  type Piece,
+  type Step,
+  type Value,
+} from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { isCallback } from './callbacks.ts'
 import type { About, EmitContext, FnState, Node, Scope } from './emit.ts'
@@ -141,6 +149,23 @@ export function elementTag(
   return `${code} __h.push_str(&r.element(${rustStr(tag)}, &__attrs, ${kids.length ? 'Some(__children)' : 'None'}, ${VOID_ELEMENTS.has(tag)})); }`
 }
 
+/** What `el` holds, for a `<style>` or a `<script>` with JSON whose text a target with types writes itself. */
+function heldRaw(tag: string, el: Node): HoldsRaw | undefined {
+  const kids = children(el.children)
+  // What must not stand there may begin in one of two texts and end in the other.
+  if (tag === 'style' && kids.length < 2) return kids[0]?.kind === 'element' ? undefined : 'style'
+  const isJson = el.openingElement.attributes.some(
+    (a: Node) =>
+      a.type === 'JSXAttribute' &&
+      jsxAttrName(a) === 'type' &&
+      a.value?.type === 'Literal' &&
+      JSON_TYPE.test(String(a.value.value)),
+  )
+  return tag === 'script' && isJson && kids.every(({ kind }) => kind !== 'element')
+    ? 'json'
+    : undefined
+}
+
 /** An intrinsic element tree, written into one string. */
 export function element(em: PageEmitter, node: Node, scope: Scope): Value {
   const pieces: Piece[] = []
@@ -154,10 +179,10 @@ export function element(em: PageEmitter, node: Node, scope: Scope): Value {
   const build = (el: Node): void => {
     const tag = jsxName(el.openingElement.name)
     const attrs: Node[] = el.openingElement.attributes
+    const holds = em.ctx.typed && heldRaw(tag, el)
     if (
       tag === 'option' ||
-      tag === 'style' ||
-      (tag === 'script' && children(el.children).length > 0) ||
+      (!holds && (tag === 'style' || (tag === 'script' && children(el.children).length > 0))) ||
       attrs.some(
         (a) =>
           a.type === 'JSXSpreadAttribute' ||
@@ -215,7 +240,13 @@ export function element(em: PageEmitter, node: Node, scope: Scope): Value {
     if (raw !== undefined) add(raw)
     else
       for (const kid of children(el.children)) {
-        if (kid.kind === 'text') push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
+        if (holds)
+          if (kid.kind === 'text') {
+            const [from, to] = KEPT_OUT[holds]
+            push(decodeEntities(kid.text ?? '').replaceAll(from, to))
+          } else add({ is: 'raw', value: childValue(em, kid, scope), inside: holds })
+        else if (kid.kind === 'text')
+          push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
         else if (kid.kind === 'element') build(kid.node)
         else add({ is, value: childValue(em, kid, scope) })
       }

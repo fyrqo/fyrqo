@@ -1,5 +1,6 @@
 import { join, normalize, sep } from 'node:path'
 import { pathnameOf } from '#config/address'
+import { fileAnswers } from '#config/at-once'
 import {
   CACHE_IMMUTABLE,
   CACHE_REVALIDATE,
@@ -210,9 +211,6 @@ function pagePath(file: string, index: string | false): string {
   return path.replace(/\.html$/, '').replace(/(.)\/$/, '$1') || '/'
 }
 
-/** The answers that are a file as it lies there: while one goes out, the server waits for nobody but the client. */
-export const fileAnswers = new WeakSet<Response>()
-
 /** What is known of a file: its size and date, or all of it. */
 type Found = { size: number; mtimeMs: number } | OpenFile
 
@@ -295,7 +293,11 @@ function respond(
       )
     return whenHere(file.body(start, end), (body) => {
       const response = new Response(body, init)
-      fileAnswers.add(response)
+      if (!range)
+        fileAnswers.set(response, {
+          name: path.slice(normalize(`${options.dir}/`).length - 1),
+          tag: fileEtag(info.size, info.mtimeMs),
+        })
       return response
     })
   })

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
 import { ETAG, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
+import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
@@ -148,7 +149,6 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   const { api, ...rest } = app.options ?? {}
   const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'rateLimit', 'session']))
   if (rest.session && !readable(rest.session)) options.push('session.store')
-  if (config.api.validateResponses) options.push('api.validateResponses')
   return [...files, ...own, ...options.map(code)]
 }
 
@@ -216,7 +216,7 @@ function servedPage(
   const { manifest, options = {} } = app
   const why = aroundPages(options)
   if (why) return why
-  if (!manifest || manifest.islands?.[`:elements:${route.id}`]) return 'it has custom elements'
+  if (!manifest) return 'a page'
   const { page, layouts, layoutIds = [] } = route
   const frame = frameOf({ manifest, options, routes: [] }, route)
   if (!page || !frame) return 'a page'
@@ -232,7 +232,7 @@ function servedPage(
 }
 
 /** Why the endpoint of `route` needs more than its own code. */
-function needs(route: RouteDef): string | undefined {
+function needs(route: RouteDef, checked: boolean): string | undefined {
   if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
@@ -242,6 +242,7 @@ function needs(route: RouteDef): string | undefined {
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
     const spec: unknown = typeof endpoint[method] === 'function' ? endpoint[method] : undefined
+    if (checked && answersByLibrary(spec)) return 'only its library can check an answer of it'
     const more = others(spec && Reflect.get(Object(spec), 'openapi'), DESCRIBES)
     if (more.length) return `${code('route()')} has ${more.map(code).join(', ')}`
   }
@@ -258,6 +259,8 @@ export function duoRoutes(
   stays: Stay[]
   /** The program can send the app's files itself. */
   files: boolean
+  /** What the build has made of routes too: where no request chooses the language of a page. */
+  made: boolean
   islands: ServedIslands | undefined
   /** The headers that `security.report` compares on pages, in an app with it. */
   compared: string[] | undefined
@@ -283,7 +286,7 @@ export function duoRoutes(
   const may: ServedRoute[] = []
   const stays: Stay[] = []
   for (const route of app.routes) {
-    const why = needs(route)
+    const why = needs(route, config.api.validateResponses)
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
@@ -317,6 +320,7 @@ export function duoRoutes(
     profiled,
     versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
+    made: !app.options?.i18n,
     islands: app.manifest && {
       urls: app.manifest.islands,
       scripts: islandScripts({ manifest: app.manifest, options: app.options ?? {} }),

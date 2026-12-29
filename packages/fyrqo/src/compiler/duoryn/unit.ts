@@ -1,6 +1,7 @@
 /** The functions and constants of one file on their way to Duoryn: walked, checked, and why the others stay JavaScript. */
 
 import { asNode, unwrapTs } from '../ast.ts'
+import { builtInto, type EnvOptions, envRead } from '../env.ts'
 import {
   type Binding,
   COMPONENT_CALLS,
@@ -23,7 +24,7 @@ import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { paramTypes } from './print.ts'
-import { DUORYN, shared } from './rules.ts'
+import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
 import { inSchemaOrder } from './take.ts'
 
@@ -61,6 +62,10 @@ export type SchemasOf = (
 export interface Serving {
   readonly endpoints: boolean
   readonly schemas?: SchemasOf | undefined
+  /** How `import.meta.env` is read, whose values are part of the build. */
+  readonly env?: EnvOptions | undefined
+  /** The language of an app with one. */
+  readonly lang?: string | undefined
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
@@ -122,10 +127,43 @@ const isSafe = ({ expression, typeAnnotation }: Node): boolean => {
   return callee?.type === 'MemberExpression' && nameOf(callee.property) === 'json'
 }
 
+/** `import.meta.env.NAME`, whose value is part of the build, and `process.env.NAME`. */
+function builtValue(e: Node, env: EnvOptions): Value | undefined {
+  const read = envRead(e)
+  if (!read) return undefined
+  const code = builtInto(read, env)
+  if (code === undefined)
+    // What the server itself has: the same as in `ctx.platform.env`.
+    return read.object === 'process.env'
+      ? { op: 'request', part: 'env', name: read.name, at: asNode(e.property)?.start ?? e.start }
+      : undefined
+  // TypeScript takes it for a text that may be missing, so it has that type here too.
+  if (code === 'undefined') {
+    const then: Value = { op: 'text', value: '' }
+    return {
+      op: 'choice',
+      test: { op: 'boolean', value: false },
+      then,
+      otherwise: { op: 'undefined' },
+    }
+  }
+  const value: unknown = JSON.parse(code)
+  return typeof value === 'boolean'
+    ? { op: 'boolean', value }
+    : { op: 'text', value: String(value) }
+}
+
+interface Constant {
+  readonly value: Value
+  readonly type: Type
+  /** The paths of the functions that its value calls. */
+  readonly uses: ReadonlySet<string>
+}
+
 /** The functions and constants of one file, walked. */
 export class Unit {
   readonly known = new Map<string, Known>()
-  readonly values = new Map<string, { value: Value; type: Type }>()
+  readonly values = new Map<string, Constant>()
   readonly stays = new Map<string, PortableError>()
 
   constructor(
@@ -195,20 +233,22 @@ export class Unit {
       const name = /^[$\p{ID_Continue}]+/u.exec(this.source.text.slice(at))?.[0] ?? ''
       const link = linkOf(this.source, name)
       if (link && !isFound(link)) return this.refuse(link, at)
-      // A rule of this target alone, whose text is about it.
-      if (error.rule === DUORYN.pagePart.rule)
-        return this.refuse({ rule: error.rule, text: error.reason }, at)
-      return this.refuse(shared({ rule: error.rule, text: error.reason }), at)
+      const refusal = { rule: error.rule, text: error.reason }
+      // The text of a rule of this target is about it already.
+      return this.refuse(DUORYN_RULES.includes(error.rule) ? refusal : shared(refusal), at)
     }
   }
 
   private context(): EmitContext {
+    const env = this.serving?.env
     return {
       file: this.source.file,
       source: this.source.text,
       uses: new Set(),
       readStates: [],
       typed: true,
+      built: env && ((e) => builtValue(e, env)),
+      lang: this.serving?.lang,
     }
   }
 
@@ -342,15 +382,16 @@ export class Unit {
     return { ...known, ...risksOf(fn), throws: true }
   }
 
-  private constant({ at, node }: Item): { value: Value; type: Type } {
+  private constant({ at, node }: Item): Constant {
     this.check(node)
     const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
+    const ctx = this.context()
     const value = this.walked(() =>
-      new Emitter(this.context(), { async: false, ret: [{ kind: 'own' }], island: false }).value(
+      new Emitter(ctx, { async: false, ret: [{ kind: 'own' }], island: false }).value(
         node,
         this.scope(),
       ),
     )
-    return { value, type }
+    return { value, type, uses: ctx.uses }
   }
 }

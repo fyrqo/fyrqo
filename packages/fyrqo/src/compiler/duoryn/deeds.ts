@@ -4,7 +4,7 @@
  * must be done once.
  */
 
-import { type Deed, deedOf } from './outside.ts'
+import { type Deed, deedOf, isOutside } from './outside.ts'
 
 /** A place in the function with this path. */
 export interface Place {
@@ -36,6 +36,15 @@ export function deedsIn(form: unknown, out = new Set<Deed>()): ReadonlySet<Deed>
   return out
 }
 
+/** The paths of the constants that `form` reads. */
+export function constantsIn(form: unknown, out = new Set<string>()): ReadonlySet<string> {
+  if (typeof form !== 'object' || form === null) return out
+  const path: unknown = Reflect.get(form, 'is') === 'constant' && Reflect.get(form, 'path')
+  if (typeof path === 'string') out.add(path)
+  for (const part of Object.values(form)) constantsIn(part, out)
+  return out
+}
+
 /** What the function at `start` does, one after the other. Both sides of a condition count, and a loop has two turns. */
 export function orderOf(start: string, doing: (path: string) => Doing): Order {
   let done = false
@@ -55,7 +64,7 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
     const to: unknown = Reflect.get(of, 'to')
     if (CALLS.has(op) && typeof to === 'string') follow(to, around)
     const deed = deedOf(of)
-    if (!deed || deed === 'looks') return
+    if (!deed || !isOutside(deed)) return
     const place = { path, at: Number(Reflect.get(of, 'at')) }
     if (done && deed === 'reads') late.push(place)
     else if (done) again ??= place

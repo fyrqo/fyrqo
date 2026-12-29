@@ -267,6 +267,18 @@ fn redacted(options: &ServeOptions) -> Vec<String> {
 }
 
 impl Server {
+    /// Puts the compressed copies of its files where a server in front finds them, to send them itself.
+    #[cfg_attr(not(feature = "compression"), allow(unused_mut, unused_variables))]
+    pub(crate) fn behind(mut self, front: Option<&crate::beside::front::Front>) -> Server {
+        #[cfg(feature = "compression")]
+        if let (Some(front), Some(compressor)) = (front, &mut self.compressor)
+            && let Some(files) = self.options.r#static.as_ref().and_then(|files| files.dir.as_ref())
+        {
+            compressor.share(files.into(), front.copies());
+        }
+        self
+    }
+
     pub fn new(app: Arc<dyn Fetch>, options: ServeOptions) -> Server {
         let id_header = match options.request_id.as_ref().filter(|_| cfg!(feature = "request-id")) {
             Some(serde_json::Value::Bool(true)) => Some(d::REQUEST_ID_HEADER.to_string()),

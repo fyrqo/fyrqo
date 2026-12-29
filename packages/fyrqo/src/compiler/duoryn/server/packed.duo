@@ -1,5 +1,5 @@
-/// The `compression()` plugin, by the rules of `serve/compress.ts`. The JavaScript compresses files: it keeps a copy of each
-/// that took it longer to make than a visitor should wait.
+/// The `compression()` plugin, by the rules of `serve/compress.ts`. The process beside this one compresses files: the first
+/// visitor of one gets it from there, and the next ones get the copy that it keeps in a folder.
 use compress
 use http
 use web
@@ -29,14 +29,14 @@ fn packed(request: Request, answer: Answer, packs: Bool, least: Int) -> Answer u
 /// Whether the visitor takes an answer that is not as it was.
 fn mayPack() -> Bool uses net { return !noTransform(headerList("cache-control")) }
 
-/// What the answer with a file says of its coding: this program sends it as it is, or says that the visitor has it.
-fn saysCoding(status: Int) uses net {
+/// What the answer with a file says of its coding. A visitor who has the file already is told the one that they take.
+fn saysCoding(coding: Text, status: Int) uses net {
     responseHeader("vary", "accept-encoding")
-    let coding = encodingFor(headerList("accept-encoding"))
-    if status == 304 && coding != "" { responseHeader("content-encoding", coding) }
+    let one = if status == 304 { encodingFor(headerList("accept-encoding")) } else { coding }
+    if one != "" { responseHeader("content-encoding", one) }
 }
 
-/// Whether the JavaScript sends the file at `path`, of a type that is worth it.
-fn isPacked(table: FileTable, path: Text, least: Int) -> Bool uses net {
-    return sizeOf(table, path) >= least && encodingFor(headerList("accept-encoding")) != ""
+/// In which coding the visitor takes the file at `path`, of a type that is worth it, or "".
+fn codingOf(table: FileTable, path: Text, least: Int) -> Text uses net {
+    return if sizeOf(table, path) >= least { encodingFor(headerList("accept-encoding")) } else { "" }
 }

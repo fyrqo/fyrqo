@@ -33,6 +33,9 @@ const { create, remove } = projects()
 const work = mkdtempSync(join(tmpdir(), 'duoryn-main-'))
 
 const SERVER = "import { type EndpointHandler, error, json } from 'fyrqo/server'\n"
+/** A file that is worth compressing. */
+const LONG_FILE = 'a line of a long file\n'.repeat(200)
+
 const FILES = {
   'package.json': '{"name":"shop","private":true,"type":"module"}',
   'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
@@ -908,8 +911,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const path = join(work, 'shop.sock')
       const app = create({
         ...files,
+        'public/long.txt': LONG_FILE,
         'fyrqo.config.ts': configured(`import { defineConfig } from 'fyrqo/config'
+import { compression } from 'fyrqo/plugins'
 export default defineConfig({
+  plugins: [compression()],
   server: { trustProxy: true, listen: ['unix:${path}'], static: { etag: true }, limits: { requestTimeout: 1000 } },
   headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
 })\n`),
@@ -993,6 +999,19 @@ export default defineConfig({
             // Its first part is there in time. What follows may take longer than `requestTimeout`.
             await get('/api/parts?slow'),
           ])
+          for (const coding of ['br', 'gzip', 'br']) {
+            const init = { unix: path, headers: { 'accept-encoding': coding } }
+            const long = await fetch('http://localhost/long.txt', init)
+            expect(long.headers.get('content-encoding')).toBe(coding)
+            expect(await long.text()).toBe(LONG_FILE)
+          }
+          // The server behind the program makes the copies, and the program finds them.
+          const copies = (): string[] =>
+            readdirSync(work, { recursive: true, encoding: 'utf8' }).filter((name) =>
+              /copies\/!long\.txt\.[a-z\d]+-[a-z\d]{8}\.(?:br|gzip)$/.test(name),
+            )
+          if (runtime === 'duoryn')
+            await until(async () => copies().length >= 2, 'the copies of the file are there')
           child.kill(signal)
           await ended(child)
         }

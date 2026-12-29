@@ -107,6 +107,8 @@ export const DUORYN_FILES = 'FYRQO_FILES'
 export const DUORYN_FILE_TABLE = 'files'
 /** The file beside the sockets that says that `init` of the app has run. Until then its JavaScript answers all requests. */
 export const DUORYN_BEGUN = 'begun'
+/** The folder beside the sockets with the compressed copies of files, which the process that made them puts there. */
+export const DUORYN_COPIES = 'copies'
 /** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
 export const DUORYN_FILE_KEPT = 65_536
 export const DUORYN_FILES_PART = 64

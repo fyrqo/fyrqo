@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   brotliCompressSync,
   brotliDecompressSync,
@@ -9,7 +12,9 @@ import {
   gzipSync,
 } from 'node:zlib'
 import type { RequestContext } from '#router'
+import { fileAnswers } from '../../src/config/at-once.ts'
 import {
+  BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
   COMPRESS_CACHE_ENTRY_BYTES,
@@ -155,6 +160,51 @@ describe('compressor', () => {
     const best = atQuality(big, BROTLI_QUALITY_STATIC)
     expect(await bytes(one)).toEqual(best)
     expect(await bytes(two)).toEqual(best)
+  })
+  describe('a file outside of the hashed folder', () => {
+    const page = (
+      tag: string,
+      body = big,
+      extra?: Record<string, string>,
+      name = 'docs/start.html',
+    ): Response => {
+      const answer = res(body, 'text/html', extra)
+      fileAnswers.set(answer, { name, tag })
+      return answer
+    }
+    test('is compressed once per version, at the quality of an answer', async () => {
+      const one = compressor()
+      const ask = async (answer: Response, path = '/docs/start'): Promise<Buffer> =>
+        bytes(await one.compress(req('br', path), answer))
+      const made = atQuality(big, BROTLI_QUALITY)
+      expect(await ask(page('W/"a-1"'))).toEqual(made)
+      expect(await ask(page('W/"a-1"', 'not read'), '/docs/start?again')).toEqual(made)
+      const next = `${big}, newer`
+      expect(await ask(page('W/"b-2"', next))).toEqual(atQuality(next, BROTLI_QUALITY))
+      const own = `${big}, for one visitor`
+      const alone = page('W/"a-1"', own, { 'cache-control': 'private' })
+      expect(brotliDecompressSync(new Uint8Array(await ask(alone))).toString()).toBe(own)
+    })
+    test('has its copy in the folder of the server in front, as long as it is kept', async () => {
+      const folder = mkdtempSync(join(tmpdir(), 'fyrqo-copies-'))
+      try {
+        const one = compressor({ cacheEntries: 1 }, folder)
+        const holds = async (name: string): Promise<void> => {
+          while (readdirSync(folder).join() !== name) await Bun.sleep(1)
+        }
+        // It would have the name of the copy of `docs/start.html`.
+        const like = page('W/"a-1"', `other ${big}`, {}, 'docs!start.html')
+        expect((await one.compress(req('br'), like)).headers.get('content-encoding')).toBe('br')
+        const sent = await bytes(await one.compress(req('br'), page('W/"a-1"')))
+        await holds('docs!start.html.a-1.br')
+        expect(sent.equals(readFileSync(join(folder, 'docs!start.html.a-1.br')))).toBe(true)
+        expect(brotliDecompressSync(new Uint8Array(sent)).toString()).toBe(big)
+        await one.compress(req('gzip'), page('W/"b-2"'))
+        await holds('docs!start.html.b-2.gzip')
+      } finally {
+        rmSync(folder, { recursive: true })
+      }
+    })
   })
   describe('a file that takes long to compress', () => {
     const script = Array.from(

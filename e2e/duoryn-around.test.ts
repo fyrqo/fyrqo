@@ -10,21 +10,32 @@ import {
   AROUND_FILES,
   CODINGS,
   CREDENTIALS,
+  ELEMENT_CONFIG,
+  ELEMENT_FILES,
   GUARD_ASKS,
   GUARD_FILES,
   HEADER_ASKS,
   HEADER_RULES,
   INIT_FILES,
+  MADE,
+  MADE_FILES,
+  MADE_PATHS,
   ORIGINS,
   PACK_FILES,
   PACK_PATHS,
+  PUBLIC_CONFIG,
+  PUBLIC_FILES,
   RULE_ASKS,
   RULE_FILES,
   RULES,
   SAID_FILES,
   SAID_PATHS,
+  SOUND_ASKS,
+  SOUND_FILES,
   TAG_FILES,
   TAG_PATHS,
+  USUAL_ENV,
+  USUAL_FILES,
   VERSION_FILES,
   VERSION_PATHS,
   VERSIONS,
@@ -190,6 +201,166 @@ describe.skipIf(!hasDuoryn)('an app with `etag()`, in a server in Duoryn', () =>
     })
 })
 
+describe.skipIf(!hasDuoryn)('an app with `api.validateResponses`, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  let both: Both
+  beforeAll(async () => {
+    app = bothServers('duoryn-sound', SOUND_FILES)
+    both = await app.serve('sound', 'api: { validateResponses: true },')
+  }, 600_000)
+  afterAll(() => app?.end())
+
+  test('JavaScript keeps only the answer that a library checks', () => {
+    const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
+    expect(kept.map((line) => line.trim().split(':')[0])).toEqual(['/api/rule'])
+  })
+
+  for (const [path, init] of SOUND_ASKS)
+    test(`${init.method ?? 'GET'} ${path} ${String(init.body ?? '')}`, async () => {
+      const { headers, ...duo } = await got(both.duo, path, init)
+      const same = headers.filter(([name]) => init.method !== 'HEAD' || name !== 'content-length')
+      expect({ ...duo, headers: same }).toEqual(await got(both.alone, path, init))
+    })
+
+  test('the program itself says what is wrong', () =>
+    both.withoutJavaScript(async () => {
+      const seen = await Promise.all(
+        [1, 2, 4, 6, 7].map(async (id) => (await got(both.duo, `/api/things/${id}`)).status),
+      )
+      expect(seen).toEqual([200, 500, 500, 500, 500])
+    }))
+})
+
+describe.skipIf(!hasDuoryn)('an app with custom elements, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  for (const more of [
+    '',
+    "app: { navigation: 'client' }, css: { split: 'layout' },",
+    'security: { sri: true }, css: { split: true }, inlineCssLimit: 0,',
+  ])
+    test(`the program draws the pages ${more}`, async () => {
+      app ??= bothServers('duoryn-elements', ELEMENT_FILES)
+      const name = more.replaceAll(/\W/g, '')
+      const both = await app.serve(`elements${name}`, `${ELEMENT_CONFIG} ${more}`)
+      const paths = ['/', '/?q=%3Ctea%3E', '/both', '/things/1', '/plain']
+      const alone = await Promise.all(paths.map((path) => got(both.alone, path)))
+      expect(alone.map(({ body }) => body.includes('data-e="Elements"'))).toEqual([
+        true,
+        true,
+        true,
+        true,
+        false,
+      ])
+      await both.withoutJavaScript(async () => {
+        expect(await Promise.all(paths.map((path) => got(both.duo, path)))).toEqual(alone)
+      })
+    }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('what apps do beside their own logic, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  afterAll(() => app?.end())
+
+  for (const more of ['', "plugins: [securityHeaders({ preset: 'strict' })], app: { lang: 'de' },"])
+    test(`the program does the same ${more}`, async () => {
+      app ??= bothServers('duoryn-usual', USUAL_FILES)
+      const both = await app.serve(`usual${more.length}`, more, USUAL_ENV)
+      const paths = ['/', '/api/index', '/api/lists', '/api/lists?n=0', '/api/lists?n=7']
+      const alone = await Promise.all(paths.map((path) => got(both.alone, path)))
+      expect(alone[0]?.body).toContain('Tea &amp; more here')
+      expect(alone[2]?.body).toContain(`{"lang":"${more ? 'de' : 'en'}"`)
+      await both.withoutJavaScript(async () => {
+        expect(await Promise.all(paths.map((path) => got(both.duo, path)))).toEqual(alone)
+      })
+    }, 120_000)
+})
+
+describe.skipIf(!hasDuoryn)('an app with public variables, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  let both: Both
+  beforeAll(async () => {
+    app = bothServers('duoryn-public', PUBLIC_FILES)
+    both = await app.serve('public', PUBLIC_CONFIG)
+  }, 600_000)
+  afterAll(() => app?.end())
+
+  test('their values are part of the program', async () => {
+    for (const path of ['/', '/api/config', '/api/secret'])
+      expect(await got(both.duo, path), path).toEqual(await got(both.alone, path))
+    await both.withoutJavaScript(async () => {
+      expect((await got(both.duo, '/')).body).toContain('Rehearsal')
+      expect((await got(both.duo, '/api/config')).body).toContain('"CHAIN":97')
+    })
+  })
+})
+
+describe.skipIf(!hasDuoryn)('pages that the build has made, in a server in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  let both: Both
+  beforeAll(async () => {
+    app = bothServers('duoryn-made', MADE_FILES)
+    both = await app.serve(
+      'made',
+      "headers: { '/docs/*': { 'x-docs': 'yes' }, '/about': { 'x-about': 'yes' } },",
+    )
+  }, 600_000)
+  afterAll(() => app?.end())
+
+  /** The files of two builds have dates of their own, and tags made of them. */
+  const asked = async (url: string, path: string, init: RequestInit) => {
+    const { headers, ...rest } = await got(url, path, init)
+    const dated = [
+      'last-modified',
+      'etag',
+      ...(init.method === 'HEAD' ? ['content-length', 'transfer-encoding'] : []),
+    ]
+    return {
+      ...rest,
+      headers: headers
+        .map(([name, value]) => [name, dated.includes(name) ? '' : value])
+        .filter(([name]) => init.method !== 'HEAD' || !dated.slice(2).includes(name ?? '')),
+    }
+  }
+
+  test('JavaScript keeps only the routes with addresses that the build did not make', () => {
+    const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
+    expect(kept.map((line) => line.trim().split(':')[0]).sort()).toEqual([
+      '/docs/[...slug]',
+      '/plain',
+    ])
+  })
+
+  for (const path of MADE_PATHS)
+    test(`${path}: the same answer`, async () => {
+      const asks: RequestInit[] = [
+        {},
+        { method: 'HEAD' },
+        { method: 'POST' },
+        { headers: { range: 'bytes=0-3' } },
+        { headers: { cookie: 'a=1', 'accept-language': 'de' } },
+        { headers: { 'if-none-match': '*' } },
+        { headers: { 'if-modified-since': new Date(Date.now() + 1000).toUTCString() } },
+      ]
+      for (const init of asks)
+        expect({ init, ...(await asked(both.duo, path, init)) }).toEqual({
+          init,
+          ...(await asked(both.alone, path, init)),
+        })
+    })
+
+  test('the program sends them itself, and says when a visitor has one already', () =>
+    both.withoutJavaScript(async () => {
+      for (const path of MADE) {
+        const { status, headers } = await got(both.duo, path)
+        const date = headers.find(([name]) => name === 'last-modified')?.[1] ?? ''
+        const again = await got(both.duo, path, { headers: { 'if-modified-since': date } })
+        expect([path, status, again.status, again.body]).toEqual([path, 200, 304, ''])
+      }
+    }))
+})
+
 describe.skipIf(!hasDuoryn)('an app with `compression()`, in a server in Duoryn', () => {
   const token = 'a-token-of-the-profile'
   let app: ReturnType<typeof bothServers>
@@ -256,6 +427,36 @@ describe.skipIf(!hasDuoryn)('an app with `compression()`, in a server in Duoryn'
           expect((await answer.arrayBuffer()).byteLength).toBeLessThan(400)
         }
     }))
+
+  test('a file is compressed once beside the program, which sends that copy from then on', async () => {
+    const texts = new Map<string, string>()
+    const asks = ['/long.txt', '/made'].flatMap((path) =>
+      ['br', 'gzip'].map((coding) => ({ path, init: { headers: { 'accept-encoding': coding } } })),
+    )
+    for (const { path, init } of asks) texts.set(path, (await got(both.duo, path, init)).body)
+    await Bun.sleep(300)
+    await both.withoutJavaScript(async () => {
+      for (const { path, init } of asks) {
+        const answer = await fetch(both.duo + path, init)
+        expect(answer.headers.get('content-encoding')).toBe(init.headers['accept-encoding'])
+        expect(answer.headers.get('vary')).toBe('accept-encoding')
+        expect(await answer.text()).toBe(texts.get(path) ?? '')
+        const small = await fetch(both.duo + path, { ...init, decompress: false })
+        expect((await small.arrayBuffer()).byteLength).toBeLessThan(400)
+      }
+    })
+  })
+
+  test('a file that is replaced is sent as it is now', async () => {
+    const init = { headers: { 'accept-encoding': 'br' } }
+    for (const line of ['another line\n', 'and one more\n']) {
+      writeFileSync(join(both.build, 'client/long.txt'), line.repeat(100))
+      for (let i = 0; i < 3; i++)
+        expect((await got(both.duo, '/long.txt', init)).body).toBe(line.repeat(100))
+      await Bun.sleep(300)
+      expect((await got(both.duo, '/long.txt', init)).body).toBe(line.repeat(100))
+    }
+  })
 
   test('who has the token of `profile()` is told the times, and nobody else', async () => {
     for (const url of [both.alone, both.duo])

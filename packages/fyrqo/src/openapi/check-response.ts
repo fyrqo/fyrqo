@@ -19,11 +19,24 @@ const INVALID = Symbol('invalid')
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
-/** The schema a handler's `responses` declare for `status` (else for `default`), when it has one. */
-function declared(handler: unknown, status: number): Record<string, unknown> | undefined {
+/** What a handler's `responses` declare: a schema by its status or `default`. */
+function responsesOf(handler: unknown): Record<string, unknown> | undefined {
   const spec: unknown = typeof handler === 'function' ? Reflect.get(handler, 'openapi') : undefined
   const responses: unknown = isObject(spec) ? spec.responses : undefined
-  if (!isObject(responses)) return undefined
+  return isObject(responses) ? responses : undefined
+}
+
+/** Whether an answer of `handler` has a schema that is no JSON Schema: only the library of it can check one. */
+export const answersByLibrary = (handler: unknown): boolean =>
+  Object.values(responsesOf(handler) ?? {}).some((entry) => {
+    const schema = isObject(entry) ? responseSpec(entry).schema : undefined
+    return isObject(schema) && resolveSchema(schema).json === undefined
+  })
+
+/** The schema a handler's `responses` declare for `status` (else for `default`), when it has one. */
+function declared(handler: unknown, status: number): Record<string, unknown> | undefined {
+  const responses = responsesOf(handler)
+  if (!responses) return undefined
   // A declared status is checked against its own entry only; `default` covers the others.
   const entry = Object.hasOwn(responses, status) ? responses[status] : responses.default
   if (!isObject(entry)) return undefined

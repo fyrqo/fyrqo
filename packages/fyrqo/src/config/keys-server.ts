@@ -9,6 +9,8 @@ export const LEFT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.left')
 export const AT_ONCE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.atOnce')
 /** The same for the compressor's function. */
 export const COMPRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.compress')
+/** Which file an answer is. */
+export const FILES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.files')
 /** On an answer whose body is there as a whole: that body (`bodies` of the router's codecs). */
 export const BODY_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.body')
 /** On an answer whose body is all there: what it is made of (`./made.ts`). */

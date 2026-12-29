@@ -30,6 +30,7 @@ import {
   clientNavigation,
   document,
   type PageExtras,
+  pageElements,
   resolveHead,
   streamResponse,
 } from './document.ts'
@@ -43,7 +44,6 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
-import { ANY_ROUTE } from './inventory.ts'
 import { isAsync, Late } from './late.ts'
 import { timed } from './observe.ts'
 import { prerenders } from './platform.ts'
@@ -62,7 +62,6 @@ import {
   c,
   collectState,
   escapeHtml,
-  island,
   type RenderContext,
   RenderTimeoutError,
   renderShell,
@@ -268,10 +267,8 @@ function renderDocument(
       const children = (isAsync(layout.default) ? new Late(() => shown[i]) : node) as JSX.Element
       node = c(layout.default, { ...base, data: results[i] as never, children })
     }
-    const id = `:elements:${ctx.route.id ?? ANY_ROUTE}`
-    if (app.manifest.islands[id])
-      node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
-    return node
+    const elements = pageElements(app.manifest, ctx.route.id)
+    return elements ? [node, elements()] : node
   }
   const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
   // `css.split`: the route's own stylesheet (an error page under a route links it too).

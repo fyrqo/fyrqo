@@ -3,7 +3,7 @@
  * one text where it belongs, as a text of its own for each row or side of a condition would be made and copied.
  */
 
-import { booleanText, cssProperty, escapeHtml } from '#config/text'
+import { booleanText, cssProperty, escapeHtml, KEPT_OUT } from '#config/text'
 import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
 import {
@@ -40,9 +40,12 @@ export function markup(p: Printer, { pieces }: Of<'markup'>): Code {
   }
 }
 
+/** A script that a browser runs. One with JSON is none. */
+const RUNS = /<script(?![^>]* type="application\/(?:ld\+)?json")/i
+
 /** HTML that stands in the code. */
 function own(p: Printer, html: string): string {
-  if (p.around.compared && /<script/i.test(html)) p.refuse(DUORYN.comparedScript())
+  if (p.around.compared && RUNS.test(html)) p.refuse(DUORYN.comparedScript())
   return literal(p, html)
 }
 
@@ -64,7 +67,14 @@ function written(p: Printer, piece: Piece, to: string): string[] {
         when ? p.cut(p.js(name, html)) : html
       const raw = (html: string): string =>
         cut(p.around.compared, 'js_raw_script', cut(p.around.islands, 'js_raw', html))
-      return some(p, code, (value) => add(to, raw(asText(p, value))))
+      const { inside } = piece
+      const held = (html: string): string =>
+        raw(
+          inside
+            ? `${html}.replace(${KEPT_OUT[inside].map((one) => literal(p, one)).join(', ')})`
+            : html,
+        )
+      return some(p, code, (value) => add(to, held(asText(p, value))))
     }
     case 'attribute': {
       const { name, value } = piece

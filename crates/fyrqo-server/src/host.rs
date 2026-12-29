@@ -156,7 +156,7 @@ pub(crate) async fn serve_behind(
         None => None,
     };
     let admin_address = admin_address(&options);
-    let server = Arc::new(Server::new(app, options));
+    let server = Arc::new(Server::new(app, options).behind(front.as_ref().map(|(front, _)| front.as_ref())));
     send_telemetry(&server);
     if let Some(c) = server.capacity() {
         crate::capacity::watch(c, crate::capacity::interval(&server.options), &server.apart);

@@ -52,6 +52,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       stays: [],
       rules: [new Map([['GET', { set: [] }]])],
       files: true,
+      made: true,
       islands: undefined,
       compared: undefined,
       hooks: undefined,

@@ -21,6 +21,8 @@ const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
 export interface Both {
   readonly alone: string
   readonly duo: string
+  /** The folder of the build for Duoryn. */
+  readonly build: string
   /** What the build for Duoryn has said. */
   readonly log: string
   /** Runs `ask` while nothing but the program can answer. */
@@ -28,7 +30,7 @@ export interface Both {
 }
 
 const configured = (options: string): string =>
-  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, profile, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
+  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, profile, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
 
 /** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
 const isUp = (port: number): Promise<boolean> =>
@@ -104,6 +106,7 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
       return {
         alone: alone.url,
         duo: duo.url,
+        build: join(work, as, 'duoryn'),
         log,
         async withoutJavaScript(ask) {
           const javascript = [duo.pid, ...below(duo.pid)].filter(isJavaScript)

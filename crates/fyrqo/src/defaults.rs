@@ -179,6 +179,7 @@ pub const DUORYN_BEHIND: &str = "FYRQO_BEHIND";
 pub const DUORYN_BEHIND_COUNT: &str = "FYRQO_BEHIND_COUNT";
 pub const DUORYN_BODY_LIMIT: u64 = 1_073_741_824;
 pub const DUORYN_CONNECTIONS: u64 = 65_536;
+pub const DUORYN_COPIES: &str = "copies";
 pub const DUORYN_DEEPEST: u64 = 512;
 pub const DUORYN_ERROR: &str = "DuorynError";
 pub const DUORYN_FILE_KEPT: u64 = 65_536;

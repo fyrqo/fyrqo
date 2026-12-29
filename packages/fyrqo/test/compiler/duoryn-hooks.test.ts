@@ -201,7 +201,7 @@ test('a hook that needs more keeps all routes in JavaScript, with the line and t
     ],
     'a header of the connection': [
       "export const after: After[] = [({ response }) => { response.headers.set('content-length', '1') }]",
-      '1: Duoryn has no form for this: a header whose name is worked out or belongs to the connection',
+      '1: Write the name of the header where it is set',
     ],
   }
   const middle = '1: Write it as `async ({ ctx, resolve }) =>'

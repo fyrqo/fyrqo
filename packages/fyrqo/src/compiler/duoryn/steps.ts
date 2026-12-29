@@ -368,6 +368,11 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   const held = p.held(place.name)
   if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
   const assign = (code: string): string => `${held.code} = ${code}`
+  if (step.adds && held.type.is === 'list') {
+    const code = p.inside(step.adds, held.type.of)
+    p.sets(place.name, code)
+    return [`${held.code}.push(${p.fit(code, held.type.of)})`]
+  }
   const given = (): string => {
     const code = p.value(value, held.type)
     p.sets(place.name, code)

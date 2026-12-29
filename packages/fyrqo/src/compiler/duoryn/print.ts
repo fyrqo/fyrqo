@@ -709,10 +709,9 @@ function functionOnce(
 export function constantCode(
   around: Around,
   name: string,
-  value: Value,
-  type: Type,
-  at: number,
+  { value, type, at, needs }: { value: Value; type: Type; at: number; needs: boolean },
 ): string {
   const p = new Printer(around, undefined, false, at, value)
-  return `private const ${name}: ${p.typed(type)} = ${p.as(value, type)}`
+  const uses = needs ? ` uses ${ENDPOINT_NEEDS}` : ''
+  return `private const ${name}: ${p.typed(type)}${uses} = ${p.as(value, type)}`
 }

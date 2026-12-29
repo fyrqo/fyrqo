@@ -10,14 +10,14 @@ import type { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import { askedOf, hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
-import { deedsIn, orderOf } from './deeds.ts'
+import { constantsIn, deedsIn, orderOf } from './deeds.ts'
 import { draws } from './draws.ts'
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { HOOK, type HookList, type HookOf, isLast, Locals, localsCode } from './hooks.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
-import type { Deed } from './outside.ts'
+import { type Deed, isOutside } from './outside.ts'
 import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import {
@@ -79,6 +79,8 @@ export class App {
   readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
+  /** The constants that it reads itself. */
+  private readonly read = new Map<string, ReturnType<typeof constantsIn>>()
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
   readonly locals: Locals | undefined
   /** Where JSON of another server is read after something that must be done once, by the unit. */
@@ -116,6 +118,8 @@ export class App {
         islands: this.hasIslands,
         endpoints: serving.files.has(source),
         schemas: serving.asks.schemas,
+        env: serving.asks.env,
+        lang: serving.asks.lang,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         duo: serving.duo,
@@ -172,9 +176,26 @@ export class App {
       for (const [name, { uses }] of unit.known) if (uses.has(path)) this.cut(unit.path(name))
   }
 
-  /** All that the function at `path` calls, also through others. It is among them when it calls itself. */
+  /** What the function at `path` does, or what the value of the constant is. */
+  private formOf(path: string): unknown {
+    const to = this.at(path)
+    return this.knownOf(path)?.fn ?? to?.unit.values.get(to.name)?.value
+  }
+
+  /** The functions that the one at `path` calls, and the constants that it reads. */
+  private usedBy(path: string): readonly string[] {
+    const to = this.at(path)
+    const read = this.read.get(path) ?? constantsIn(this.formOf(path))
+    this.read.set(path, read)
+    return [...(this.knownOf(path)?.uses ?? to?.unit.values.get(to.name)?.uses ?? []), ...read]
+  }
+
+  /**
+   * All that the function or the constant at `path` calls and reads, also through others. It is among them when it calls
+   * itself.
+   */
   private called(path: string, all = new Set<string>()): ReadonlySet<string> {
-    for (const to of this.knownOf(path)?.uses ?? []) {
+    for (const to of this.usedBy(path)) {
       if (all.has(to)) continue
       all.add(to)
       this.called(to, all)
@@ -191,7 +212,7 @@ export class App {
 
   /** Whether the function at `path` calls another server, also through others. */
   asks(path: string): boolean {
-    return this.does(path, (deed) => deed !== 'looks')
+    return this.does(path, isOutside)
   }
 
   /** Whether one of the things that the function at `path` does is `such`, also through others. */
@@ -200,7 +221,7 @@ export class App {
   }
 
   private deeds(path: string): ReturnType<typeof deedsIn> {
-    const known = this.done.get(path) ?? deedsIn(this.knownOf(path)?.fn)
+    const known = this.done.get(path) ?? deedsIn(this.formOf(path))
     this.done.set(path, known)
     return known
   }
@@ -314,8 +335,9 @@ export class App {
   /** What to say in `from` of `path`, which stays JavaScript. */
   stays(from: Unit, path: string): ReturnType<typeof DUORYN.staysJavaScript> {
     const { unit = from, name = path } = this.at(path) ?? {}
-    const where = this.placed(unit.source, unit.stays.get(name)?.line)
-    return DUORYN.staysJavaScript(name.replace(LIVE, ''), unit === from ? '' : where)
+    const { line, reason } = unit.stays.get(name) ?? {}
+    const where = unit === from && line ? `line ${line}` : this.placed(unit.source, line)
+    return DUORYN.staysJavaScript(name.replace(LIVE, ''), where, reason)
   }
 
   private unitOf(source: Source): Unit | undefined {
@@ -685,9 +707,14 @@ class ModuleText {
       const at = to?.unit.source.scan.constants.get(to.name)?.at
       if (!to || !known || at === undefined || this.written.has(name)) continue
       this.written.add(name)
-      const ok = to.unit.attempt(to.name, () =>
-        this.code.push(constantCode(this.around(to.unit), name, known.value, known.type, at)),
-      )
+      const ok = to.unit.attempt(to.name, () => {
+        // It is worked out when something reads it first, and in JavaScript when the server starts.
+        if (this.app.does(path, (deed) => deed !== 'env'))
+          to.unit.refuse(DUORYN.constantLooks(to.name), at)
+        const needs = this.app.does(path)
+        const { value, type } = known
+        this.code.push(constantCode(this.around(to.unit), name, { value, type, at, needs }))
+      })
       whole &&= ok
     }
     return whole

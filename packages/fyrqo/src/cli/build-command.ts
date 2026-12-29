@@ -261,7 +261,7 @@ async function buildInto(
   const icon = config.icon
   if (duoryn) {
     progress('compiling the server in Duoryn')
-    await duoryn.buildDuoryn(config, serverEntry, log)
+    await duoryn.buildDuoryn(config, serverEntry, prerendered, log)
   }
   progress(`packaging with ${adapter.name}`)
   await adapter.build({

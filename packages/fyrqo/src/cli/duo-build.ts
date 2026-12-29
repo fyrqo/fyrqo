@@ -1,9 +1,9 @@
 /** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
 import { copyFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, extname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
-import { BODY_LIMIT, REQUEST_TIMEOUT } from '#config/defaults'
+import { BODY_LIMIT, LANG, REQUEST_TIMEOUT } from '#config/defaults'
 import {
   DUORYN_BODY_LIMIT,
   DUORYN_FILE_TABLE,
@@ -19,6 +19,7 @@ import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
+import { publicEnv } from './env.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
@@ -50,6 +51,12 @@ export const duorynAdapter = (): Adapter => ({
 const listed = (stays: readonly Stay[]): string[] =>
   stays.map(({ pattern, why }) => `  ${pattern}: ${why}`)
 
+/** The routes that somebody else has to answer, where the program sends what the build has made of others. */
+export function withoutMade(stays: readonly Stay[], made: readonly string[]): Stay[] {
+  const paths = new Set(made)
+  return stays.filter(({ pattern }) => !paths.has(pattern))
+}
+
 /** Writes which files of the build `outDir` the program sends, for the Rust server that starts it. */
 export async function writeFileTable(outDir: string): Promise<void> {
   const files = builtOptions(outDir).static
@@ -61,12 +68,14 @@ export async function writeFileTable(outDir: string): Promise<void> {
 }
 
 /**
- * Compiles the program of the app whose server bundle is `serverEntry`, and says what it answers. The config's runtime is
+ * Compiles the program of the app whose server bundle is `serverEntry` and whose pages at `prerendered` are files, and
+ * says what it answers. The config's runtime is
  * that of the server behind it.
  */
 export async function buildDuoryn(
   config: ResolvedConfig,
   serverEntry: string,
+  prerendered: readonly string[],
   log: (m: string) => void,
 ): Promise<void> {
   const started = performance.now()
@@ -88,11 +97,17 @@ export async function buildDuoryn(
   const server = await buildDuoServer(config, {
     patterns: app.routes.map(({ pattern }) => pattern),
     routes: may,
-    operations: operationSchemas(app.routes),
+    operations: operationSchemas(app.routes, config.api.validateResponses),
     files,
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     calls: config.server.fetch,
+    lang: config.app?.lang ?? LANG,
+    env: {
+      ...publicEnv(config.env, process.env),
+      dev: false,
+      form: config.service?.form?.name,
+    },
     ...more,
     paged,
     ahead: paged && pagesAhead(app.options ?? {}),
@@ -115,7 +130,10 @@ export async function buildDuoryn(
       `${rest} answers all routes, as this holds for every request: ${all.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${rust ? 'rust' : 'ts'}\` answers them faster`,
     )
   else {
-    const own = [...stays, ...server.stays]
+    const sends = files && more.made
+    // An endpoint's file has a type of its own, which the program knows by the ending alone.
+    const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
+    const own = [...withoutMade(stays, sends ? [...prerendered, ...answers] : []), ...server.stays]
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
   }
 }

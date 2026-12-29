@@ -6,6 +6,7 @@
 import { record } from '#config/guards'
 import { schemaRules } from './rules.ts'
 
+export { answersByLibrary } from './check-response.ts'
 export { fields, holdsList, mayList, onlyList } from './fields.ts'
 export { referenced } from './rules.ts'
 export { checkedByLibrary } from './source.ts'

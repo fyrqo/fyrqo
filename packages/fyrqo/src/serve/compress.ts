@@ -1,3 +1,5 @@
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -11,7 +13,7 @@ import {
   gzip,
   gzipSync,
 } from 'node:zlib'
-import { compressesAtOnce } from '#config/at-once'
+import { compressesAtOnce, type FileVersion, fileAnswers } from '#config/at-once'
 import {
   BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
@@ -82,23 +84,47 @@ const brotliAt = (level: number) => ({ params: { [constants.BROTLI_PARAM_QUALITY
 const encoder = (encoding: Encoding, level: number) =>
   encoding === 'br' ? createBrotliCompress(brotliAt(level)) : createGzip({ level })
 
-/** The copies of files: `max` are kept, those on their way are made beside the requests. */
-function fileCopies(levels: Levels, minBytes: number, max: number) {
+/** What a copy is made of: the file, and whether its name changes with its content. */
+interface Original {
+  key: string
+  hashed: boolean
+  version: FileVersion | undefined
+}
+
+/** The name of a file's copy in the folder that a server in Duoryn reads (`compiler/duoryn/server/files.duo`). */
+const copyName = ({ name, tag }: FileVersion, encoding: Encoding): string | undefined =>
+  // `a!b` and `a/b` would have one name.
+  name.includes('!') ? undefined : `${name.replaceAll('/', '!')}.${tag.slice(3, -1)}.${encoding}`
+
+/**
+ * The copies of files: `max` are kept, those on their way are made beside the requests. `folder`: where they are for the
+ * server in front too.
+ */
+function fileCopies(levels: Levels, minBytes: number, max: number, folder: string | undefined) {
   // More copies may take more memory, fewer never less than the default ones: a few large files still fit.
   const maxBytes = Math.max(max, COMPRESS_CACHE_ENTRIES) * COMPRESS_CACHE_ENTRY_BYTES
-  const kept = new Map<string, Copy>()
+  const kept = new Map<string, { copy: Copy; place: string | undefined }>()
   let bytes = 0
 
   /** Keeps a copy. The oldest ones make room for it. */
-  const keep = (key: string, copy: Copy): void => {
+  const keep = (key: string, copy: Copy, place: string | undefined): void => {
     if (copy.length > maxBytes) return
-    for (const [old, { length }] of kept) {
+    for (const [
+      old,
+      {
+        copy: { length },
+        place: there,
+      },
+    ] of kept) {
       if (kept.size < max && bytes + copy.length <= maxBytes) break
       kept.delete(old)
       bytes -= length
+      if (there) void rm(there, { force: true }).catch(() => {})
     }
-    kept.set(key, copy)
+    kept.set(key, { copy, place })
     bytes += copy.length
+    // Without it, this server goes on to send the copy itself.
+    if (place) void put(place, copy).catch(() => {})
   }
 
   /** The copies on their way: whoever asks for one meanwhile waits for it. */
@@ -106,18 +132,25 @@ function fileCopies(levels: Levels, minBytes: number, max: number) {
   // Two lines: whoever would wait too long must not stand behind the long runs.
   const [bestRuns, quickRuns] = [inTurn(), inTurn()]
   /** Makes a file's copy beside the requests: at the best quality it takes long, and the next visitors get it too. */
-  const make = (key: string, file: Promise<Uint8Array>, encoding: Encoding): Making => {
+  const make = (
+    { key, hashed, version }: Original,
+    file: Promise<Uint8Array>,
+    encoding: Encoding,
+  ): Making => {
+    const { static: finest, dynamic } = levels[encoding]
+    const name = version && copyName(version, encoding)
+    const place = folder && name && join(folder, name)
     const best = async (): Promise<Copy | undefined> => {
       const raw = await file
       if (raw.byteLength < minBytes) return
-      const copy = await bestRuns(() => inPieces(raw, encoder(encoding, levels[encoding].static)))
-      keep(key, copy)
+      const copy = await bestRuns(() => inPieces(raw, encoder(encoding, hashed ? finest : dynamic)))
+      keep(key, copy, place)
       return copy
     }
     const quick = async (): Promise<Copy | undefined> => {
       const raw = await file
       if (raw.byteLength < minBytes) return
-      return quickRuns(() => inPieces(raw, encoder(encoding, levels[encoding].dynamic)))
+      return quickRuns(() => inPieces(raw, encoder(encoding, dynamic)))
     }
     let shared: Promise<Copy | undefined> | undefined
     const one: Making = {
@@ -133,21 +166,32 @@ function fileCopies(levels: Levels, minBytes: number, max: number) {
     return one
   }
 
-  /** The copy under `key`, made of what `file` reads when there is none. `undefined` when none could be made. */
+  /** The copy of `original`, made of what `file` reads when there is none. `undefined` when none could be made. */
   return async (
-    key: string,
+    original: Original,
     encoding: Encoding,
     file: () => Promise<Uint8Array>,
   ): Promise<Copy | undefined> => {
-    const ready = kept.get(key)
-    if (ready) return ready
-    const one = making.get(key) ?? make(key, file(), encoding)
+    const ready = kept.get(original.key)
+    if (ready) return ready.copy
+    const one = making.get(original.key) ?? make(original, file(), encoding)
     return (await soon(one.best)) ?? (await one.quick())
   }
 }
 
-/** Compresses text responses: streams chunk by chunk (flushed), small bodies are left alone. */
-export function compressor(options: CompressionOptions = {}): Compressor {
+/** Puts a file at `place`, whole or not at all. */
+async function put(place: string, data: Uint8Array): Promise<void> {
+  const part = `${place}.${process.pid}`
+  await mkdir(dirname(place), { recursive: true })
+  await writeFile(part, data)
+  await rename(part, place)
+}
+
+/**
+ * Compresses text responses: streams chunk by chunk (flushed), small bodies are left alone. `folder`: where the copies of
+ * files are for the server in front too.
+ */
+export function compressor(options: CompressionOptions = {}, folder?: string): Compressor {
   const offered = options.encodings ?? [...COMPRESS_ENCODINGS]
   const types =
     options.types instanceof RegExp ? options.types : new RegExp(options.types ?? COMPRESSIBLE)
@@ -163,21 +207,21 @@ export function compressor(options: CompressionOptions = {}): Compressor {
     },
   }
   const max = options.cacheEntries ?? COMPRESS_CACHE_ENTRIES
-  const copyOf = fileCopies(levels, minBytes, max)
+  const copyOf = fileCopies(levels, minBytes, max, folder)
 
-  /** A whole body: the copy that is kept of a file (`key`), or this answer's own. */
+  /** A whole body: the copy that is kept of a file (`original`), or this answer's own. */
   const whole = async (
     response: Response,
     body: ReadableStream<Uint8Array>,
     encoding: Encoding,
-    key: string | null,
+    original: Original | null,
   ): Promise<Response> => {
     let read: Promise<Copy> | undefined
     const file = () => {
       read ??= response.arrayBuffer().then((bytes) => new Uint8Array(bytes))
       return read
     }
-    const copy = key ? await copyOf(key, encoding, file) : undefined
+    const copy = original ? await copyOf(original, encoding, file) : undefined
     if (copy) {
       if (!read) await body.cancel().catch(() => {})
       return encoded(response, copy, encoding)
@@ -212,9 +256,11 @@ export function compressor(options: CompressionOptions = {}): Compressor {
     if (!response.body) return response
     const path = filePath(request.url)
     const large = Number(length) > COMPRESS_COPY_BYTES
+    const version = fileAnswers.get(response)
+    const hashed = path.startsWith(immutablePrefix)
     const key =
-      max > 0 && !large && path.startsWith(immutablePrefix)
-        ? cacheKey(request, response, encoding, path)
+      max > 0 && !large && (version || hashed)
+        ? cacheKey(request, response, encoding, path, version)
         : null
     // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
     if (large || (length === null && key === null && !bodies.has(response)))
@@ -223,7 +269,7 @@ export function compressor(options: CompressionOptions = {}): Compressor {
         streamCompress(response.body, encoding, levels.br.dynamic, levels.gzip.dynamic),
         encoding,
       )
-    return whole(response, response.body, encoding, key)
+    return whole(response, response.body, encoding, key === null ? null : { key, hashed, version })
   }
   const compress: Compressor['compress'] = async (request, response, prefix) =>
     atOnce(request, response, prefix)
@@ -298,7 +344,7 @@ function filePath(url: string): string {
 }
 
 /**
- * The cache key of a response that may be shared, or `null`: a versioned or explicitly immutable GET, and
+ * The cache key of a response that may be shared, or `null`: a GET of a file, a versioned or an explicitly immutable one, and
  * nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
  */
 function cacheKey(
@@ -306,17 +352,18 @@ function cacheKey(
   response: Response,
   encoding: Encoding,
   path: string,
+  version: FileVersion | undefined,
 ): string | null {
   const tag = response.headers.get('etag')
   if (
     request.method !== 'GET' ||
     response.status !== 200 ||
-    (!tag && !/\bimmutable\b/i.test(response.headers.get('cache-control') ?? '')) ||
+    (!version && !tag && !/\bimmutable\b/i.test(response.headers.get('cache-control') ?? '')) ||
     response.headers.has('set-cookie') ||
     /\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') ?? '')
   )
     return null
-  return `${encoding}:${path}:${tag}`
+  return version ? `${encoding}:${version.name}:${version.tag}` : `${encoding}:${path}:${tag}`
 }
 
 function withVary(response: Response): Response {

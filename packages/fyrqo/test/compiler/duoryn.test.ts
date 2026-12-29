@@ -284,9 +284,9 @@ export function* f(n: number) { yield n }`)
   expect([...module.functions.keys()]).toEqual(['c'])
   expect(module.code).toBe('fn f_c(_n: Float) -> Float {\n    return (_n + 1.0)\n}\n')
   expect(why(module)).toMatchObject({
-    a: '5: `odd` stays JavaScript, so what uses it does too.',
-    b: '6: `a` stays JavaScript, so what uses it does too.',
-    d: '8: `LIMIT` stays JavaScript, so what uses it does too.',
+    a: '5: `odd` (line 4) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    b: '6: `a` (line 5) stays JavaScript, so what uses it does too: in `odd` (line 4), Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    d: '8: `LIMIT` (line 3) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
     f: '10: A generator stops between its values, and a function in Duoryn runs to its end.',
     odd: '4: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   })
@@ -313,6 +313,7 @@ test('all that is compared with Duoryn, where a compiler is, has a form in it', 
   expect(edges?.functions.size).toBe(EDGE_NAMES.numbers.length + EDGE_NAMES.texts.length)
 })
 
+const GROWS = '`a.push()` changes the list for everybody who has it'
 const REFUSED: readonly (readonly [string, string])[] = [
   // JavaScript adds numbers here when the callback has run.
   [
@@ -341,6 +342,44 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'export const f = (t: string) => t.replaceAll("a", "$&")',
     '`.replaceAll()` takes two written texts',
   ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const b = a; a.push(n); return a.length + b.length }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const o = { a }; a.push(n); return o }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const all: number[][] = []; all.push(a); a.push(n); return all }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const all: number[][] = []; for (let i = 0; i < n; i++) { a.push(i); all.push(a) } return all }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const b = n > 0 ? a : [n]; a.push(n); return b }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; a.push(n); for (const x of a) if (x < 5) a.push(x + 1); return a }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; const b = [n].map((x) => { a.push(x); return x }); return [a, b] }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; try { a.push(n); return a } finally { a.push(1) } }',
+    GROWS,
+  ],
+  [
+    'export function f(n: number) { let a: number[] = [1]; { const a = [n]; a.push(1) } a.push(n); return a }',
+    GROWS,
+  ],
+  ['export function f(n: number) { let a: number[] = [1]; a = [n]; a.push(1); return a }', GROWS],
+  ['export function f(a: number[]) { a.push(1); return a }', GROWS],
   ['export const f = (t: string) => t.repeat(1.5)', '`.repeat()` takes a written whole number'],
   ['export const f = (t: string) => t.split("a", 2)', 'The second argument of `.split()`'],
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],

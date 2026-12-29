@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import type { EnvOptions } from '#compiler'
 import {
   ANSWER,
   CALLS,
@@ -48,6 +49,7 @@ import {
   DUORYN_BEGUN,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_COPIES,
   DUORYN_FILE_KEPT,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
@@ -86,7 +88,7 @@ import {
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
-import { runner } from './duo-runner.ts'
+import { responseCheck, runner } from './duo-runner.ts'
 import { filesCode, type Packs, packedCode } from './duo-serving.ts'
 import { duoFile } from './duo-types.ts'
 import { VERSION_ROUTE, type Versions, versionsCode } from './duo-versions.ts'
@@ -208,10 +210,16 @@ export interface MainParts {
   readonly profiled?: boolean
   /** `api.version`, and the endpoints that the program may answer by it. */
   readonly versions?: Versions | undefined
+  /** What the build has made of routes is the same for each request, so the program sends it. */
+  readonly made?: boolean
   /** Its answers have a tag (`etag()`). */
   readonly tags?: boolean
   /** The app's sessions. */
   readonly session?: SessionConfig | undefined
+  /** The values that are part of the build (`import.meta.env`). */
+  readonly env?: EnvOptions | undefined
+  /** The language of the app (`app.lang`). */
+  readonly lang?: string | undefined
   /** `server.fetch`. */
   readonly calls?: FetchOptions | undefined
   /** `duoryn.workers`. Without it, what starts the program knows the processors. */
@@ -467,10 +475,14 @@ function runnersOf(
         const { method } = endpoint
         const schemas = operations[`${method} ${pattern}`]
         const name = `run_${i}_${method}`
+        const made = `made_${i}_${method}`
         const all = isRecord(schemas) ? schemas : {}
         const cache = rules?.get(method)?.cache
         const more = { timeout, lasts: lasts(endpoint.name), hooks, cache }
-        runners.push(runner(name, endpoint, all, roots, sure, uses, more))
+        const operation = `${method} ${pattern}`
+        const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })
+        runners.push(runner(check ? made : name, endpoint, all, roots, sure, uses, more))
+        if (check) runners.push(check)
         return { method, name, acts: endpoint.acts }
       })
   })
@@ -518,8 +530,10 @@ export function serverMain(
   const wants = asksFor(code)
   const uses = effectsOf(duo.needs, asks || wants.id)
   const lasts = lastingIn(code)
-  const live = endpoints.some(({ islands }) => islands)
-  const scripts = endpoints.some(({ islands }) => islands === 'load') && parts.islands?.scripts
+  const elements = routes.some(({ page }) => page?.frame.elements)
+  const live = elements || endpoints.some(({ islands }) => islands)
+  const scripts =
+    (elements || endpoints.some(({ islands }) => islands === 'load')) && parts.islands?.scripts
   const nodes = new Map<string, CheckNode>()
   const write = (name: string, node: CheckNode): string => {
     nodes.set(name, node)
@@ -557,7 +571,7 @@ private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.
 /// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
@@ -631,14 +645,18 @@ ${start(workers, bodyLimit, behind, uses, ['ROUTES', 'NAMES', 'PATTERNS', 'PLACE
 const part = (name: string): string =>
   readFileSync(join(import.meta.dir, '../compiler/duoryn/server', name), 'utf8')
 
-/** Why the input of an endpoint can't be checked in Duoryn, by the pattern of its route. */
+/** Why the input or the answers of an endpoint can't be checked in Duoryn, by the pattern of its route. */
 function unchecked(operations: Json): Map<string, string> {
   const skip = (schema: Json): boolean => checkedByLibrary(schema) || hasNoCheck(schema)
   const { roots } = checksOf(operations, duorynCheck, skip)
   const why = new Map<string, string>()
   for (const [name, schemas] of Object.entries(operations)) {
     if (!isRecord(schemas)) continue
-    const given = ['params', 'query', 'body'].map((at) => schemas[at]).filter(isRecord)
+    const said = isRecord(schemas.responses) ? Object.values(schemas.responses) : []
+    const given = [
+      ...['params', 'query', 'body'].map((at) => schemas[at]).filter(isRecord),
+      ...said.filter(isRecord).filter((schema) => Object.keys(schema).length),
+    ]
     const reason =
       portableError({ [name]: schemas }) ??
       (given.every((schema) => roots.has(JSON.stringify(schema)))
@@ -711,6 +729,8 @@ export async function buildDuoServer(
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
         session: parts.session !== undefined,
+        env: parts.env,
+        lang: parts.lang,
         schemas: (file, method) => {
           const route = tried.find((one) => one.file === file && !one.page)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]

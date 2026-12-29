@@ -290,12 +290,58 @@ export const TAG_PATHS = [
   '/empty',
 ]
 
+/** An app of which the build makes pages and answers. */
+export const MADE_FILES = {
+  'public/about.txt': 'a file\n',
+  'src/routes/+layout.tsx': `import type { LayoutProps } from 'fyrqo'
+export default (props: LayoutProps) => <main>{props.children}</main>\n`,
+  'src/routes/about/+page.tsx': `export const prerender = true
+export const head = { title: 'About' }
+export default () => <h1>About é€🦊</h1>\n`,
+  'src/routes/docs/[...slug]/+page.tsx': `import type { PageProps } from 'fyrqo'
+export const prerender = { entries: () => [{ slug: 'start' }, { slug: 'guide/first' }, { slug: 'v1.2' }, { slug: 'café' }] }
+export default (props: PageProps<'/docs/[...slug]'>) => <h1>{props.params.slug}</h1>\n`,
+  'src/routes/list.json/+server.ts': `${SERVER}export const prerender = true
+export const GET: EndpointHandler = () => json([1, 2], { headers: { 'x-made': 'ahead', 'cache-control': 'public, max-age=60' } })\n`,
+  'src/routes/plain/+server.ts': `${SERVER}export const prerender = true
+export const GET: EndpointHandler = () => new Response('no ending', { headers: { 'content-type': 'text/x-own' } })\n`,
+  'src/routes/now/[id]/+page.tsx': `import type { PageProps } from 'fyrqo'
+export default (props: PageProps<'/now/[id]'>) => <p>{props.params.id}</p>\n`,
+}
+
+/** What the program sends itself of it. */
+export const MADE = ['/about', '/docs/start', '/docs/guide/first', '/list.json', '/about.txt']
+
+export const MADE_PATHS = [
+  '/',
+  ...MADE,
+  '/about?a=1',
+  '/about.html',
+  '/about/',
+  '/About',
+  '//about',
+  '/%61bout',
+  '/docs',
+  '/docs/v1.2',
+  '/docs/v1.2.html',
+  '/docs/caf%C3%A9',
+  '/docs/other',
+  '/docs/guide',
+  '/docs/guide/first/',
+  '/plain',
+  '/now/1',
+  '/index',
+  '/index.html',
+]
+
 const LONG = "'a long text, '.repeat(60)"
 
 /** An app with `compression()` and `etag()`. */
 export const PACK_FILES = {
   'public/long.txt': 'a line of a file\n'.repeat(100),
   'public/short.txt': 'short\n',
+  'src/routes/made/+page.tsx': `export const prerender = true
+export default () => <p>{${LONG}} é€🦊</p>\n`,
   'public/long.bin': 'no text at all'.repeat(100),
   'src/routes/long/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ long: ${LONG} })
 export const POST: EndpointHandler = () => json({ sent: ${LONG} }, { status: 201 })\n`,
@@ -333,6 +379,231 @@ export const CODINGS = [
   'zstd',
   '',
 ]
+
+/** An app that compares its answers with their schemas (`api.validateResponses`). */
+export const SOUND_FILES = {
+  'src/routes/api/things/[id]/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+const Thing = s.object({ id: s.integer().min(1), name: s.string().min(2).optional() })
+export const GET = route({
+  params: s.object({ id: s.integer() }),
+  responses: { 200: Thing, 201: { description: 'Made', schema: s.object({ made: s.boolean() }) }, default: s.object({ detail: s.string().max(30) }) },
+}, (_ctx, { params }) => {
+  if (params.id === 2) return json({ id: 2, name: 'x' })
+  if (params.id === 3) return json({ made: true }, { status: 201 })
+  if (params.id === 4) return json({ made: 'yes', more: [1] }, { status: 201 })
+  if (params.id === 5) return json({ detail: 'short' }, { status: 409 })
+  if (params.id === 6) return json({ detail: 'a detail with more signs than its schema allows' }, { status: 409 })
+  if (params.id === 7) return new Response('{"id":', { headers: { 'content-type': 'application/json' } })
+  if (params.id === 8) return new Response('{"id":0}', { headers: { 'content-type': 'Application/Own+JSON; charset=utf-8' } })
+  if (params.id === 9) return new Response('no json', { headers: { 'content-type': 'text/plain' } })
+  if (params.id === 10) return new Response('', { headers: { 'content-type': 'application/json' } })
+  return json({ id: params.id, name: 'a thing' })
+})
+export const POST = route({
+  body: s.object({ name: s.string() }),
+  responses: { 201: s.object({ name: s.string().max(5) }) },
+}, (_ctx, { body }) => json({ name: body.name }, { status: 201, headers: { 'x-sent': body.name } }))
+`,
+  'src/routes/api/free/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ free: true })\n`,
+  'src/routes/api/rule/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+const rule = { '~standard': { version: 1 as const, vendor: 'own', validate: (value: unknown) => ({ value: value as { a: number } }) } }
+export const GET = route({ responses: { 200: rule } }, () => json({ a: s ? 1 : 2 }))
+`,
+}
+
+/** What is asked of it. */
+export const SOUND_ASKS: readonly [string, RequestInit][] = [
+  ...['1', '0', '-3', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'x'].flatMap(
+    (id): [string, RequestInit][] => [
+      [`/api/things/${id}`, {}],
+      [`/api/things/${id}`, { method: 'HEAD' }],
+    ],
+  ),
+  ...['tea', 'a long name', ''].map((name): [string, RequestInit] => [
+    '/api/things/1',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+      headers: { 'content-type': 'application/json' },
+    },
+  ]),
+  ['/api/things/1', { method: 'POST', body: '{', headers: { 'content-type': 'application/json' } }],
+  ['/api/free', {}],
+  ['/api/rule', {}],
+]
+
+/** An app that is built with public variables: some have a value, and some have none. */
+export const PUBLIC_FILES = {
+  '.env.test':
+    'FYRQO_PUBLIC_MODE=rehearsal\nFYRQO_PUBLIC_CHAIN="97"\nFYRQO_PUBLIC_EMPTY=\nFYRQO_PUBLIC_TEXT="a \\"<b>\\" & é"\n',
+  'src/lib/config.ts': `export const MODE = import.meta.env.FYRQO_PUBLIC_MODE
+export const ABSENT = import.meta.env.FYRQO_PUBLIC_ABSENT
+export const CHAIN = Number(import.meta.env.FYRQO_PUBLIC_CHAIN ?? 31337)
+export const OTHER: string = import.meta.env.FYRQO_PUBLIC_ABSENT ?? 'none'
+export const EMPTY: string = import.meta.env['FYRQO_PUBLIC_EMPTY'] || 'empty'
+export const LOUD = import.meta.env.DEV ? 'loud' : 'quiet'
+`,
+  'src/routes/+layout.tsx': `import type { LayoutProps } from 'fyrqo'
+import { ABSENT, CHAIN, MODE } from '../lib/config.ts'
+export default function Layout(props: LayoutProps<'/'>) {
+  return (
+    <div>
+      <a href={ABSENT ? '/' : '/start'} data-mode={MODE} title={ABSENT}>{MODE === 'rehearsal' ? 'Rehearsal' : CHAIN === 97 ? 'Test' : 'Local'}</a>
+      {ABSENT && <b>never</b>}
+      {!ABSENT && <i>always</i>}
+      <p>{MODE}{ABSENT}</p>
+      {props.children}
+    </div>
+  )
+}
+`,
+  'src/routes/+page.tsx': `export default () => <h1>{import.meta.env.FYRQO_PUBLIC_TEXT} {import.meta.env.DEV ? 'dev' : 'built'} {process.env.NODE_ENV}</h1>\n`,
+  'src/routes/api/config/+server.ts': `${SERVER}import { ABSENT, CHAIN, EMPTY, LOUD, MODE, OTHER } from '../../../lib/config.ts'
+const own = import.meta.env.FYRQO_PUBLIC_MODE === 'rehearsal'
+export const GET: EndpointHandler = () => json({ MODE, ABSENT, CHAIN, OTHER, EMPTY, LOUD, own, text: import.meta.env.FYRQO_PUBLIC_TEXT, none: import.meta.env.FYRQO_PUBLIC_ABSENT ?? null })
+`,
+  'src/routes/api/secret/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ home: process.env.SHOP_SECRET ?? 'none' })\n`,
+}
+
+/** An app with custom elements: on a page with an island, on one without, and on one that has none. */
+export const ELEMENT_FILES = {
+  'src/elements.ts': `class Note extends HTMLElement {}
+customElements.define('x-note', Note)
+`,
+  'src/components/Count.tsx': `'use island'
+import { signal } from 'fyrqo'
+export function Count(props: { from: number }) {
+  const n = signal(props.from)
+  return <button type="button" onClick={() => n.value++}>{n.value}</button>
+}
+`,
+  'src/routes/+layout.tsx': `import type { LayoutProps } from 'fyrqo'
+export const head = { title: 'Notes' }
+export default (props: LayoutProps<'/'>) => <main>{props.children}</main>
+`,
+  'src/routes/+page.tsx': `import type { PageProps } from 'fyrqo'
+export default (props: PageProps<'/'>) => <x-note title={props.url.searchParams.get('q') ?? 'none'}>A note</x-note>
+`,
+  'src/routes/both/+page.tsx': `import { Count } from '../../components/Count.tsx'
+export default () => <x-note><Count client:load from={2} /><Count from={3} /></x-note>
+`,
+  'src/routes/plain/+page.tsx': 'export default () => <p>No element</p>\n',
+  'src/routes/(shop)/things/[id]/thing.css': '.thing { color: teal }\n',
+  'src/routes/(shop)/things/[id]/+page.tsx': `import './thing.css'
+export default () => <x-note class="thing">One thing</x-note>
+`,
+}
+
+/** What apps do beside their own logic: variables of the server, data for search engines, styles, and lists that grow. */
+export const USUAL_FILES = {
+  'src/lib/site.ts': `export interface Page { title: string; section: string; url?: string }
+export const PAGES: Page[] = [{ title: 'Tea </script><b>', section: 'one', url: '/tea' }, { title: 'Té & "co"', section: 'two' }, { title: 'Cups', section: 'one' }]
+const NAME = process.env.SHOP_NAME ?? 'no name'
+export const nameOf = (): string => \`\${NAME} \${process.env.SHOP_PLACE || 'nowhere'}\`
+export function indexOf(pages: Page[], sections: string[]): string {
+  const parts = ['# All']
+  for (const section of sections) {
+    const links = pages.filter((p) => p.section === section).map((p) => \`- \${p.title}\${p.url ? \`: \${p.url}\` : ''}\`)
+    if (links.length) parts.push(\`## \${section}\\n\${links.join('\\n')}\`)
+  }
+  parts.push('end', String(parts.length))
+  return parts.join('\\n')
+}
+`,
+  'src/routes/+page.tsx': `import { nameOf, PAGES } from '../lib/site.ts'
+const DATA = JSON.stringify({ name: '</script>', list: ['<b>', '&'] })
+const CSS = 'a::after { content: "</style>" }'
+export default () => (
+  <main>
+    <script type="application/ld+json">{DATA}</script>
+    <script type="application/json" id="pages">{JSON.stringify(PAGES)} </script>
+    <script type="application/ld+json">{'{"a":"<"}'}</script>
+    <style>{CSS}</style>
+    <style>{'b { color: red }'}</style>
+    <style media="print">.x &gt; .y</style>
+    <style></style>
+    <p>{nameOf()}</p>
+  </main>
+)
+`,
+  'src/lib/lists.ts': `interface Row { id: number; tags: string[] }
+interface Group { name: string; rows: Row[] }
+export const rowsOf = (n: number): Row[] => {
+  const rows: Row[] = []
+  for (let id = 0; id < n; id++) {
+    const tags: string[] = []
+    if (id % 2) tags.push('odd')
+    tags.push(\`t\${id}\`, 'last')
+    rows.push({ id, tags })
+  }
+  return rows
+}
+export function groupsOf(rows: Row[]): Group[] {
+  const groups: Group[] = []
+  for (const name of ['odd', 'even']) {
+    const own: Row[] = []
+    rows.forEach((row) => { if (row.tags.includes('odd') === (name === 'odd')) own.push(row) })
+    if (own.length === 0) continue
+    groups.push({ name, rows: own })
+  }
+  return groups
+}
+export function mixed(n: number): (number | null)[] {
+  const list: (number | null)[] = [n]
+  list.unshift(0)
+  list.push(list.length)
+  list.push(...list)
+  list.push(...[1, 2], null)
+  for (let i = 0; i < 2; i++) list.push(list.length, list.filter((x) => x === null).length)
+  list.unshift(8, ...[9])
+  if (list.length > 100) return list
+  return [...list, list.length]
+}
+export function nested(n: number): { all: number[][]; copy: number[]; text: string } {
+  const all: number[][] = []
+  const row: number[] = []
+  for (let i = 0; i < n; i++) row.push(i * i)
+  all.push(row)
+  all.push(row)
+  const copy = row.slice(0, 2)
+  copy.push(-1)
+  return { all, copy, text: \`\${row.length} \${copy.join('-')}\` }
+}
+export function caught(n: number): string[] {
+  const seen: string[] = ['start']
+  try {
+    for (let i = 0; ; i++) {
+      seen.push(String(i))
+      if (i >= n) throw new Error('full')
+    }
+  } catch {
+    seen.push('caught')
+  }
+  return seen
+}
+`,
+  'src/routes/api/lists/+server.ts': `${SERVER}import { caught, groupsOf, mixed, nested, rowsOf } from '../../../lib/lists.ts'
+export const GET: EndpointHandler = (ctx) => {
+  const n = Number(ctx.url.searchParams.get('n') ?? '3')
+  return json({ lang: ctx.locale, groups: groupsOf(rowsOf(n)), mixed: mixed(n), nested: nested(n), caught: caught(n) })
+}
+`,
+  'src/routes/api/index/+server.ts': `${SERVER}import { indexOf, nameOf, PAGES } from '../../../lib/site.ts'
+export const GET: EndpointHandler = () => json({ all: indexOf(PAGES, ['one', 'none', 'two']), name: nameOf(), none: process.env.SHOP_NONE ?? null, empty: process.env.SHOP_EMPTY ?? null })
+`,
+}
+
+/** The variables of the server. */
+export const USUAL_ENV = { SHOP_NAME: 'Tea & more', SHOP_PLACE: 'here', SHOP_EMPTY: '' }
+
+/** The config that names them. */
+export const ELEMENT_CONFIG = "elements: { 'x-note': { load: './src/elements.ts', when: 'load' } },"
+
+/** The config that declares them. */
+export const PUBLIC_CONFIG =
+  'env: { public: { FYRQO_PUBLIC_MODE: {}, FYRQO_PUBLIC_ABSENT: {}, FYRQO_PUBLIC_CHAIN: {}, FYRQO_PUBLIC_EMPTY: {}, FYRQO_PUBLIC_TEXT: {} } },'
 
 /** An endpoint that says which one it is. */
 const named = (at: string): string =>

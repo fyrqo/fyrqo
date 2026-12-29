@@ -108,8 +108,8 @@ export const ok = () => rate`,
   })
   expect([...module.functions.keys()]).toEqual(['ok'])
   expect(why(module)).toMatchObject({
-    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too.',
-    b: '10: `a` stays JavaScript, so what uses it does too.',
+    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
     c: '11: A program in Duoryn has no variables outside of its functions.',
     d: '12: `./data.json` is no TypeScript file: write what you use of it as a constant.',
     e: '13: Import the names that you use of `./rates.ts`.',

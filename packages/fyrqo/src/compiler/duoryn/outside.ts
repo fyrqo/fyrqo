@@ -108,6 +108,11 @@ export type Deed =
   | 'reads'
   /** It looks at a clock. */
   | 'looks'
+  /** It reads a variable of the environment, which stays the same while the program runs. */
+  | 'env'
+
+/** Whether other servers have to do with it. */
+export const isOutside = (deed: Deed): boolean => deed !== 'looks' && deed !== 'env'
 
 const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
@@ -120,6 +125,7 @@ export function deedOf(form: object): Deed | undefined {
   if (op === 'fetch') return ASKS.has(String(Reflect.get(form, 'method'))) ? 'asks' : 'sends'
   const part: unknown = Reflect.get(form, 'part')
   if (op === 'request' && part === 'sessionAge') return 'looks'
+  if (op === 'request' && part === 'env') return 'env'
   const reads = op === 'received' ? part === 'json' : op === 'request' && ONLY_SOME.has(part)
   return reads ? 'reads' : undefined
 }

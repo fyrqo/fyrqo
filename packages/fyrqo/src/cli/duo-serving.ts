@@ -88,13 +88,13 @@ export function filesCode(packs: Packs | undefined): string {
   const worth = packs && isWorth(packs, 'typeOf(FILES, sent)')
   const left = packs
     ? `        let packs = ${worth} && mayPack()
-        if packs && isPacked(FILES, sent, ${packs.least}) { return beside(request) }
+        let coding = if packs { codingOf(FILES, sent, ${packs.least}) } else { "" }
 `
     : ''
-  const varies = packs ? 'if packs { saysCoding(response.status) } ' : ''
+  const varies = packs ? 'if packs { saysCoding(coding, response.status) } ' : ''
   return `    if FILES.files.get(sent).isSome() {
         if !hasTurn(false) { return full() }
-${left}        match sentFile(FILES, request, sent) { Some(response) { ${varies}return response } None { } }
+${left}        match sentFile(FILES, request, sent, ${packs ? 'coding' : '""'}) { Some(response) { ${varies}return response } None { } }
     }
 `
 }

@@ -6,8 +6,14 @@
 import { type Endpoint, text } from '#compiler/duoryn'
 import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
 import type { HeadData, RouteDef } from '#router'
-import type { App, IslandUse } from '#server'
-import { clientNavigation, document, resolveHead, resourceLink } from '#server/document'
+import { type App, type IslandUse, renderToString } from '#server'
+import {
+  clientNavigation,
+  document,
+  pageElements,
+  resolveHead,
+  resourceLink,
+} from '#server/document'
 import { givenTo, STATE, takenBy } from './duo-hooks.ts'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
@@ -30,6 +36,8 @@ export interface Frame {
   readonly live: readonly Piece[]
   /** For each part of the page, what its `head` says of a field, or `undefined` where only the request tells it. */
   readonly heads: readonly (HeadData | undefined)[]
+  /** The island behind the page that loads its custom elements: the same HTML for everybody, or "". */
+  readonly elements: string
   /** Client navigation puts the page in an element of its own. */
   readonly outlet: boolean
 }
@@ -57,12 +65,19 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     if (said?.[field] !== undefined) all[field] = said[field]
     else if (heads.includes(undefined)) all[field] = marked(field)
   }
-  const own = app.manifest.routeCss?.[route.id]
+  const own = app.manifest.routeCss?.[pattern]
   const piecesWith = (islands: IslandUse[]): Piece[] =>
     piecesOf(document(app, all, marked('body'), islands, null, undefined, pattern, undefined, own))
   const pieces = piecesWith([])
   const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
-  return { pieces, live, heads, outlet: clientNavigation(app.options ?? {}) !== null }
+  const outlet = clientNavigation(app.options ?? {}) !== null
+  return { pieces, live, heads, elements: elementsOf(app, pattern), outlet }
+}
+
+function elementsOf({ manifest }: App, pattern: string): string {
+  const elements = pageElements(manifest, pattern)
+  const resolveIsland = (name: string) => manifest.islands[name]
+  return elements ? renderToString(elements, { resolveIsland, islands: [], dev: false }) : ''
 }
 
 const PLACES = new RegExp(
@@ -166,8 +181,12 @@ export function pageCode(
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
-  const body = last === 0 ? inner : 'p0.html'
-  if (islands) lines.push(`let body = ${body}`)
+  const { elements } = frame
+  const own = last === 0 ? inner : 'p0.html'
+  if (elements)
+    consts.push(`private const ${name.toUpperCase()}_ELEMENTS: Text = ${text(elements)}`)
+  const body = elements ? `${own} + ${name.toUpperCase()}_ELEMENTS` : own
+  if (islands || elements) lines.push(`let body = ${body}`)
   const codeOf = (piece: Piece): string => {
     switch (piece.is) {
       case 'text': {
@@ -180,18 +199,20 @@ export function pageCode(
       case 'description':
         return '(if about == "" { "" } else { "<meta name=\\"description\\" content=\\"" + escapeHtml(about) + "\\">" })'
       case 'body':
-        return islands ? 'body' : body
+        return islands || elements ? 'body' : body
       case 'preload':
-        return islands === 'load' ? `preloads(${ISLAND_SCRIPTS}, body)` : '""'
+        return islands === 'load' || elements ? `preloads(${ISLAND_SCRIPTS}, body)` : '""'
       default:
         return `p${piece.from}.${piece.is}`
     }
   }
   const added = (pieces: readonly Piece[], indent: string): string =>
     pieces.map((piece) => `${indent}html += ${codeOf(piece)}\n`).join('')
-  const written = islands
-    ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
-    : added(frame.pieces, '    ')
+  const written = elements
+    ? added(frame.live, '    ')
+    : islands
+      ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
+      : added(frame.pieces, '    ')
   const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
   return `${consts.join('\n')}
 private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {

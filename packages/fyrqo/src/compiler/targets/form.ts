@@ -4,6 +4,7 @@
  * target can't have and decided what stays JavaScript. A printer for each target writes it.
  */
 
+import type { KEPT_OUT } from '#config/text'
 import type { Builtin } from './builtins.ts'
 
 /** A kind of value that has methods. */
@@ -240,6 +241,9 @@ export interface Taken {
   gives: Value
 }
 
+/** An element whose text is no HTML, by what it holds. */
+export type HoldsRaw = keyof typeof KEPT_OUT
+
 /** A piece of HTML, in the order of the page. */
 export type Piece =
   /** Text that is HTML already. */
@@ -251,8 +255,8 @@ export type Piece =
   | { is: 'child' | 'inside' | 'text'; value: Value }
   /** A value of a template that an attribute has. */
   | { is: 'word'; value: Value }
-  /** `innerHTML`: a value that is HTML by its author's word. */
-  | { is: 'raw'; value: Value }
+  /** `innerHTML`: a value that is HTML by its author's word. `inside`: what a `<style>` or a `<script>` with JSON holds. */
+  | { is: 'raw'; value: Value; inside?: HoldsRaw | undefined }
   /** An attribute with its name, or nothing. `own`: of a custom element. */
   | { is: 'attribute'; name: string; value: Value; own: boolean }
   /** An element that has no pieces yet: the Rust of it. */
@@ -456,6 +460,8 @@ export type Step =
       place: Place
       operator: Assignment | undefined
       value: Value
+      /** `list.push(item)`: `value` is the list of `place` with this behind it. */
+      adds?: Value | undefined
       at: number
     }
   /** `ctx.locals.name = value`, for a target with types. */

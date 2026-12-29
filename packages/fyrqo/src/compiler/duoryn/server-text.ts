@@ -1,5 +1,6 @@
 /** What a server in Duoryn is compiled from, and what comes out: `duorynServer()` in `module.ts` makes the one of the other. */
 
+import type { EnvOptions } from '../env.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Type } from '../targets/types.ts'
 import type { DuoFunction, InputPart } from './endpoint.ts'
@@ -33,6 +34,10 @@ export interface Asks {
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
   readonly schemas?: SchemasOf | undefined
+  /** How `import.meta.env` is read, whose values are part of the build. */
+  readonly env?: EnvOptions | undefined
+  /** `ctx.locale` of every request, in an app with one language. */
+  readonly lang?: string | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */

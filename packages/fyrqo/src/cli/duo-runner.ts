@@ -22,6 +22,41 @@ export function queryCall(schema: Json): string {
   return `queryFields(requestQuery(), ${list}, ${rest})`
 }
 
+/** The check that `schema` has among `roots`, if it says anything. */
+const checkOf = (schema: unknown, roots: ReadonlyMap<string, string>): string | undefined =>
+  isRecord(schema) ? roots.get(JSON.stringify(schema)) : undefined
+
+/**
+ * The function `name`, which compares what `made` answers with the schemas that the endpoint declares for each status
+ * (`api.validateResponses`). `undefined` for one without any.
+ */
+export function responseCheck(
+  name: string,
+  made: string,
+  operation: string,
+  responses: unknown,
+  roots: ReadonlyMap<string, string>,
+  { uses, hooks }: { uses: string; hooks: boolean },
+): string | undefined {
+  if (!isRecord(responses)) return undefined
+  const check = (schema: unknown): string => {
+    const one = checkOf(schema, roots)
+    return one
+      ? `wrongIn(made.response.body, json => ${one}(json, "", 0, false).issues)?`
+      : 'emptyList<Issue>()'
+  }
+  const { default: others, ...own } = responses
+  const cases = Object.entries(own).map(([status, schema]) => `${status} { ${check(schema)} }`)
+  const said = `"The " + intText(status) + ${text(` response of ${operation} does not match its schema.`)}`
+  return `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {
+    let made = ${made}(asked, ${hooks ? `${STATE}, ` : ''}request)?
+    let status = made.response.status
+    if request.method == "HEAD" || !isJsonType(made.response.contentType) { return Ok(made) }
+    let issues = match status { ${cases.join(' ')} else { ${check(others)} } }
+    return Ok(if issues.len == 0 { made } else { mismatch(${text(statusTitle(500))}, ${said}, issues) })
+}`
+}
+
 /**
  * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `lasts`: whether the
  * endpoint can take long. A timer costs about as much as a third of a short request, so a short body of a simple schema
@@ -73,7 +108,7 @@ export function runner(
   if (lines.length) {
     lines.unshift('var issues = emptyList<Issue>()')
     lines.push(
-      `if issues.len > 0 { return Ok(invalid(${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
+      `if issues.len > 0 { return Ok(invalid(400, ${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
     )
   }
   for (const { part, exact } of inputs) {

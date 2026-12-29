@@ -173,9 +173,10 @@ export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'l
   compression?: CompressionOptions | boolean
   /**
    * The `compression()` plugin's code (RFC 0031 §1): the server entry passes it when compression is on, so a server
-   * without compression bundles none of it. `createServer` has it already.
+   * without compression bundles none of it. `createServer` has it already. `folder`: where it puts the copies of files
+   * for a server in Duoryn in front.
    */
-  compress?: ((options: CompressionOptions) => { compress: Compress }) | undefined
+  compress?: ((options: CompressionOptions, folder?: string) => { compress: Compress }) | undefined
   /** Access logs. Off by default. */
   logs?:
     | Env<boolean>

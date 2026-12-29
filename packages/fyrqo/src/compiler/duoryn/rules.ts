@@ -2,7 +2,9 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
-import { ANSWER_INIT, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
+
+import { GROWING } from '../rust/lists-alone.ts'
+import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
@@ -17,6 +19,13 @@ import {
 } from '../targets/rule.ts'
 
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
+
+/** Why something stays JavaScript that uses what stays JavaScript for `why`: the first reason of all, and where it is. */
+function rootOf(why: string): string {
+  const [, used, root = why] =
+    /^(`.+?` \(.+?\)) stays JavaScript, so what uses it does too: (.*)$/s.exec(why) ?? []
+  return used && !root.startsWith('in `') ? `in ${used}, ${root}` : root
+}
 
 export const DUORYN = {
   generator: refused(
@@ -179,6 +188,8 @@ export const DUORYN = {
     (what: string) => what,
   ),
   regex: NO_PATTERNS,
+  growing: GROWING,
+  contextPart: CONTEXT_PART,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
@@ -355,8 +366,8 @@ export const DUORYN = {
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
     inModule('const half = (n: number) => n ** 2\nexport const f = (n: number) => half(n) + 1'),
-    (name: string, where: string) =>
-      `\`${name}\`${where && ` (${where})`} stays JavaScript, so what uses it does too.`,
+    (name: string, where: string, why?: string) =>
+      `\`${name}\` (${where}) stays JavaScript, so what uses it does too${why ? `: ${rootOf(why)}` : '.'}`,
   ),
   halfCharacter: refused(
     'half an emoji in a text',
@@ -442,6 +453,12 @@ export const DUORYN = {
   portable: internal(
     'what no portable code can have',
     (about: string) => `Duoryn has no form for this: ${about}.`,
+  ),
+  constantLooks: refused(
+    'a constant of a file that looks at the clock',
+    inModule('const STARTED = Date.now()\nexport const age = (now: number) => now - STARTED'),
+    (name: string) =>
+      `\`${name}\` is worked out when the server starts, and in Duoryn when something reads it first, which is another time.`,
   ),
   unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
 } as const
