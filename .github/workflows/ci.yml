@@ -424,7 +424,7 @@ jobs:
           compiler="$(bun scripts/duoryn-compiler.ts)"
           echo "FYRQO_DUORYN=$compiler" >> "$GITHUB_ENV"
       # Also in the browser job, which has no Deno and no wasm-bindgen.
-      - run: bun test e2e/native-package.test.ts e2e/duoryn.test.ts e2e/duoryn-rust.test.ts e2e/duoryn-server.test.ts e2e/duoryn-main.test.ts e2e/duoryn-calls.test.ts e2e/duoryn-front.test.ts e2e/guide-hosts.test.ts e2e/rust-functions.test.ts e2e/rust-answers.test.ts e2e/rust-random.test.ts e2e/random-checks.test.ts e2e/random-wasm.test.ts e2e/rust-endpoints.test.ts --timeout 600000
+      - run: bun test e2e/native-package.test.ts e2e/duoryn.test.ts e2e/duoryn-rust.test.ts e2e/duoryn-server.test.ts e2e/duoryn-main.test.ts e2e/duoryn-calls.test.ts e2e/duoryn-islands.test.ts e2e/duoryn-front.test.ts e2e/guide-hosts.test.ts e2e/rust-functions.test.ts e2e/rust-answers.test.ts e2e/rust-random.test.ts e2e/random-checks.test.ts e2e/random-wasm.test.ts e2e/rust-endpoints.test.ts --timeout 600000
 
   rust:
     name: Rust crates (fmt, clippy, test, wasm32)
