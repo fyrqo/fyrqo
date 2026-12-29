@@ -110,6 +110,8 @@ export interface Around {
   /** It is known to do that, so an error in it can be `HALF`. */
   readonly halves: boolean
   constant(path: string, at: number): Code
+  /** The code is that of `handle`: what it returns itself has no header that was set on the context. */
+  readonly handle?: boolean
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
   readonly locals?: Locals | undefined
   /** What a function of a server has besides, which may call others. */
@@ -471,10 +473,10 @@ export class Printer {
     return changes ? from : { ...from, type: { ...type, empty } }
   }
 
-  /** A `return` of the function. */
-  returned(value: Value | undefined): string {
+  /** A `return` of the function. `isThrown`: an answer that it throws, such as a redirect. */
+  returned(value: Value | undefined, isThrown = false): string {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
-    if (gives.is === 'passed') return goesOn(this, value).join('\n')
+    if (gives.is === 'passed') return goesOn(this, value, isThrown).join('\n')
     if (gives.is === 'leaving') return leaving(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
@@ -637,6 +639,12 @@ export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: 
   }
 }
 
+/** Whether `form` has a step or an operation of this kind in it. */
+const has = (form: unknown, op: Step['op']): boolean =>
+  typeof form === 'object' &&
+  form !== null &&
+  (Reflect.get(form, 'op') === op || Object.values(form).some((part) => has(part, op)))
+
 function functionOnce(
   around: Around,
   fn: Fn,
@@ -648,8 +656,12 @@ function functionOnce(
   const p = new Printer(around, gives, throws, fn.at, fn, mixed)
   if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
   // Before the variables of the code, which may have these names.
+  const adds = has(fn.body, 'give')
   const first = called.endpoint
-    ? [`${p.fresh('ctx')}: Asked`, ...(around.locals ? [`${p.fresh('locals')}: Locals`] : [])]
+    ? [
+        `${p.fresh('ctx')}: Asked`,
+        ...(around.locals ? [`${p.fresh(adds ? 'given' : 'locals')}: Locals`] : []),
+      ]
     : []
   const leaves = gives.is === 'leaving'
   if (leaves) first.push(`${p.fresh('response')}: Answer`)
@@ -665,6 +677,7 @@ function functionOnce(
   if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
   const lines = [
     ...(leaves ? [`var ${p.fresh('answer')} = _response`] : []),
+    ...(adds ? [`var ${p.fresh('locals')} = _given`] : []),
     ...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []),
     ...statements(p, takes),
   ]

@@ -19,7 +19,7 @@ import { ANSWER, LEAVING, MARKUP, PART, PASSED, type Type } from '../targets/typ
 import { isWritten } from './after.ts'
 import { CALLS } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
-import { HOOK, type HookOf, hookOf } from './hooks.ts'
+import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { paramTypes } from './print.ts'
@@ -319,10 +319,8 @@ export class Unit {
     const ctx = this.context()
     const fn = this.walked(() => hookOf(ctx, this.scope(), node, name, list, refuse))
     const known = { fn, inputs: [], params: [], uses: ctx.uses, ...risksOf(fn) }
-    // What comes after a hook of `before` may be an error's place; one of `after` says so when it can fail.
-    return list === 'before'
-      ? { ...known, gives: PASSED, throws: true }
-      : { ...known, gives: LEAVING }
+    // One before the route may always give an error in the place of what it passes on; one after it says so when it can fail.
+    return isLast(list) ? { ...known, gives: LEAVING } : { ...known, gives: PASSED, throws: true }
   }
 
   /** What this file adds to a page. */

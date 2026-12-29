@@ -56,6 +56,17 @@ export const RULE_FILES = {
 const mark: Before = (ctx) => { if (ctx.url.searchParams.has('mark')) ctx.setHeader('cache-control', 'private, max-age=1') }
 export const before = [mark]\n`,
   'src/routes/api/+layout.ts': `export const rules = { headers: { 'x-layout': 'api', 'x-all': 'layout' } }\n`,
+  // The last one has a pattern that no Duoryn program has.
+  'src/routes/members/+server.ts': `import { json } from 'fyrqo/server'
+import { route, s } from 'fyrqo/openapi'
+const member = s.object({ email: s.string().email(), slug: s.string().pattern('^[a-z\\\\d-]+$').max(8), since: s.string().format('date').optional() })
+export const POST = route({ body: member }, (_ctx, { body }) => json({ email: body.email, slug: body.slug, since: body.since ?? null }))
+export const GET = route({ query: s.object({ id: s.string().uuid() }) }, (_ctx, { query }) => json(query.id))
+`,
+  'src/routes/ahead/+server.ts': `import { json } from 'fyrqo/server'
+import { route, s } from 'fyrqo/openapi'
+export const POST = route({ body: s.object({ code: s.string().pattern('^[A-Z]{100}[a-z]{100}$') }) }, (_ctx, { body }) => json(body.code))
+`,
   'src/routes/api/things/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
 import { route, s } from 'fyrqo/openapi'
 export const cache = { public: true, maxAge: 60 }
@@ -106,6 +117,15 @@ export const RULE_ASKS: readonly (readonly [string, RequestInit?])[] = [
   ].map((query) => [`/api/things${query}`] as const),
   ['/api/things?how=cookie', { headers: { cookie: 'who=me' } }],
   ['/api/things', { method: 'HEAD' }],
+  ...[
+    '{"email":"a@b.co","slug":"a-1"}',
+    '{"email":"a@b","slug":"A 1","since":"2023-02-29"}',
+    '{"email":"a@b.co","slug":"a","since":"2024-02-29"}',
+    '{"slug":"a-long-slug"}',
+  ].map((body) => ['/members', send(body)] as const),
+  ['/members?id=123e4567-e89b-12d3-a456-426614174000'],
+  ['/members?id=123'],
+  ['/ahead', send('{"code":"a"}')],
   ['/api/things', send('{"name":"tea"}')],
   ['/api/things', send('{"name":7}')],
   ['/api/things', send(`{"name":"${'x'.repeat(40)}"}`)],

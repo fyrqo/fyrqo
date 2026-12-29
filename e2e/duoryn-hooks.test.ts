@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
-import { HOOK_CASES, HOOK_FILES } from './fixtures/duoryn-hooks.ts'
+import { HANDLE_CASES, HANDLE_FILES, HOOK_CASES, HOOK_FILES } from './fixtures/duoryn-hooks.ts'
 
 describe.skipIf(!hasDuoryn)('hooks of an app before its routes in Duoryn', () => {
   let app: ReturnType<typeof bothServers>
@@ -63,6 +63,42 @@ describe.skipIf(!hasDuoryn)('hooks of an app before its routes in Duoryn', () =>
       ]) {
         const answer = await fetch(both.duo + path, { signal: AbortSignal.timeout(2000) })
         expect(answer.headers.get('x-hook'), path).toBe(path.endsWith('answer') ? 'gate' : 'first')
+        await answer.text()
+      }
+    }))
+})
+
+describe.skipIf(!hasDuoryn)('`handle` around the hooks and routes of an app in Duoryn', () => {
+  let app: ReturnType<typeof bothServers>
+  let both: Both
+  beforeAll(async () => {
+    app = bothServers('duoryn-handle', HANDLE_FILES)
+    both = await app.serve('handle', '')
+  }, 600_000)
+  afterAll(() => app?.end())
+
+  test('the build compiles all routes', () => {
+    expect(both.log).toMatch(/Duoryn answers (?=.*GET \/plain)(?=.*POST \/orders)(?=.*GET \/page)/)
+    expect(both.log).not.toContain('JavaScript answers')
+  })
+
+  for (const [path, init] of HANDLE_CASES)
+    test(`${init.method ?? 'GET'} ${path} ${JSON.stringify(init.headers)}`, async () => {
+      expect(await got(both.duo, path, init)).toEqual(await got(both.alone, path, init))
+    })
+
+  test('the program runs it itself', () =>
+    both.withoutJavaScript(async () => {
+      for (const path of [
+        '/plain',
+        '/plain?handle=pass',
+        '/plain?handle=answer',
+        '/page',
+        '/asked',
+      ]) {
+        const answer = await fetch(both.duo + path, { signal: AbortSignal.timeout(2000) })
+        const own = answer.headers.has('x-early') || path.endsWith('pass')
+        expect(answer.headers.has('x-handle'), path).toBe(!own)
         await answer.text()
       }
     }))

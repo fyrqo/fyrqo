@@ -12,8 +12,8 @@ export interface AppHooks {
 }
 
 /** Whether the app has hooks around its routes. */
-export const hasHooks = ({ before, after }: ServerHooks): boolean =>
-  before.length + after.length > 0
+export const hasHooks = ({ handle, before, after }: ServerHooks): boolean =>
+  handle !== undefined || before.length + after.length > 0
 
 /** What a function of the app that answers a route is given of the request. */
 export const givenTo = (hooks: boolean): string => (hooks ? `asked, ${STATE}.locals` : 'asked')
@@ -31,14 +31,33 @@ export const asksFor = (code: string): { id: boolean; route: boolean; site: bool
 
 const NONE = 'None<Answer>()'
 
-/** The code that lets the `after` hooks change an answer, the last of them first. */
-function leavingCode({ after, needed }: ServerHooks, uses: string, limit: string): string {
-  const lines = [...after].reverse().map(({ name, throws }) => {
-    const call = `${name}(asked, ${STATE}.locals, answer)`
-    return throws
-      ? `match ${call} { Ok(next) { answer = next } Err(reason) { return if isOnce(route, asked.method) { Some(thrown(route, reason)) } else { None<Answer>() } } }`
-      : `answer = ${call}`
-  })
+/** The functions that get the answer of a route. */
+export const lastOf = ({ handled, after }: ServerHooks): NonNullable<ServerHooks['handled']>[] => [
+  ...after,
+  ...(handled ? [handled] : []),
+]
+
+/** The code that lets the `after` hooks change an answer, the last of them first, and then `handle` around them. */
+function leavingCode({ after, handled, needed }: ServerHooks, uses: string, limit: string): string {
+  const call = (name: string): string => `${name}(asked, ${STATE}.locals, answer)`
+  /** Its line. `failed`: what follows on an error that the JavaScript can't answer once more. */
+  const line = ({ name, throws }: { name: string; throws: boolean }, failed: string): string =>
+    throws
+      ? `match ${call(name)} { Ok(next) { answer = next } Err(reason) { if !isOnce(route, asked.method) { return None<Answer>() }; ${failed} } }`
+      : `answer = ${call(name)}`
+  const steps = [...after].reverse()
+  // The answer to an error of one passes no other of them, but `handle`.
+  const stops = handled && steps.some(({ throws }) => throws)
+  const failed = stops
+    ? 'answer = thrown(route, reason); whole = false'
+    : 'return Some(thrown(route, reason))'
+  const lines = [
+    ...(stops ? ['var whole = true'] : []),
+    ...steps.map((step, i) =>
+      stops && i > 0 ? `if whole { ${line(step, failed)} }` : line(step, failed),
+    ),
+    ...(handled ? [line(handled, 'return Some(thrown(route, reason))')] : []),
+  ]
   // They run after the route has done its work, so what they need is looked for before that.
   const has = needed.map((field) => `${STATE}.locals.${field}.isSome()`).join(' && ') || 'true'
   return `/// Whether the hooks have left all that those after a route read. In JavaScript the rest is undefined.
@@ -87,8 +106,8 @@ ${calls}
     '/// The answer of an endpoint in this program, or none where the JavaScript has it.\n'
   if (!hasHooks(hooks))
     return `${list}${about}${answers('called', `${given}: Asked, request: Request`, first)}`
-  const { before, after } = hooks
-  const leaves = after.length > 0
+  const { handle, before } = hooks
+  const leaves = lastOf(hooks).length > 0
   // What one of them throws passes the `after` hooks too, with the locals that there are by then.
   const thrown = leaves
     ? `{
@@ -107,7 +126,7 @@ ${calls}
     }
 `,
   )
-  const most = limit(before)
+  const most = limit([...before, ...(handle ? [handle] : [])])
   const out = (answer: string): string =>
     leaves
       ? `match leaving(route, asked, ${STATE}, ${answer}) { Some(last) { return Ok(Some(last)) } None { return Err(${text(HALF)}) } }`
@@ -116,16 +135,23 @@ ${calls}
     ? `let why = thrownAfter(reason, ${STATE}.given)
             match failed(route, why) { Some(answer) { ${out('answer')} } None { return Err(why) } }`
     : `return Err(thrownAfter(reason, ${STATE}.given))`
+  // It runs around all of them, so its own answer passes none. After an error of it the JavaScript does all of it.
+  const begun = handle
+    ? `    var begun = Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }
+    match ${handle}(asked, NO_LOCALS) { Ok(next) { begun = next } Err(_reason) { return Ok(${NONE}) } }
+    match begun.answer { Some(early) { return Ok(Some(madeFor(early, begun.given))) } None { } }
+`
+    : ''
   return `${list}/// What the hooks of the app do before the code of a route.
-private fn before(${leaves ? 'route: Int, ' : ''}asked: Asked) -> Result<Passed> uses ${uses} {
-${most ? `    ${most}\n` : ''}    ${steps.length ? 'var' : 'let'} state = Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }
+private fn before(${leaves ? 'route: Int, ' : ''}asked: Asked${handle ? ', begun: Passed' : ''}) -> Result<Passed> uses ${uses} {
+${most ? `    ${most}\n` : ''}    ${steps.length ? 'var' : 'let'} state = ${handle ? 'begun' : `Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }`}
 ${steps.join('')}    return Ok(state)
 }
 
-${leaves ? `${leavingCode(hooks, uses, limit(after.map(({ name }) => name)))}\n\n` : ''}${answers('answered', takenBy(true), [])}
+${leaves ? `${leavingCode(hooks, uses, limit(lastOf(hooks).map(({ name }) => name)))}\n\n` : ''}${answers('answered', takenBy(true), [])}
 
 ${about}private fn called(route: Int, ${given}: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
-${first.map((line) => `    ${line}\n`).join('')}    let ${STATE} = before(${leaves ? 'route, ' : ''}asked)?
+${first.map((line) => `    ${line}\n`).join('')}${begun}    let ${STATE} = before(${leaves ? 'route, ' : ''}asked${handle ? ', begun' : ''})?
 ${leaves ? `    if !hasAll(${STATE}) { return Ok(${NONE}) }\n` : ''}    match ${STATE}.answer { Some(early) { ${out(`madeFor(early, ${STATE}.given)`)} } None { } }
     match answered(route, asked, ${STATE}, request) {
         Ok(one) { match one { Some(answer) { ${out(`madeFor(answer, ${STATE}.given)`)} } None { return Ok(${NONE}) } } }

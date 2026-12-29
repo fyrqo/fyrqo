@@ -142,10 +142,13 @@ const others = (of: unknown, known: ReadonlySet<string>): string[] =>
 const code = (name: string): string => `\`${name}\``
 
 /**
- * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before` and `after`; the others run
+ * What `src/hooks.ts` may export that has a part in every answer and no form in the program (`LISTS` have one). The others run
  * in the JavaScript beside it, when it starts, for its own work or when it is told of something.
  */
-const AROUND = ['codecs', 'handle'] as const
+const AROUND = ['codecs'] as const
+
+/** Those that are compiled. */
+const LISTS = ['handle', 'before', 'after'] as const
 
 const HOOKS = 'hooks.ts'
 
@@ -272,7 +275,10 @@ export function duoRoutes(
     else may.push({ ...(page ?? { pattern, file }), rules })
   }
   const report = app.options?.securityReport
-  const lists = (['before', 'after'] as const).filter((list) => app.serverHooks?.[list]?.length)
+  const lists = LISTS.filter((list) => {
+    const hook = app.serverHooks?.[list]
+    return typeof hook === 'function' || (hook?.length ?? 0) > 0
+  })
   return {
     around,
     hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,

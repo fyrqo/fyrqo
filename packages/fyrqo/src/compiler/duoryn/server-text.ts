@@ -92,6 +92,9 @@ export interface ServerHooks {
   readonly before: readonly string[]
   /** `throws`: whether it gives a `Result`. */
   readonly after: readonly { readonly name: string; readonly throws: boolean }[]
+  /** What stands before `resolve()` in `handle`, around all of the others, and what stands behind it. */
+  readonly handle?: string | undefined
+  readonly handled?: { readonly name: string; readonly throws: boolean } | undefined
   /** The fields of `ctx.locals` that `after` reads, by their name in Duoryn: without one, the JavaScript answers. */
   readonly needed: readonly string[]
 }

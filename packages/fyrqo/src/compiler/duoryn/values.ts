@@ -627,6 +627,14 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
 }
 
 function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
+  if (name === 'Date.now' || name === 'performance.now') {
+    p.here = at
+    // A constant is worked out where it is first read here, and when the server starts in JavaScript.
+    if (!p.around.outside || !p.gives) p.refuse(DUORYN.builtin(`${name}() here`))
+    return name === 'Date.now'
+      ? wholeNumber('unixMillis()')
+      : { code: '(toFloat(monotonicNanos()) / 1000000.0)', type: NUMBER }
+  }
   const constant = NUMBERS[name]
   if (constant !== undefined) return { code: number(constant), type: NUMBER }
   const shows = name === 'JSON.stringify'

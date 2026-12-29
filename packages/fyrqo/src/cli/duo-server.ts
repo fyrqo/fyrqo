@@ -72,14 +72,14 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
-import { type AppHooks, asksFor, calledCode, hasHooks, STATE } from './duo-hooks.ts'
+import { type AppHooks, asksFor, calledCode, hasHooks, lastOf, STATE } from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
 import { runner } from './duo-runner.ts'
 import { duoFile } from './duo-types.ts'
 import { checksOf } from './validator-code.ts'
-import { duorynCheck } from './validator-duoryn.ts'
+import { duorynCheck, hasNoCheck } from './validator-duoryn.ts'
 import { SureChecks } from './validator-duoryn-sure.ts'
 import type { CheckNode } from './validator-nodes.ts'
 
@@ -466,10 +466,11 @@ export function serverMain(
   const live = endpoints.some(({ islands }) => islands)
   const scripts = endpoints.some(({ islands }) => islands === 'load') && parts.islands?.scripts
   const nodes = new Map<string, CheckNode>()
-  const { emitted, roots } = checksOf(operations, (name, node) => {
+  const write = (name: string, node: CheckNode): string => {
     nodes.set(name, node)
     return duorynCheck(name, node)
-  })
+  }
+  const { emitted, roots } = checksOf(operations, write, hasNoCheck)
   const sorted = [...patterns].sort(byPrecedence)
   const matched = sorted.map(partsOf)
   const checks = { operations, roots, sure: new SureChecks(nodes) }
@@ -489,7 +490,7 @@ use server
 use pass
 use files
 use gate
-${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${[...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
@@ -512,7 +513,7 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 ${whetherOf('isMine', own, () => true)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
-${hooks.after.some(({ throws }) => throws) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
+${lastOf(hooks).some(({ throws }) => throws) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
 ${calledCode({
   hooks,
   calls: callsOf(own, hasHooks(hooks)),
@@ -575,7 +576,8 @@ const part = (name: string): string =>
 
 /** Why the input of an endpoint can't be checked in Duoryn, by the pattern of its route. */
 function unchecked(operations: Json): Map<string, string> {
-  const { roots } = checksOf(operations, duorynCheck, checkedByLibrary)
+  const skip = (schema: Json): boolean => checkedByLibrary(schema) || hasNoCheck(schema)
+  const { roots } = checksOf(operations, duorynCheck, skip)
   const why = new Map<string, string>()
   for (const [name, schemas] of Object.entries(operations)) {
     if (!isRecord(schemas)) continue
@@ -584,7 +586,7 @@ function unchecked(operations: Json): Map<string, string> {
       portableError({ [name]: schemas }) ??
       (given.every((schema) => roots.has(JSON.stringify(schema)))
         ? undefined
-        : 'a schema of it has no check in Duoryn yet')
+        : 'a schema of it has no check in Duoryn')
     if (reason) why.set(name.slice(name.indexOf(' ') + 1), reason)
   }
   return why

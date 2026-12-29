@@ -13,9 +13,10 @@ import { deedsIn, orderOf } from './deeds.ts'
 import { draws } from './draws.ts'
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
-import { HOOK, type HookList, type HookOf, hooksIn, Locals, localsCode } from './hooks.ts'
+import { HOOK, type HookList, type HookOf, hooksIn, isLast, Locals, localsCode } from './hooks.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
+import type { Deed } from './outside.ts'
 import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import {
@@ -180,7 +181,12 @@ class App {
 
   /** Whether the function at `path` calls another server, also through others. */
   asks(path: string): boolean {
-    return [path, ...this.called(path)].some((to) => this.deeds(to).size > 0)
+    return this.does(path, (deed) => deed !== 'looks')
+  }
+
+  /** Whether one of the things that the function at `path` does is `such`, also through others. */
+  does(path: string, such: (deed: Deed) => boolean = () => true): boolean {
+    return [path, ...this.called(path)].some((to) => [...this.deeds(to)].some(such))
   }
 
   private deeds(path: string): ReturnType<typeof deedsIn> {
@@ -235,8 +241,8 @@ class App {
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
   once({ unit, name, layouts, hook }: Wanted): void {
     const { told } = this.serving?.asks ?? {}
-    if (hook === 'after') this.last(unit, name, told)
-    for (const of of hook === 'after' ? [] : [unit, ...(layouts ?? [])]) {
+    if (isLast(hook)) this.last(unit, name, told)
+    for (const of of isLast(hook) ? [] : [unit, ...(layouts ?? [])]) {
       const path = of.path(name)
       if (!(layouts || hook || told || this.cuts.has(path)) || !this.acts(path)) continue
       const why = hook
@@ -476,12 +482,15 @@ class ModuleText {
     // The hooks first: what they give is known when the code that reads it is written.
     const before: string[] = []
     const after: { name: string; throws: boolean }[] = []
+    let [handle, handled]: [ServerHooks['handle'], ServerHooks['handled']] = [undefined, undefined]
     for (const { unit, name, hook } of hooks) {
       const known = unit.known.get(name)
       if (!known || unit.stays.has(name)) continue
       open.add(unit.path(name))
       const called = this.around(unit).called(unit.path(name), known.fn.at)
       if (hook === 'after') after.push({ name: called.name, throws: called.throws })
+      else if (hook === 'handled') handled = { name: called.name, throws: called.throws }
+      else if (hook === 'handle') handle = called.name
       else before.push(called.name)
     }
     for (const { unit, method, name, layouts } of wanted) {
@@ -523,7 +532,12 @@ class ModuleText {
       ...takers.code,
       ...this.code,
     ]
-    return { code: `${parts.join('\n\n')}\n`, modules, endpoints, hooks: { before, after, needed } }
+    return {
+      code: `${parts.join('\n\n')}\n`,
+      modules,
+      endpoints,
+      hooks: { handle, handled, before, after, needed },
+    }
   }
 
   /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
@@ -550,6 +564,7 @@ class ModuleText {
       live: self !== undefined && (self.endsWith(LIVE) || this.app.knownOf(self)?.live === true),
       islands: this.app.hasIslands,
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
+      handle: self?.endsWith(HOOK.handle) === true,
       compared: this.app.serving?.asks.compared,
       locals: this.app.locals,
       draws: (value) => draws(value, (path) => this.app.knownOf(path)?.fn),
@@ -573,7 +588,7 @@ class ModuleText {
           const { params, gives, throws } = known
           const own = !this.app.shared.has(path)
           const endpoint = known.inputs !== undefined
-          const acts = endpoint || this.app.acts(path) || this.app.asks(path)
+          const acts = endpoint || this.app.acts(path) || this.app.does(path)
           const name = named('f_', to.name, taken)
           const exact = this.app.exact.has(path)
           called = { name, params, gives, throws, own, endpoint, acts, exact }
@@ -684,6 +699,8 @@ export async function duorynServer(
           throw new PortableError(refusal, around.file, around.text, at)
         }),
       )
+    // Those before the route first: what they give is known when the code that reads it is written.
+    hooks = [false, true].flatMap((last) => hooks.filter(({ list }) => isLast(list) === last))
   } catch (error) {
     if (!(error instanceof PortableError)) throw error
     return { ...NO_SERVER, around: [error] }

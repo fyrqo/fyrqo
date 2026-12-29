@@ -114,7 +114,7 @@ export function requestPart(e: Node, scope: Scope): Value | undefined {
   const part = WHOLE.get(path)
   const at = e.type === 'MemberExpression' ? e.property.start : e.start
   if (part) return { op: 'request', part, name: '', at }
-  const [, of = '', name] = /^(params|platform\.env|locals)\.(\w+)$/.exec(path) ?? []
+  const [, of = '', name] = /^(params|platform\.env|locals)\.([\w$]+)$/.exec(path) ?? []
   const named = PARTS.get(of)
   return named && name ? { op: 'request', part: named, name, at } : undefined
 }
@@ -215,6 +215,11 @@ const SENT = {
 export function changesHeaders(e: Node, scope: Scope): boolean {
   const path = behindContext(e.callee, scope) ?? ''
   return path === 'setHeader' || path.replace(/^response\./, '') in SENT
+}
+
+/** The name in `ctx.locals.name = value`, for a target with types. */
+export function localIn(target: Node, scope: Scope): string | undefined {
+  return /^locals\.([\w$]+)$/.exec(behindContext(target, scope) ?? '')?.[1]
 }
 
 /** `ctx.setHeader('x-shop', name)`, and `response.headers.set('x-shop', name)` in an `after` hook. */

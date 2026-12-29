@@ -51,7 +51,7 @@ export function partsIn(scan: Scan, file: PageFile, refuse: Refuse): Parts {
 }
 
 /** A copy of `node` in which `change` has put other nodes. What it gives nothing for is looked into. */
-function rewritten(node: Node, change: (of: Node) => Node | undefined): Node {
+export function rewritten(node: Node, change: (of: Node) => Node | undefined): Node {
   const inside = (part: unknown): unknown =>
     Array.isArray(part) ? part.map(inside) : isNode(part) ? rewritten(part, change) : part
   const made = change(node)

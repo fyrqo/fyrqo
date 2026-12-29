@@ -14,6 +14,7 @@ import {
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
 import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
+import { localSet } from './hooks.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import { keptOutside } from './outside.ts'
@@ -108,6 +109,8 @@ function statement(p: Printer, step: Step): string[] {
       return p.scoped(() => statements(p, step.steps))
     case 'set':
       return set(p, step)
+    case 'give':
+      return localSet(p, step)
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
@@ -135,7 +138,7 @@ function statement(p: Printer, step: Step): string[] {
     case 'throw': {
       const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
       if (p.gives?.is === 'leaving' && !answer && !p.tries) p.refuse(DUORYN.afterThrows())
-      return answer ? [p.returned(answer)] : p.thrown(failure(p, step.error))
+      return answer ? [p.returned(answer, true)] : p.thrown(failure(p, step.error))
     }
     case 'try':
       return attempt(p, step)

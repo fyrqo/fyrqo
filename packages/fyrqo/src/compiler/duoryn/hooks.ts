@@ -11,6 +11,7 @@ import { bindBehind, changesHeaders } from '../rust/request.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { join, maybe, missing, present, type Type, typeText } from '../targets/types.ts'
+import { halvesOf, KEPT } from './handle.ts'
 import { isFound, linkOf, type Source } from './links.ts'
 import { made } from './origin.ts'
 import { type Around, type Code, fieldName, type Printer, typeCode } from './print.ts'
@@ -20,12 +21,22 @@ import { braces } from './steps.ts'
 import type { Of } from './values.ts'
 
 /** The lists of hooks that a file may export, each with the end of the name of a function in it, which no code can have. */
-export const HOOK = { before: '+hook', after: '+after' } as const
+export const HOOK = {
+  before: '+hook',
+  after: '+after',
+  /** What stands before `resolve()` in `handle`, and what stands behind it. */
+  handle: '+handle',
+  handled: '+handled',
+} as const
 
 export type HookList = keyof typeof HOOK
 
 /** The parameter of a compiled function with what the hooks before it have added. */
 export const LOCALS = '_locals'
+
+/** Whether a hook runs after the route, and gets its answer. */
+export const isLast = (list: HookList | undefined): boolean =>
+  list === 'after' || list === 'handled'
 
 /** What is known of a field of `ctx.locals`. */
 export interface Local {
@@ -71,6 +82,15 @@ export function hooksIn(
   refuse: (refusal: Refusal, at: number) => never,
 ): readonly HookOf[] {
   const { constants, exports, functions, imports } = source.scan
+  if (list === 'handle' || list === 'handled') {
+    const whole = functions.get(exports.get('handle') ?? '')
+    if (!whole) return refuse(DUORYN.handleForm(), constants.get('handle')?.at ?? 0)
+    const { before, after } = halvesOf(whole, refuse)
+    return [
+      { list: 'handle', in: source, item: before },
+      ...(after ? [{ list: 'handled', in: source, item: after } as const] : []),
+    ]
+  }
   const item = constants.get(exports.get(list) ?? '')
   const all: HookOf[] = []
   const add = (node: Node): void => {
@@ -120,12 +140,11 @@ export function hookOf(
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, more] = fn.params
   if (more) refuse(DUORYN.builtin('this form of the context'), more.start)
-  const takes =
-    list === 'after'
-      ? taken(em, context, inner, refuse)
-      : context
-        ? (bindBehind(em, context, '', inner) ?? [])
-        : []
+  const takes = isLast(list)
+    ? taken(em, context, inner, refuse)
+    : context
+      ? (bindBehind(em, context, '', inner) ?? [])
+      : []
   // `(ctx) => ctx.setHeader('x-a', '1')`: a statement, whose value is nothing.
   const { body } = fn
   const sets = body.type === 'CallExpression' && changesHeaders(body, inner)
@@ -169,8 +188,9 @@ export function localRead(p: Printer, name: string, at: number): Code {
   const says = p.around.types.at(at)
   const code = { type, made: known.made, own: false }
   if (p.gives?.is === 'leaving') {
-    // The program looks for them before the route runs, as the JavaScript could not do the route's work again.
-    p.around.locals?.needed.add(name)
+    // The program looks for them before the route runs, as the JavaScript could not do the route's work again. What the
+    // first half of `handle` keeps is always there where the second one reads it.
+    if (!name.startsWith(KEPT)) p.around.locals?.needed.add(name)
     return p.narrowed({ ...code, code: p.js('js_sure', field) }, at, false)
   }
   if (says && missing(says) && !missing(type))
@@ -190,22 +210,35 @@ export function perhaps(p: Printer, value: Value, want?: Type): Code {
   return { code, type: maybe(type, 'undefined'), made, own: false }
 }
 
-/** The hook ends with `value`: an answer, `{ locals }`, or nothing. */
-export function goesOn(p: Printer, value: Value | undefined): string[] {
-  const on = (locals: string, answer = 'None<Answer>()'): string =>
-    `return Ok(Passed { answer: ${answer}, locals: ${locals}, given: ${p.sent ?? 'nothingGiven()'} })`
+/** `ctx.locals.name = value` in a hook that runs before the route. */
+export function localSet(p: Printer, { name, value, at }: Extract<Step, { op: 'give' }>): string[] {
+  p.here = at
+  if (p.gives?.is !== 'passed') return p.refuse(DUORYN.localSet(), at)
+  const code = p.value(value, p.around.locals?.fields.get(name)?.type)
+  const known = p.around.locals?.put(name, code)
+  if (!known || 'rule' in known) return p.refuse(known ?? DUORYN.unfinished(), at)
+  // A function behind `=>` can't set a variable around it.
+  p.leaves++
+  return [`${LOCALS}.${fieldName(name)} = Some(${p.fit(code, known.type)})`]
+}
+
+/** The hook ends with `value`: an answer, `{ locals }`, or nothing. `isThrown`: an answer that it throws, such as a redirect. */
+export function goesOn(p: Printer, value: Value | undefined, isThrown = false): string[] {
+  const on = (locals: string, answer = 'None<Answer>()', given = p.sent): string =>
+    `return Ok(Passed { answer: ${answer}, locals: ${locals}, given: ${given ?? 'nothingGiven()'} })`
   switch (value?.op) {
     case undefined:
     case 'undefined':
       return [on(LOCALS)]
     case 'answer': {
       const { code } = p.value(value)
-      return [on(LOCALS, `Some(${code})`)]
+      const alone = p.around.handle && !isThrown && p.sent
+      return [on(LOCALS, `Some(${code})`, alone ? `ownOnly(${p.sent})` : p.sent)]
     }
     case 'choice': {
       const test = p.test(value.test)
       const [then, otherwise] = [value.then, value.otherwise].map((side) =>
-        braces(p.scoped(() => goesOn(p, side))),
+        braces(p.scoped(() => goesOn(p, side, isThrown))),
       )
       return [`if ${test} ${then} else ${otherwise}`]
     }

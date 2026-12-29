@@ -11,7 +11,7 @@ import { typedApp } from '../cli/fixtures/app.ts'
 const { root, remove } = typedApp()
 afterAll(remove)
 const TYPES = `import { error, json, redirect, sequence } from 'fyrqo/server'
-import type { After, HookRequestContext, RequestContext } from 'fyrqo/server'
+import type { After, Handle, HookRequestContext, RequestContext } from 'fyrqo/server'
 `
 const ENDPOINT = `import { json } from 'fyrqo/server'
 export const GET = () => json({ ok: true })
@@ -20,14 +20,16 @@ export const GET = () => json({ ok: true })
 /** What the compiler makes of a `src/hooks.ts`: its functions in Duoryn, or the line and the reason why it can't. */
 async function hooks(source: string, more: Asks = {}): Promise<{ code: string; why: string }> {
   const file = join(root, 'hooks.ts')
-  const lists = (['before', 'after'] as const).filter((list) =>
+  const lists = (['handle', 'before', 'after'] as const).filter((list) =>
     new RegExp(`const ${list}\\b`).test(source),
   )
   const asks = { ...more, hooks: { file, text: TYPES + source, lists } }
   const endpoint = new Map([[join(root, '+server.ts'), ENDPOINT]])
   const made = await duorynServer(root, endpoint, async () => [], undefined, asks)
   const [first] = made.around ?? []
-  const names = [...made.hooks.before, ...made.hooks.after.map(({ name }) => name)]
+  const { handle, handled, before, after } = made.hooks
+  const last = [...after, ...(handled ? [handled] : [])]
+  const names = [...(handle ? [handle] : []), ...before, ...last.map(({ name }) => name)]
   const own = made.code.split('\n\n').filter((part) => names.some((n) => part.includes(`fn ${n}(`)))
   return { code: own.join('\n\n'), why: first ? `${first.line - 2}: ${first.reason}` : '' }
 }
@@ -101,6 +103,47 @@ const b = (ctx: RequestContext) => ctx.setHeader('x-b', '1')\nexport const befor
       'inPlaceOf(_answer, jsonAnswer(200',
     ],
   }
+  const around = (body: string): string =>
+    `export const handle: Handle = async ({ ctx, resolve }) => { ${body} }`
+  Object.assign(forms, {
+    'a value for `ctx.locals`': [
+      `declare module 'fyrqo/router' { interface Locals { at?: string } }
+export const before = [(ctx: HookRequestContext) => { ctx.locals.at = ctx.url.pathname }]`,
+      'var _locals = _given',
+      '_locals.f_at = Some(_ctx.path)',
+    ],
+    '`handle` that only goes on': [
+      around("ctx.setHeader('x-a', '1'); return resolve(ctx)"),
+      'answer: None<Answer>()',
+    ],
+    '`handle` around the route, with what it keeps': [
+      around(
+        "const from = performance.now(); const response = await resolve(ctx); response.headers.set('x-a', (performance.now() - from).toFixed(1)); return response",
+      ),
+      '_locals.f_u24_from = Some(',
+      'js_sure(_locals.f_u24_from)',
+      'monotonicNanos()',
+    ],
+    '`handle` that goes on early': [
+      around(
+        "if (ctx.url.pathname === '/a') return resolve(ctx); const response = await resolve(ctx); response.headers.set('x-a', '1'); return response",
+      ),
+      '_locals.f_u24_passes = Some(true)',
+      '_locals.f_u24_passes = Some(false)',
+    ],
+    '`handle` that reads the request once more behind the route': [
+      around(
+        "const { searchParams } = ctx.url; const response = await resolve(ctx); if (searchParams.has('a')) response.headers.set('x-a', '1'); return response",
+      ),
+      'askedQuery(',
+    ],
+    '`handle` that answers itself': [
+      around(
+        "ctx.setHeader('x-a', '1'); if (ctx.url.pathname === '/a') return json('no'); return resolve(ctx)",
+      ),
+      'given: ownOnly(_sent)',
+    ],
+  })
   const made = await each(forms, async ([source]) => {
     const { code, why } = await hooks(source)
     return code || `refused: ${why}`
@@ -161,6 +204,29 @@ test('a hook that needs more keeps all routes in JavaScript, with the line and t
       '1: Duoryn has no form for this: a header whose name is worked out or belongs to the connection',
     ],
   }
+  const middle = '1: Write it as `async ({ ctx, resolve }) =>'
+  const handle = (code: string, why = middle): [string, string] => [
+    `export const handle: Handle = async ${code}`,
+    why,
+  ]
+  Object.assign(forms, {
+    '`handle` with all of its input as one name': handle('(input) => input.resolve(input.ctx)'),
+    '`handle` that never goes on': handle("({ ctx, resolve }) => new Response('a')"),
+    '`handle` that waits in a block': handle(
+      '({ ctx, resolve }) => { try { return await resolve(ctx) } catch { return json(1) } }',
+    ),
+    '`handle` that goes on twice': handle(
+      '({ ctx, resolve }) => { const a = await resolve(ctx); const b = await resolve(ctx); return a.ok ? a : b }',
+    ),
+    '`handle` that gives the rest away': handle(
+      '({ ctx, resolve }) => { const go = () => { return resolve(ctx) }; const a = await resolve(ctx); return a.ok ? a : go() }',
+    ),
+    '`handle` with another context': handle('({ ctx, resolve }) => resolve({ ...ctx })'),
+    '`handle` that throws behind the route': handle(
+      "({ ctx, resolve }) => { const a = await resolve(ctx); if (a.ok) throw error(500, 'no'); return a }",
+      '1: An `after` hook here gives another answer',
+    ),
+  })
   const made = await each(forms, async ([source]) => (await hooks(source)).why)
   for (const [name, why] of made)
     expect([name, why]).toEqual([name, expect.stringContaining(forms[name]?.[1] ?? '?')])

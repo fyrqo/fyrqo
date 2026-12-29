@@ -565,6 +565,8 @@ function step(of: Step): string {
       return taking(of.steps)
     case 'set':
       return set(of)
+    case 'give':
+      throw new Error('The walk refuses `give` for Rust.')
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {

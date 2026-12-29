@@ -73,7 +73,10 @@ describe.skipIf(!hasDuoryn)(
 
     test('only what the JavaScript counts or keeps stays there', () => {
       const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
-      expect(kept.map((line) => line.trim())).toEqual(['/counted: it exports `rateLimit`'])
+      expect(kept.map((line) => line.trim()).sort()).toEqual([
+        '/ahead: a schema of it has no check in Duoryn',
+        '/counted: it exports `rateLimit`',
+      ])
     })
 
     for (const origin of ORIGINS)

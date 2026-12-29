@@ -7,6 +7,7 @@
  * leaves out names that the record does not have, and to it a `null` is a missing value.
  */
 import { type EndpointInput, fieldName, holdsRecord, type Type, text } from '#compiler/duoryn'
+import { fits, patternsOf } from './validator-duoryn.ts'
 import type { CheckNode, Limit } from './validator-nodes.ts'
 
 /** What a value has to be, `undefined` where only the long way can tell. An empty list: its type says it all. */
@@ -100,13 +101,16 @@ export class SureChecks {
     const n = this.nodes.get(check)
     // Schemas in others, and those that a `fromJson` of this type does not stand for.
     if (!n || n.file || n.nothing || n.all.length || n.any || n.one || n.not) return undefined
-    if (n.pattern !== undefined || n.format) return undefined
     const [is = '', ...more] = n.types.filter((t) => t !== 'null')
     if (more.length || n.types.length > 1) return undefined
     const chosen = this.chosen(n, type, value)
     if (!chosen) return undefined
     const own = (): Tests => {
-      if (type.is === 'text' && is === 'string') return lengths(n.lengths, value)
+      if (type.is === 'text' && is === 'string')
+        return every([
+          lengths(n.lengths, value),
+          patternsOf(n).map(({ source }) => fits(source, value)),
+        ])
       if (type.is === 'number' && is === 'number') return within(n.numbers, value)
       if (type.is === 'number' && is === 'integer')
         return every([

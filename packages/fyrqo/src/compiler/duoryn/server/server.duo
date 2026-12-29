@@ -809,6 +809,9 @@ record Given { own: Bool, names: List<Text>, values: List<Bytes> }
 
 fn nothingGiven() -> Given { return Given { own: false, names: emptyList<Text>(), values: emptyList<Bytes>() } }
 
+/// Of what was given, only whether the answer is the visitor's own.
+fn ownOnly(given: Given) -> Given { return Given { own: given.own, names: emptyList<Text>(), values: emptyList<Bytes>() } }
+
 /// `ctx.setHeader(name, value)`: the last value of a name counts.
 fn setHeader(given: Given, name: Text, value: Text) -> Result<Given> {
     let data = headerBytes(value)?

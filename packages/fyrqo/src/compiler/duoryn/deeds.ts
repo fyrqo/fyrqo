@@ -55,7 +55,7 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
     const to: unknown = Reflect.get(of, 'to')
     if (CALLS.has(op) && typeof to === 'string') follow(to, around)
     const deed = deedOf(of)
-    if (!deed) return
+    if (!deed || deed === 'looks') return
     const place = { path, at: Number(Reflect.get(of, 'at')) }
     if (done && deed === 'reads') late.push(place)
     else if (done) again ??= place

@@ -106,9 +106,14 @@ export type Deed =
   | 'sends'
   /** It reads JSON, which may be what only JavaScript can have. */
   | 'reads'
+  /** It looks at a clock. */
+  | 'looks'
+
+const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
 export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
+  if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
   if (op === 'fetch') return ASKS.has(String(Reflect.get(form, 'method'))) ? 'asks' : 'sends'
   return op === 'received' && Reflect.get(form, 'part') === 'json' ? 'reads' : undefined
 }

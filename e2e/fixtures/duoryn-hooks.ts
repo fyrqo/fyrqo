@@ -118,6 +118,64 @@ export default ({ data }: { data: { name: string; theme: string } }) => <h1 clas
 `,
 }
 
+/** `handle` around the hooks above: each way in which it can answer, and what it keeps from before the route. */
+const HANDLE = `
+declare module 'fyrqo/router' {
+  interface Locals { asked?: string; visit?: { path: string; tries: number } }
+}
+
+export const handle: Handle = async ({ ctx, resolve }) => {
+  const started = performance.now()
+  const { searchParams } = ctx.url
+  const how = searchParams.get('handle')
+  ctx.locals.asked = ctx.url.pathname
+  ctx.locals.visit = { path: ctx.url.pathname, tries: 1 }
+  if (how === 'pass') return resolve(ctx)
+  if (how === 'answer') return json({ early: ctx.locals.asked }, { status: 403, headers: { 'x-early': 'yes' } })
+  if (how === 'set') ctx.setHeader('x-hook', 'handle')
+  if (how === 'set-answer') {
+    ctx.setHeader('x-hook', 'handle')
+    return new Response('early')
+  }
+  if (how === 'cookie-answer') {
+    ctx.setHeader('x-hook', 'handle')
+    return json({ theme: ctx.cookies.get('theme') ?? null })
+  }
+  if (how === 'login') ctx.setHeader('x-hook', 'login')
+  if (how === 'login') throw redirect('/plain?from=handle', 303)
+  if (how === 'throw') throw error(401, 'who?')
+  if (how === 'return') return error(409, 'returned')
+  if (how === 'crash') throw new Error('a secret')
+  let steps = 1
+  for (const name of ['user', 'late']) if (name === how) steps += 1
+  const cookie = ctx.cookies.get('theme')
+  const response = await resolve(ctx)
+  steps += 1
+  response.headers.set('x-handle', [how ?? 'none', String(steps), cookie ?? '-', response.headers.get('x-stamp') ?? '-', response.headers.get('content-type')?.split(';')[0] ?? 'text/plain'].join('|'))
+  if (ctx.route.id) response.headers.set('x-route', ctx.route.id)
+  if (how === 'user') response.headers.set('x-by', ctx.locals.user?.name ?? 'nobody')
+  if (how === 'replace') return json({ was: response.status })
+  if (how === 'late') response.headers.set('x-late', searchParams.get('value') ?? '')
+  const took = performance.now() - started
+  response.headers.set('x-took', took >= 0 && took < 60_000 ? 'yes' : 'no')
+  return response
+}
+`
+
+/** The same app with `handle` too. */
+export const HANDLE_FILES: Readonly<Record<string, string>> = {
+  ...HOOK_FILES,
+  'src/hooks.ts':
+    (HOOK_FILES['src/hooks.ts'] ?? '').replace('{ After, ', '{ After, Handle, ') + HANDLE,
+  'src/routes/asked/+server.ts': `import type { RequestContext } from 'fyrqo/server'
+import { json } from 'fyrqo/server'
+export const GET = ({ locals }: RequestContext<'/asked'>) => {
+  const at = Date.now()
+  return json({ asked: locals.asked ?? null, tries: locals.visit?.tries ?? 0, recent: at > 1_700_000_000_000 && [1, 2].every((n) => Date.now() + n > at) })
+}
+`,
+}
+
 const id = { 'x-request-id': 'r-1' }
 const ada = { ...id, 'x-user': 'ada' }
 
@@ -179,4 +237,42 @@ export const HOOK_CASES: readonly (readonly [path: string, init: RequestInit])[]
       [`/page?after=${how}`, { headers: { ...ada, accept: 'text/html' } }] as const,
     ],
   ),
+]
+
+/** The cases of the hooks, and what `handle` does around them. */
+export const HANDLE_CASES: typeof HOOK_CASES = [
+  ...HOOK_CASES,
+  ['/asked', { headers: id }],
+  ['/nothing?handle=answer', { headers: id }],
+  ...[
+    ...[
+      'pass',
+      'answer',
+      'set',
+      'set-answer',
+      'cookie-answer',
+      'login',
+      'throw',
+      'return',
+      'crash',
+      'user',
+    ],
+    ...['replace', 'late', 'late&value=%E2%82%AC', 'late&value=caf%C3%A9'],
+  ].flatMap((how) => [
+    [`/plain?handle=${how}`, { headers: { ...id, cookie: 'theme=dark' } }] as const,
+    [`/plain?handle=${how}&stop=throw`, { headers: id }] as const,
+    [`/plain?handle=${how}&stop=answer&after=json`, { headers: id }] as const,
+    [`/plain?handle=${how}&after=bad&value=%E2%82%AC`, { headers: id }] as const,
+    [`/users/7?handle=${how}`, { headers: ada }] as const,
+    [`/users/crash?handle=${how}`, { headers: ada }] as const,
+    [`/page?handle=${how}`, { headers: { ...ada, accept: 'text/html' } }] as const,
+    [
+      `/orders?handle=${how}`,
+      {
+        method: 'POST',
+        headers: { ...id, 'content-type': 'application/json' },
+        body: '{"item":"a","count":2}',
+      },
+    ] as const,
+  ]),
 ]

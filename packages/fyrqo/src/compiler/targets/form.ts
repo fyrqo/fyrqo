@@ -452,6 +452,8 @@ export type Step =
       value: Value
       at: number
     }
+  /** `ctx.locals.name = value`, for a target with types. */
+  | { op: 'give'; name: string; value: Value; at: number }
   /** An expression whose value nobody takes. */
   | { op: 'do'; value: Value }
   | {

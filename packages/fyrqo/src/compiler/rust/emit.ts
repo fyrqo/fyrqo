@@ -105,6 +105,7 @@ import {
   bindBehind,
   cookieCall,
   headerCall,
+  localIn,
   requestCall,
   requestPart,
   responseValue,
@@ -2070,6 +2071,8 @@ export class Emitter {
     const stored = storeAssign(this, e, scope)
     if (stored !== undefined) return { op: 'rust', code: stored }
     const target = unwrapTs(e.left)
+    const local = this.ctx.typed && e.operator === '=' ? localIn(target, scope) : undefined
+    if (local) return { op: 'give', name: local, value: this.value(e.right, scope), at: e.start }
     // ctx.locals.x = v
     if (target.type === 'MemberExpression' && !target.computed) {
       const o = unwrapTs(target.object)

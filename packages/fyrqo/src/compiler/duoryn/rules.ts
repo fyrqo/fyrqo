@@ -372,6 +372,16 @@ export const DUORYN = {
     () =>
       'List the functions themselves, `export const before = [identify, limit]`: from this file, from another one of the app, or in `sequence()`.',
   ),
+  handleForm: refusedElsewhere(
+    '`handle` that calls `resolve()` somewhere else than once in its middle',
+    () =>
+      'Write it as `async ({ ctx, resolve }) => { … const response = await resolve(ctx) … return response }`, with this line in no other block. `return resolve(ctx)` may stand anywhere before it.',
+  ),
+  localSet: refusedElsewhere(
+    '`ctx.locals.name = value` outside of a hook that runs before the route',
+    () =>
+      'Only a `before` hook, and `handle` before it calls `resolve()`, can add to `ctx.locals` here.',
+  ),
   hookResult: refusedElsewhere(
     'a hook that returns something else than an answer, `{ locals: { … } }` or nothing',
     () =>
