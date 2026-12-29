@@ -38,6 +38,7 @@ import {
   FETCH_RESPONSE_BYTES,
   FETCH_TIMEOUT,
   FETCH_USER_AGENT,
+  PROFILE_TOKEN_ENV,
   SERVER_HOST,
   SERVER_PORT,
   SERVER_QUEUE_TIME,
@@ -86,7 +87,9 @@ import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
 import { runner } from './duo-runner.ts'
+import { filesCode, type Packs, packedCode } from './duo-serving.ts'
 import { duoFile } from './duo-types.ts'
+import { VERSION_ROUTE, type Versions, versionsCode } from './duo-versions.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck, hasNoCheck } from './validator-duoryn.ts'
 import { SureChecks } from './validator-duoryn-sure.ts'
@@ -199,6 +202,14 @@ export interface MainParts {
   readonly told?: boolean
   /** The app has `init`, which its JavaScript runs: nothing of the app answers before. */
   readonly begins?: boolean
+  /** Which answers are compressed (`compression()`). */
+  readonly packs?: Packs | undefined
+  /** Who has the token of `profile()` is told the times of a request, by the JavaScript. */
+  readonly profiled?: boolean
+  /** `api.version`, and the endpoints that the program may answer by it. */
+  readonly versions?: Versions | undefined
+  /** Its answers have a tag (`etag()`). */
+  readonly tags?: boolean
   /** The app's sessions. */
   readonly session?: SessionConfig | undefined
   /** `server.fetch`. */
@@ -223,11 +234,18 @@ export interface Behind {
   readonly start: string
 }
 
+/** An answer with its tag, and with the headers of its route. */
+function crossed({ tags, versions }: MainParts): string {
+  // Another header may give another answer: so says an endpoint, whatever it is.
+  const says = versions && `varied(made, ${text(versions.rule.header)})`
+  const said = says ? `if isPage(route) { made } else { ${says} }` : 'made'
+  return `crossed(route, request.method, ${tags ? `tagged(request, ${said})` : said})`
+}
+
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
-const helpers = (
-  { timeout, waiting, paged, ahead, behind, told }: MainParts,
-  uses: string,
-): string => `/// The sockets of what answers behind this program.
+function helpers(parts: MainParts, uses: string): string {
+  const { timeout, waiting, paged, ahead, behind, told, packs } = parts
+  return `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
 
 /// The requests that may wait for them, and the places beside: for those that wait or compute for long in this program.
@@ -306,7 +324,7 @@ private fn inTurn(request: Request) -> Response uses ${uses} { return if hasTurn
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
 private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console {
-    let answer = crossed(route, request.method, made)
+    let answer = ${packs ? packedCode(packs, crossed(parts)) : crossed(parts)}
     var response = answer.response
     let mine = answer.own && ["GET", "HEAD"].contains(request.method)
     for i in 0..answer.names.len {
@@ -325,6 +343,7 @@ private fn own(route: Int, request: Request, made: Answer) -> Response uses net,
     configured(route, request.method, answer.names)
 ${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
+}
 
 /** What the program does before its first request. */
 const start = (
@@ -478,6 +497,9 @@ const hooksByRoute = (
     }),
   )
 
+/** The constant of the main with the token of `profile()`. */
+const TIMED = 'PROFILE_TOKEN'
+
 /** The constant of the main with the keys of the sessions. */
 const SESSION_KEYS = 'SESSION_KEYS'
 
@@ -524,7 +546,7 @@ use server
 use pass
 use files
 use gate
-${[...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${parts.versions ? 'use versions\n' : ''}${parts.packs || [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')) ? 'use pattern\n' : ''}${asks ? 'use calls\n' : ''}${live ? 'use islands\n' : ''}${parts.session ? 'use session\n' : ''}${parts.tags ? 'use tags\n' : ''}${parts.packs ? 'use packed\n' : ''}${parts.profiled ? 'use crypto\n' : ''}${[...new Set([...modules, ...(routes.some(({ page }) => page) ? ['web'] : [])])].map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
@@ -535,7 +557,7 @@ private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.
 /// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0))\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
@@ -560,7 +582,7 @@ ${calledCode({
 
 ${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
-${helpers(parts, uses)}
+${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
@@ -582,11 +604,11 @@ fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
-    // Health checks and their like never wait, and only the server beside knows their answers.
+${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request) }\n` : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request) }
-${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${files ? filesCode(parts.packs) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
     if ALL_BEHIND || (isForm(request.method) && (request.body.len > 0 || mayCross())) { return inTurn(request) }
-    let place = PLACES.getOr(sent, -1)
+${parts.versions ? VERSION_ROUTE : ''}    let place = PLACES.getOr(sent, -1)
     if place >= 0 { return routed(place, askedFor(sent, request.method, emptyList<Text>(), emptyList<Option<Text>>()), request) }
     let path = webPath(sent)
     if withoutSlash(path).isSome() { return inTurn(request) }
@@ -715,6 +737,9 @@ export async function buildDuoServer(
       'calls.duo': part('calls.duo'),
       'islands.duo': part('islands.duo'),
       'session.duo': part('session.duo'),
+      'tags.duo': part('tags.duo'),
+      'packed.duo': part('packed.duo'),
+      'versions.duo': part('versions.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

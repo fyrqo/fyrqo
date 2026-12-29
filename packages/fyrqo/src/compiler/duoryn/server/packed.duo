@@ -1,0 +1,42 @@
+/// The `compression()` plugin, by the rules of `serve/compress.ts`. The JavaScript compresses files: it keeps a copy of each
+/// that took it longer to make than a visitor should wait.
+use compress
+use http
+use web
+use files
+use server
+
+private fn noTransform(cache: Text) -> Bool { return cache.asciiLower().split(",").any(part => part.trim() == "no-transform") }
+
+/// The answer in a coding that the visitor takes. `packs`: whether its type is worth it. `least`: bytes of the smallest one.
+fn packed(request: Request, answer: Answer, packs: Bool, least: Int) -> Answer uses net {
+    let status = answer.response.status
+    let body = answer.response.body
+    if !packs || status == 206 || status == 204 || answer.names.contains("content-encoding") || !mayPack() { return answer }
+    let cache = answer.names.indexOf("cache-control")
+    if cache < answer.names.len && noTransform(lossyText(answer.values[cache])) { return answer }
+    let varies = varied(answer, "accept-encoding")
+    let coding = encodingFor(headerList("accept-encoding"))
+    let bodiless = status == 304 || request.method == "HEAD"
+    if coding == "" || (body.len < least && !bodiless) { return varies }
+    var out = withHeader(varies, "content-encoding", coding.asBytes())
+    if !bodiless { out.response.body = compress(coding, body) }
+    let tag = out.names.indexOf("etag")
+    if tag < out.names.len && !lossyText(out.values[tag]).startsWith("W/") { out.values[tag] = "W/".asBytes() + out.values[tag] }
+    return out
+}
+
+/// Whether the visitor takes an answer that is not as it was.
+fn mayPack() -> Bool uses net { return !noTransform(headerList("cache-control")) }
+
+/// What the answer with a file says of its coding: this program sends it as it is, or says that the visitor has it.
+fn saysCoding(status: Int) uses net {
+    responseHeader("vary", "accept-encoding")
+    let coding = encodingFor(headerList("accept-encoding"))
+    if status == 304 && coding != "" { responseHeader("content-encoding", coding) }
+}
+
+/// Whether the JavaScript sends the file at `path`, of a type that is worth it.
+fn isPacked(table: FileTable, path: Text, least: Int) -> Bool uses net {
+    return sizeOf(table, path) >= least && encodingFor(headerList("accept-encoding")) != ""
+}

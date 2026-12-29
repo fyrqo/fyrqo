@@ -262,3 +262,115 @@ export const GUARD_ASKS: readonly (readonly [string, RequestInit])[] = [
   ),
   ['/members/list', { method: 'DELETE', headers: { 'x-who': 'bob' } }],
 ]
+
+/** An app with `etag()`. */
+export const TAG_FILES = {
+  'src/routes/words/[word]/+server.ts': `${SERVER}export const GET: EndpointHandler = (ctx) => json({ word: ctx.params.word ?? '' })
+export const POST: EndpointHandler = () => json({ sent: true })\n`,
+  'src/routes/pages/[word]/+page.tsx': `import type { PageProps } from 'fyrqo'
+export default (props: PageProps<'/pages/[word]'>) => <p title={props.params.word}>{props.params.word} é€🦊</p>\n`,
+  'src/routes/text/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response('a text', { headers: { 'content-type': 'text/plain' } })\n`,
+  'src/routes/never/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ kept: false }, { headers: { 'cache-control': 'private, no-store' } })\n`,
+  'src/routes/public/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ kept: true }, { headers: { 'cache-control': 'public, max-age=5' } })\n`,
+  'src/routes/own/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ own: true }, { headers: { etag: '"mine"' } })\n`,
+  'src/routes/made/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ made: true }, { status: 201 })\n`,
+  'src/routes/empty/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response(null, { status: 204 })\n`,
+}
+
+export const TAG_PATHS = [
+  '/',
+  ...['tea', 'caf%C3%A9', '%E2%82%AC5', '%F0%9F%A6%8A', '%E1%80%85%F0%9F%8D%B5x'].flatMap(
+    (word) => [`/words/${word}`, `/pages/${word}`],
+  ),
+  '/text',
+  '/never',
+  '/public',
+  '/own',
+  '/made',
+  '/empty',
+]
+
+const LONG = "'a long text, '.repeat(60)"
+
+/** An app with `compression()` and `etag()`. */
+export const PACK_FILES = {
+  'public/long.txt': 'a line of a file\n'.repeat(100),
+  'public/short.txt': 'short\n',
+  'public/long.bin': 'no text at all'.repeat(100),
+  'src/routes/long/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ long: ${LONG} })
+export const POST: EndpointHandler = () => json({ sent: ${LONG} }, { status: 201 })\n`,
+  'src/routes/short/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ short: true })\n`,
+  'src/routes/words/+page.tsx': `export default () => <p>{${LONG}} é€🦊</p>\n`,
+  'src/routes/text/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response(${LONG}, { headers: { 'content-type': 'text/plain' } })\n`,
+  'src/routes/picture/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response(${LONG}, { headers: { 'content-type': 'image/png' } })\n`,
+  'src/routes/drawing/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response(${LONG}, { headers: { 'content-type': 'image/svg+xml' } })\n`,
+  'src/routes/kept/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ kept: ${LONG} }, { headers: { 'cache-control': 'public, no-transform' } })\n`,
+  'src/routes/coded/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ coded: ${LONG} }, { headers: { 'content-encoding': 'identity' } })\n`,
+  'src/routes/varies/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ varies: ${LONG} }, { headers: { vary: 'accept-language' } })\n`,
+  'src/routes/all/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ all: ${LONG} }, { headers: { vary: '*' } })\n`,
+  'src/routes/strong/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ strong: ${LONG} }, { headers: { etag: '"mine"' } })\n`,
+  'src/routes/empty/+server.ts': `${SERVER}export const GET: EndpointHandler = () => new Response(null, { status: 204 })\n`,
+}
+
+export const PACK_PATHS = [
+  ...Object.keys(PACK_FILES).map((file) =>
+    file.replace(/^public|^src\/routes|\/\+(?:server|page)\.tsx?$/g, ''),
+  ),
+  '/nowhere',
+]
+
+/** What a visitor may say of the codings that it takes. */
+export const CODINGS = [
+  'br',
+  'gzip',
+  'gzip, deflate, br, zstd',
+  'br;q=0.5, gzip',
+  'gzip;q=0, br;q=0',
+  'identity',
+  '*',
+  '*;q=0',
+  'GZIP',
+  'zstd',
+  '',
+]
+
+/** An endpoint that says which one it is. */
+const named = (at: string): string =>
+  `${SERVER}export const GET: EndpointHandler = (ctx) => json({ at: '${at}', path: ctx.url.pathname, id: ctx.params.id ?? '' })\n`
+
+/** An app with endpoints in several versions. */
+export const VERSION_FILES = {
+  'src/routes/api/users/[id]/+server.ts': named('users'),
+  'src/routes/api/v2/users/[id]/+server.ts': named('v2 users'),
+  'src/routes/api/v3.1/users/[id]/+server.ts': named('v3.1 users'),
+  'src/routes/api/v2/only/+server.ts': `${SERVER}import { error } from 'fyrqo/server'
+export const GET: EndpointHandler = () => { throw error(409, 'Taken') }
+export const POST: EndpointHandler = () => json({ sent: true }, { status: 201, headers: { vary: 'accept-language' } })\n`,
+  'src/routes/api/ruled/+server.ts': named('ruled'),
+  'src/routes/api/v2/ruled/+server.ts': named('v2 ruled'),
+  'src/routes/api/v2/page/+page.tsx': 'export default () => <p>a page</p>\n',
+  'src/routes/api/page/+server.ts': named('page'),
+  'src/routes/api/v2/+server.ts': named('v2 itself'),
+  'src/routes/api/+server.ts': named('itself'),
+  'src/routes/other/+server.ts': named('other'),
+}
+
+export const VERSION_PATHS = [
+  '/',
+  '/other',
+  '/api',
+  '/api/',
+  '/api/v2',
+  '/api/page',
+  '/api/only',
+  '/api/only/',
+  '/api/ruled',
+  '/api/v2/only',
+  '/api/nowhere',
+  '/api/users/a%20b',
+  '/api/users/%zz',
+  '/api/users/7?a=1',
+  '/api/v2/users/7',
+]
+
+export const VERSIONS = ['', '1', '2', '3.1', ' 2 ', '2, 2', '../v2', '2/users', '.', '9', 'é']

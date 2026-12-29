@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { CSP_NONCE_SOURCE, SESSION_COOKIE, SESSION_MAX_AGE } from '#config/defaults'
+import {
+  COMPRESS_MIN_BYTES,
+  COMPRESSIBLE,
+  CSP_NONCE_SOURCE,
+  SESSION_COOKIE,
+  SESSION_MAX_AGE,
+} from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { RouteDef } from '#router'
 import { pathRules, type Rules } from '#router/rules'
@@ -52,6 +58,10 @@ describe('the routes that a server in Duoryn may answer', () => {
       told: false,
       begins: false,
       session: undefined,
+      tags: false,
+      packs: undefined,
+      profiled: false,
+      versions: undefined,
       asked: [[]],
     })
   })
@@ -71,13 +81,50 @@ describe('the routes that a server in Duoryn may answer', () => {
     const hooks = await said({}, { 'src/hooks.ts': '' })
     expect(hooks.around).toEqual(['`hooks.ts`'])
     expect(hooks.may).toEqual([])
-    const options = await said({ options: { etag: true, lang: 'de', prerender: false } })
-    expect(options.around).toEqual(['`etag`'])
+    const options = await said({
+      options: { trailingSlash: 'ignore', lang: 'de', prerender: false },
+    })
+    expect(options.around).toEqual(['`trailingSlash`'])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
-    const server = await said({ serveOptions: { port: 1, compression: true, reserve: 0.2 } })
-    expect(server.around).toEqual(['`server.compression`'])
+    const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })
+    expect(server.around).toEqual(['`server.logs`'])
     expect(server.files).toBe(false)
+  })
+
+  test('tags, compression and profiles, but for settings that only the JavaScript can follow', async () => {
+    const all = { compression: true, profile: true, fetch: { responseBytes: 9 } }
+    expect(await said({ options: { etag: true }, serveOptions: all })).toMatchObject({
+      around: [],
+      tags: true,
+      profiled: true,
+      packs: { least: COMPRESS_MIN_BYTES, types: COMPRESSIBLE },
+      files: true,
+    })
+    const off = await said({ serveOptions: { compression: { enabled: false }, profile: false } })
+    expect(off).toMatchObject({ around: [], packs: undefined, profiled: false })
+    const own = { minBytes: 9, types: '^text/', gzipLevel: { static: 5 }, cacheEntries: 3 }
+    expect((await said({ serveOptions: { compression: own } })).packs).toEqual({
+      least: 9,
+      types: '^text/',
+    })
+    for (const [name, options] of Object.entries({
+      'compression.encodings': { compression: { encodings: ['gzip'] } },
+      'compression.types': { compression: { types: /^text/i } },
+      'compression.brotliQuality.dynamic': { compression: { brotliQuality: { dynamic: 1 } } },
+      'profile.slow': { profile: { slow: 100 } },
+    }))
+      expect((await said({ serveOptions: options })).around).toEqual([`\`server.${name}\``])
+  })
+
+  test('an endpoint answers by `api.version`, but not where a rule names its other address', async () => {
+    const routes = ['a', 'v2/a', 'v2/b', 'b'].map((id) => route(`api/${id}`))
+    const files = Object.fromEntries(routes.map(({ id }) => [`src/routes/${id}/+server.ts`, '']))
+    const version = { header: 'Api-Version', prefix: '/api', segment: 'v{version}' }
+    const rules = pathRules({ '/api/b': { cache: 'no-store' } })
+    const { around, versions } = await said({ routes, options: { api: { version }, rules } }, files)
+    expect(around).toEqual([])
+    expect(versions).toEqual({ rule: version, own: new Set(['/api/v2/a']) })
   })
 
   test('a route has the header rules that hold for all of its addresses', async () => {

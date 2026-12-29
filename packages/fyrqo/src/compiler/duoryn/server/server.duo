@@ -821,7 +821,7 @@ private fn percent(value: Text) -> Text {
 }
 
 /// What an endpoint answers, with the headers that its code names, in small letters.
-record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool }
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool }
 
 /// What the code of an endpoint has said so far of any answer: the headers of `ctx.setHeader`, and whether the answer is
 /// the visitor's own, as a cookie was read or set.
@@ -931,7 +931,7 @@ fn inPlaceOf(answer: Answer, other: Answer) -> Answer {
 fn variedOnAccept(answer: Answer) -> Answer { return varied(answer, "Accept") }
 
 /// The answer with `field` in its `Vary`.
-private fn varied(answer: Answer, field: Text) -> Answer {
+fn varied(answer: Answer, field: Text) -> Answer {
     var out = answer
     let at = out.names.indexOf("vary")
     if at == out.names.len {
@@ -986,7 +986,7 @@ record Shown { title: Option<Text>, description: Option<Text>, meta: Text, links
 fn pageAnswer(html: Text, parts: List<Given>, cache: Text) -> Answer {
     var given = parts[0]
     for i in 1..parts.len { given = givenAfter(given, parts[i]) }
-    let page = madeFor(plain(Response { status: 200, contentType: "text/html; charset=utf-8", body: html }), given)
+    let page = madeFor(written(Response { status: 200, contentType: "text/html; charset=utf-8", body: html }), given)
     if page.names.contains("cache-control") { return page }
     var out = page
     out.names.push("cache-control")
@@ -1026,11 +1026,18 @@ fn thrownAfter(text: Text, given: Given) -> Text {
     return thrownFor(error.reason, givenAfter(given, error.given))
 }
 
-private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false } }
+private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
+
+/// One whose body Fyrqo has written.
+private fn written(response: Response) -> Answer {
+    var out = plain(response)
+    out.whole = true
+    return out
+}
 
 /// `json(value, { status })`
 fn jsonAnswer(status: Int, body: Text) -> Answer {
-    return plain(Response { status: status, contentType: "application/json; charset=utf-8", body: body })
+    return written(Response { status: status, contentType: "application/json; charset=utf-8", body: body })
 }
 
 /// `new Response(text, { status })`

@@ -1,0 +1,17 @@
+/// `api.version`: a request whose header names a version gets the endpoint of it, as `versionedPath` in `config/api.ts` says.
+use http
+use pattern
+use web
+
+/// `before` and `after`: what stands around a version in its folder. `other`: the version of a request without the header.
+record Versions { header: Text, prefix: Text, before: Text, after: Text, other: Text }
+
+/// The address of the version that the request for `path` names, or none.
+fn versionedPath(rule: Versions, path: Text) -> Text uses net {
+    // A value that is no text names no version, but it is one: the usual version is for requests without any.
+    let said = requestHeaders(rule.header).map(value => lossyText(value)).join(", ")
+    let version = if said == "" { rule.other } else { said }
+    if version == "" || !matches(pattern("^[0-9A-Za-z][0-9A-Za-z_.-]*$"), version) { return "" }
+    if rule.prefix != "" && path != rule.prefix && !path.startsWith(rule.prefix + "/") { return "" }
+    return rule.prefix + "/" + rule.before + version + rule.after + path.slice(rule.prefix.len)
+}

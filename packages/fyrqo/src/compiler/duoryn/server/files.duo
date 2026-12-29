@@ -76,7 +76,16 @@ fn base36(number: Int) -> Text {
     return out
 }
 
+/// The type of the file at this address.
+fn typeOf(table: FileTable, path: Text) -> Text { return match table.files.get(path) { Some(file) { table.sets[file.set].kind } None { "" } } }
+
+/// How long it was at the start.
+fn sizeOf(table: FileTable, path: Text) -> Int { return match table.files.get(path) { Some(file) { file.info[0] } None { 0 } } }
+
 private fn withoutWeak(tag: Text) -> Text { return if tag.startsWith("W/") { tag.slice(2) } else { tag } }
+
+/// Whether one of the tags in `known` is `tag`, which is written without its `W/`.
+fn isKnown(known: Text, tag: Text) -> Bool { return known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == tag) }
 
 /// The answer with the file at this address, or none where the JavaScript has to look.
 fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> uses files, net {
@@ -100,7 +109,7 @@ fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> 
             if sent.dated { responseHeader("last-modified", file.date) }
             if sent.tag {
                 responseHeader("etag", "W/" + file.tag)
-                if known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == file.tag) {
+                if isKnown(known, file.tag) {
                     return Some(Response { status: 304, contentType: sent.kind, body: "" })
                 }
             }

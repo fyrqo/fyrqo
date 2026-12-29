@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
-import { SESSION_STORE } from '#config/defaults'
+import { ETAG, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { RouteDef } from '#router'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
@@ -13,6 +13,8 @@ import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
+import { type Packs, servingOf } from './duo-serving.ts'
+import { type Versions, versionsOf } from './duo-versions.ts'
 
 /** The app as its build made it: the server entry. */
 export interface BuiltRoutes {
@@ -91,31 +93,6 @@ const QUIET = new Set([
   'viewport',
 ])
 
-/** Options of the server that hold for its process, or that the JavaScript beside it follows by itself. */
-const OF_PROCESS = new Set([
-  'admin',
-  'compress',
-  'forwardedHeaders',
-  'forwardedHost',
-  'health',
-  'host',
-  'limits',
-  'listen',
-  'perProcess',
-  'port',
-  'queue',
-  'queueTime',
-  'requiredEnv',
-  'reserve',
-  'reserveInterval',
-  'restartDelay',
-  'retryAfter',
-  'shutdown',
-  'static',
-  'trustProxy',
-  'workers',
-])
-
 /** What of `route({ … })` only describes the operation, or is checked by the compiled server too. */
 const DESCRIBES = new Set([
   'body',
@@ -165,9 +142,8 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
     (name) => `${code(name)} in ${code(HOOKS)}`,
   )
   const { api, ...rest } = app.options ?? {}
-  const options = others(rest, new Set([...QUIET, 'headers', 'session']))
+  const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'session']))
   if (rest.session && !readable(rest.session)) options.push('session.store')
-  if (api?.version) options.push('api.version')
   if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
   return [...files, ...own, ...options.map(code)]
@@ -178,10 +154,6 @@ export type SessionConfig = ReturnType<typeof sessionsCode.config>
 
 /** Whether the program can read these sessions: those of a store are elsewhere. */
 const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store === 'cookie'
-
-/** What of the server does something with every request or answer, files included. */
-const aroundServer = (app: BuiltRoutes): string[] =>
-  others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
 
 /** What a layout, a page or an endpoint may have around it, in the order in which it runs. */
 const ASKS = ['guard', 'before', 'after'] as const
@@ -292,10 +264,18 @@ export function duoRoutes(
   told: boolean
   /** It has `init`, which runs before the first answer. */
   begins: boolean
+  /** `compression()`: which answers are compressed. */
+  packs: Packs | undefined
+  /** `profile()`: who has its token is told the times of a request. */
+  profiled: boolean
+  /** `api.version`: the rule, and the endpoints that the program may answer by it. */
+  versions: Versions | undefined
+  /** `etag()`: its answers have a tag. */
+  tags: boolean
   /** Its sessions, which are in their cookies. */
   session: SessionConfig | undefined
 } {
-  const server = aroundServer(app)
+  const { around: server, packs, profiled } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
   const may: ServedRoute[] = []
   const stays: Stay[] = []
@@ -304,7 +284,7 @@ export function duoRoutes(
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
-    const rules = why ? '' : rulesOfRoute(route, app.options ?? {})
+    const rules = why ? '' : rulesOfRoute(route, app.options ?? {}, packs !== undefined)
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
@@ -315,6 +295,9 @@ export function duoRoutes(
     }
   }
   const report = app.options?.securityReport
+  const { headers = [], rules = [], api } = app.options ?? {}
+  const rule = api?.version
+  const own = may.filter(({ page }) => !page).map(({ pattern }) => pattern)
   const lists = listsIn(app.serverHooks, LISTS)
   return {
     around,
@@ -324,7 +307,17 @@ export function duoRoutes(
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
+    tags: app.options?.etag ?? ETAG,
     session: app.options?.session && sessionsCode.config(app.options.session, false),
+    packs,
+    profiled,
+    versions:
+      rule &&
+      versionsOf(
+        rule,
+        own,
+        [...headers, ...rules].map(({ path }) => path),
+      ),
     files: server.length === 0,
     islands: app.manifest && {
       urls: app.manifest.islands,

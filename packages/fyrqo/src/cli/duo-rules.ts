@@ -57,6 +57,7 @@ const partly = (path: string): string =>
 function headersBy(
   config: readonly HeaderRule[],
   { headers: own, cors }: ResolvedRules,
+  packs: boolean,
 ): SetHeaders | string {
   const rules = [...config, ...(own ? [own] : [])].map((rule) => ({ ...rule, path: '/' }))
   if (wantsNonce(rules)) return 'its answers have a nonce (`security.cspNonce`)'
@@ -64,7 +65,9 @@ function headersBy(
   const answers = [...all.keys()].find(
     (name) =>
       OWN_HEADERS.includes(name) ||
-      (cors && (name === 'vary' || name.startsWith('access-control-'))),
+      ((cors || packs) && name === 'vary') ||
+      (packs && name === 'content-encoding') ||
+      (cors && name.startsWith('access-control-')),
   )
   return answers ? `a header rule for ${code(answers)}` : [...all]
 }
@@ -73,6 +76,8 @@ function headersBy(
 export function rulesOfRoute(
   route: RouteDef,
   { headers = [], rules = [], cors }: AppOptions,
+  /** Answers are compressed, which their headers say. */
+  packs = false,
 ): Map<string, AnswerRules> | string {
   const { pattern, endpoint } = route
   const named = covering(
@@ -94,7 +99,7 @@ export function rulesOfRoute(
     const all = buildRules(route, target, everywhere)
     const other = ELSEWHERE.find((key) => all[key] !== undefined && all[key] !== false)
     if (other) return `a rule for ${code(other)}`
-    const set = headersBy(named, all)
+    const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set
     const { cache, bodyLimit } = all
     out.set(target === 'page' ? 'GET' : target, {
