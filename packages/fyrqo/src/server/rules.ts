@@ -199,7 +199,7 @@ const bodyErrors = {
  */
 export function bodyInput(request: Request): void {
   if (request.method === 'GET' || request.method === 'HEAD' || !Object.isExtensible(request)) return
-  const own: unknown = Reflect.get(request, BODY_ERRORS_KEY)
+  const own: unknown = BODY_ERRORS_KEY in request ? request[BODY_ERRORS_KEY] : undefined
   if (typeof own === 'function') {
     Reflect.apply(own, request, [bodyErrors])
     return
@@ -207,35 +207,30 @@ export function bodyInput(request: Request): void {
   const { json, formData } = request
   if (readers?.json !== json || readers.formData !== formData)
     readers = { json, formData, own: readersOf(json, formData) }
-  Object.defineProperties(request, readers.own)
+  // Assigned, not defined with a descriptor each: every request with a body comes by here.
+  request.json = readers.own.json
+  request.formData = readers.own.formData
 }
 
 type Reads = Pick<Request, 'json' | 'formData'>
 
 /** Those of the last request, which has the same two as the next one: a host has its own at most. */
-let readers: (Reads & { own: PropertyDescriptorMap }) | undefined
+let readers: (Reads & { own: Reads }) | undefined
 
-function readersOf(json: Reads['json'], formData: Reads['formData']): PropertyDescriptorMap {
-  const own = (value: (this: Request) => Promise<unknown>): PropertyDescriptor => ({
-    configurable: true,
-    writable: true,
-    value,
-  })
-  return {
-    json: own(async function () {
-      try {
-        return await json.call(this)
-      } catch (e) {
-        throw bodyErrors.json(e)
-      }
-    }),
-    formData: own(async function () {
-      const read = this.bodyUsed
-      try {
-        return await formData.call(this)
-      } catch (e) {
-        throw bodyErrors.formData(e, this, read)
-      }
-    }),
-  }
-}
+const readersOf = (json: Reads['json'], formData: Reads['formData']): Reads => ({
+  async json(this: Request) {
+    try {
+      return await json.call(this)
+    } catch (e) {
+      throw bodyErrors.json(e)
+    }
+  },
+  async formData(this: Request) {
+    const read = this.bodyUsed
+    try {
+      return await formData.call(this)
+    } catch (e) {
+      throw bodyErrors.formData(e, this, read)
+    }
+  },
+})

@@ -74,7 +74,12 @@ test('what `handle` puts in its place is what the route gets', async () => {
 test('nobody makes it for a page, an endpoint or an error that does not ask for it', async () => {
   const handler = createHandler({
     routes: [
-      { id: 'page', pattern: '/', layouts: [], page: { default: () => 'page' } },
+      {
+        id: 'page',
+        pattern: '/',
+        layouts: [{ head: () => ({ title: 'layout' }), default: (p) => p.children }],
+        page: { head: ({ route }) => ({ title: route.id ?? '' }), default: () => 'page' },
+      },
       {
         id: 'a',
         pattern: '/a',

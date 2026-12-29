@@ -255,7 +255,7 @@ export function negotiate(accept: string | null | undefined, offered: readonly s
  * JavaScript, each line of them checked again, and most requests are answered after a look at one or two.
  */
 export function sentHeader(request: Request, name: string): string | null {
-  const own: unknown = Reflect.get(request, HEADER_KEY)
+  const own: unknown = HEADER_KEY in request ? request[HEADER_KEY] : undefined
   if (typeof own !== 'function') return request.headers.get(name)
   const value: unknown = Reflect.apply(own, request, [name])
   return typeof value === 'string' ? value : null

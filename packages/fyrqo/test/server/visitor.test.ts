@@ -23,6 +23,11 @@ const pages: Record<string, PageModule> = {
   '/account': page(user),
   '/theme': page((ctx) => ({ theme: ctx.cookies.get('theme') ?? null })),
   '/visits': page((ctx) => ctx.cookies.set('seen', '1')),
+  '/titled': page(undefined, { head: ({ url }) => ({ title: url.hostname }) }),
+  '/titled/theme': page(undefined, {
+    head: ({ cookies }) => ({ title: cookies.get('theme') ?? 'none' }),
+  }),
+  '/titled/user': page(undefined, { head: (ctx) => ({ title: String(user(ctx).user) }) }),
   '/open': page(user, { cache: 'public, max-age=60' }),
   '/ruled': page(user),
   '/moved': page((ctx) => {
@@ -145,4 +150,13 @@ test('a cookie that is read or given makes it private too', async () => {
   expect(await said('/theme', 'theme=dark')).toBe('private, no-cache')
   expect(await said('/plain', 'theme=dark')).toBe('no-cache')
   expect(await said('/visits')).toBe('private, no-cache')
+})
+
+test('a `head` makes a page private by what it reads, not by being asked', async () => {
+  const both = `theme=dark; sid=${sid}`
+  expect(await said('/titled', both)).toBe('no-cache')
+  expect(await said('/titled/theme', both)).toBe('private, no-cache')
+  expect(await said('/titled/theme', 'other=1')).toBe('no-cache')
+  expect(await said('/titled/user', both)).toBe('private, no-cache')
+  expect(await said('/titled/user')).toBe('no-cache')
 })
