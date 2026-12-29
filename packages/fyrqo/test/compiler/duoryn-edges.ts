@@ -116,10 +116,15 @@ const NUMERALS = [
   ],
 ].map((text) => (text.startsWith("'") ? text : `'${text}'`))
 
+/** Exact but for the last digits, in which JavaScript engines differ from each other too. */
+const NEAR = ['acos', 'asin', 'atan', 'cos', 'exp', 'log', 'log10', 'log2', 'sin', 'tan']
+/** Those that stay JavaScript for Duoryn. */
+const NOT_THERE = 'acosh asinh atanh cbrt clz32 cosh expm1 fround hypot log1p sinh tanh'.split(' ')
+const LEFT_OUT = ['max', 'min', 'pow', 'atan2', 'imul', ...NEAR, ...NOT_THERE]
 /** What is asked of one number. */
 const OF_ONE = [
   ...Object.keys(BUILTINS)
-    .filter((name) => /^Math\.(?!max|min|pow)/.test(name))
+    .filter((name) => name.startsWith('Math.') && !LEFT_OUT.includes(name.slice(5)))
     .map((name) => `${name}(x)`),
   '-x',
   '+x',
@@ -232,6 +237,7 @@ const some = (x: number): number | null => (x > 1000 ? null : x)
 const word = (t: string): string | undefined => (t === 'a' ? undefined : t)
 const shown = (x: number): string => \`\${x} \${1 / x}\`
 ${all(OF_ONE, (code, i) => `export const one${i} = (more: number[]) => NUMBERS.concat(more).map((x) => shown(${code}))`)}
+${all([...NEAR.map((name) => `Math.${name}(x)`), 'Math.atan2(x, -3)', 'Math.atan2(-3, x)'], (code, i) => `export const near${i} = (more: number[]) => NUMBERS.concat(more).map((x) => ${code})`)}
 ${all(OF_TWO, (code, i) => `export const two${i} = (more: number[]) => NUMBERS.concat(more).flatMap((x) => NUMBERS.concat(more).map((y) => shown(${code})))`)}
 ${all(['', '0', '1', '2', '7', '20', '100'], (n) => `export const fixed${n} = (more: number[]) => NUMBERS.concat(more).map((x) => x.toFixed(${n}))`)}
 export const told = (more: number[]) => NUMBERS.concat(more).map((x) => String(x) + x + x.toString())

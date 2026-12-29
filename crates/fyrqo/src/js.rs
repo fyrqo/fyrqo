@@ -1251,7 +1251,7 @@ pub fn split(text: &Value, sep: &Value, limit: &Value) -> crate::Result<Value> {
 
 /// `Math.*` for the portable subset.
 pub mod math {
-    use super::Value;
+    use super::{Value, to_int32, to_uint32};
     use std::cmp::Ordering;
 
     /// `Math.round`: halves go towards +Infinity, and a result of zero keeps the sign of the value.
@@ -1281,6 +1281,50 @@ pub mod math {
     }
     pub fn sqrt(v: &Value) -> Value {
         Value::Number(v.to_number().sqrt())
+    }
+    /// Functions of one number.
+    macro_rules! of_one {
+        ($($name:ident: $with:expr),* $(,)?) => {$(
+            #[doc = concat!("`Math.", stringify!($name), "`.")]
+            pub fn $name(v: &Value) -> Value {
+                Value::Number($with(v.to_number()))
+            }
+        )*};
+    }
+    // Exact but for the last digits, in which JavaScript engines differ from each other too.
+    of_one! {
+        acos: f64::acos,
+        acosh: f64::acosh,
+        asin: f64::asin,
+        asinh: f64::asinh,
+        atan: f64::atan,
+        atanh: f64::atanh,
+        cbrt: f64::cbrt,
+        clz32: |n| f64::from(to_uint32(n).leading_zeros()),
+        cos: f64::cos,
+        cosh: f64::cosh,
+        exp: f64::exp,
+        expm1: f64::exp_m1,
+        fround: |n| f64::from(n as f32),
+        log: f64::ln,
+        log10: f64::log10,
+        log1p: f64::ln_1p,
+        log2: f64::log2,
+        sin: f64::sin,
+        sinh: f64::sinh,
+        tan: f64::tan,
+        tanh: f64::tanh,
+    }
+    pub fn atan2(y: &Value, x: &Value) -> Value {
+        Value::Number(y.to_number().atan2(x.to_number()))
+    }
+    pub fn imul(a: &Value, b: &Value) -> Value {
+        let [a, b] = [a, b].map(|v| to_int32(v.to_number()));
+        Value::Number(f64::from(a.wrapping_mul(b)))
+    }
+    /// The root of the sum of all squares. One endless value counts more than a `NaN`.
+    pub fn hypot(values: &[Value]) -> Value {
+        Value::Number(values.iter().map(Value::to_number).fold(0.0, f64::hypot))
     }
     /// `a ** b`. Where the C function `pow` says 1, JavaScript says `NaN`: `1 ** NaN`, `1 ** Infinity`.
     pub fn pow(a: &Value, b: &Value) -> Value {
@@ -2071,6 +2115,19 @@ mod tests {
         assert!(!Value::str("").truthy() && Value::str("0").truthy() && !Value::Number(f64::NAN).truthy());
         assert_eq!(rem(&(-5).into(), &3.into()).to_js_string(), "-2");
         assert_eq!(math::round(&(-2.5).into()).to_js_string(), "-2");
+        assert_eq!(math::sin(&"x".into()).to_js_string(), "NaN");
+        assert_eq!(math::log(&(-0.0).into()).to_js_string(), "-Infinity");
+        assert_eq!(math::log10(&1000.into()).to_js_string(), "3");
+        assert_eq!(math::clz32(&(-1).into()).to_js_string(), "0");
+        assert_eq!(math::fround(&5.5.into()).to_js_string(), "5.5");
+        assert_eq!(math::fround(&5.05.into()).to_js_string(), "5.050000190734863");
+        assert_eq!(math::imul(&4294967295i64.into(), &5.into()).to_js_string(), "-5");
+        assert_eq!(math::atan2(&0.0.into(), &(-0.0).into()).to_js_string(), "3.141592653589793");
+        let [none, endless] = [f64::NAN, f64::NEG_INFINITY].map(Value::from);
+        assert_eq!(math::hypot(&[none.clone(), endless]).to_js_string(), "Infinity");
+        assert_eq!(math::hypot(&[3.into(), 4.into()]).to_js_string(), "5");
+        assert_eq!(math::hypot(&[]).to_js_string(), "0");
+        assert_eq!(math::hypot(&[none, 1.into()]).to_js_string(), "NaN");
         assert_eq!(math::round(&2.5.into()).to_js_string(), "3");
         let zeros = [Value::from(0), Value::Number(-0.0)];
         for values in [&zeros, &[zeros[1].clone(), zeros[0].clone()]] {

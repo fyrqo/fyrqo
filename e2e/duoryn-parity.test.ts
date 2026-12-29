@@ -35,6 +35,18 @@ test.skipIf(!COMPILER)('functions as an app writes them', async () => {
   expect(outcomes.filter((o) => 'error' in o).length).toBeGreaterThan(8)
 })
 
+/** Whether two lists of numbers are the same but for the last digits. */
+function isNear(one: object, other: object): boolean {
+  const [a, b] = [one, other].map((outcome) =>
+    'value' in outcome ? String(outcome.value).slice(1, -1).split(',') : [],
+  )
+  if (!a?.length || a.length !== b?.length) return false
+  return a.every((text, i) => {
+    const [x, y] = [Number(text), Number(b[i])]
+    return text === b[i] || Math.abs(x - y) <= Math.abs(x) * 4 * Number.EPSILON
+  })
+}
+
 test.skipIf(!COMPILER)('every operator and method, where languages differ', async () => {
   const random = randomOf(7)
   const numbers = Array.from(
@@ -46,7 +58,10 @@ test.skipIf(!COMPILER)('every operator and method, where languages differ', asyn
     ...EDGE_NAMES.texts.map((name) => ({ name, calls: [[['a🎉b', ' \n']]] })),
   ]
   const { module, outcomes, differences } = await compare('edges', EDGES, cases)
-  expect(differences.map(({ name }) => name)).toEqual([])
+  const far = differences.filter(
+    ({ name, script, duoryn }) => !(name.startsWith('near') && isNear(script, duoryn)),
+  )
+  expect(far.map(({ name }) => name)).toEqual([])
   expect([...module.stays.keys()]).toEqual([])
   expect(outcomes.length).toBe(cases.length)
 })

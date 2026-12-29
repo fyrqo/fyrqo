@@ -4,6 +4,7 @@ import { INHERITED } from '../targets/rules/values.ts'
 import { BIG_HELPERS } from './big-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
+import { MATH_HELPERS } from './math-helpers.ts'
 import { MIXED_HELPERS } from './mixed-helpers.ts'
 import { PATTERN_HELPERS } from './pattern-helpers.ts'
 import { SPEECH_HELPERS } from './speech-helpers.ts'
@@ -29,7 +30,7 @@ const HELPERS = apart(
       apart(apart(apart(TEXT_HELPERS, PATTERN_HELPERS), BIG_HELPERS), DATE_HELPERS),
       MIXED_HELPERS,
     ),
-    apart(FORMAT_HELPERS, SPEECH_HELPERS),
+    apart(apart(FORMAT_HELPERS, SPEECH_HELPERS), MATH_HELPERS),
   ),
   {
     /** `String(x)` of a number: `1e+21`, `-0` as `0`, and no exponent below 1e21. */

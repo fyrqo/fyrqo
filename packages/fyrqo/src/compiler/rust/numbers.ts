@@ -29,8 +29,8 @@ export const MATH: Readonly<Record<MathOperator, string>> = {
   '>>>': 'bitwise::right_unsigned',
 }
 
-/** Those that Rust calculates with as JavaScript does. */
-const SAME = /^(floor|ceil|trunc|sqrt|abs)$/
+/** Those that Rust calculates with as JavaScript does, by the same name. */
+const SAME = /^(floor|ceil|trunc|sqrt|abs|a?(sin|cos|tan)|(sin|cos|tan)h|cbrt|exp|log2|log10)$/
 
 /** The functions that give a number of anything. */
 const NUMBERS = /^(Math\..+|Number|(Number\.)?parse(Int|Float)|(Date|performance)\.now)$/

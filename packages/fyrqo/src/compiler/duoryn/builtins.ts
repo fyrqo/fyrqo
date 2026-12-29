@@ -59,6 +59,16 @@ const TESTS: Partial<Record<Builtin, HelperName>> = {
 }
 
 const OWN: Partial<Record<Builtin, HelperName>> = {
+  'Math.acos': 'js_acos',
+  'Math.asin': 'js_asin',
+  'Math.atan': 'js_atan',
+  'Math.cos': 'js_cos',
+  'Math.exp': 'js_exp',
+  'Math.log': 'js_log',
+  'Math.log10': 'js_log10',
+  'Math.log2': 'js_log2',
+  'Math.sin': 'js_sin',
+  'Math.tan': 'js_tan',
   'Math.round': 'js_round',
   'Math.sign': 'js_sign',
   'Math.trunc': 'js_trunc',
@@ -131,6 +141,8 @@ export function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
   const test = TESTS[name]
   if (test) return flag(p.js(test, numeric(p, first)))
   if (name === 'Math.pow' && given[1]) return power(p, first, given[1])
+  if (name === 'Math.atan2' && given[1])
+    return { code: p.js('js_atan2', numeric(p, first), numeric(p, given[1])), type: NUMBER }
   if (name === 'Math.max' || name === 'Math.min') {
     const helper = name === 'Math.max' ? 'js_max' : 'js_min'
     const all = given.map((code) => numeric(p, code))

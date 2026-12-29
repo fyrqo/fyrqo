@@ -29,12 +29,29 @@ const EXPRESSIONS: Record<Kind, string[]> = {
   n: [
     ...['$n + $n', '$n - $n', '$a - $a', '$n * $a', '$n / $n', '$n % $n', '-$a', '+$a'],
     ...['Math.floor($n)', 'Math.round($n)', 'Math.trunc($n)', 'Math.sign($a)', 'Math.abs($n)'],
+    ...['Math.clz32($a)', 'Math.fround($n)', 'Math.imul($n, $a)', 'Math.sqrt($n)'],
     ...['Math.max($n, $a)', 'Math.min($n, $n, $n)', 'Number($a)', '$b ? $n : $n'],
     ...['parseInt($t, 10)', 'parseInt($a)', 'parseFloat($t)', '$l.length', '$t.length'],
     ...['$l.indexOf($a)', '$t.indexOf($t, $n)', '$l.findIndex($fb)', '$l.reduce($r, $n)'],
     ...['$l.lastIndexOf($a)', '$t.lastIndexOf($t)'],
   ],
   t: [
+    // The last digits may differ, as between JavaScript engines.
+    ...[
+      'sin',
+      'cos',
+      'asin',
+      'acos',
+      'atan',
+      'tanh',
+      'asinh',
+      'atanh',
+      'log',
+      'log2',
+      'log10',
+      'log1p',
+    ].map((name) => `Math.${name}($a).toFixed(6)`),
+    ...['Math.atan2($n, $a).toFixed(6)', '(Math.hypot() + Math.hypot($n)).toFixed(6)'],
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a template in the program
     ...['$t + $a', '$a + $t', '`${$a}-${$n}`', 'String($a)', 'typeof $a', '$n.toFixed(2)'],
     ...['$t.trim()', '$t.toUpperCase()', '$t.toLowerCase()', '$t.slice($n, $n)', '$t.slice($n)'],

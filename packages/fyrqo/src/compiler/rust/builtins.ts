@@ -18,6 +18,10 @@ const test =
   (name: string): Print =>
   (args, known) =>
     `${V}::Bool(${js(name)(args, known)})`
+const two =
+  (name: string): Print =>
+  ([x = U, y = U]) =>
+    `fyrqo::js::math::${name}(&${x}, &${y})`
 const list =
   (name: string): Print =>
   (args) =>
@@ -55,14 +59,38 @@ const BUILTINS: Readonly<Record<Builtin, Print>> = {
   'Math.SQRT1_2': constant('std::f64::consts::FRAC_1_SQRT_2'),
   'Math.SQRT2': constant('std::f64::consts::SQRT_2'),
   'Math.abs': js('math::abs'),
+  'Math.acos': js('math::acos'),
+  'Math.acosh': js('math::acosh'),
+  'Math.asin': js('math::asin'),
+  'Math.asinh': js('math::asinh'),
+  'Math.atan': js('math::atan'),
+  'Math.atan2': two('atan2'),
+  'Math.atanh': js('math::atanh'),
+  'Math.cbrt': js('math::cbrt'),
   'Math.ceil': js('math::ceil'),
+  'Math.clz32': js('math::clz32'),
+  'Math.cos': js('math::cos'),
+  'Math.cosh': js('math::cosh'),
+  'Math.exp': js('math::exp'),
+  'Math.expm1': js('math::expm1'),
   'Math.floor': js('math::floor'),
+  'Math.fround': js('math::fround'),
+  'Math.hypot': list('hypot'),
+  'Math.imul': two('imul'),
+  'Math.log': js('math::log'),
+  'Math.log10': js('math::log10'),
+  'Math.log1p': js('math::log1p'),
+  'Math.log2': js('math::log2'),
   'Math.max': list('max'),
   'Math.min': list('min'),
-  'Math.pow': ([x = U, y = U]) => `fyrqo::js::math::pow(&${x}, &${y})`,
+  'Math.pow': two('pow'),
   'Math.round': js('math::round'),
   'Math.sign': js('math::sign'),
+  'Math.sin': js('math::sin'),
+  'Math.sinh': js('math::sinh'),
   'Math.sqrt': js('math::sqrt'),
+  'Math.tan': js('math::tan'),
+  'Math.tanh': js('math::tanh'),
   'Math.trunc': js('math::trunc'),
   'Number.EPSILON': constant('f64::EPSILON'),
   'Number.MAX_SAFE_INTEGER': constant('9007199254740991.0'),
