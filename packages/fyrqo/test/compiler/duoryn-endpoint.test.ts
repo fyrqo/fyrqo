@@ -222,3 +222,27 @@ test('every rule about endpoints has an example, which it refuses', async () => 
   )
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)
+
+test('input that an endpoint shows has the order of its schema and nothing more', async () => {
+  const file = join(root, 'src/routes/api/echo/+server.ts')
+  const source = `type Body = { [K in 'id' | 'at' | 'name']: K extends 'at' ? { y: number; x: number } : string }
+export const POST = (_ctx: Ctx, { body }: { body: Body }) => json(body)
+export const PUT = (_ctx: Ctx, { body }: { body: Body }) => json({ id: body.id })
+`
+  const at = { type: 'object', properties: { y: {}, x: {} } }
+  const body = { type: 'object', properties: { name: {}, id: {}, at } }
+  const files = new Map([[file, TYPES + SERVER + source]])
+  const made = await duorynServer(root, files, async () => [], undefined, {
+    schemas: (of, method) => (of === file && method !== 'GET' ? { body } : undefined),
+  })
+  expect(made.stays).toEqual([])
+  const [post, put] = ['POST', 'PUT'].map(
+    (method) => made.endpoints.find((e) => e.method === method)?.inputs[0],
+  )
+  const [type] = [post?.type]
+  expect(type?.is === 'record' && [...type.fields.keys()]).toEqual(['name', 'id', 'at'])
+  expect(made.code).toContain(`fn ${post?.exact}(_x: Json) -> Bool`)
+  expect(made.code).toContain('inOrder(_n, ["name", "id", "at"])')
+  // One that shows a field alone takes whatever else is sent.
+  expect(put?.exact).toBeUndefined()
+}, 30_000)

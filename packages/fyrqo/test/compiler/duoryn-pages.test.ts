@@ -4,7 +4,8 @@
  */
 import { afterAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { type Asks, duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { duorynServer } from '../../src/compiler/duoryn/module.ts'
+import type { Asks } from '../../src/compiler/duoryn/server-text.ts'
 import { typedApp } from '../cli/fixtures/app.ts'
 
 const { root, remove } = typedApp()
@@ -192,3 +193,20 @@ test('with `security.report`, only what can change no script and no compared hea
     expect(without[i]?.code, name).not.toContain('js_raw_script(')
   }
 }, 30_000)
+
+test('a page that is an island stands in one, with what every page is given', async () => {
+  const button = '<button onClick={() => console.log(1)}>x</button>'
+  const loader = 'export const loader = () => ({ n: 1, more: true })\n'
+  const forms = {
+    'by its name': `export default function Shop() { return ${button} }`,
+    'without a name': `export default () => ${button}`,
+    'with less in its type than the loader gives': `${loader}export default ({ data }: { data: { n: number } }) => <button onClick={() => {}}>{data.n}</button>`,
+  }
+  const [named, unnamed, less] = await pages(Object.values(forms))
+  expect([named?.why, unnamed?.why, less?.why]).toEqual([undefined, undefined, undefined])
+  expect(named?.code).toContain('data-e=\\"Shop\\"')
+  // The browser's code has it by this name.
+  expect(unnamed?.code).toContain('data-e=\\"DefaultIsland\\"')
+  expect(unnamed?.code).toContain('data-s=\\"load\\" data-u=\\"1\\"')
+  expect(less?.code).toContain('\\"more\\":')
+})

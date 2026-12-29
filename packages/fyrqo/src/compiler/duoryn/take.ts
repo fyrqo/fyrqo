@@ -33,9 +33,8 @@ export function inSchemaOrder(type: Type, schema: unknown, root = schema): Type 
   }
   if (type.is === 'list') return { ...type, of: inSchemaOrder(type.of, schema.items, root) }
   if (type.is === 'maybe') return { ...type, of: inSchemaOrder(type.of, schema, root) }
-  // One with a name has the order that is written there.
   const { properties } = schema
-  if (type.is !== 'record' || type.name !== undefined || !isRecord(properties)) return type
+  if (type.is !== 'record' || !isRecord(properties)) return type
   const names = Object.keys(properties).filter((name) => type.fields.has(name))
   const fields = [...new Set([...names, ...type.fields.keys()])].flatMap((name) => {
     const of = type.fields.get(name)

@@ -1,7 +1,7 @@
 /** The fast way to a body in Duoryn: which schemas have it, what it asks, and which endpoints have a timer. */
 import { expect, test } from 'bun:test'
 import { serverMain } from '../../src/cli/duo-server.ts'
-import { type EndpointInput, NO_HOOKS } from '../../src/compiler/duoryn/module.ts'
+import { type EndpointInput, NO_HOOKS } from '../../src/compiler/duoryn/server-text.ts'
 import { listOf, maybe, NUMBER, TEXT, type Type } from '../../src/compiler/targets/types.ts'
 import { DUORYN_SHORT_BODY } from '../../src/config/defaults/duoryn.ts'
 

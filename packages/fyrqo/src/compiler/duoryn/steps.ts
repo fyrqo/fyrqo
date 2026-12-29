@@ -337,16 +337,11 @@ function declared(
 }
 
 /**
- * Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own, or it leaves out some of
- * the fields. A constant is the whole object either way.
+ * Whether `says` is `has` with the fields in another order, or without some of them. A constant is the object as it was
+ * made either way: TypeScript has the fields of a type that nobody wrote in an order of its own.
  */
 function inferred(says: Type, has: Type): boolean {
-  if (says.is === 'record')
-    return (
-      has.is === 'record' &&
-      hasNames(has, says) &&
-      (says.name === undefined || has.fields.size > says.fields.size)
-    )
+  if (says.is === 'record') return has.is === 'record' && hasNames(has, says)
   if (says.is === 'list') return has.is === 'list' && inferred(says.of, has.of)
   return (
     says.is === 'maybe' &&

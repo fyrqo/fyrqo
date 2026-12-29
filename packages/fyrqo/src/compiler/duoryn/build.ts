@@ -4,9 +4,14 @@ export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
 export { ANSWER, HALF, PLAIN } from './errors.ts'
 export type { HookList } from './hooks.ts'
 export { lastingIn } from './lasting.ts'
+export { duorynServer } from './module.ts'
+export { text } from './names.ts'
+export { holdsRecord } from './origin.ts'
+export { CALLS } from './outside.ts'
+export type { PageFile } from './page-part.ts'
+export { ENDPOINT_NEEDS, fieldName } from './print.ts'
 export {
   type DuoCallable,
-  duorynServer,
   type Endpoint,
   type EndpointInput,
   NO_HOOKS,
@@ -14,9 +19,4 @@ export {
   type Pages,
   type ServerHooks,
   type ServerText,
-} from './module.ts'
-export { text } from './names.ts'
-export { holdsRecord } from './origin.ts'
-export { CALLS } from './outside.ts'
-export type { PageFile } from './page-part.ts'
-export { ENDPOINT_NEEDS, fieldName } from './print.ts'
+} from './server-text.ts'
