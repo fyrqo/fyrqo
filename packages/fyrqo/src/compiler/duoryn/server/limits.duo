@@ -190,7 +190,7 @@ fn forwardedIn(header: Text, trust: Trust) -> Option<Text> {
 }
 
 /// Who asks, as the server behind this one finds it (`clientAddress` in `serve/proxy.ts`).
-private fn visitor(trust: Trust) -> Text uses net {
+fn visitor(trust: Trust) -> Text uses net {
     if trust.hops == 0 { return requestAddress() }
     let lines = requestHeaders(if trust.standard { "forwarded" } else { "x-forwarded-for" })
     if lines.len == 0 { return requestAddress() }

@@ -6,6 +6,7 @@ import { isRecord } from '#config/guards'
 import type { TrailingSlash } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
 import type { I18nOptions } from '#spec'
+import { type Notes, notesOf } from './duo-notes.ts'
 import { fits, hasNoCheck } from './validator-duoryn.ts'
 
 /** What `compression()` says: the types that are worth it, as a pattern, and the bytes of the smallest answer. */
@@ -29,10 +30,13 @@ const OF_PROCESS = new Set([
   'host',
   'limits',
   'listen',
+  // The program does them itself (`notesOf`).
+  'logs',
   'perProcess',
   'port',
   'queue',
   'queueTime',
+  'requestId',
   'requiredEnv',
   'reserve',
   'reserveInterval',
@@ -71,17 +75,21 @@ export function servingOf(options: object | undefined): {
   packs: Packs | undefined
   /** Who has the token of `profile()` gets the times of a request, from the JavaScript. */
   profiled: boolean
+  /** What it notes of its requests: `requestId()` and `logs()`. */
+  notes: Notes | undefined
 } {
   const set = new Map(setIn(options))
   const around = [...set.keys()].filter((name) => !OF_PROCESS.has(name))
   const packs = packsOf(set.get('compression'))
   if (typeof packs === 'string') around.push(`compression.${packs}`)
+  if (setIn(set.get('logs')).some(([name]) => name === 'write')) around.push('logs.write')
   const profile = set.get('profile')
   if (setIn(profile).some(([name]) => name === 'slow')) around.push('profile.slow')
   return {
     around: around.map((name) => `\`server.${name}\``),
     packs: typeof packs === 'object' ? packs : undefined,
     profiled: profile !== undefined,
+    notes: notesOf(Object.fromEntries(set)),
   }
 }
 

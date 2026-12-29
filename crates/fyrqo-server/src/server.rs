@@ -256,7 +256,7 @@ fn too_large(limit: u64) -> Response {
 }
 
 /// The names whose values a log does not show, in lower case: ours, and those of the app.
-fn redacted(options: &ServeOptions) -> Vec<String> {
+pub(crate) fn redacted(options: &ServeOptions) -> Vec<String> {
     let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
     if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
         .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())

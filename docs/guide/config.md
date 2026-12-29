@@ -968,6 +968,8 @@ These can't be changed, and this is why.
 | `DUORYN_GATE` | `"FYRQO_FRONT_GATE"` | As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it. |
 | `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
 | `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
+| `DUORYN_NOTES` | `8387072` | As `DUORYN_SHARED`: what a process knows of its request. |
+| `DUORYN_LOG` | `"FYRQO_FRONT_LOG"` | As `DUORYN_BEHIND`. The config has `server.logs`. |
 | `DUORYN_LIMITS` | `6290432` | As `DUORYN_SHARED`: where the counts of rate limits begin. |
 | `DUORYN_LIMIT_PLACES` | `1048576` | The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first. |
 | `DUORYN_LIMIT_WAYS` | `8` | How many places a count may take. It decides how evenly they fill up. |

@@ -11,6 +11,7 @@ import {
 } from '#compiler/duoryn'
 import { REQUEST_ID_HEADER } from '#config/defaults'
 import { inLanguage } from './duo-locale.ts'
+import { idCode, type Notes } from './duo-notes.ts'
 
 /** The parameter for what the hooks have left, of the functions that answer a route in an app that has some. */
 export const STATE = 'state'
@@ -262,6 +263,7 @@ export function calledCode({
   ids,
   uses,
   spoken,
+  noted,
   limit,
 }: {
   hooks: ServerHooks
@@ -272,10 +274,12 @@ export function calledCode({
   uses: string
   /** The app has languages. */
   spoken: boolean
+  /** What the program notes of a request. */
+  noted: Notes | undefined
   limit: (hooks: readonly string[]) => string
 }): string {
   const own = [
-    ...(asks.id ? [`asked.id = requestId(${text(REQUEST_ID_HEADER)})`] : []),
+    ...(asks.id ? [`asked.id = ${idCode(noted)}`] : []),
     ...(asks.route ? ['asked.route = ROUTE_IDS[route]'] : []),
     ...(asks.body ? ['asked.body = request.body'] : []),
   ]

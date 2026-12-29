@@ -33,6 +33,7 @@ import {
   DUORYN_GATE,
   DUORYN_GATE_INTERVAL,
   DUORYN_LISTENS,
+  DUORYN_LOG,
   DUORYN_MOST_WORKERS,
   DUORYN_SOCKET_ENV,
   DUORYN_WAITING_BYTES,
@@ -47,8 +48,9 @@ import {
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
-import { internalPaths, stageOf } from '../features.ts'
+import { feature, internalPaths, stageOf } from '../features.ts'
 import { type Address, addressText } from '../listen.ts'
+import { redactNames, writeBytes } from '../log.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, CompressionOptions, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
@@ -97,6 +99,12 @@ export function frontGate(opts: ServeOptions): Record<string, string> {
     [DUORYN_GATE]: reserve > 0 ? lines.join('\n') : '',
     [DUORYN_GATE_INTERVAL]: String(Math.max(1, Math.round(interval))),
   }
+}
+
+/** What the program is told of `server.logs`: the format, and the names of parameters that it hides. "": there is no log. */
+export function frontLog({ logs }: ServeOptions): string {
+  const on = feature<{ format?: 'json' | 'text'; redact?: string[] }>(logs, stageOf())
+  return on ? [on.format ?? 'json', ...redactNames(on.redact)].join('\n') : ''
 }
 
 /**
@@ -184,6 +192,7 @@ class Program implements InFront {
           Math.floor(availableMemory(totalmem()) / DUORYN_FILES_PART),
         ),
         ...frontGate(this.opts),
+        [DUORYN_LOG]: frontLog(this.opts),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -192,7 +201,7 @@ class Program implements InFront {
       let up = false
       let said = ''
       child.stdout.on('data', (data: Buffer) => {
-        if (up) return void process.stdout.write(data)
+        if (up) return writeBytes(data, 'stdout')
         said += data
         const end = said.indexOf('\n')
         if (end < 0 || !said.startsWith(DUORYN_LISTENS)) return
@@ -200,7 +209,7 @@ class Program implements InFront {
         const port = Number(said.slice(DUORYN_LISTENS.length, end))
         // One that starts again has the port of the one before.
         if (tcp) this.address = { ...address, port }
-        if (end + 1 < said.length) process.stdout.write(said.slice(end + 1))
+        if (end + 1 < said.length) writeBytes(Buffer.from(said.slice(end + 1)), 'stdout')
         resolve(port)
       })
       const ended = (how: string): void => {
@@ -231,7 +240,8 @@ class Program implements InFront {
     if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
     return new Promise((resolve) => {
       const late = setTimeout(() => child.kill('SIGKILL'), shutdownTimeout(this.opts))
-      child.once('exit', () => {
+      // Its last lines come after its end.
+      child.once('close', () => {
         clearTimeout(late)
         resolve()
       })

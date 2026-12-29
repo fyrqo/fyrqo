@@ -6,6 +6,7 @@ import {
   CACHE_PAGE,
   CAPACITY_RETRY_AFTER,
   CLEAR_PAGES_AHEAD,
+  REQUEST_ID_HEADER,
   SERVER_HOST,
   SERVER_PORT,
   SERVER_QUEUE_TIME,
@@ -37,7 +38,11 @@ function crossed({ tags, versions }: MainParts): string {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 export function helpers(parts: MainParts, uses: string): string {
-  const { timeout, waiting, paged, ahead, behind, told, packs } = parts
+  const { timeout, waiting, paged, ahead, behind, told, packs, notes } = parts
+  const reports = notes?.lines ? uses : 'console, net'
+  const report = notes?.lines
+    ? `loggedError(LOG[0], FOLDERS[route], PATTERNS[route], reason.slice(1), 500, ${text(REQUEST_ID_HEADER)})`
+    : 'eprint("[fyrqo] route " + FOLDERS[route] + ": Error: " + oneLine(reason.slice(1)))'
   return `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
 
@@ -78,7 +83,7 @@ private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
     match passed(request, counted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
-        Ok(response) { return response }
+        Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
             if isFull(reason) { return full() }
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
@@ -88,7 +93,7 @@ private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
 }
 
 /// What an endpoint threw, as an answer. The text of other errors is for the log alone.
-private fn thrown(route: Int, text: Text) -> Answer uses console, net {
+private fn thrown(route: Int, text: Text) -> Answer uses ${reports} {
     let error = thrownWith(text)
     let reason = error.reason
     if reason.startsWith(${text(ANSWER)}) {
@@ -96,12 +101,12 @@ private fn thrown(route: Int, text: Text) -> Answer uses console, net {
         let status = parseInt(reason.slice(1, end)).getOr(500)
         return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(status, title(status), reason.slice(end + 1)), error.given))
     }
-    eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
+    ${report}
     return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
 /// The answer of this program for what a route threw, or none where the JavaScript makes it.
-private fn failed(route: Int, reason: Text) -> Option<Answer> uses console, net {
+private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
     // The page of an error is made by the JavaScript, which knows all of the app's.
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
     match ledAway(reason) { Some(answer) { return Some(answer) } None { } }

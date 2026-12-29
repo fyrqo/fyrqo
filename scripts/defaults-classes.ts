@@ -664,6 +664,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_SHARED: fixed(
     'A place in the memory of the program, away from those that a `.duo` file uses first.',
   ),
+  DUORYN_NOTES: fixed('As `DUORYN_SHARED`: what a process knows of its request.'),
+  DUORYN_LOG: fixed('As `DUORYN_BEHIND`. The config has `server.logs`.'),
   DUORYN_LIMITS: fixed('As `DUORYN_SHARED`: where the counts of rate limits begin.'),
   DUORYN_LIMIT_PLACES: fixed(
     'The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first.',

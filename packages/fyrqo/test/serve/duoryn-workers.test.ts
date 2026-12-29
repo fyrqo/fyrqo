@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { processAllowance } from '../../src/config/index.ts'
-import { frontGate, frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
+import { frontGate, frontLog, frontWaiting, frontWorkers } from '../../src/serve/hosts/duoryn.ts'
 
 test('the processors say how many requests a server in Duoryn computes at once', () => {
   // `crates/fyrqo-server/src/beside/front.rs` has the same. A container may have a part of a processor.
@@ -66,4 +66,15 @@ test('a server in Duoryn hears what new requests wait by', () => {
       metrics: true,
     }),
   ).toEqual(['950\n300\n20\n7\n/up\n/_fyrqo/ready\n/_fyrqo/metrics', '25'])
+})
+
+test('it hears what the log has', () => {
+  // `crates/fyrqo-server/src/beside/front.rs` has the same.
+  expect(frontLog({})).toBe('')
+  expect(frontLog({ logs: false })).toBe('')
+  expect(frontLog({ logs: { production: false, preview: true } })).toBe('')
+  expect(frontLog({ logs: true })).toStartWith('json\ntoken\n')
+  const own = frontLog({ logs: { format: 'text', redact: ['Email'] } })
+  expect(own).toStartWith('text\n')
+  expect(own).toEndWith('\nemail')
 })

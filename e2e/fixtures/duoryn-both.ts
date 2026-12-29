@@ -4,8 +4,10 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import {
+  closeSync,
   cpSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -25,6 +27,12 @@ export const hasDuoryn =
 
 const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
 
+/** The standard streams of a server. */
+interface Written {
+  readonly out: string
+  readonly err: string
+}
+
 /** The two servers of one build. */
 export interface Both {
   readonly alone: string
@@ -33,12 +41,14 @@ export interface Both {
   readonly build: string
   /** What the build for Duoryn has said. */
   readonly log: string
+  /** What the servers have written so far. */
+  written(): { alone: Written; duo: Written }
   /** Runs `ask` while nothing but the program can answer. */
   withoutJavaScript(ask: () => Promise<void>): Promise<void>
 }
 
 const configured = (options: string): string =>
-  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, profile, rateLimit, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
+  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, profile, rateLimit, requestId, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
 
 /** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
 const isUp = (port: number): Promise<boolean> =>
@@ -73,9 +83,11 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
 
   const start = async (build: string, env: Record<string, string>) => {
     const port = freePort()
+    const files = ['out', 'err'].map((name) => `${build}.${name}`)
+    const [out = 0, err = 0] = files.map((file) => openSync(file, 'a'))
     const child = spawn(process.execPath, [join(build, 'index.js')], {
       cwd: work,
-      stdio: 'ignore',
+      stdio: ['ignore', out, err],
       env: {
         ...process.env,
         NODE_ENV: 'production',
@@ -86,12 +98,17 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
       },
     })
     children.push(child)
+    for (const file of [out, err]) closeSync(file)
     const url = `http://127.0.0.1:${port}`
     for (let i = 0; !(await isUp(port)); i++) {
       if (i > 200 || child.exitCode !== null) throw new Error(`${build} does not answer`)
       await Bun.sleep(50)
     }
-    return { url, pid: child.pid ?? 0 }
+    const written = (): Written => {
+      const [out = '', err = ''] = files.map((file) => readFileSync(file, 'utf8'))
+      return { out, err }
+    }
+    return { url, pid: child.pid ?? 0, written }
   }
 
   return {
@@ -121,6 +138,7 @@ export function bothServers(name: string, files: Readonly<Record<string, string 
         duo: duo.url,
         build: join(work, as, 'duoryn'),
         log,
+        written: () => ({ alone: alone.written(), duo: duo.written() }),
         async withoutJavaScript(ask) {
           const javascript = [duo.pid, ...below(duo.pid)].filter(isJavaScript)
           for (const pid of javascript) process.kill(pid, 'SIGSTOP')

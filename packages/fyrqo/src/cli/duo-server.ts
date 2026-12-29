@@ -69,8 +69,9 @@ import {
   lastOf,
   STATE,
 } from './duo-hooks.ts'
-import { limitsCode, type ServedLimits } from './duo-limits.ts'
+import { limitsCode, type ServedLimits, trustCode } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
+import { type Notes, notesCode } from './duo-notes.ts'
 import { hasImages, ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
@@ -114,6 +115,8 @@ export interface MainParts {
   readonly packs?: Packs | undefined
   /** Who has the token of `profile()` is told the times of a request, by the JavaScript. */
   readonly profiled?: boolean
+  /** What it notes of its requests (`requestId()`, `logs()`). */
+  readonly notes?: Notes | undefined
   /** `api.version`, and the endpoints that the program may answer by it. */
   readonly versions?: Versions | undefined
   /** What the build has made of routes is the same for each request, so the program sends it. */
@@ -339,7 +342,7 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 
 /** The modules of the main beside those that each has. */
 function usedBy(
-  { versions, packs, session, limits, tags, profiled, routes, duo, i18n }: MainParts,
+  { versions, packs, session, limits, notes, tags, profiled, routes, duo, i18n }: MainParts,
   code: {
     modules: readonly string[]
     matches: boolean
@@ -357,7 +360,8 @@ function usedBy(
     ...(code.live ? ['islands'] : []),
     ...(code.images ? ['images'] : []),
     ...(session ? ['session'] : []),
-    ...(limits ? ['limits'] : []),
+    ...(limits || notes ? ['limits'] : []),
+    ...(notes ? ['logs'] : []),
     ...(tags ? ['tags'] : []),
     ...(packs ? ['packed'] : []),
     ...(profiled ? ['crypto'] : []),
@@ -369,13 +373,14 @@ function usedBy(
 
 /** The constants of the main that its workers share: each makes those anew that are not there when it starts. */
 const sharedIn = (
-  { files, session, limits, i18n }: MainParts,
+  { files, session, limits, notes, i18n }: MainParts,
   given: ServerText['given'],
   scripts: unknown,
 ): string[] => [
   'ROUTES',
   'NAMES',
   'PATTERNS',
+  'FOLDERS',
   'PLACES',
   'BEHIND',
   'OPEN',
@@ -383,7 +388,9 @@ const sharedIn = (
   ...(given.length ? [GIVEN, ...given.map((one) => one.own)] : []),
   ...(scripts ? [ISLAND_SCRIPTS] : []),
   ...(session ? [SESSION_KEYS] : []),
-  ...(limits ? ['LIMITED', 'TRUST'] : []),
+  ...(limits ? ['LIMITED'] : []),
+  ...(limits || notes ? ['TRUST'] : []),
+  ...(notes?.lines ? ['LOG', 'HIDDEN'] : []),
   ...(i18n ? [LANGUAGES] : []),
 ]
 
@@ -429,18 +436,34 @@ function routeCode({
   return slashes === 'always' ? path + PLACED('path') + MATCHED : PLACED('sent') + path + MATCHED
 }
 
+/** The constants with the patterns `sorted`, by the number of a route. */
+function placesCode(sorted: readonly string[], routes: readonly ServedRoute[]): string {
+  const matched = sorted.map(partsOf)
+  const folderOf = (pattern: string): string =>
+    routes.find((one) => one.pattern === pattern)?.id ?? pattern.slice(1)
+  return `private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
+private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
+private const PATTERNS: List<Text> = ${listText(sorted)}
+/// Their folders, by which the log names them.
+private const FOLDERS: List<Text> = ${listText(sorted.map(folderOf))}
+/// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
+private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})`
+}
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, paged, files, behind } = parts
-  const { limits, i18n } = parts
+  const { limits, i18n, notes } = parts
+  const trust = limits?.trust ?? notes?.trust
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
   const asks = new RegExp(`\\bcallOut(?:All)?\\(${CALLS}, `).test(code)
   const wants = asksFor(code)
-  const uses = effectsOf(duo.needs, asks || wants.id || code.includes('js_uuid()'))
+  const random = asks || wants.id || notes !== undefined || code.includes('js_uuid()')
+  const uses = effectsOf(duo.needs, random)
   const lasts = lastingIn(code)
   const images = hasImages(code)
   /** What the route answers is in the language of the request, unless `handle` around it has seen to that. */
@@ -460,7 +483,6 @@ export function serverMain(
   }
   const { emitted, roots } = checksOf(operations, write, hasNoCheck)
   const sorted = [...patterns].sort(byPrecedence)
-  const matched = sorted.map(partsOf)
   const checks = { operations, roots, sure: new SureChecks(nodes) }
   const around = hooksByRoute(sorted, routes, endpoints)
   const searched = parts.refusesSearch
@@ -489,11 +511,7 @@ ${
     : ''
 }${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
 
-private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
-private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
-private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
-/// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
-private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
+${placesCode(sorted, routes)}
 ${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
 ${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
 ${REFUSED}
@@ -509,18 +527,19 @@ ${calledCode({
   calls: callsOf(own, hooks.locals),
   asks: wants,
   spoken: i18n !== undefined,
+  noted: notes,
   ids: sorted,
   uses,
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
-${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
+${trust ? trustCode(trust) : ''}${limits ? limitsCode(limits, sorted) + LIMITED : ''}${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
 ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ? `${searched}\n\n` : ''}${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
+${notes ? '    takesRoute(route)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
 ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -537,7 +556,7 @@ ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpo
 /// Whether only the JavaScript may look at what was sent.
 private fn isElsewhere(request: Request) -> Bool uses net { return isForm(request.method) && (request.body.len > 0 || mayCross()) }
 
-fn answer(request: Request) -> Response uses ${uses} {
+${notes ? `${notesCode(notes, uses)}\n\nprivate fn answered` : 'fn answer'}(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
     let target = requestTarget()
     let sent = target.slice(0, target.indexOf("?"))
@@ -748,6 +767,7 @@ export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Pro
       'islands.duo': part('islands.duo'),
       'images.duo': part('images.duo'),
       'limits.duo': part('limits.duo'),
+      'logs.duo': part('logs.duo'),
       'locale.duo': part('locale.duo'),
       'session.duo': part('session.duo'),
       'tags.duo': part('tags.duo'),

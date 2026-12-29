@@ -38,9 +38,10 @@ pub(crate) struct Front {
     files: String,
     /// This start has a list of the routes to serve. The program has all of the build, so it leaves the choice to us.
     listed: bool,
-    /// Whether the program gives way to what else the machine has to do (`server.reserve`).
     /// What it keeps new requests waiting by, and how often it looks at the machine.
     gate: [(&'static str, String); 2],
+    /// What it writes of its answers.
+    log: String,
     pause: Duration,
     port: OnceLock<u16>,
     /// Set for its end: until then it may finish what it has.
@@ -81,6 +82,7 @@ impl Front {
             files: files.map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default(),
             listed: set(d::ENV_ROUTES_INCLUDE) || set(d::ENV_ROUTES_EXCLUDE),
             gate: gate(options),
+            log: log(options),
             pause: Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY)),
             port: OnceLock::new(),
             end: watch::channel(None).0,
@@ -141,7 +143,7 @@ impl Front {
         command
             .env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
-        command.env(d::DUORYN_FILES, &self.files);
+        command.env(d::DUORYN_FILES, &self.files).env(d::DUORYN_LOG, &self.log);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
         command.envs(self.gate.iter().map(|(name, value)| (name, value)));
         system::set(&mut command);
@@ -160,7 +162,7 @@ impl Front {
                 if let Some(port) = line.strip_prefix(d::DUORYN_LISTENS).and_then(|port| port.parse().ok()) {
                     break Some(port);
                 }
-                println!("{line}");
+                fyrqo::log::out(format_args!("{line}"));
             }
         };
         let limit = Duration::from_millis(d::DUORYN_START_TIMEOUT);
@@ -169,7 +171,7 @@ impl Front {
                 // What it says later goes where ours goes.
                 tokio::spawn(async move {
                     while let Some(line) = next_line(&mut lines).await {
-                        println!("{line}");
+                        fyrqo::log::out(format_args!("{line}"));
                     }
                 });
                 Ok(Listening { child, port, _starter })
@@ -259,6 +261,13 @@ fn gate(options: &ServeOptions) -> [(&'static str, String); 2] {
         (d::DUORYN_GATE, if reserve > 0.0 { lines.join("\n") } else { String::new() }),
         (d::DUORYN_GATE_INTERVAL, every.max(1).to_string()),
     ]
+}
+
+/// What the program is told of `server.logs`: the format, and the names of parameters that it hides. "": there is no log.
+fn log(options: &ServeOptions) -> String {
+    let Some(on) = crate::options::feature(options.logs.as_ref()) else { return String::new() };
+    let format = on.get("format").and_then(|v| v.as_str()).unwrap_or("json").to_string();
+    std::iter::once(format).chain(crate::server::redacted(options)).collect::<Vec<_>>().join("\n")
 }
 
 /// The address for the program.
@@ -369,6 +378,17 @@ mod tests {
             "reserve": 0.05, "reserveInterval": 100, "queue": 20, "queueTime": 300, "retryAfter": 7,
         });
         assert_eq!(said(own), ["950\n300\n20\n7", "25"]);
+    }
+
+    #[test]
+    fn it_hears_what_the_log_has() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        let said = |options: serde_json::Value| log(&serde_json::from_value(options).unwrap());
+        assert_eq!(said(serde_json::json!({})), "");
+        assert_eq!(said(serde_json::json!({ "logs": false })), "");
+        assert!(said(serde_json::json!({ "logs": true })).starts_with("json\ntoken\n"));
+        let own = said(serde_json::json!({ "logs": { "format": "text", "redact": ["Email"] } }));
+        assert!(own.starts_with("text\n") && own.ends_with("\nemail"), "{own}");
     }
 
     #[test]

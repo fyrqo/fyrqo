@@ -177,8 +177,12 @@ export function writeLine(line: string, to: LogStream = 'stdout'): void {
       })
     return
   }
+  writeBytes(encoder.encode(`${line}\n`), to)
+}
+
+/** Whole lines that another process of this server has written, where the host is Bun or Deno. */
+export function writeBytes(bytes: Uint8Array, to: LogStream): void {
   const fd = to === 'stdout' ? 1 : 2
-  const bytes = encoder.encode(`${line}\n`)
   // Deno asks for a permission to open a file, so its lines go the way of its console.
   if (!DENO && pipes[to] === undefined) pipes[to] = pipeOf(fd)
   const pipe = pipes[to]

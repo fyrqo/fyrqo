@@ -1,0 +1,100 @@
+// `requestId()` and `logs()` for what this program answers itself (`writeLog` in `serve/server.ts`). The server beside it
+// writes the lines of its own answers.
+use limits
+use server
+use time
+
+/// Numbers of the process that has the request: no other one sees them.
+private const DUORYN_NOTES = 8387072
+/// 1: the server beside has answered.
+private const ELSEWHERE = DUORYN_NOTES
+/// The place of its route and one more, or 0.
+private const ROUTE = DUORYN_NOTES + 1
+/// The bytes of its id, which follow.
+private const LENGTH = DUORYN_NOTES + 2
+private const ID = DUORYN_NOTES + 3
+
+/// What stands in place of a secret.
+private const LOG_REDACTED = "[redacted]"
+
+/// A request comes.
+fn begins(id: Text) uses workspace {
+    workSet(ELSEWHERE, 0)
+    workSet(ROUTE, 0)
+    workSet(LENGTH, id.len)
+    if id != "" { workStore(ID, id.asBytes()) }
+}
+
+/// The server beside has answered.
+fn answeredElsewhere() uses workspace { workSet(ELSEWHERE, 1) }
+
+fn isElsewhereAnswered() -> Bool uses workspace { return workGet(ELSEWHERE) == 1 }
+
+fn takesRoute(route: Int) uses workspace { workSet(ROUTE, route + 1) }
+
+/// The id that the app has got for the request, for a line about an error of it.
+fn notedId(id: Text) -> Text uses workspace {
+    workSet(LENGTH, id.len)
+    workStore(ID, id.asBytes())
+    return id
+}
+
+/// The id of the request, or "".
+fn currentId() -> Text uses workspace { return lossyText(workBytes(ID, workGet(LENGTH))) }
+
+/// The id of a request: what a trusted proxy sends in the header `name`, or a new one.
+fn idFor(name: Text, trust: Trust) -> Text uses net, random {
+    let sent = if trust.hops == 0 { "" } else { askedHeader(name).getOr("") }
+    return if isId(sent) { sent } else { newId() }
+}
+
+/// `path?query` without the values of the parameters in `names`, which are written small.
+fn redacted(target: Text, names: List<Text>) -> Text {
+    let at = target.indexOf("?")
+    if at == target.len { return target }
+    let parts = target.slice(at + 1).split("&").map(part => shown(part, names))
+    return target.slice(0, at) + "?" + parts.join("&")
+}
+
+private fn shown(part: Text, names: List<Text>) -> Text {
+    let at = part.indexOf("=")
+    if at == part.len { return part }
+    let raw = part.slice(0, at)
+    let name = pathPart(raw.replace("+", " ")).getOr(raw)
+    return if names.contains(name.asciiLower()) { raw + "=" + LOG_REDACTED } else { part }
+}
+
+/// Milliseconds with one digit behind the point, as JavaScript writes the number.
+fn millis(nanos: Int) -> Text {
+    let tenths = (nanos + 50000) / 100000
+    return intText(tenths / 10) + (if tenths % 10 == 0 { "" } else { "." + intText(tenths % 10) })
+}
+
+private fn field(name: Text, value: Text) -> Text { return ",\"" + name + "\":" + toJson(value) }
+
+/// Writes the line of a request that this program has answered. `patterns`: the routes. `format`: `json` or `text`.
+fn logged(format: Text, names: List<Text>, patterns: List<Text>, trust: Trust, id: Text, method: Text, path: Text, status: Int, nanos: Int) uses clock, console, net, workspace {
+    if isElsewhereAnswered() { return }
+    let target = redacted(path, names)
+    if format == "text" {
+        print(method + " " + target + " " + intText(status) + " " + millis(nanos) + "ms" + (if id == "" { "" } else { " " + id }))
+        return
+    }
+    let route = workGet(ROUTE)
+    let who = visitor(trust)
+    var line = "{\"time\":" + toJson(isoTime(unixMillis()))
+    if id != "" { line += field("id", id) }
+    line += field("method", method) + field("path", target)
+    if route > 0 { line += field("route", patterns[route - 1]) }
+    line += ",\"status\":" + intText(status) + ",\"ms\":" + millis(nanos)
+    if who != "" { line += field("ip", who) }
+    print(line + field("runtime", "duoryn") + "}")
+}
+
+/// Writes an error of a route to the log, as `logError` does. `folder`: where the route is in the app. `name`: the header that may bring an id.
+fn loggedError(format: Text, folder: Text, route: Text, message: Text, status: Int, name: Text) uses clock, console, net, random, workspace {
+    let what = "route " + folder
+    let id = if workGet(LENGTH) > 0 { currentId() } else { requestId(name) }
+    if format != "json" { eprint("[fyrqo] " + what + " (request " + id + "): Error: " + oneLine(message)) return }
+    eprint("{\"error\":{\"at\":" + toJson(isoTime(unixMillis())) + field("what", what) + field("requestId", id) + field("route", route) + field("where", "request") + ",\"status\":" + intText(status) + field("name", "Error") + field("message", message) + "}}")
+}

@@ -149,5 +149,9 @@ export const DUORYN_LIMITS = 6_290_432
 export const DUORYN_LIMIT_PLACES = 1_048_576
 export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
+/** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
+export const DUORYN_NOTES = 8_387_072
+/** How the server that starts the program tells it what `server.logs` says: `json` or `text`, then the names to hide. */
+export const DUORYN_LOG = 'FYRQO_FRONT_LOG'
 /** What the server in front has counted for the rate limits of a request. No visitor can send it, as `PEER_HEADER`. */
 export const COUNTED_HEADER = 'x-fyrqo-counted'

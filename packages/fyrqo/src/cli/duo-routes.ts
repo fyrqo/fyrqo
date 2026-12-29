@@ -14,6 +14,7 @@ import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
 import { limitsOf, type ServedLimits } from './duo-limits.ts'
+import type { Notes } from './duo-notes.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
 import { type Packs, servingOf } from './duo-serving.ts'
@@ -31,6 +32,8 @@ export interface BuiltRoutes {
 
 /** An endpoint or a page of the app: its file and the pattern of its route. */
 export interface ServedRoute {
+  /** Its folder in `src/routes`, by which the log names it. */
+  readonly id?: string | undefined
   readonly pattern: string
   readonly file: string
   readonly page?: ServedPage
@@ -300,6 +303,8 @@ export interface DuoRoutes {
   packs: Packs | undefined
   /** `profile()`: who has its token is told the times of a request. */
   profiled: boolean
+  /** What the program notes of its requests: `requestId()` and `logs()`. */
+  notes: Notes | undefined
   /** A query that does not fit the `search` of its route is refused. */
   refusesSearch: boolean
   /** `api.version`: the rule, and the endpoints that the program may answer by it. */
@@ -314,7 +319,7 @@ export interface DuoRoutes {
 
 /** Reads the app for a server in Duoryn: `may` compile, and `stays` are the routes that are JavaScript already now. */
 export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
-  const { around: server, packs, profiled } = servingOf(app.serveOptions)
+  const { around: server, packs, profiled, notes } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
   const limits = around.length ? undefined : limitsOf(config, app.routes, app.options ?? {})
   const may: ServedRoute[] = []
@@ -333,7 +338,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     else if (typeof rules === 'string') stays.push({ pattern, why: rules })
     else {
       const served = page ?? { pattern, file }
-      may.push({ ...served, rules, asked: askedBy(config, route, served.file) })
+      may.push({ ...served, id: route.id, rules, asked: askedBy(config, route, served.file) })
     }
   }
   const report = app.options?.securityReport
@@ -356,6 +361,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     limits,
     packs,
     profiled,
+    notes,
     versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
     made: app.options?.i18n?.routing !== 'domain',

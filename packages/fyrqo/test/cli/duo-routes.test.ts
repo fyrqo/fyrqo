@@ -64,6 +64,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       refusesSearch: false,
       packs: undefined,
       profiled: false,
+      notes: undefined,
       versions: undefined,
       asked: [[]],
     })
@@ -100,9 +101,18 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(options.around).toEqual([])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
-    const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })
-    expect(server.around).toEqual(['`server.logs`'])
+    const server = await said({ serveOptions: { port: 1, metrics: true, reserve: 0.2 } })
+    expect(server.around).toEqual(['`server.metrics`'])
     expect(server.files).toBe(false)
+  })
+
+  test('the log and the ids of requests', async () => {
+    const all = { logs: { format: 'text' }, requestId: { header: 'X-Trace' }, trustProxy: 2 }
+    const notes = { id: 'x-trace', lines: true, trust: { trustProxy: 2 } }
+    expect(await said({ serveOptions: all })).toMatchObject({ around: [], notes, files: true })
+    // What the app does with a line, only its JavaScript can.
+    const own = await said({ serveOptions: { logs: { write: () => {} } } })
+    expect(own.around).toEqual(['`server.logs.write`'])
   })
 
   test('tags, compression and profiles, but for settings that only the JavaScript can follow', async () => {
