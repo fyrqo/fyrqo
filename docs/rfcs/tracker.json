@@ -1522,7 +1522,9 @@
       "rfc": "0049",
       "id": "dev-targets",
       "feature": "fyrqo dev and fyrqo check --targets say what of an app stays JavaScript on Duoryn and on Rust, with place and reason",
-      "status": "todo"
+      "status": "done",
+      "commit": "dff7d2d",
+      "date": "2026-12-30"
     },
     {
       "rfc": "0049",
