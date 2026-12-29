@@ -2,9 +2,11 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { CSP_NONCE_SOURCE } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { RouteDef } from '#router'
+import { pathRules, type Rules } from '#router/rules'
 import { checkAdapter, loadConfig } from '../../src/cli/config.ts'
 import { checkDuorynServer } from '../../src/cli/duo-build.ts'
-import { type BuiltRoutes, duoRoutes, type SetHeaders } from '../../src/cli/duo-routes.ts'
+import { type BuiltRoutes, duoRoutes } from '../../src/cli/duo-routes.ts'
+import type { SetHeaders } from '../../src/cli/duo-rules.ts'
 import { duoryn } from '../../src/cli/languages/duoryn.ts'
 import { leads } from '../../src/cli/languages/matrix.ts'
 import { projects } from './fixtures/app.ts'
@@ -26,7 +28,7 @@ async function said(app: Partial<BuiltRoutes> = {}, files: Record<string, string
   const root = create({ 'src/routes/a/+server.ts': '', ...files })
   const config = await loadConfig(root, 'production')
   const { may, ...rest } = duoRoutes(config, { routes: [route('a')], ...app })
-  return { ...rest, may: may.map(({ pattern }) => pattern), sets: may.map(({ set }) => set) }
+  return { ...rest, may: may.map(({ pattern }) => pattern), rules: may.map(({ rules }) => rules) }
 }
 
 describe('the routes that a server in Duoryn may answer', () => {
@@ -35,7 +37,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       around: [],
       may: ['/a'],
       stays: [],
-      sets: [[]],
+      rules: [new Map([['GET', { set: [] }]])],
       files: true,
       islands: undefined,
       compared: undefined,
@@ -66,9 +68,12 @@ describe('the routes that a server in Duoryn may answer', () => {
       route('b/new', { pattern: '/b/new' }),
     ]
     const setsOf = async (...headers: HeaderRule[]) => {
-      const { around, sets, stays } = await said({ routes, options: { headers } }, files)
+      const { around, rules, stays } = await said({ routes, options: { headers } }, files)
       expect(around).toEqual([])
-      return { sets, why: stays.map(({ pattern, why }) => `${pattern}: ${why}`) }
+      return {
+        sets: rules.map((all) => all?.get('GET')?.set),
+        why: stays.map(({ pattern, why }) => `${pattern}: ${why}`),
+      }
     }
     const all = { path: '/*', set: { 'X-A': '1' } }
     const one: SetHeaders = [['x-a', '1']]
@@ -87,7 +92,7 @@ describe('the routes that a server in Duoryn may answer', () => {
     ])
     expect(await setsOf({ path: '/b/new', set: { 'x-a': '3' } })).toEqual({
       sets: [[], [['x-a', '3']]],
-      why: ['/b/[id]: the header rule for `/b/new` holds for some of its addresses only'],
+      why: ['/b/[id]: the rule for `/b/new` holds for some of its addresses only'],
     })
     // What an answer has of its own depends on the answer.
     expect(await setsOf({ path: '/a', set: { 'cache-control': 'no-store' } })).toEqual({
@@ -98,6 +103,40 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect((await setsOf({ path: '/a', set: policy })).why).toEqual([
       '/a: its answers have a nonce (`security.cspNonce`)',
     ])
+  })
+
+  test('rules of the config, the route and its methods, the most specific last', async () => {
+    const files = { 'src/routes/b/[id]/+server.ts': '' }
+    const cors = { origins: ['https://a.example'] }
+    const post = Object.assign(() => answer(), {
+      openapi: { rules: { bodyLimit: 5, cors: false } },
+    })
+    const layouts = [{ default: () => null, rules: { headers: { 'x-l': 'layout' } } }]
+    const endpoint = { GET: answer, POST: post, cache: 'public' }
+    const one = { ...route('b/[id]', { pattern: '/b/[id]', layouts, endpoint }) }
+    const rulesAt = async (path: string, rule: Rules) => {
+      const [first] = pathRules({ [path]: rule })
+      const options = { cors, rules: first ? [first] : [] }
+      const { around, rules, stays } = await said({ routes: [one], options }, files)
+      expect(around).toEqual([])
+      return stays[0]?.why ?? Object.fromEntries(rules[0] ?? [])
+    }
+    const set: SetHeaders = [['x-l', 'layout']]
+    expect(await rulesAt('/b/**', { bodyLimit: 9 })).toEqual({
+      GET: { set, cors, cache: 'public', bodyLimit: 9 },
+      POST: { set, cors: undefined, cache: 'public', bodyLimit: 5 },
+    })
+    expect(await rulesAt('/b/one', { bodyLimit: 9 })).toBe(
+      'the rule for `/b/one` holds for some of its addresses only',
+    )
+    expect(await rulesAt('/c', { timeout: 5 })).toHaveProperty('GET')
+    for (const [name, rule] of [
+      ['timeout', { timeout: 5 }],
+      ['rateLimit', { rateLimit: { limit: 1, window: 1 } }],
+      ['revalidate', { revalidate: 5 }],
+    ] as const)
+      expect(await rulesAt('/**', rule)).toBe(`a rule for \`${name}\``)
+    expect(await rulesAt('/**', { headers: { a: 'b' } })).toHaveProperty('GET')
   })
 
   test('`security.report` is no reason, and the compiler learns which headers it compares', async () => {

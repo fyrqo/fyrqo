@@ -905,17 +905,40 @@ fn inPlaceOf(answer: Answer, other: Answer) -> Answer {
 }
 
 /// An error of a route may be a page or JSON, as `accept` asks for it: caches have to know.
-fn variedOnAccept(answer: Answer) -> Answer {
+fn variedOnAccept(answer: Answer) -> Answer { return varied(answer, "Accept") }
+
+/// The answer with `field` in its `Vary`.
+private fn varied(answer: Answer, field: Text) -> Answer {
     var out = answer
     let at = out.names.indexOf("vary")
     if at == out.names.len {
         out.names.push("vary")
-        out.values.push("Accept".asBytes())
+        out.values.push(field.asBytes())
         return out
     }
     let vary = latin(out.values[at])
     let listed = vary.split(",").map(name => name.trim().asciiLower())
-    if !listed.contains("accept") && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { "Accept" } else { vary + ", Accept" }).getOr(out.values[at]) }
+    if !listed.contains(field.asciiLower()) && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { field } else { vary + ", " + field }).getOr(out.values[at]) }
+    return out
+}
+
+/// The `cache` of a route's rules, where neither its code nor a hook (`given`) said a `Cache-Control`.
+fn cachedAs(answer: Answer, cache: Text, given: Bool) -> Result<Answer> {
+    return Ok(if given || answer.names.contains("cache-control") { answer } else { withHeader(answer, "cache-control", cache.asBytes()) })
+}
+
+/// What the `cors` of a route lets pages of other sites do with its answers.
+record Cors { origins: List<Text>, credentials: Bool, expose: Text }
+
+/// An answer that a page of another site may read, when `cors` names its site.
+fn withCors(answer: Answer, cors: Cors) -> Answer uses net {
+    let varies = varied(answer, "origin")
+    let origin = requestHeader("origin")
+    let named = origin != "" && cors.origins.contains(origin)
+    if !named && (origin == "" || !cors.origins.contains("*")) { return varies }
+    var out = withHeader(varies, "access-control-allow-origin", if named { origin.asBytes() } else { "*".asBytes() })
+    if cors.credentials { out = withHeader(out, "access-control-allow-credentials", "true".asBytes()) }
+    if cors.expose != "" { out = withHeader(out, "access-control-expose-headers", cors.expose.asBytes()) }
     return out
 }
 
@@ -1065,11 +1088,17 @@ fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Answer {
     return problem(400, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":400,\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
 }
 
-/// Whether a page of another site can send this body without asking first.
+/// Whether a page of another site can send this request without asking first.
 fn isForm(method: Text) -> Bool uses net {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" { return false }
     let kind = requestHeader("content-type").split(";")[0].trim().asciiLower()
     return ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"].contains(kind)
+}
+
+/// Whether a page of another site may have sent this request. The app decides: it knows its address and whom it trusts.
+fn mayCross() -> Bool uses net {
+    let site = requestHeader("sec-fetch-site")
+    return if site == "" { requestHeader("origin") != "" } else { site != "same-origin" && site != "none" }
 }
 
 /// A number of JavaScript for a function of the app's `.duo` files that takes an `Int`.

@@ -1,0 +1,200 @@
+/**
+ * What the rules of the config, of layouts, routes and methods say of the answers of a server in Duoryn (RFC 0019 §7): read
+ * by the build once for each route, and written into the program.
+ */
+import { listText, text } from '#compiler/duoryn'
+import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
+import { routeKept } from '#config/paths'
+import type { RouteDef } from '#router'
+import { buildRules, ENDPOINT_METHODS, type ResolvedRules } from '#router/rules'
+import type { AppOptions } from '#server'
+import type { CorsOptions } from '#spec'
+
+/** Headers of the config by name, in small letters: a value, or `null` for one that no answer may have. */
+export type SetHeaders = readonly (readonly [string, string | null])[]
+
+/** The rules that have a form in the program. */
+export interface AnswerRules {
+  readonly set: SetHeaders
+  readonly cors?: CorsOptions | undefined
+  /** `Cache-Control`, where the code of the endpoint gives none. */
+  readonly cache?: string | undefined
+  /** Bytes of a body. The JavaScript refuses a longer one. */
+  readonly bodyLimit?: number | undefined
+}
+
+/** Headers that an answer has of its own, so a rule for them depends on the answer. */
+const OWN_HEADERS = [
+  'cache-control',
+  'clear-site-data',
+  'content-length',
+  'content-type',
+  'set-cookie',
+]
+
+/** Rules that need what the JavaScript has: its counts, its cache, its clock, the hooks of plugins. */
+const ELSEWHERE = ['rateLimit', 'revalidate', 'timeout', 'prerender', 'plugins'] as const
+
+const code = (name: string): string => `\`${name}\``
+
+/** The headers that a rule sets or removes, in small letters. */
+export const namedBy = ({ set, remove = [] }: Omit<HeaderRule, 'path'>): string[] =>
+  [...Object.keys(set ?? {}), ...remove].map((name) => name.toLowerCase())
+
+/** Those of `rules` that hold for every address of the route, or the path of one that holds for some of them only. */
+function covering<T extends { readonly path: string }>(
+  rules: readonly T[],
+  pattern: string,
+): T[] | string {
+  const some = rules.filter(({ path }) => routeKept({ include: [path] }, pattern))
+  return some.find(({ path }) => routeKept({ exclude: [path] }, pattern))?.path ?? some
+}
+
+const partly = (path: string): string =>
+  `the rule for ${code(path)} holds for some of its addresses only`
+
+/** The headers of an answer by the rules, or why they depend on more than the route. */
+function headersBy(
+  config: readonly HeaderRule[],
+  { headers: own, cors }: ResolvedRules,
+): SetHeaders | string {
+  const rules = [...config, ...(own ? [own] : [])].map((rule) => ({ ...rule, path: '/' }))
+  if (wantsNonce(rules)) return 'its answers have a nonce (`security.cspNonce`)'
+  const all = resolveHeaders(rules, '/')
+  const answers = [...all.keys()].find(
+    (name) =>
+      OWN_HEADERS.includes(name) ||
+      (cors && (name === 'vary' || name.startsWith('access-control-'))),
+  )
+  return answers ? `a header rule for ${code(answers)}` : [...all]
+}
+
+/** What the rules say of the answers of `route`, by the method, or why the JavaScript has to give them. */
+export function rulesOfRoute(
+  route: RouteDef,
+  { headers = [], rules = [], cors }: AppOptions,
+): Map<string, AnswerRules> | string {
+  const { pattern, endpoint } = route
+  const named = covering(
+    headers.filter((rule) => namedBy(rule).length),
+    pattern,
+  )
+  const byPath = covering(rules, pattern)
+  if (typeof named === 'string') return partly(named)
+  if (typeof byPath === 'string') return partly(byPath)
+  const everywhere = [
+    ...(cors ? [{ path: '/', rules: { off: [], from: { cors: 'backend.cors' }, cors } }] : []),
+    ...byPath.map((rule) => ({ ...rule, path: '/' })),
+  ]
+  const targets = route.page
+    ? ['page']
+    : ENDPOINT_METHODS.filter((method) => endpoint?.[method] !== undefined)
+  const out = new Map<string, AnswerRules>()
+  for (const target of targets) {
+    const all = buildRules(route, target, everywhere)
+    const other = ELSEWHERE.find((key) => all[key] !== undefined && all[key] !== false)
+    if (other) return `a rule for ${code(other)}`
+    if (route.page && all.cache !== undefined) return `a rule for ${code('cache')}`
+    const set = headersBy(named, all)
+    if (typeof set === 'string') return set
+    const { cache, bodyLimit } = all
+    out.set(target === 'page' ? 'GET' : target, {
+      set,
+      cors: all.cors || undefined,
+      cache,
+      bodyLimit,
+    })
+  }
+  return out
+}
+
+/** The routes of the program with the rules of each, by its number. */
+type RulesByRoute = readonly (ReadonlyMap<string, AnswerRules> | undefined)[]
+
+/** What `does` makes of the rules of each route and method, as one expression or statement. */
+function chosen(
+  all: RulesByRoute,
+  does: (rules: AnswerRules) => string | undefined,
+  none: string,
+): string {
+  const groups = new Map<string, string[]>()
+  let cases = 0
+  all.forEach((methods, route) => {
+    const made = [...(methods ?? [])].map(([method, rules]) => ({
+      method,
+      does: does(rules) ?? none,
+    }))
+    cases += made.length
+    const [first] = made
+    if (!first) return
+    const one = made.every((each) => each.does === first.does)
+      ? first.does
+      : `match method { ${made
+          .map(
+            (each) =>
+              `${each.method === 'GET' ? '"GET", "HEAD"' : text(each.method)} { ${each.does} }`,
+          )
+          .join(' ')} else { ${none} } }`
+    groups.set(one, [...(groups.get(one) ?? []), String(route)])
+  })
+  const [only, second] = groups.keys()
+  if (!cases || only === undefined) return none
+  if (second === undefined) return only
+  const some = [...groups].filter(([one]) => one !== none)
+  return `match route { ${some.map(([one, routes]) => `${routes.join(', ')} { ${one} }`).join(' ')} else { ${none} } }`
+}
+
+/** The rules of the routes in the program, by the number of each. */
+export function rulesCode(all: RulesByRoute): string {
+  const removed = chosen(
+    all,
+    ({ set }) => {
+      const names = set.flatMap(([name, value]) => (value === null ? [name] : []))
+      return names.length ? `${listText(names)}.contains(name)` : undefined
+    },
+    'false',
+  )
+  const added = chosen(
+    all,
+    ({ set }) =>
+      set
+        .flatMap(([name, value]) =>
+          value === null
+            ? []
+            : [
+                `if !names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
+              ],
+        )
+        .join('\n    '),
+    '',
+  )
+  const lists: string[] = []
+  const crossed = chosen(
+    all,
+    ({ cors }) => {
+      if (!cors) return undefined
+      const { origins, credentials = false, exposeHeaders = [] } = cors
+      const made = `Cors { origins: ${listText(origins)}, credentials: ${credentials}, expose: ${text(exposeHeaders.join(', '))} }`
+      if (!lists.includes(made)) lists.push(made)
+      return `withCors(answer, CORS_${lists.indexOf(made)})`
+    },
+    'answer',
+  )
+  const most = chosen(
+    all,
+    ({ bodyLimit }) => (bodyLimit === undefined ? undefined : String(bodyLimit)),
+    'WHOLE',
+  )
+  return `${lists.map((made, i) => `private const CORS_${i}: Cors = ${made}\n`).join('')}/// More bytes than any body has.
+private const WHOLE = 9007199254740991
+/// How many bytes a body may have by the rules of a route.
+private fn mostOf(route: Int, method: Text) -> Int { return ${most} }
+/// The answer with what \`cors\` says of it.
+private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net { return ${crossed} }
+/// Whether a rule takes the header \`name\` away from the answers of a route.
+private fn isTaken(route: Int, method: Text, name: Text) -> Bool { return ${removed} }
+/// Sets the headers of the rules that an answer has not set itself.
+private fn configured(route: Int, method: Text, names: List<Text>) uses net {
+    ${added}
+}`
+}

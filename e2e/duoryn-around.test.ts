@@ -6,7 +6,16 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AROUND_FILES, HEADER_ASKS, HEADER_RULES, INIT_FILES } from './fixtures/duoryn-around.ts'
+import {
+  AROUND_FILES,
+  HEADER_ASKS,
+  HEADER_RULES,
+  INIT_FILES,
+  ORIGINS,
+  RULE_ASKS,
+  RULE_FILES,
+  RULES,
+} from './fixtures/duoryn-around.ts'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
 
 describe.skipIf(!hasDuoryn)('header rules of the config, in a server in Duoryn', () => {
@@ -21,7 +30,7 @@ describe.skipIf(!hasDuoryn)('header rules of the config, in a server in Duoryn',
   test('the build says which routes the JavaScript keeps, and why', () => {
     const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
     expect(kept.join('\n')).toContain(
-      'the header rule for `/other/one` holds for some of its addresses only',
+      'the rule for `/other/one` holds for some of its addresses only',
     )
     expect(kept.join('\n')).toContain('a header rule for `cache-control`')
   })
@@ -50,6 +59,49 @@ describe.skipIf(!hasDuoryn)('header rules of the config, in a server in Duoryn',
       expect((await got(both.duo, '/docs/deep/page', { signal })).status).toBe(200)
     }))
 })
+
+describe.skipIf(!hasDuoryn)(
+  'rules of paths, layouts, routes and methods, in a server in Duoryn',
+  () => {
+    let app: ReturnType<typeof bothServers>
+    let both: Both
+    beforeAll(async () => {
+      app = bothServers('duoryn-rules', RULE_FILES)
+      both = await app.serve('rules', RULES)
+    }, 600_000)
+    afterAll(() => app?.end())
+
+    test('only what the JavaScript counts or keeps stays there', () => {
+      const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
+      expect(kept.map((line) => line.trim())).toEqual(['/counted: it exports `rateLimit`'])
+    })
+
+    for (const origin of ORIGINS)
+      for (const [path, init] of RULE_ASKS)
+        test(`${init?.method ?? 'GET'} ${path} from ${origin || 'the same site'}`, async () => {
+          const asked = {
+            ...init,
+            headers: { ...init?.headers, ...(origin ? { origin } : {}) },
+          }
+          const { headers, ...duo } = await got(both.duo, path, asked)
+          const same = headers.filter(
+            ([name]) => init?.method !== 'HEAD' || name !== 'content-length',
+          )
+          expect({ ...duo, headers: same }).toEqual(await got(both.alone, path, asked))
+        })
+
+    test('the program follows them itself', () =>
+      both.withoutJavaScript(async () => {
+        const [origin = ''] = ORIGINS
+        const init = { headers: { origin }, signal: AbortSignal.timeout(2000) }
+        const { headers } = await got(both.duo, '/api/things', init)
+        expect(Object.fromEntries(headers)).toMatchObject({
+          'access-control-allow-origin': origin,
+          'cache-control': 'public, max-age=60',
+        })
+      }))
+  },
+)
 
 describe.skipIf(!hasDuoryn)('an app with `init`, in a server in Duoryn', () => {
   const app = hasDuoryn ? bothServers('duoryn-init', INIT_FILES) : undefined

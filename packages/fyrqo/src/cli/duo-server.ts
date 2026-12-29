@@ -16,6 +16,7 @@ import {
   HALF,
   lastingIn,
   listOf,
+  listText,
   NO_SERVER,
   NUMBER,
   type PageFile,
@@ -54,15 +55,14 @@ import {
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
   DUORYN_SERVER_SECONDS,
-  DUORYN_SHORT_BODY,
   DUORYN_WAITING_ENV,
   DUORYN_WAITING_LEAST,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
-import { STATUS_TITLES, statusTitle } from '#config/http'
-import { checkedByLibrary, fields, mayList, onlyList, portableError } from '#openapi/portable'
+import { STATUS_TITLES } from '#config/http'
+import { checkedByLibrary, portableError } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
 import type { FetchOptions } from '#spec'
 import {
@@ -72,17 +72,11 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
-import {
-  type AppHooks,
-  asksFor,
-  calledCode,
-  givenTo,
-  hasHooks,
-  STATE,
-  takenBy,
-} from './duo-hooks.ts'
+import { type AppHooks, asksFor, calledCode, hasHooks, STATE } from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
-import type { ServedIslands, ServedRoute, SetHeaders } from './duo-routes.ts'
+import type { ServedIslands, ServedRoute } from './duo-routes.ts'
+import { rulesCode } from './duo-rules.ts'
+import { runner } from './duo-runner.ts'
 import { duoFile } from './duo-types.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck } from './validator-duoryn.ts'
@@ -175,94 +169,6 @@ export function partsOf(pattern: string): { parts: string; names: string[] } {
 
 /** Whether a pattern is the one address that it stands for, which no URL parser changes. */
 const isPlainPath = (pattern: string): boolean => /^(?:\/[\w~-][\w.~-]*)+$/.test(pattern)
-
-const listText = (all: readonly string[]): string =>
-  all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
-
-/** The call that makes `searchParams` what the schema of a query checks. */
-export function queryCall(schema: Json): string {
-  const plan = fields(schema)
-  const listing = (name: string, key: string): string =>
-    `Listing { name: ${text(name)}, may: ${mayList(plan, key)}, only: ${onlyList(plan, key)} }`
-  const named = [...new Set([...plan.props.keys(), ...plan.required])]
-  const list = named.length
-    ? `[${named.map((n) => listing(n, n)).join(', ')}]`
-    : 'emptyList<Listing>()'
-  const rest = plan.extra || plan.strict ? `Some(${listing('', '\0')})` : 'None<Listing>()'
-  return `queryFields(requestQuery(), ${list}, ${rest})`
-}
-
-/**
- * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `lasts`: whether the
- * endpoint can take long. A timer costs about as much as a third of a short request, so a short body of a simple schema
- * has none. Other schemas, such as those with a choice between several, keep it.
- */
-function runner(
-  name: string,
-  { name: fn, inputs }: Endpoint,
-  schemas: Json,
-  roots: ReadonlyMap<string, string>,
-  sure: SureChecks,
-  uses: string,
-  { timeout, lasts, hooks }: { timeout: number; lasts: boolean; hooks: boolean },
-): string {
-  const lines: string[] = []
-  const of = (part: string): { schema: Json; check: string } | undefined => {
-    const schema = schemas[part]
-    if (!isRecord(schema)) return undefined
-    const check = roots.get(JSON.stringify(schema))
-    if (check) return { schema, check }
-    throw new Error(`The ${part} of an endpoint has a schema that this trial does not compile.`)
-  }
-  const checked = (part: string, check: string, value: string, texts: boolean): void => {
-    lines.push(
-      `let ${part} = ${check}(${value}, "/${part}", 0, ${texts})`,
-      `issues += ${part}.issues`,
-    )
-  }
-  const [params, query, body] = [of('params'), of('query'), of('body')]
-  if (params) checked('params', params.check, 'paramFields(asked)', true)
-  if (query) checked('query', query.check, queryCall(query.schema), true)
-  const input = inputs.find(({ part }) => part === 'body')
-  const reader = body && input && sure.reader(body.check, input)
-  if (body) {
-    const missing = schemas.bodyOptional === true ? '' : 'issues += issue("/body", "Required")'
-    const slowly = `match bodyJson(request.body) { Err(wrong) { if wrong == ${text(HALF)} { return Err(wrong) } issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`
-    lines.push(
-      'var body = Checked { value: Json.Missing, issues: emptyList<Issue>() }',
-      ...(reader
-        ? [`let read = ${reader}(request.body)`, `if read.isNone() { ${slowly} }`]
-        : [slowly]),
-    )
-  }
-  if (lines.length) {
-    lines.unshift('var issues = emptyList<Issue>()')
-    lines.push(
-      `if issues.len > 0 { return Ok(invalid(${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
-    )
-  }
-  for (const { part, exact } of inputs) {
-    if (!exact) continue
-    // What was read the quick way is exact.
-    const slowly = part === 'body' && reader ? 'read.isNone() && ' : ''
-    lines.push(`if ${slowly}!${exact}(${part}.value) { return Err(${text(HALF)}) }`)
-  }
-  const given = [
-    givenTo(hooks),
-    ...inputs.map(({ part, taker }) => {
-      if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
-      const taken = `${taker}(${part}.value)`
-      return part === 'body' && reader
-        ? `(match read { Some(value) { value } None { ${taken} } })`
-        : taken
-    }),
-  ]
-  if (timeout > 0 && (lasts || (body && !reader))) lines.unshift(`timeLimit(${timeout})`)
-  else if (timeout > 0 && reader)
-    lines.unshift(`if request.body.len > ${DUORYN_SHORT_BODY} { timeLimit(${timeout}) }`)
-  lines.push(`return ${fn}(${given.join(', ')})`)
-  return `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
-}
 
 /** What the generated main is made of besides the endpoints. */
 export interface MainParts {
@@ -388,11 +294,12 @@ private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return 
 private fn inTurn(request: Request) -> Response uses ${uses} { return if hasTurn(true) { beside(request) } else { full() } }
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
-private fn own(route: Int, request: Request, answer: Answer) -> Response uses net, console {
+private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console {
+    let answer = crossed(route, request.method, made)
     var response = answer.response
     let mine = answer.own && ["GET", "HEAD"].contains(request.method)
     for i in 0..answer.names.len {
-        if isTaken(route, answer.names[i]) { continue }
+        if isTaken(route, request.method, answer.names[i]) { continue }
         var value = answer.values[i]
         if mine && answer.names[i] == "cache-control" && tryText(value).getOr("") == ${text(CACHE_PAGE)} { value = ${text(CACHE_GUARDED)}.asBytes() }
         match tryResponseHeader(answer.names[i], value) {
@@ -404,50 +311,9 @@ private fn own(route: Int, request: Request, answer: Answer) -> Response uses ne
         }
     }
     if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
-    configured(route, answer.names)
+    configured(route, request.method, answer.names)
 ${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
-
-/** The headers of the config, by the numbers of the routes: which its rules take away, and which they set. */
-function configured(sets: readonly SetHeaders[]): string {
-  const groups = new Map<string, { set: SetHeaders; routes: number[] }>()
-  sets.forEach((set, i) => {
-    const key = JSON.stringify(set)
-    const group = groups.get(key) ?? { set, routes: [] }
-    group.routes.push(i)
-    groups.set(key, group)
-  })
-  const of = (code: (set: SetHeaders) => string, none: string): string => {
-    const all = [...groups.values()].map(({ set, routes }) => ({ routes, does: code(set) }))
-    const [first] = all
-    if (first && all.every(({ does }) => does === first.does)) return first.does || none
-    const some = all.filter(({ does }) => does)
-    return `match route { ${some.map(({ routes, does }) => `${routes.join(', ')} { ${does} }`).join(' ')} else { ${none} } }`
-  }
-  const removed = of((set) => {
-    const names = set.flatMap(([name, value]) => (value === null ? [name] : []))
-    return names.length ? `${listText(names)}.contains(name)` : ''
-  }, 'false')
-  const added = of(
-    (set) =>
-      set
-        .flatMap(([name, value]) =>
-          value === null
-            ? []
-            : [
-                `if !names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
-              ],
-        )
-        .join('\n    '),
-    '',
-  )
-  return `/// Whether the config takes the header \`name\` away from the answers of a route.
-private fn isTaken(route: Int, name: Text) -> Bool { return ${removed} }
-/// Sets the headers of the config that an answer has not set itself.
-private fn configured(route: Int, names: List<Text>) uses net {
-    ${added}
-}`
-}
 
 /** What the program does before its first request. */
 const start = (
@@ -546,7 +412,7 @@ function runnersOf(
   const { routes, timeout, uses, lasts, hooks } = parts
   const runners: string[] = []
   const own = sorted.map((pattern, i) => {
-    const { file, page } = routes.find((route) => route.pattern === pattern) ?? {}
+    const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
     if (page) {
       const made = endpoints.find((e) => e.file === file)
       if (!made) return []
@@ -572,8 +438,9 @@ function runnersOf(
         const schemas = operations[`${method} ${pattern}`]
         const name = `run_${i}_${method}`
         const all = isRecord(schemas) ? schemas : {}
-        const time = { timeout, lasts: lasts(endpoint.name), hooks }
-        runners.push(runner(name, endpoint, all, roots, sure, uses, time))
+        const cache = rules?.get(method)?.cache
+        const more = { timeout, lasts: lasts(endpoint.name), hooks, cache }
+        runners.push(runner(name, endpoint, all, roots, sure, uses, more))
         return { method, name, acts: endpoint.acts }
       })
   })
@@ -655,13 +522,13 @@ ${calledCode({
   limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
-${configured(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.set ?? []))}
+${rulesCode(sorted.map((pattern) => routes.find((r) => r.pattern === pattern)?.rules))}
 
 ${helpers(parts, uses)}
 
 /// The answer of this program to a request for one of its routes.
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
-    if !isMine(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} { return inTurn(request) }
+    if !isMine(route, request.method)${wants.site ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request) }
 ${paged ? '    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request) }\n' : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -682,7 +549,7 @@ fn answer(request: Request) -> Response uses ${uses} {
     // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request) }
 ${files ? '    if FILES.files.get(sent).isSome() {\n        if !hasTurn(false) { return full() }\n        match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n    }\n' : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request) }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
-    if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return inTurn(request) }
+    if ALL_BEHIND || (isForm(request.method) && (request.body.len > 0 || mayCross())) { return inTurn(request) }
     let place = PLACES.getOr(sent, -1)
     if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>(), id: "", route: "" }, request) }
     let path = webPath(sent)

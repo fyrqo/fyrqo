@@ -32,3 +32,7 @@ export const text = (value: string): string =>
     ESCAPED,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
+
+/** A list of Texts. */
+export const listText = (all: readonly string[]): string =>
+  all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'

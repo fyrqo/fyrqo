@@ -49,3 +49,78 @@ export const init: Init = async ({ env }) => {
 }\n`,
   'src/routes/plain/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ plain: true })\n`,
 }
+
+/** An app with rules at every level. */
+export const RULE_FILES = {
+  'src/hooks.ts': `import type { Before } from 'fyrqo/server'
+const mark: Before = (ctx) => { if (ctx.url.searchParams.has('mark')) ctx.setHeader('cache-control', 'private, max-age=1') }
+export const before = [mark]\n`,
+  'src/routes/api/+layout.ts': `export const rules = { headers: { 'x-layout': 'api', 'x-all': 'layout' } }\n`,
+  'src/routes/api/things/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
+import { route, s } from 'fyrqo/openapi'
+export const cache = { public: true, maxAge: 60 }
+export const rules = { bodyLimit: 40 }
+export const GET: EndpointHandler = (ctx) => {
+  const how = ctx.url.searchParams.get('how')
+  if (how === 'own') return json({ how }, { headers: { 'cache-control': 'no-store', vary: 'accept-language' } })
+  if (how === 'origin') return json({ how }, { headers: { vary: 'Origin', 'access-control-allow-origin': 'https://mine.example' } })
+  if (how === 'throws') throw error(404, 'gone')
+  if (how === 'cookie') return json({ how, who: ctx.cookies.get('who') ?? null })
+  return json({ how })
+}
+export const POST = route({
+  body: s.object({ name: s.string().max(20) }),
+  rules: { cors: { origins: ['*'], exposeHeaders: ['x-all', 'x-layout'] }, headers: { 'x-all': 'post' }, cache: null },
+}, (_ctx, { body }) => json({ name: body.name }))
+export const DELETE = route({ rules: { cors: false, bodyLimit: null } }, () => json({ done: true }))\n`,
+  'src/routes/api/plain/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ plain: true })\n`,
+  'src/routes/shown/+page.tsx': `export const rules = { headers: { 'x-page': 'shown' } }
+export default () => <p>shown</p>\n`,
+  'src/routes/counted/+server.ts': `${SERVER}export const rateLimit = { limit: 1000, window: 60 }
+export const GET: EndpointHandler = () => json({ counted: true })\n`,
+}
+
+export const RULES = `plugins: [cors({ origins: ['https://a.example', 'https://b.example'], credentials: true })],
+rules: {
+  '/api/**': { headers: { 'x-all': 'config', 'x-path': 'api' } },
+  '/api/plain': { cors: { origins: ['https://c.example'], exposeHeaders: ['x-path'] }, cache: 'public, max-age=9' },
+}`
+
+export const ORIGINS = ['https://a.example', 'https://c.example', 'null', '']
+
+const send = (body: string, method = 'POST'): RequestInit => ({
+  method,
+  body,
+  headers: { 'content-type': 'application/json' },
+})
+
+export const RULE_ASKS: readonly (readonly [string, RequestInit?])[] = [
+  ...[
+    '',
+    '?how=own',
+    '?how=origin',
+    '?how=throws',
+    '?how=cookie',
+    '?mark=1',
+    '?mark=1&how=own',
+  ].map((query) => [`/api/things${query}`] as const),
+  ['/api/things?how=cookie', { headers: { cookie: 'who=me' } }],
+  ['/api/things', { method: 'HEAD' }],
+  ['/api/things', send('{"name":"tea"}')],
+  ['/api/things', send('{"name":7}')],
+  ['/api/things', send(`{"name":"${'x'.repeat(40)}"}`)],
+  ['/api/things', { method: 'DELETE' }],
+  ['/api/things', send(`{"name":"${'x'.repeat(40)}"}`, 'DELETE')],
+  ['/api/things', { method: 'PUT' }],
+  ['/api/plain'],
+  ['/shown'],
+  ['/counted'],
+  ['/none'],
+  ...['GET', 'POST', 'DELETE'].map(
+    (method) =>
+      [
+        '/api/things',
+        { method: 'OPTIONS', headers: { 'access-control-request-method': method } },
+      ] as const,
+  ),
+]

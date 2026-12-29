@@ -6,13 +6,12 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PageFile } from '#compiler/duoryn'
 import { isRecord } from '#config/guards'
-import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
-import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
+import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
 
 /** The app as its build made it: the server entry. */
 export interface BuiltRoutes {
@@ -29,12 +28,9 @@ export interface ServedRoute {
   readonly pattern: string
   readonly file: string
   readonly page?: ServedPage
-  /** The headers that its answers get from the config, or may not have (`null`). */
-  readonly set?: SetHeaders
+  /** What the rules say of its answers, by the method (`GET` for a page). */
+  readonly rules?: ReadonlyMap<string, AnswerRules>
 }
-
-/** Headers of the config by name, in small letters: a value, or `null` for one that no answer may have. */
-export type SetHeaders = readonly (readonly [string, string | null])[]
 
 /** What a page has around it. */
 export interface ServedPage {
@@ -66,6 +62,7 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const QUIET = new Set([
   'builtins',
   'cache',
+  'cors',
   'csrf',
   'data',
   'deferMaxTasks',
@@ -84,20 +81,12 @@ const QUIET = new Set([
   'renderTimeout',
   'revalidate',
   'routes',
+  'rules',
   'securityReport',
   'trustedOrigins',
   'viewTransitions',
   'viewport',
 ])
-
-/** Headers that an endpoint's answer has of its own, so a rule for them depends on the answer. */
-const OWN_HEADERS = [
-  'cache-control',
-  'clear-site-data',
-  'content-length',
-  'content-type',
-  'set-cookie',
-]
 
 /** Options of the server that hold for its process, or that the JavaScript beside it follows by itself. */
 const OF_PROCESS = new Set([
@@ -135,6 +124,7 @@ const DESCRIBES = new Set([
   'path',
   'query',
   'responses',
+  'rules',
   'status',
   'successor',
   'summary',
@@ -150,26 +140,6 @@ const others = (of: unknown, known: ReadonlySet<string>): string[] =>
     : []
 
 const code = (name: string): string => `\`${name}\``
-
-/** The headers that all answers of the route `pattern` get from the config, or why they differ from one to another. */
-function headersOf(pattern: string, { headers: rules = [] }: AppOptions): SetHeaders | string {
-  const some = rules.filter(
-    (rule) => namedBy(rule).length && routeKept({ include: [rule.path] }, pattern),
-  )
-  const part = some.find(({ path }) => routeKept({ exclude: [path] }, pattern))
-  if (part) return `the header rule for ${code(part.path)} holds for some of its addresses only`
-  if (wantsNonce(some)) return 'its answers have a nonce (`security.cspNonce`)'
-  const all = resolveHeaders(
-    some.map((rule) => ({ ...rule, path: '/' })),
-    '/',
-  )
-  const own = OWN_HEADERS.find((name) => all.has(name))
-  return own ? `a header rule for ${code(own)}` : [...all]
-}
-
-/** The headers that a rule sets or removes, in small letters. */
-const namedBy = ({ set, remove = [] }: HeaderRule): string[] =>
-  [...Object.keys(set ?? {}), ...remove].map((name) => name.toLowerCase())
 
 /**
  * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before` and `after`; the others run
@@ -201,10 +171,10 @@ const aroundServer = (app: BuiltRoutes): string[] =>
   others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
 
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
-const OF_PAGE = new Set(['action', 'default', 'head', 'loader'])
+const OF_PAGE = new Set(['action', 'default', 'head', 'loader', 'rules'])
 
 /** What of a layout only wraps pages. */
-const OF_LAYOUT = new Set(['default', 'docs', 'head', 'loader'])
+const OF_LAYOUT = new Set(['default', 'docs', 'head', 'loader', 'rules'])
 
 /** Why the page of `route` needs more than its own code and that of its layouts. */
 function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
@@ -253,7 +223,7 @@ function needs(route: RouteDef): string | undefined {
   if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
-  const exported = others(endpoint, new Set([...METHODS, 'docs']))
+  const exported = others(endpoint, new Set([...METHODS, 'cache', 'docs', 'rules']))
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
@@ -293,13 +263,13 @@ export function duoRoutes(
     const why = needs(route)
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
-    const set = headersOf(route.pattern, app.options ?? {})
     const { pattern } = route
+    const rules = why ? '' : rulesOfRoute(route, app.options ?? {})
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
-    else if (typeof set === 'string') stays.push({ pattern, why: set })
-    else may.push({ ...(page ?? { pattern, file }), set })
+    else if (typeof rules === 'string') stays.push({ pattern, why: rules })
+    else may.push({ ...(page ?? { pattern, file }), rules })
   }
   const report = app.options?.securityReport
   const lists = (['before', 'after'] as const).filter((list) => app.serverHooks?.[list]?.length)

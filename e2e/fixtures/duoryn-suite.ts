@@ -538,6 +538,24 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ['/api/text', { ...post(''), method: 'PUT' }],
       ['/api/text', { ...post(''), method: 'DELETE' }],
       ['/api/text', { ...post(''), method: 'PATCH' }],
+      // Nothing is sent, but a page of another site may have asked for it.
+      ...[
+        { origin: 'https://other.example' },
+        { origin: 'null' },
+        { origin: 'https://other.example', 'sec-fetch-site': 'cross-site' },
+        { origin: 'https://other.example', 'sec-fetch-site': 'same-origin' },
+        { 'sec-fetch-site': 'cross-site' },
+        { 'sec-fetch-site': 'same-site' },
+        { 'sec-fetch-site': 'none' },
+      ].flatMap((headers): [string, RequestInit][] => [
+        ['/api/text', { method: 'POST', headers }],
+        ['/api/text', { method: 'DELETE', headers }],
+        [
+          '/api/text',
+          post('', { ...headers, 'content-type': 'application/x-www-form-urlencoded' }),
+        ],
+        ['/api/text', post('', { ...headers, ...json })],
+      ]),
       ...[
         '/a',
         '/%C3%A9 é"<☕>',
