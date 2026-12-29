@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn the_processors_say_how_many_requests_compute_at_once() {
         // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
-        let all = [(1, 8), (2, 16), (3, 24), (4, 32), (16, 128), (128, 1024), (usize::MAX, 65_536)];
+        let all = [(1, 8), (2, 8), (9, 9), (16, 16), (128, 128), (100_000, 65_536), (usize::MAX, 65_536)];
         assert_eq!(all.map(|(cores, _)| (cores, workers(cores))), all);
     }
 

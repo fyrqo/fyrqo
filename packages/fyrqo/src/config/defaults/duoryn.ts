@@ -39,11 +39,11 @@ export const DUORYN_MAIN = 'fyrqo-main'
 
 /**
  * `duoryn.workers`: processes of a server in Duoryn that compute at once, so many for each processor of the machine that it
- * runs on, up to `DUORYN_MOST_WORKERS`. Another one stands in for a calculation that takes long, but not at once: with
- * fewer than these, short requests wait beside many long ones. With each one more, the slowest answers under full load
- * take longer, as all of them share the processors.
+ * runs on, up to `DUORYN_MOST_WORKERS`. More of them only take the processors from each other: with eight for each, a
+ * machine with 16 threads gave less than half as many small answers. With fewer than one, the calculations that the gate
+ * lets run would hold them all.
  */
-export const DUORYN_WORKERS_EACH = 8
+export const DUORYN_WORKERS_EACH = 1
 /** At least so many, also in a container with a part of a processor. */
 export const DUORYN_WORKERS_LEAST = 8
 /** How the server that starts the program tells it their number, where the config has none. */

@@ -17,13 +17,11 @@ test('the processors say how many requests a server in Duoryn computes at once',
   for (const [cores, workers] of [
     [0.5, 8],
     [1, 8],
-    [2, 16],
-    [2.5, 20],
-    [3, 24],
-    [4, 32],
-    [16, 128],
-    [128, 1024],
-    [16_384, 65_536],
+    [2, 8],
+    [8.5, 9],
+    [16, 16],
+    [128, 128],
+    [100_000, 65_536],
   ] as const)
     expect(frontWorkers(cores), `${cores}`).toBe(workers)
 })

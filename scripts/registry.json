@@ -65,7 +65,7 @@
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":155},
     "benchmarks": {"about":"what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`","modules":13,"files":26},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":127},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":28},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":29},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":5,"files":23}
   },
@@ -908,6 +908,7 @@
     ".changeset/shape-of-passed-on-objects.md": {"module":".changeset"},
     ".changeset/slashes-in-duoryn.md": {"module":".changeset"},
     ".changeset/types-of-inline-hooks.md": {"module":".changeset"},
+    ".changeset/workers-in-duoryn.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github (not tested)"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},
