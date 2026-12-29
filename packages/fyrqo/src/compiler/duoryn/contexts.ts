@@ -66,7 +66,6 @@ export function saidByCalls(p: Printer, form: unknown): boolean {
     [...others.set].find((name) => own.read.has(name) || others.read.has(name)) ??
     [...own.set].find((name) => others.read.has(name))
   if (again !== undefined) p.refuse(DUORYN.cookieAgain(again))
-  if (p.gives?.is === 'passed' && others.set.size) p.refuse(DUORYN.hookCookie())
   return saysSome(others)
 }
 

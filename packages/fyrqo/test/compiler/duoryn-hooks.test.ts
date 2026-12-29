@@ -55,6 +55,10 @@ test('a hook becomes a function that goes on, answers, or changes the answer', a
       `function a(ctx: HookRequestContext) { return { locals: { id: ctx.requestId } } }\nexport const before = [a]`,
       '_next.f_id = Some(_ctx.id)',
     ],
+    'a cookie for whoever has none': [
+      "export const before = [({ cookies }: RequestContext) => { if (!cookies.get('a')) cookies.set('a', '1') }]",
+      '= setCookie(',
+    ],
     'the id of the route': [
       'export const before = [(ctx: HookRequestContext) => ({ locals: { at: ctx.route.id } })]',
       '= Some(_ctx.route)',
@@ -167,13 +171,17 @@ test('a hook that needs more keeps all routes in JavaScript, with the line and t
       "export const before: unknown[] = [() => ({ user: 'a' })]",
       '1: A hook returns an answer',
     ],
-    'a cookie before the route': [
-      "export const before = [(ctx: RequestContext) => { ctx.cookies.set('a', '1') }]",
-      '1: A cookie that a hook sets',
+    'a cookie that a hook sets and the next one reads': [
+      "const set = (ctx: RequestContext) => { ctx.cookies.set('a', '1') }\nconst read = ({ cookies }: RequestContext) => { if (cookies.get('a')) return json(1) }\nexport const before = [set, read]",
+      '2: The cookie `a` may be set by a hook',
+    ],
+    'a cookie that a hook of the last ones reads again': [
+      "export const before = [(ctx: RequestContext) => { ctx.cookies.set('a', '1') }]\nexport const after: After[] = [({ ctx, response }) => { response.headers.set('x-a', ctx.cookies.get('a') ?? '') }]",
+      '2: The cookie `a` may be set by a hook',
     ],
     'a cookie after it': [
       "export const after: After[] = [({ ctx }) => { ctx.cookies.set('a', '1') }]",
-      '1: A cookie that a hook sets',
+      '1: The answer is made when an `after` hook runs',
     ],
     'a header of the context after the route': [
       "export const after: After[] = [({ ctx }) => { ctx.setHeader('x-a', '1') }]",

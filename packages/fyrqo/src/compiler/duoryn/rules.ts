@@ -485,10 +485,15 @@ export const DUORYN = {
     () =>
       "The answer is made when an `after` hook runs. Set the header on it: `response.headers.set('x-shop', name)`.",
   ),
-  hookCookie: refusedElsewhere(
-    'a hook that sets a cookie',
+  lateCookie: refusedElsewhere(
+    'an `after` hook that sets a cookie',
     () =>
-      'A cookie that a hook sets is one of the request for all that comes after it, which has no Duoryn form yet.',
+      'The answer is made when an `after` hook runs, so its cookies have to be set before, such as in a `before` hook.',
+  ),
+  cookieLater: refusedElsewhere(
+    'reading a cookie that something before it on the way of the request may have set',
+    (name: string) =>
+      `The cookie \`${name}\` may be set by a hook or the route and read by what runs after it, which has no Duoryn form yet. Hand the value on in \`ctx.locals\`.`,
   ),
   unknownLocal: refusedElsewhere(
     'a field of `ctx.locals` that no compiled hook gives',

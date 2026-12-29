@@ -480,6 +480,8 @@ export class App {
     const hooks = this.hooksOf(this.serving?.hooks)
     const own = all.flatMap(({ asked = [] }) => asked)
     for (const one of [...hooks, ...own, ...all]) this.outside(one)
+    this.inTurn(hooks)
+    for (const one of all) this.inTurn([...hooks, ...(one.asked ?? [])], one)
     let wanted = all
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
@@ -502,6 +504,28 @@ export class App {
         )
         known = -1
       } else known = errors.length
+    }
+  }
+
+  /**
+   * Refuses to read a cookie that was set before on the way of a request, through the hooks and `route`: the program reads
+   * what the visitor sent. Between two of the app's hooks it is the one that reads, and otherwise the route.
+   */
+  private inTurn(hooks: readonly Wanted[], route?: Wanted): void {
+    const set = new Set<string>()
+    const around = (last: boolean): readonly Wanted[] =>
+      hooks.filter(({ hook }) => isLast(hook) === last)
+    const own = route ? [...(route.layouts ?? []).map((unit) => ({ ...route, unit })), route] : []
+    for (const one of [...around(false), ...own, ...around(true)]) {
+      const said = this.says(one.unit.path(one.name))
+      const again = [...said.read].find((name) => set.has(name))
+      if (again !== undefined) {
+        const { unit, name } = route ?? one
+        const at = unit.known.get(name)?.fn.at ?? 0
+        unit.attempt(name, () => unit.refuse(DUORYN.cookieLater(again), at))
+        return
+      }
+      for (const name of said.set) set.add(name)
     }
   }
 

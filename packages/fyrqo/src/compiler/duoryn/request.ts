@@ -116,8 +116,7 @@ function noted(p: Printer, asked: string): string {
 /** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
 export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   p.here = cookie.at
-  // What comes after the hook would have to see it among the cookies of the request.
-  if (p.gives?.is === 'passed' || p.gives?.is === 'leaving') p.refuse(DUORYN.hookCookie())
+  if (p.gives?.is === 'leaving') p.refuse(DUORYN.lateCookie())
   const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)

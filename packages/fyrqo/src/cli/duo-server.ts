@@ -201,8 +201,8 @@ function callsOf(own: OwnRoutes, hooks: boolean): string {
     .flatMap((all, i) => {
       const calls = all.map((e) => {
         const answer = `${e.name}(${given})?`
-        // The hooks of a method see the headers that those around it have set.
-        const made = hooks && !e.inner ? `madeFor(${answer}, ${STATE}.given)` : answer
+        // A page begins with the headers of the hooks, and those of a method put them on themselves.
+        const made = hooks && !e.inner && !e.page ? `madeFor(${answer}, ${STATE}.given)` : answer
         return `${asks(e.method)} { return Ok(Some(${made})) }`
       })
       const other = 'else { return Ok(None<Answer>()) }'

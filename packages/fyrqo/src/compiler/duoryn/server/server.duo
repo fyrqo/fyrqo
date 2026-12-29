@@ -890,19 +890,29 @@ fn setCookie(given: Given, name: Text, value: Text, rest: Text) -> Given {
     return out
 }
 
-/// `answer` with what was given for any. A header that the answer has itself stays.
+/// `answer` with what was given for any before it was made. A header that the answer has itself stays, and of the cookies
+/// those that were given go first: of two with one name the browser keeps the last one.
 fn madeFor(answer: Answer, given: Given) -> Answer {
     var out = answer
     out.own = answer.own || given.own
+    let more = given.names.contains("set-cookie") && answer.names.contains("set-cookie")
+    if more { out = withoutHeader(out, "set-cookie") }
     for i in 0..given.names.len {
         let name = given.names[i]
         if name == "content-type" {
             if out.response.contentType == "" { out.response.contentType = tryText(given.values[i]).getOr("application/octet-stream") }
         } else {
-            if !answer.names.contains(name) {
+            if name == "set-cookie" || !answer.names.contains(name) {
                 out.names.push(name)
                 out.values.push(given.values[i])
             }
+        }
+    }
+    if !more { return out }
+    for i in 0..answer.names.len {
+        if answer.names[i] == "set-cookie" {
+            out.names.push(answer.names[i])
+            out.values.push(answer.values[i])
         }
     }
     return out
