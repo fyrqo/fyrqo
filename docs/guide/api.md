@@ -5761,7 +5761,7 @@ type RoutePaths = {
 | `query?` | `Q` |  |
 | `body?` | `B` |  |
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
-| `before?` | `H` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
+| `before?` | `readonly [...H]` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
 | `after?` | `readonly After[]` | Run on the handler's response, last first. |
 | `rules?` | `Rules` | Route rules for this method alone (RFC 0019 §7), and the plugins' keys (RFC 0031): over the endpoint's, its layouts' and the config's. A page's `action` has them too: a POST to the page. |
 

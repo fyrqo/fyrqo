@@ -114,12 +114,14 @@ export interface Around {
   constant(path: string, at: number): Code
   /** The code is that of `handle`: what it returns itself has no header that was set on the context. */
   readonly handle?: boolean
+  /** The code is that of a hook of one method. */
+  readonly ofMethod?: boolean
   /** The code is that of a guard. */
   readonly guard?: boolean
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
   readonly locals?: Locals | undefined
-  /** Notes that the code reads this field of them as given. */
-  needs?(name: string): void
+  /** Notes that the code reads or gives this field of them. `needed`: it reads it as given. */
+  local?(does: 'needed' | 'read' | 'given', name: string): void
   /** The languages of the app, for code of a server. */
   readonly speech?: Speech | undefined
   /** The values of `ctx.session`, in an app with sessions (`SessionData`). */

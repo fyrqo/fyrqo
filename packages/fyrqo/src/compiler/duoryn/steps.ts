@@ -578,7 +578,8 @@ function select(p: Printer, step: Extract<Step, { op: 'switch' }>): string[] {
 /* ------------------------------------------------------------ errors */
 
 /** The text of what is thrown. */
-function failure(p: Printer, error: Failure): string {
+/** The text of what is thrown, for `p.thrown()`. */
+export function failure(p: Printer, error: Failure): string {
   switch (error.is) {
     case 'error':
       return `(${text(PLAIN)} + ${reason(p, error.text)})`

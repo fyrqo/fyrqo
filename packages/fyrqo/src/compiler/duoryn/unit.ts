@@ -36,7 +36,7 @@ import { isWritten } from './after.ts'
 import { CALLS } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
-import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
+import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
@@ -263,7 +263,7 @@ export class Unit {
     const page = serving?.page
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
     for (const hook of serving?.hooks ?? []) {
-      const name = hook.item.name + HOOK[hook.list]
+      const name = hookName(hook)
       this.attempt(name, () => this.known.set(name, this.hook(hook)))
     }
     for (const item of functions.values())
@@ -599,12 +599,18 @@ export class Unit {
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
   }
 
-  private hook({ item: { name, node }, list }: HookOf): Known {
+  private hook({ item: { name, node }, list, method }: HookOf): Known {
     this.check(node)
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const ctx = this.context()
-    const fn = this.walkedIn(ctx, () => hookOf(ctx, this.scope(), node, name, list, refuse))
-    const known = { fn, inputs: [], params: [], uses: ctx.uses, ...risksOf(fn) }
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      hookOf(ctx, this.scope(), node, name, list, refuse),
+    )
+    const schemas = method ? this.serving?.schemas?.(this.source.file, method) : undefined
+    const params = inputs.map(({ part, at }) =>
+      inSchemaOrder(this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at), schemas?.[part]),
+    )
+    const known = { fn, inputs, params, uses: ctx.uses, ...risksOf(fn) }
     // One before the route may always give an error in the place of what it passes on; one after it says so when it can fail.
     return isLast(list) ? { ...known, gives: LEAVING } : { ...known, gives: PASSED, throws: true }
   }

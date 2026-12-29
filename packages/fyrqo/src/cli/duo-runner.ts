@@ -1,10 +1,10 @@
 /** The function of the program that checks the input of one endpoint and calls it. */
-import { type Endpoint, HALF, listText, text } from '#compiler/duoryn'
+import { type Endpoint, type EndpointInput, HALF, listText, text } from '#compiler/duoryn'
 import { DUORYN_SHORT_BODY } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { statusTitle } from '#config/http'
 import { fields, mayList, onlyList } from '#openapi/portable'
-import { givenTo, STATE, takenBy } from './duo-hooks.ts'
+import { givenTo, innerCode, STATE, takenBy } from './duo-hooks.ts'
 import type { SureChecks } from './validator-duoryn-sure.ts'
 
 type Json = Record<string, unknown>
@@ -64,7 +64,7 @@ export function responseCheck(
  */
 export function runner(
   name: string,
-  { name: fn, inputs }: Endpoint,
+  { name: fn, inputs, own }: Endpoint,
   schemas: Json,
   roots: ReadonlyMap<string, string>,
   sure: SureChecks,
@@ -77,6 +77,7 @@ export function runner(
   }: { timeout: number; lasts: boolean; hooks: boolean; cache: string | undefined },
 ): string {
   const lines: string[] = []
+  const refusal = `invalid(400, ${text(statusTitle(400))}, "The request is invalid.", issues)`
   const of = (part: string): { schema: Json; check: string } | undefined => {
     const schema = schemas[part]
     if (!isRecord(schema)) return undefined
@@ -94,7 +95,10 @@ export function runner(
   if (params) checked('params', params.check, 'paramFields(asked)', true)
   if (query) checked('query', query.check, queryCall(query.schema), true)
   const input = inputs.find(({ part }) => part === 'body')
-  const reader = body && input && sure.reader(body.check, input)
+  const hooked = own?.before.flatMap((hook) => hook.inputs) ?? []
+  // The quick way makes the value of the endpoint alone.
+  const isShared = hooked.some(({ part }) => part === 'body')
+  const reader = body && input && !isShared && sure.reader(body.check, input)
   if (body) {
     const missing = schemas.bodyOptional === true ? '' : 'issues += issue("/body", "Required")'
     const slowly = `match bodyJson(request.body) { Err(wrong) { if wrong == ${text(HALF)} { return Err(wrong) } issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`
@@ -108,30 +112,31 @@ export function runner(
   if (lines.length) {
     lines.unshift('var issues = emptyList<Issue>()')
     lines.push(
-      `if issues.len > 0 { return Ok(invalid(400, ${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
+      `if issues.len > 0 { return Ok(${own ? `madeFor(${refusal}, ${STATE}.given)` : refusal}) }`,
     )
   }
-  for (const { part, exact } of inputs) {
+  for (const { part, exact } of [...inputs, ...hooked]) {
     if (!exact) continue
     // What was read the quick way is exact.
     const slowly = part === 'body' && reader ? 'read.isNone() && ' : ''
     lines.push(`if ${slowly}!${exact}(${part}.value) { return Err(${text(HALF)}) }`)
   }
-  const given = [
-    givenTo(hooks),
-    ...inputs.map(({ part, taker }) => {
-      if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
-      const taken = `${taker}(${part}.value)`
-      return part === 'body' && reader
-        ? `(match read { Some(value) { value } None { ${taken} } })`
-        : taken
-    }),
-  ]
+  const taken = ({ part, taker }: EndpointInput): string => {
+    if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
+    const slowly = `${taker}(${part}.value)`
+    return part === 'body' && reader
+      ? `(match read { Some(value) { value } None { ${slowly} } })`
+      : slowly
+  }
+  const inner = own && innerCode(own, taken)
+  const given = [inner ? `asked, ${inner.locals}` : givenTo(hooks), ...inputs.map(taken)]
   if (timeout > 0 && (lasts || (body && !reader))) lines.unshift(`timeLimit(${timeout})`)
   else if (timeout > 0 && reader)
     lines.unshift(`if request.body.len > ${DUORYN_SHORT_BODY} { timeLimit(${timeout}) }`)
-  const answer = `${fn}(${given.join(', ')})`
-  const before = hooks ? `${STATE}.given.names.contains("cache-control")` : 'false'
+  const call = `${fn}(${given.join(', ')})`
+  if (inner) lines.push(...inner.first, ...inner.answer(call))
+  const answer = inner ? 'Ok(answer)' : call
+  const before = hooks && !inner ? `${STATE}.given.names.contains("cache-control")` : 'false'
   lines.push(
     `return ${cache === undefined ? answer : `cachedAs(${answer}?, ${text(cache)}, ${before})`}`,
   )

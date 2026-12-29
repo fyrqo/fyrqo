@@ -23,6 +23,8 @@ export interface Wanted {
   readonly layouts?: readonly Unit[]
   /** It is a hook, which runs before or after all endpoints and pages. */
   readonly hook?: HookList
+  /** It is one of `route({ before, after })`, around `method` alone. */
+  readonly inner?: boolean
   /** Of a route: the hooks of its layouts and of its own file, from the outside in. */
   readonly asked?: readonly Wanted[]
 }

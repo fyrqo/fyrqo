@@ -204,6 +204,25 @@ route(
     return new Response()
   },
 )
+// Also behind one that is written elsewhere, whose `locals` the handler has too.
+const signed = () => ({ locals: { by: 'ada' } })
+route(
+  {
+    params: s.object({ id: s.integer() }),
+    before: [
+      signed,
+      (_ctx, { params }) => {
+        expectTypeOf(params).toEqualTypeOf<{ id: number }>()
+        return { locals: { next: params.id + 1 } }
+      },
+    ],
+  },
+  async ({ locals }) => {
+    expectTypeOf(locals.by).toBeString()
+    expectTypeOf(locals.next).toBeNumber()
+    return new Response()
+  },
+)
 // @ts-expect-error a before hook answers with a Response, not a string
 route({ before: [() => 'no'] }, async () => new Response())
 expectTypeOf<TypedRouteHandler<undefined, undefined, undefined, string>>().toExtend<RouteHandler>()

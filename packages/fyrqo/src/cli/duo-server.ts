@@ -160,7 +160,13 @@ type OwnRoutes = readonly (readonly {
   alone?: boolean
   /** Of an endpoint: it does more than answer. */
   acts?: boolean | undefined
+  /** Hooks of its own `route()` stand around it. */
+  inner?: boolean
 }[])[]
+
+/** The functions of the hooks of an endpoint's own `route()`. */
+const innerOf = ({ own }: ServerText['endpoints'][number]): string[] =>
+  own ? [...own.before, ...own.after].map(({ name }) => name) : []
 
 const asks = (method: string): string => (method === 'GET' ? '"GET", "HEAD"' : text(method))
 
@@ -193,7 +199,12 @@ function callsOf(own: OwnRoutes, hooks: boolean): string {
   const given = hooks ? `asked, ${STATE}, request` : 'asked, request'
   return own
     .flatMap((all, i) => {
-      const calls = all.map((e) => `${asks(e.method)} { return Ok(Some(${e.name}(${given})?)) }`)
+      const calls = all.map((e) => {
+        const answer = `${e.name}(${given})?`
+        // The hooks of a method see the headers that those around it have set.
+        const made = hooks && !e.inner ? `madeFor(${answer}, ${STATE}.given)` : answer
+        return `${asks(e.method)} { return Ok(Some(${made})) }`
+      })
       const other = 'else { return Ok(None<Answer>()) }'
       return calls.length
         ? [`        ${i} { match request.method { ${calls.join(' ')} ${other} } }`]
@@ -254,12 +265,13 @@ function runnersOf(
         const made = `made_${i}_${method}`
         const all = isRecord(schemas) ? schemas : {}
         const cache = rules?.get(method)?.cache
-        const more = { timeout, lasts: lasts(endpoint.name), hooks, cache }
+        const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
+        const more = { timeout, lasts: lasting, hooks, cache }
         const operation = `${method} ${pattern}`
         const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })
         runners.push(runner(check ? made : name, endpoint, all, roots, sure, uses, more))
         if (check) runners.push(check)
-        return { method, name, acts: endpoint.acts }
+        return { method, name, acts: endpoint.acts, inner: endpoint.own !== undefined }
       })
   })
   return { own, runners: [...texts.code(), ...runners] }
@@ -578,9 +590,10 @@ async function readDuoServer(
   const sources = new Map(
     tried.flatMap(({ file, page }) => (page ? [] : [[file, readFileSync(file, 'utf8')] as const])),
   )
-  const read = ({ file, lists }: AppHooks): HookFile => ({
+  const read = ({ file, lists, method }: AppHooks): HookFile => ({
     file,
     lists,
+    method,
     text: readFileSync(file, 'utf8'),
   })
   const compiled: ServerText = tried.length
@@ -614,7 +627,7 @@ async function readDuoServer(
           (e) =>
             e.file === file &&
             rules?.get(e.method)?.timed &&
-            [e.name, ...(e.layouts ?? [])].some(waits),
+            [e.name, ...(e.layouts ?? []), ...innerOf(e)].some(waits),
         ),
       )
       .map(({ file, pattern }) => [file, pattern]),

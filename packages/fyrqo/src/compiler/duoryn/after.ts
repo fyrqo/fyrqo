@@ -35,6 +35,18 @@ export function sentPart(
   }
 }
 
+/** Whether the `after` hook `form` reads a cookie or a header by name, takes a header away or gives another answer. */
+export const looksAt = (form: unknown): boolean => {
+  if (typeof form !== 'object' || form === null) return false
+  const [op, part] = [Reflect.get(form, 'op'), Reflect.get(form, 'part')]
+  return (
+    op === 'answer' ||
+    (op === 'request' && (part === 'sent' || part === 'cookie')) ||
+    (op === 'sentHeader' && Reflect.get(form, 'value') === undefined) ||
+    Object.values(form).some(looksAt)
+  )
+}
+
 /** Whether the value of a header is written out, and has only what any header may have. */
 export const isWritten = (value: object | null | undefined): boolean =>
   !value ||

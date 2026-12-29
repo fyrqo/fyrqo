@@ -7,7 +7,7 @@ import { draws } from './draws.ts'
 import { constantCode, functionCode } from './function-code.ts'
 import { Givens } from './given.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
-import { HOOK, type HookList, isLast, localsCode } from './hooks.ts'
+import { HOOK, isLast, localsCode, OF_METHOD } from './hooks.ts'
 import { type Instance, Instances, instanceOf, pathIn, typesFor } from './instances.ts'
 import type { App, DuorynModule } from './module.ts'
 import { ENDPOINT_NEEDS, named } from './names.ts'
@@ -15,7 +15,15 @@ import { PAGE_PART_NAME } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import type { AfterHook, Endpoint, RouteHooks, ServerHooks, ServerText } from './server-text.ts'
+import type {
+  AfterHook,
+  Endpoint,
+  EndpointInput,
+  MethodHooks,
+  RouteHooks,
+  ServerHooks,
+  ServerText,
+} from './server-text.ts'
 import { LANGUAGE } from './speech.ts'
 import { Takers } from './take.ts'
 import { LIVE, type Unit } from './unit.ts'
@@ -131,6 +139,8 @@ export class ModuleText {
     }
     const { learned } = this.app
     whole = this.bodies(open) && whole
+    for (const [route] of made)
+      whole = route.unit.attempt(route.name, () => this.apart(route, hooks)) && whole
     if (!whole || this.app.learned > learned) return undefined
     const own = this.around(this.unit)
     const modules = modulesOf(this.helpers)
@@ -150,8 +160,19 @@ export class ModuleText {
       losses: [...this.losses.values()],
       // What hooks read as given is known now that they are written.
       endpoints: made.map(([route, endpoint]) => {
-        const own = asks.get(route)
-        return own ? { ...endpoint, hooks: { ...own, needed: this.needed(route.asked) } } : endpoint
+        const around = asks.get(route)
+        if (!around) return endpoint
+        const [inner, outer] = [true, false].map((is) =>
+          this.needed(route.asked?.filter((hook) => !!hook.inner === is)),
+        )
+        const { own, ...rest } = around
+        return {
+          ...endpoint,
+          ...(rest.before.length + rest.after.length && {
+            hooks: { ...rest, needed: outer ?? [] },
+          }),
+          ...(own && { own: { ...own, needed: inner ?? [] } }),
+        }
       }),
       hooks: {
         locals: this.app.locals !== undefined,
@@ -183,38 +204,83 @@ export class ModuleText {
   private asks(
     routes: readonly Wanted[],
     open: Set<string>,
-  ): Map<Wanted, Omit<RouteHooks, 'needed'>> {
+  ): Map<Wanted, Omit<RouteHooks, 'needed'> & { own: Omit<MethodHooks, 'needed'> | undefined }> {
     const some = routes.filter(({ asked }) => asked?.length)
-    const called = (route: Wanted, last: boolean): (Called & { hook: HookList | undefined })[] =>
+    const called = (route: Wanted, last: boolean): { to: Called; of: Wanted }[] =>
       (route.asked ?? [])
         .filter(({ hook }) => isLast(hook) === last)
-        .flatMap((one) => {
-          const to = this.hook(one, open)
-          return to ? [{ ...to, hook: one.hook }] : []
+        .flatMap((of) => {
+          const to = this.hook(of, open)
+          return to ? [{ to, of }] : []
         })
-    const before = some.map((route) => called(route, false))
+    const first = some.map((route) => called(route, false))
     return new Map(
-      some.map((route, i) => [
-        route,
-        {
-          before: (before[i] ?? []).map(({ name, hook }) => ({ name, guard: hook === 'guard' })),
-          after: called(route, true).map(hookNamed),
-        },
-      ]),
+      some.map((route, i) => {
+        const last = called(route, true)
+        const [before, after] = [first[i] ?? [], last].map((all) => ({
+          outer: all.filter(({ of }) => !of.inner),
+          inner: all.filter(({ of }) => of.inner),
+        }))
+        const own = {
+          before: (before?.inner ?? []).map(({ to, of }) => ({
+            name: to.name,
+            inputs: this.inputs(of, of.unit.source === route.unit.source),
+          })),
+          after: (after?.inner ?? []).map(({ to }) => hookNamed(to)),
+        }
+        const around = {
+          before: (before?.outer ?? []).map(({ to, of }) => ({
+            name: to.name,
+            guard: of.hook === 'guard',
+          })),
+          after: (after?.outer ?? []).map(({ to }) => hookNamed(to)),
+        }
+        return [
+          route,
+          { ...around, own: own.before.length + own.after.length ? own : undefined },
+        ] as const
+      }),
     )
   }
 
-  /** An endpoint or a page with what takes its checked input. */
-  private endpoint({ unit, method, name, layouts }: Wanted, open: Set<string>): Endpoint {
+  /** Refuses hooks of a method that give what one further out reads after them: that gets what there was before the method. */
+  private apart({ asked = [], unit, name }: Wanted, hooks: readonly Wanted[]): void {
+    const { given, read } = this.app.locals ?? {}
+    const named = (all: readonly Wanted[], of: typeof given): string[] =>
+      all.flatMap((hook) => [...(of?.get(hook.unit.path(hook.name)) ?? [])])
+    const gives = named(
+      asked.filter(({ inner }) => inner),
+      given,
+    )
+    const outer = [...hooks, ...asked.filter(({ inner }) => !inner)]
+    const reads = named(
+      outer.filter(({ hook }) => isLast(hook)),
+      read,
+    )
+    const both = gives.find((one) => reads.includes(one))
+    if (both) unit.refuse(DUORYN.localLate(both), unit.known.get(name)?.fn.at ?? 0)
+  }
+
+  /** What takes the checked input that `of` has. `ordered`: the order of its fields is that of the schema. */
+  private inputs({ unit, name }: Wanted, ordered = true): EndpointInput[] {
     const { takers } = this
     const known = unit.known.get(name)
-    const inputs = (known?.inputs ?? []).map(({ part, at }, i) => {
+    return (known?.inputs ?? []).map(({ part, at }, i) => {
       const type = known?.params[i] ?? NEVER
       const taker = takers.taker(type, at)
-      const exact = this.app.exact.has(unit.path(name)) ? takers.exact(type) : undefined
+      const shown = this.app.exact.has(unit.path(name))
+      if (shown && !ordered) unit.refuse(DUORYN.builtin('all of an input, in another file'), at)
+      const exact = shown ? takers.exact(type) : undefined
       const named = (of: Type): string => typeCode(this.around(unit), of)
       return { part, taker, exact, type, named }
     })
+  }
+
+  /** An endpoint or a page with what takes its checked input. */
+  private endpoint(route: Wanted, open: Set<string>): Endpoint {
+    const { unit, method, name, layouts } = route
+    const known = unit.known.get(name)
+    const inputs = this.inputs(route)
     const files = [unit, ...(layouts ?? [])]
     const [own = '', ...around] = files.map((of) => {
       open.add(of.path(name))
@@ -281,8 +347,9 @@ export class ModuleText {
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
       handle: self?.endsWith(HOOK.handle) === true,
       guard: self?.endsWith(HOOK.guard) === true,
-      needs: (name) => {
-        if (self !== undefined) this.app.locals?.needs(self, name)
+      ofMethod: self?.endsWith(OF_METHOD) === true,
+      local: (does, name) => {
+        if (self !== undefined) this.app.locals?.notes(does, self, name)
       },
       compared: this.app.serving?.asks.compared,
       locals: this.app.locals,

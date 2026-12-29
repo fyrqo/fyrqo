@@ -57,6 +57,21 @@ export function functionIn({ imports }: Scan, node: Node, refuse: Refuse): Node 
     : refuse(DUORYN.builtin('an endpoint that is no function here'), of.start)
 }
 
+/** The list `name` in the first argument of the `route()` that `node` calls, if it is sure to be the one that counts. */
+export function listIn(node: Node, name: string): Node | undefined {
+  const call: Node = unwrapTs(node)
+  const spec: Node | undefined =
+    call.type === 'CallExpression' && call.arguments[0] ? unwrapTs(call.arguments[0]) : undefined
+  if (spec?.type !== 'ObjectExpression') return undefined
+  const properties: Node[] = spec.properties
+  let list: Node | undefined
+  // What is spread behind it can have another one.
+  for (const of of properties)
+    if (of.type === 'SpreadElement') list = undefined
+    else if (!of.computed && of.key?.name === name) list = of.value
+  return list
+}
+
 /** What an endpoint does, with what it takes of its checked input. */
 export function endpointOf(
   ctx: EmitContext,
@@ -70,19 +85,32 @@ export function endpointOf(
   // What a name of `({ params }) => …` stands for is read from this one.
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, input, more] = fn.params
-  if (more || (input && input.type !== 'ObjectPattern'))
-    refuse(DUORYN.builtin('this form of the input'), (more ?? input).start)
+  if (more) refuse(DUORYN.builtin('this form of the input'), more.start)
+  const before: Step[] = context ? (bindBehind(em, context, '', inner) ?? []) : []
+  const { inputs, takes } = inputsIn(em, input, inner, refuse)
+  const params = inputs.map((_, i) => `p${i}`)
+  const body = bodyOf(em, fn, inner, [...before, ...takes])
+  return { fn: { name, params, body, waits: false, at: fn.start }, inputs }
+}
+
+/** What a function takes of the checked input: `{ params, body }`, each as the parameter `p0`, `p1`, … */
+export function inputsIn(
+  em: Emitter,
+  input: Node | undefined,
+  scope: Scope,
+  refuse: Refuse,
+): { inputs: Input[]; takes: Step[] } {
   const inputs: Input[] = []
-  const takes: Step[] = context ? (bindBehind(em, context, '', inner) ?? []) : []
+  const takes: Step[] = []
+  if (input && input.type !== 'ObjectPattern')
+    refuse(DUORYN.builtin('this form of the input'), input.start)
   for (const { key, value } of input?.properties ?? []) {
     if (!isPart(key?.name) || value?.type !== 'Identifier')
-      return refuse(DUORYN.builtin('this form of the input'), input.start)
-    takes.push(...em.bind(value, param(`p${inputs.length}`), inner, {}))
+      return refuse(DUORYN.builtin('this form of the input'), input?.start ?? 0)
+    takes.push(...em.bind(value, param(`p${inputs.length}`), scope, {}))
     inputs.push({ part: key.name, at: value.start })
   }
-  const params = inputs.map((_, i) => `p${i}`)
-  const body = bodyOf(em, fn, inner, takes)
-  return { fn: { name, params, body, waits: false, at: fn.start }, inputs }
+  return { inputs, takes }
 }
 
 /** A function of the app's `.duo` files, for endpoints that call it. */

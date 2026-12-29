@@ -22,6 +22,8 @@ export interface HookFile {
   readonly file: string
   readonly text: string
   readonly lists: readonly HookList[]
+  /** They are those of one method: `export const GET = route({ before, after }, …)`. */
+  readonly method?: string | undefined
 }
 
 /** What the options of an app mean for its compiled code. */
@@ -75,6 +77,8 @@ export interface Endpoint {
   readonly layouts?: readonly string[]
   /** What its layouts and its own file have around it. */
   readonly hooks?: RouteHooks | undefined
+  /** What its own `route({ before, after })` has around it, behind the checks of its input. */
+  readonly own?: MethodHooks | undefined
   /** It may have islands, and some of them start with the page (`client:load`). */
   readonly islands?: 'load' | 'later' | undefined
 }
@@ -116,6 +120,14 @@ export interface AfterHook {
   readonly name: string
   /** It gives a `Result`. */
   readonly throws: boolean
+}
+
+/** The functions of the hooks of one method, in the order of their lists. */
+export interface MethodHooks {
+  readonly before: readonly { readonly name: string; readonly inputs: readonly EndpointInput[] }[]
+  readonly after: readonly AfterHook[]
+  /** As in `ServerHooks`. */
+  readonly needed: readonly string[]
 }
 
 /** The functions of the hooks around one route, from the outside in. */

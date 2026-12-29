@@ -125,7 +125,7 @@ export interface RouteSpec<
    * Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed
    * on the handler's `ctx.locals`.
    */
-  before?: H
+  before?: readonly [...H]
   /** Run on the handler's response, last first. */
   after?: readonly After[]
   /**

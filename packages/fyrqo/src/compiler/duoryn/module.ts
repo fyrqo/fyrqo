@@ -10,6 +10,7 @@ import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
 import type { Type } from '../targets/types.ts'
+import { looksAt } from './after.ts'
 import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
 import type { Called } from './code.ts'
@@ -17,7 +18,7 @@ import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, throwsRedirect } from './deeds.ts'
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
-import { HOOK, type HookOf, isLast, Locals } from './hooks.ts'
+import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
 import { holdsAddress } from './origin.ts'
@@ -346,8 +347,9 @@ export class App {
   }
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
-  once({ unit, name, layouts, hook }: Wanted): void {
+  once({ unit, name, layouts, hook, asked = [] }: Wanted): void {
     const { told } = this.serving?.asks ?? {}
+    this.behind(unit, name, asked)
     if (isLast(hook)) this.last(unit, name, told)
     for (const of of isLast(hook) ? [] : [unit, ...(layouts ?? [])]) {
       const path = of.path(name)
@@ -368,6 +370,23 @@ export class App {
         of.refuse(why, of.known.get(name)?.fn.at ?? 0)
       })
     }
+  }
+
+  /** Refuses what the `after` hooks of `route()` can't see or do behind their method `name`. */
+  private behind(unit: Unit, name: string, asked: readonly Wanted[]): void {
+    const path = unit.path(name)
+    const hooks = asked.flatMap((one) =>
+      one.inner && isLast(one.hook) ? (one.unit.known.get(one.name) ?? []) : [],
+    )
+    if (!hooks.length) return
+    const said = this.says(path)
+    // What a method sets on its context comes to the answer after they have run, and stands on it here before.
+    const apart = (said.more || said.set.size > 0) && hooks.some(({ fn }) => looksAt(fn))
+    // An error of one behind a method that has done its work can't be answered once more.
+    const late = this.acts(path) && hooks.some(({ throws }) => throws)
+    if (!apart && !late) return
+    const why = apart ? DUORYN.afterContext() : DUORYN.afterThrows()
+    unit.attempt(name, () => unit.refuse(why, unit.known.get(name)?.fn.at ?? 0))
   }
 
   /** Refuses what an `after` hook may not do: the route has done its work, so the JavaScript can't take over any more. */
@@ -438,7 +457,9 @@ export class App {
             unit,
             method,
             name,
-            asked: this.hooksOf(this.serving?.asked.get(source.file)),
+            asked: this.hooksOf(this.serving?.asked.get(source.file)).filter(
+              (hook) => !hook.inner || hook.method === method,
+            ),
           }))
         : []
     })
@@ -485,9 +506,11 @@ export class App {
   }
 
   private hooksOf(hooks: readonly HookOf[] = []): Wanted[] {
-    return hooks.flatMap(({ in: source, item, list }): Wanted[] => {
+    return hooks.flatMap((hook): Wanted[] => {
+      const { in: source, list, method = '' } = hook
       const unit = this.unitOf(source)
-      return unit ? [{ unit, method: '', name: item.name + HOOK[list], hook: list }] : []
+      const name = hookName(hook)
+      return unit ? [{ unit, method, name, hook: list, inner: method !== '' }] : []
     })
   }
 

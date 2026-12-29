@@ -9,6 +9,7 @@ import { ETAG, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
+import { ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
@@ -97,6 +98,8 @@ const QUIET = new Set([
 
 /** What of `route({ … })` only describes the operation, or is checked by the compiled server too. */
 const DESCRIBES = new Set([
+  'after',
+  'before',
   'body',
   // `askedOf` in `duo-rules.ts`.
   'deprecated',
@@ -165,6 +168,9 @@ const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store 
 /** What a layout, a page or an endpoint may have around it, in the order in which it runs. */
 const ASKS = ['guard', 'before', 'after'] as const
 
+/** What `route({ … })` may have around its method. */
+const INNER = ['before', 'after'] as const
+
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
 const OF_PAGE = new Set([
   ...ASKS,
@@ -217,7 +223,13 @@ function askedBy(config: ResolvedConfig, route: RouteDef, file: string): AppHook
       return lists.length ? [{ file: from, lists }] : []
     },
   )
-  return all.length ? all : undefined
+  // Those of a method stand in its `route()`.
+  const own = ENDPOINT_METHODS.filter((method) => METHODS.has(method)).flatMap((method) => {
+    const spec: unknown = Reflect.get(Object(route.endpoint?.[method]), 'openapi')
+    const lists = listsIn(isRecord(spec) ? spec : undefined, INNER)
+    return lists.length ? [{ file, lists, method }] : []
+  })
+  return all.length + own.length ? [...all, ...own] : undefined
 }
 
 /** The files of a page, or why it can't be compiled. */

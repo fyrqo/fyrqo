@@ -455,6 +455,16 @@ export const DUORYN = {
     () =>
       'A hook returns an answer, nothing, or, in `before`, `{ locals: { user } }` with the names written out.',
   ),
+  afterContext: refusedElsewhere(
+    'an `after` hook of `route()` that looks at headers which its method sets on `ctx`',
+    () =>
+      '`ctx.setHeader()` and `ctx.cookies.set()` come to the answer after the `after` hooks of `route()` have run. Set them on the answer, `json(value, { headers })`, or give the hook in `export const after`.',
+  ),
+  localLate: refusedElsewhere(
+    '`ctx.locals` of `route({ before })` in a hook of its layouts or of the app that runs after the route',
+    (name: string) =>
+      `An \`after\` hook further out reads \`ctx.locals.${name}\`, which this method gives: give it another name, or give it in \`export const before\`.`,
+  ),
   hookActs: refusedElsewhere(
     'a hook that changes something, on another server or with a `.duo` function',
     () =>
