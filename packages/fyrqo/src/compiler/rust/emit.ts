@@ -761,7 +761,7 @@ export class Emitter {
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
-        return this.fail(e, VALUES.notCopied(name))
+        return (this.ctx.typed && requestPart(e, scope)) || this.fail(e, VALUES.notCopied(name))
       case 'enum':
         return this.fail(e, LANGUAGE.enumValue())
       case 'accessor':

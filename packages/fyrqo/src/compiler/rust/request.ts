@@ -31,6 +31,9 @@ const HOLDERS: ReadonlySet<string> = new Set([
   'platform.env',
   'request',
   'request.headers',
+  // The answer, which only an `after` hook has.
+  'response',
+  'response.headers',
   'route',
   'url',
   'url.searchParams',
@@ -87,6 +90,9 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['request.method', 'method'],
   ['requestId', 'id'],
   ['route.id', 'route'],
+  ['response', 'response'],
+  ['response.status', 'status'],
+  ['response.ok', 'ok'],
 ])
 
 const PARTS: ReadonlyMap<string, RequestPart> = new Map([
@@ -100,7 +106,7 @@ export function requestPart(e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined
   const part = WHOLE.get(path)
-  const at = e.property.start
+  const at = e.type === 'MemberExpression' ? e.property.start : e.start
   if (part) return { op: 'request', part, name: '', at }
   const [, of = '', name] = /^(params|platform\.env|locals)\.(\w+)$/.exec(path) ?? []
   const named = PARTS.get(of)
@@ -111,6 +117,7 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
   ['url.searchParams.get', 'query'],
   ['request.headers.get', 'header'],
   ['cookies.get', 'cookie'],
+  ['response.headers.get', 'sent'],
 ])
 
 /** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`, and `has` in the place of `get`. */
@@ -192,14 +199,40 @@ export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | un
   }
 }
 
-/** `ctx.setHeader('x-shop', name)` */
+const SENT = {
+  'headers.set': 'set',
+  'headers.append': 'append',
+  'headers.delete': 'delete',
+} as const
+
+/** Whether the call changes the headers of the answer: `ctx.setHeader()`, or `response.headers.set()` in an `after` hook. */
+export function changesHeaders(e: Node, scope: Scope): boolean {
+  const path = behindContext(e.callee, scope) ?? ''
+  return path === 'setHeader' || path.replace(/^response\./, '') in SENT
+}
+
+/** `ctx.setHeader('x-shop', name)`, and `response.headers.set('x-shop', name)` in an `after` hook. */
 export function headerCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
-  if (behindContext(e.callee, scope) !== 'setHeader') return undefined
+  const path = behindContext(e.callee, scope)
   const [given, value, more] = e.arguments
-  const name = literalOf(given)
-  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
-  if (!known || NOT_HERE.has(known) || !value || more) return em.fail(e, SET_HEADER())
+  for (const [name, how] of Object.entries(SENT)) {
+    if (path !== `response.${name}`) continue
+    const known = headerName(given)
+    if (!known || more || !value !== (how === 'delete')) return em.fail(e, SET_HEADER())
+    const to = value && em.value(value, scope)
+    return { op: 'sentHeader', how, name: known, value: to, at: e.start }
+  }
+  if (path !== 'setHeader') return undefined
+  const known = headerName(given)
+  if (!known || !value || more) return em.fail(e, SET_HEADER())
   return { op: 'setHeader', name: known, value: em.value(value, scope), at: e.start }
+}
+
+/** The name of a header in small letters, or none where it is worked out or belongs to the connection. */
+function headerName(node: Node): string | undefined {
+  const name = literalOf(node)
+  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
+  return NOT_HERE.has(known) ? undefined : known || undefined
 }
 
 /** The options of a cookie as they are written, and the code of its `maxAge`. */

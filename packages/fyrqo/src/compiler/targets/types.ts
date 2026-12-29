@@ -16,6 +16,8 @@ export type Type =
   | { readonly is: 'part' }
   /** What a hook gives: an answer, or what those after it get. */
   | { readonly is: 'passed' }
+  /** The answer that an `after` hook lets go out. */
+  | { readonly is: 'leaving' }
   /** What a page shows, as HTML: `JSX.Element`, of which `null` and `undefined` are a part. */
   | { readonly is: 'markup' }
   /** JSON that the program has only as its text: what `await answer.json()` gives. */
@@ -41,6 +43,7 @@ export const FLAG: Type = { is: 'flag' }
 export const ANSWER: Type = { is: 'answer' }
 export const PART: Type = { is: 'part' }
 export const PASSED: Type = { is: 'passed' }
+export const LEAVING: Type = { is: 'leaving' }
 export const MARKUP: Type = { is: 'markup' }
 export const JSON_TEXT: Type = { is: 'json' }
 export const RECEIVED: Type = { is: 'received' }

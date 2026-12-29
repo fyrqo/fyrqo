@@ -143,6 +143,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return received(p, value, want)
     case 'setCookie':
     case 'setHeader':
+    case 'sentHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
       return value.waits === undefined

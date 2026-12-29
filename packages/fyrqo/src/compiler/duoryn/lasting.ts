@@ -19,7 +19,8 @@ const SHORT = new Set(
   `Ok Err Some None emptyList getOr toFloat toInt floor ceil abs max min floatText intText toJson join
   js_number js_flag js_true js_sure js_never js_fixed js_round js_trunc js_sign js_rest js_max js_min js_integer js_json
   jsonAnswer textAnswer emptyAnswer redirected failure withHeaders madeFor nothingGiven setHeader setCookie thrownFor
-  askedParam askedQuery askedHeader askedCookie wholeNumber`.split(/\s+/),
+  askedParam askedQuery askedHeader askedCookie wholeNumber sentHeader withHeader withMore withoutHeader inPlaceOf
+  headerBytes asBytes`.split(/\s+/),
 )
 
 /** The functions and constants of `code` by their name. */

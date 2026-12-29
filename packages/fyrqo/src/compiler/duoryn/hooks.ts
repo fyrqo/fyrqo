@@ -7,8 +7,8 @@
 import { unwrapTs } from '../ast.ts'
 import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.ts'
 import { bodyOf } from '../rust/functions.ts'
-import { behindContext, bindBehind } from '../rust/request.ts'
-import type { Fn, Value } from '../targets/form.ts'
+import { bindBehind, changesHeaders } from '../rust/request.ts'
+import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { join, maybe, missing, present, type Type, typeText } from '../targets/types.ts'
 import { isFound, linkOf, type Source } from './links.ts'
@@ -19,8 +19,10 @@ import type { Item } from './scan.ts'
 import { braces } from './steps.ts'
 import type { Of } from './values.ts'
 
-/** The end of the name of a function as a hook. No code can have it. */
-export const HOOK = '+hook'
+/** The lists of hooks that a file may export, each with the end of the name of a function in it, which no code can have. */
+export const HOOK = { before: '+hook', after: '+after' } as const
+
+export type HookList = keyof typeof HOOK
 
 /** The parameter of a compiled function with what the hooks before it have added. */
 export const LOCALS = '_locals'
@@ -37,6 +39,8 @@ export class Locals {
   readonly fields = new Map<string, Local>()
   /** Grows with all that is learned: code that was written before does not know of it. */
   learned = 0
+  /** Those that an `after` hook reads as given, whatever happened before it. */
+  readonly needed = new Set<string>()
 
   /** Notes that a hook gives `name` this value, or says what does not fit. */
   put(name: string, code: Code): Local | Refusal {
@@ -53,24 +57,26 @@ export class Locals {
 
 /** A hook of the app: the file that has it, and its function. */
 export interface HookOf {
+  readonly list: HookList
   readonly in: Source
   readonly item: Item
 }
 
 const FUNCTION = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
 
-/** The hooks that `source` lists as `export const before = […]`, in their order. */
+/** The hooks that `source` lists as `export const before = […]`, or as `after`, in their order. */
 export function hooksIn(
   source: Source,
+  list: HookList,
   refuse: (refusal: Refusal, at: number) => never,
 ): readonly HookOf[] {
   const { constants, exports, functions, imports } = source.scan
-  const item = constants.get(exports.get('before') ?? '')
+  const item = constants.get(exports.get(list) ?? '')
   const all: HookOf[] = []
   const add = (node: Node): void => {
     const of: Node = unwrapTs(node)
     if (FUNCTION.test(of.type)) {
-      all.push({ in: source, item: { name: `before${all.length}`, at: of.start, node: of } })
+      all.push({ list, in: source, item: { name: `${list}${all.length}`, at: of.start, node: of } })
       return
     }
     const taken = of.type === 'CallExpression' ? imports.get(of.callee.name) : undefined
@@ -91,11 +97,11 @@ export function hooksIn(
         ? functions.get(of.name)
         : undefined
     if (!found) return refuse(DUORYN.hookFunction(), of.start)
-    return { in: from, item: found }
+    return { list, in: from, item: found }
   }
-  const list: Node | undefined = item && unwrapTs(item.node)
-  if (list?.type !== 'ArrayExpression') return refuse(DUORYN.hookFunction(), item?.at ?? 0)
-  for (const node of list.elements) add(node)
+  const listed: Node | undefined = item && unwrapTs(item.node)
+  if (listed?.type !== 'ArrayExpression') return refuse(DUORYN.hookFunction(), item?.at ?? 0)
+  for (const node of listed.elements) add(node)
   return all
 }
 
@@ -105,6 +111,7 @@ export function hookOf(
   scope: Scope,
   fn: Node,
   name: string,
+  list: HookList,
   refuse: (refusal: Refusal, at: number) => never,
 ): Fn {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: false })
@@ -113,14 +120,39 @@ export function hookOf(
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, more] = fn.params
   if (more) refuse(DUORYN.builtin('this form of the context'), more.start)
-  const takes = context ? (bindBehind(em, context, '', inner) ?? []) : []
+  const takes =
+    list === 'after'
+      ? taken(em, context, inner, refuse)
+      : context
+        ? (bindBehind(em, context, '', inner) ?? [])
+        : []
   // `(ctx) => ctx.setHeader('x-a', '1')`: a statement, whose value is nothing.
   const { body } = fn
-  const sets = body.type === 'CallExpression' && behindContext(body.callee, inner) === 'setHeader'
+  const sets = body.type === 'CallExpression' && changesHeaders(body, inner)
   const at = { start: body.start, end: body.end }
   const statement = { type: 'ExpressionStatement', expression: body, ...at }
   const whole = sets ? { ...fn, body: { type: 'BlockStatement', body: [statement], ...at } } : fn
   return { name, params: [], body: bodyOf(em, whole, inner, takes), waits: false, at: fn.start }
+}
+
+/** The names that an `after` hook has for `{ ctx, response }`. */
+function taken(
+  em: Emitter,
+  input: Node | undefined,
+  scope: Scope,
+  refuse: (refusal: Refusal, at: number) => never,
+): Step[] {
+  if (!input) return []
+  const refused = (at: number): never => refuse(DUORYN.builtin('this form of the context'), at)
+  if (input.type !== 'ObjectPattern') return refused(input.start)
+  const properties: readonly Node[] = input.properties
+  return properties.flatMap((prop) => {
+    const path = prop.computed
+      ? undefined
+      : { ctx: '', response: 'response' }[String(prop.key?.name)]
+    if (path === undefined) return refused(prop.start)
+    return bindBehind(em, prop.value, path, scope) ?? []
+  })
 }
 
 /** The field of the record with what the hooks gave under `name`. */
@@ -136,6 +168,11 @@ export function localRead(p: Printer, name: string, at: number): Code {
   const { type } = known
   const says = p.around.types.at(at)
   const code = { type, made: known.made, own: false }
+  if (p.gives?.is === 'leaving') {
+    // The program looks for them before the route runs, as the JavaScript could not do the route's work again.
+    p.around.locals?.needed.add(name)
+    return p.narrowed({ ...code, code: p.js('js_sure', field) }, at, false)
+  }
   if (says && missing(says) && !missing(type))
     return p.narrowed({ ...code, code: field, type: maybe(type, 'undefined') }, at, false)
   // Where TypeScript says that a hook gave it and none did, JavaScript goes on with `undefined`.

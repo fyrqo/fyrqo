@@ -12,7 +12,7 @@ export async function user({ request, cookies }: RequestContext) {
 }
 `,
   'src/hooks.ts': `import { error, json, notFound, redirect, sequence } from 'fyrqo/server'
-import type { HookRequestContext, RequestContext } from 'fyrqo/server'
+import type { After, HookRequestContext, RequestContext } from 'fyrqo/server'
 import { user } from './lib/user.ts'
 
 function identify(ctx: HookRequestContext) {
@@ -51,14 +51,48 @@ const late = (ctx: HookRequestContext): { locals: { late: number } } | undefined
   ctx.url.searchParams.has('late') ? { locals: { late: ctx.locals.count + 1 } } : undefined
 
 export const before = [identify, sequence(mark, user), gate, late, (ctx: RequestContext) => ctx.setHeader('x-last', ctx.url.pathname)] as const
+
+/** The last word: it sees what the others have done. */
+const seen: After = ({ ctx, response }) => {
+  const { headers } = response
+  // Bun does not tell the type of a text, which the standard has as \`text/plain\`.
+  const type = headers.get('content-type') ?? 'text/plain'
+  const names = [type.startsWith('text/plain') ? 'text' : type, headers.get('cache-control'), headers.get('vary'), headers.get('x-hook'), headers.get('x-stamp')]
+  headers.set('x-seen', names.map((name) => name ?? '-').join('|'))
+  if (!response.ok) headers.set('x-status', String(response.status))
+  if (ctx.url.searchParams.has('gone')) {
+    headers.delete('x-hook')
+    headers.delete('x-not-there')
+  }
+}
+
+const stamp = async ({ ctx, response }: { ctx: HookRequestContext; response: Response }) => {
+  response.headers.set('x-stamp', ctx.locals.route + ' by ' + (ctx.locals.user?.name ?? 'nobody'))
+  response.headers.append('vary', 'x-user')
+  response.headers.append('x-stamp', 'twice')
+  return response
+}
+
+/** Another answer in the place of the route's. */
+const replaced: After = ({ ctx: { url }, response }) => {
+  const how = url.searchParams.get('after')
+  if (how === 'json') return json({ was: response.status, late: true }, { status: 202, headers: { 'x-own': 'after' } })
+  if (how === 'text') return new Response('after')
+  if (how === 'away') return redirect('/plain')
+  if (how === 'type') response.headers.set('content-type', 'text/x-own')
+  if (how === 'bad') response.headers.set('x-bad', url.searchParams.get('value') ?? '')
+  return
+}
+
+export const after = [seen, stamp, replaced]
 `,
-  'src/routes/plain/+server.ts': `import { json } from 'fyrqo/server'
-import type { RequestContext } from 'fyrqo/server'
+  'src/routes/plain/+server.ts': `import type { RequestContext } from 'fyrqo/server'
+import { json } from 'fyrqo/server'
 export const GET = (ctx: RequestContext<'/plain'>) => json({ id: ctx.locals.requestId, route: ctx.locals.route, own: ctx.route.id, late: ctx.locals.late ?? 0 })
 export const POST = ({ locals: { user, theme } }: RequestContext<'/plain'>) => json({ user, theme: theme ?? null, admin: user?.admin === true })
 `,
-  'src/routes/users/[id]/+server.ts': `import { error, json } from 'fyrqo/server'
-import type { RequestContext } from 'fyrqo/server'
+  'src/routes/users/[id]/+server.ts': `import type { RequestContext } from 'fyrqo/server'
+import { error, json } from 'fyrqo/server'
 export const GET = (ctx: RequestContext<'/users/[id]'>) => {
   const { user, requestId } = ctx.locals
   if (!user) throw error(401, 'who are you?')
@@ -135,4 +169,14 @@ export const HOOK_CASES: readonly (readonly [path: string, init: RequestInit])[]
   ['/page', { headers: { accept: 'text/html' } }],
   ['/page', { headers: { ...ada, accept: 'text/html', cookie: 'theme=dark' } }],
   ['/nothing', { headers: id }],
+  ...['json', 'text', 'away', 'type', 'bad', 'bad&value=%E2%82%AC', 'bad&value=caf%C3%A9'].flatMap(
+    (how) => [
+      [`/plain?after=${how}`, { headers: id }] as const,
+      [`/users/7?after=${how}`, { headers: ada }] as const,
+      [`/users/7?after=${how}`, { headers: id }] as const,
+      [`/plain?stop=throw&after=${how}`, { headers: id }] as const,
+      [`/plain?stop=answer&after=${how}&gone`, { headers: id }] as const,
+      [`/page?after=${how}`, { headers: { ...ada, accept: 'text/html' } }] as const,
+    ],
+  ),
 ]

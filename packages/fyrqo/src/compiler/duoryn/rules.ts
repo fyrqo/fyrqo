@@ -380,7 +380,7 @@ export const DUORYN = {
   hookResult: refusedElsewhere(
     'a hook that returns something else than an answer, `{ locals: { … } }` or nothing',
     () =>
-      'A hook returns an answer, nothing, or `{ locals: { user } }` with the names written out.',
+      'A hook returns an answer, nothing, or, in `before`, `{ locals: { user } }` with the names written out.',
   ),
   hookActs: refusedElsewhere(
     'a hook that changes something, on another server or with a `.duo` function',
@@ -391,6 +391,16 @@ export const DUORYN = {
     'an endpoint that changes something, in an app with `handleError`',
     () =>
       'After an unexpected error the JavaScript answers the request again to tell `handleError`, and this endpoint would then do its work twice.',
+  ),
+  afterThrows: refusedElsewhere(
+    'an `after` hook that throws',
+    () =>
+      'An `after` hook here gives another answer or none: it does not throw, and calls nothing that does.',
+  ),
+  lateHeader: refusedElsewhere(
+    '`ctx.setHeader()` in an `after` hook',
+    () =>
+      "The answer is made when an `after` hook runs. Set the header on it: `response.headers.set('x-shop', name)`.",
   ),
   hookCookie: refusedElsewhere(
     'a hook that sets a cookie',

@@ -4,6 +4,7 @@ import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
 import type { Value } from '../targets/form.ts'
 import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
+import { sentPart } from './after.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
@@ -22,10 +23,13 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
-export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
+export function requested(p: Printer, of: Of<'request'>): Code {
+  const { part, name, at } = of
   if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
     return { code: `${REQUEST}.${part}`, type: TEXT }
   if (part === 'local') return localRead(p, name, at)
+  if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
+    return sentPart(p, part, name)
   if (part === 'search') return { code: 'askedSearch()', type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
@@ -54,7 +58,7 @@ function noted(p: Printer, asked: string): string {
 export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   p.here = cookie.at
   // What comes after the hook would have to see it among the cookies of the request.
-  if (p.gives?.is === 'passed') p.refuse(DUORYN.hookCookie())
+  if (p.gives?.is === 'passed' || p.gives?.is === 'leaving') p.refuse(DUORYN.hookCookie())
   const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)
@@ -65,11 +69,11 @@ export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
 }
 
 /** Refuses a header that makes a page of an answer, or that `security.report` compares on one. */
-function compared(p: Printer, name: string, value: Value): void {
+export function compared(p: Printer, name: string, value: Value): void {
   const { compared: names, page } = p.around
   if (!names) return
   const other = value.op === 'text' && !/^\s*text\/html/i.test(value.value)
-  const forPages = page || p.gives?.is === 'passed'
+  const forPages = page || p.gives?.is === 'passed' || p.gives?.is === 'leaving'
   if (name === 'content-type' ? !other : forPages && names.has(name))
     p.refuse(DUORYN.comparedHeader(name))
 }
@@ -77,6 +81,7 @@ function compared(p: Printer, name: string, value: Value): void {
 /** `ctx.setHeader(name, value)`, for the answer that follows, whichever it is. */
 export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): string[] {
   p.here = at
+  if (p.gives?.is === 'leaving') p.refuse(DUORYN.lateHeader())
   compared(p, name, value)
   const to = textOf(p, value, 'setHeader() of no text')
   // A function behind `=>` can't set a variable around it.

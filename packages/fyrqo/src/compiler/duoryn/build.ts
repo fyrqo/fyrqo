@@ -2,13 +2,17 @@
 
 export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
 export { ANSWER, HALF, PLAIN } from './errors.ts'
+export type { HookList } from './hooks.ts'
 export { lastingIn } from './lasting.ts'
 export {
   type DuoCallable,
   duorynServer,
   type Endpoint,
   type EndpointInput,
+  NO_HOOKS,
+  NO_SERVER,
   type Pages,
+  type ServerHooks,
   type ServerText,
 } from './module.ts'
 export { text } from './names.ts'

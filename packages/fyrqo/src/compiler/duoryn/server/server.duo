@@ -775,6 +775,62 @@ fn madeFor(answer: Answer, given: Given) -> Answer {
     return out
 }
 
+/// `response.headers.get(name)` of the answer.
+fn sentHeader(answer: Answer, name: Text) -> Option<Text> {
+    if name == "content-type" { return if answer.response.contentType == "" { None<Text>() } else { Some(answer.response.contentType) } }
+    let at = answer.names.indexOf(name)
+    return if at < answer.names.len { Some(latin(answer.values[at])) } else { None<Text>() }
+}
+
+/// `response.headers.set(name, value)`
+fn withHeader(answer: Answer, name: Text, value: Bytes) -> Answer {
+    var out = answer
+    if name == "content-type" {
+        out.response.contentType = lossyText(value)
+        return out
+    }
+    let at = out.names.indexOf(name)
+    if at < out.names.len { out.values[at] = value } else {
+        out.names.push(name)
+        out.values.push(value)
+    }
+    return out
+}
+
+/// `response.headers.append(name, value)`
+fn withMore(answer: Answer, name: Text, value: Bytes) -> Answer {
+    if name == "content-type" {
+        let of = answer.response.contentType
+        return withHeader(answer, name, if of == "" { value } else { of.asBytes() + ", ".asBytes() + value })
+    }
+    let at = answer.names.indexOf(name)
+    return withHeader(answer, name, if at < answer.names.len { answer.values[at] + ", ".asBytes() + value } else { value })
+}
+
+/// `response.headers.delete(name)`
+fn withoutHeader(answer: Answer, name: Text) -> Answer {
+    var out = answer
+    if name == "content-type" {
+        out.response.contentType = ""
+        return out
+    }
+    out.names = emptyList<Text>()
+    out.values = emptyList<Bytes>()
+    for i in 0..answer.names.len {
+        if answer.names[i] == name { continue }
+        out.names.push(answer.names[i])
+        out.values.push(answer.values[i])
+    }
+    return out
+}
+
+/// Another answer in the place of one: it is still the visitor's own when that one was.
+fn inPlaceOf(answer: Answer, other: Answer) -> Answer {
+    var out = other
+    out.own = answer.own || other.own
+    return out
+}
+
 /// An error of a route may be a page or JSON, as `accept` asks for it: caches have to know.
 fn variedOnAccept(answer: Answer) -> Answer {
     var out = answer
@@ -868,7 +924,7 @@ fn emptyAnswer(status: Int) -> Answer { return plain(Response { status: status, 
 
 /// The bytes of a header's value as `Headers` takes it: without blanks and line ends around it, one byte for each
 /// character, and an error for a character that has none.
-private fn headerBytes(value: Text) -> Result<Bytes> {
+fn headerBytes(value: Text) -> Result<Bytes> {
     let data = value.asBytes()
     var from = 0
     var to = data.len

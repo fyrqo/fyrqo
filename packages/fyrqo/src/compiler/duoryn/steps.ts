@@ -12,6 +12,7 @@ import {
   typeText,
   unclear,
 } from '../targets/types.ts'
+import { sentHeaderSet } from './after.ts'
 import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
@@ -110,6 +111,7 @@ function statement(p: Printer, step: Step): string[] {
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
+      if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)
@@ -132,6 +134,7 @@ function statement(p: Printer, step: Step): string[] {
       return returned(p, step)
     case 'throw': {
       const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
+      if (p.gives?.is === 'leaving' && !answer && !p.tries) p.refuse(DUORYN.afterThrows())
       return answer ? [p.returned(answer)] : p.thrown(failure(p, step.error))
     }
     case 'try':
@@ -221,7 +224,7 @@ function leave(p: Printer, out: Out): string[] {
 }
 
 /** Whether what the function gives may be an answer: that of an endpoint or a hook. */
-const answers = ({ gives }: Printer): boolean => gives?.is === 'answer' || gives?.is === 'passed'
+const answers = ({ gives }: Printer): boolean => /^(answer|passed|leaving)$/.test(gives?.is ?? '')
 
 /** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
 function redirected(p: Printer, error: Failure, at: number): Value | undefined {
@@ -234,6 +237,8 @@ function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>
   const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
   if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
+  if (value?.op === 'error' && p.gives?.is === 'leaving')
+    return p.refuse(DUORYN.afterThrows(), value.at)
   if (value?.op === 'error' && answers(p))
     return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))
   if (ending.from !== 'body') return [p.returned(value)]

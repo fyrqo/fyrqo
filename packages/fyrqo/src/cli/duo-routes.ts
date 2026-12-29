@@ -10,6 +10,7 @@ import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
+import type { AppHooks } from './duo-hooks.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 
 /** The app as its build made it: the server entry. */
@@ -158,10 +159,10 @@ const namedBy = ({ set, remove = [] }: HeaderRule): string[] =>
   [...Object.keys(set ?? {}), ...remove].map((name) => name.toLowerCase())
 
 /**
- * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before`; the others run
+ * What `src/hooks.ts` may export that has a part in every answer and no form in the program. It has `before` and `after`; the others run
  * in the JavaScript beside it, when it starts, for its own work or when it is told of something.
  */
-const AROUND = ['after', 'codecs', 'handle', 'init'] as const
+const AROUND = ['codecs', 'handle', 'init'] as const
 
 const HOOKS = 'hooks.ts'
 
@@ -266,8 +267,8 @@ export function duoRoutes(
   islands: ServedIslands | undefined
   /** The headers that `security.report` compares on pages, in an app with it. */
   compared: string[] | undefined
-  /** The file with the app's hooks, when some run before its routes. */
-  hooks: string | undefined
+  /** The file with the app's hooks, when some run around its routes. */
+  hooks: AppHooks | undefined
   /** The app has `handleError`. */
   told: boolean
 } {
@@ -287,9 +288,10 @@ export function duoRoutes(
     else may.push({ pattern: route.pattern, file })
   }
   const report = app.options?.securityReport
+  const lists = (['before', 'after'] as const).filter((list) => app.serverHooks?.[list]?.length)
   return {
     around,
-    hooks: app.serverHooks?.before?.length ? join(config.srcDir, HOOKS) : undefined,
+    hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,
     told: app.serverHooks?.handleError !== undefined,
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,

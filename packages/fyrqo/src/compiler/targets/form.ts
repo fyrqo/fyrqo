@@ -178,6 +178,14 @@ export type Value =
   | SetCookie
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
+  /** `response.headers.set(name, value)` and its like in an `after` hook. Without a value, the header goes. */
+  | {
+      op: 'sentHeader'
+      how: 'set' | 'append' | 'delete'
+      name: string
+      value: Value | undefined
+      at: number
+    }
   | Fetch
   | Received
   /** HTML: an element with all that is in it, or a fragment. */
@@ -265,6 +273,11 @@ export type RequestPart =
   | 'id'
   /** `ctx.route.id` */
   | 'route'
+  /** What an `after` hook asks of the answer: all of it, `status`, `ok`, or a header. */
+  | 'response'
+  | 'status'
+  | 'ok'
+  | 'sent'
 
 /** `await fetch(url, { method, headers, body })`, for a target with types. */
 export interface Fetch {

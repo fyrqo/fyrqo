@@ -16,6 +16,7 @@ import {
   HALF,
   lastingIn,
   listOf,
+  NO_SERVER,
   NUMBER,
   type PageFile,
   type Pages,
@@ -70,7 +71,15 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
-import { asksFor, calledCode, givenTo, STATE, takenBy } from './duo-hooks.ts'
+import {
+  type AppHooks,
+  asksFor,
+  calledCode,
+  givenTo,
+  hasHooks,
+  STATE,
+  takenBy,
+} from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute } from './duo-routes.ts'
 import { duoFile } from './duo-types.ts'
@@ -264,8 +273,8 @@ export interface MainParts {
   readonly timeout: number
   /** The headers that `security.report` compares on pages, in an app with it. */
   readonly compared?: readonly string[] | undefined
-  /** The file with the app's hooks, when some run before its routes. */
-  readonly hooks?: string | undefined
+  /** The file with the app's hooks, and which of them run around its routes. */
+  readonly hooks?: AppHooks | undefined
   /** The app hears of errors (`handleError`), which only its JavaScript can tell it. */
   readonly told?: boolean
   /** `server.fetch`. */
@@ -292,7 +301,7 @@ export interface Behind {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 const helpers = (
-  { timeout, waiting, paged, ahead, set, behind }: MainParts,
+  { timeout, waiting, paged, ahead, set, behind, told }: MainParts,
   uses: string,
 ): string => `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
@@ -356,6 +365,15 @@ private fn thrown(route: Int, text: Text) -> Answer uses console, net {
     return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
+/// The answer of this program for what a route threw, or none where the JavaScript makes it.
+private fn failed(route: Int, reason: Text) -> Option<Answer> uses console, net {
+    // The page of an error is made by the JavaScript, which knows all of the app's.
+    if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
+    let why = thrownWith(reason).reason
+    // A cut may go through a character, and only the JavaScript has halves of one.
+    return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }
+}
+
 /// Whether a request has had its turn. False: the machine is full and too many wait.
 private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
 
@@ -413,16 +431,24 @@ type OwnRoutes = readonly (readonly {
   page?: boolean
   /** Of a page: no other part of it has a loader that has its say before a redirect. */
   alone?: boolean
+  /** Of an endpoint: it does more than answer. */
+  acts?: boolean | undefined
 }[])[]
 
 const asks = (method: string): string => (method === 'GET' ? '"GET", "HEAD"' : text(method))
 
-function isMine(own: OwnRoutes): string {
-  const routes = own.map(
-    (all, i) => `${i} { [${all.map((e) => asks(e.method)).join(', ')}].contains(method) }`,
-  )
-  const known = routes.filter((_, i) => own[i]?.length).join(' ')
-  return `private fn isMine(route: Int, method: Text) -> Bool { return match route { ${known} else { false } } }`
+/** A function that tells whether a method of a route is one of those with `is`. */
+function whetherOf(
+  name: string,
+  own: OwnRoutes,
+  is: (one: OwnRoutes[number][number]) => unknown,
+): string {
+  const known = own
+    .map((all, i) => ({ i, methods: all.filter(is).map((e) => asks(e.method)) }))
+    .filter(({ methods }) => methods.length)
+    .map(({ i, methods }) => `${i} { [${methods.join(', ')}].contains(method) }`)
+    .join(' ')
+  return `private fn ${name}(route: Int, method: Text) -> Bool { return match route { ${known} else { false } } }`
 }
 
 /** A function that tells whether a route is one of those with `is`. */
@@ -499,7 +525,7 @@ function runnersOf(
         const all = isRecord(schemas) ? schemas : {}
         const time = { timeout, lasts: lasts(endpoint.name), hooks }
         runners.push(runner(name, endpoint, all, roots, sure, uses, time))
-        return { method, name }
+        return { method, name, acts: endpoint.acts }
       })
   })
   return { own, runners }
@@ -534,7 +560,7 @@ export function serverMain(
   const { own, runners } = runnersOf(
     sorted,
     endpoints,
-    { ...parts, uses, lasts, hooks: hooks.length > 0 },
+    { ...parts, uses, lasts, hooks: hasHooks(hooks) },
     checks,
   )
   const titles = Object.entries(STATUS_TITLES).map(
@@ -567,17 +593,17 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 }
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
-${isMine(own)}
+${whetherOf('isMine', own, () => true)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
-
+${hooks.after.some(({ throws }) => throws) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
 ${calledCode({
   hooks,
-  calls: callsOf(own, hooks.length > 0),
+  calls: callsOf(own, hasHooks(hooks)),
   asks: wants,
   ids: sorted,
   uses,
-  limit: parts.timeout > 0 && hooks.some(lasts) ? `timeLimit(${parts.timeout})` : '',
+  limit: (all) => (parts.timeout > 0 && all.some(lasts) ? `timeLimit(${parts.timeout})` : ''),
 })}
 
 ${helpers(parts, uses)}
@@ -594,16 +620,7 @@ ${paged ? '    // An endpoint runs once, so who has to answer its error is known
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
         Ok(one) { match one { Some(response) { return own(request, response) } None { return inTurn(request) } } }
-        // A cut may go through a character, and only the JavaScript has halves of one.
-        Err(reason) {
-            // The page of an error is made by the JavaScript, which knows all of the app's.
-            if isPage(route) {
-                if isAlone(route) { match ledAway(reason) { Some(away) { return own(request, away) } None { } } }
-                return beside(request)
-            }
-            let why = thrownWith(reason).reason
-            return if why == ${text(HALF)}${parts.told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { beside(request) } else { own(request, thrown(route, reason)) }
-        }
+        Err(reason) { match failed(route, reason) { Some(answer) { return own(request, answer) } None { return beside(request) } } }
     }
 }
 
@@ -712,10 +729,10 @@ export async function buildDuoServer(
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
         hooks: parts.hooks
-          ? { file: parts.hooks, text: readFileSync(parts.hooks, 'utf8') }
+          ? { ...parts.hooks, text: readFileSync(parts.hooks.file, 'utf8') }
           : undefined,
       })
-    : { code: '', modules: [], endpoints: [], hooks: [], stays: [] }
+    : NO_SERVER
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })

@@ -13,7 +13,7 @@ import { deedsIn, orderOf } from './deeds.ts'
 import { draws } from './draws.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
-import { HOOK, type HookOf, hooksIn, Locals, localsCode } from './hooks.ts'
+import { HOOK, type HookList, type HookOf, hooksIn, Locals, localsCode } from './hooks.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
 import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
@@ -22,6 +22,7 @@ import {
   type Around,
   type Called,
   constantCode,
+  fieldName,
   functionCode,
   type RecordName,
   recordCode,
@@ -93,7 +94,7 @@ class App {
         islands: this.hasIslands,
         endpoints: serving.files.has(source),
         page: serving.pages.get(source.file),
-        hooks: serving.hooks.flatMap((hook) => (hook.in === source ? [hook.item] : [])),
+        hooks: serving.hooks.filter((hook) => hook.in === source),
         duo: serving.duo,
       }
       this.units.push(new Unit(source, types, pathOf, own))
@@ -221,9 +222,10 @@ class App {
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
   once({ unit, name, layouts, hook }: Wanted): void {
-    for (const of of [unit, ...(layouts ?? [])]) {
+    const { told } = this.serving?.asks ?? {}
+    if (hook === 'after') this.last(unit, name, told)
+    for (const of of hook === 'after' ? [] : [unit, ...(layouts ?? [])]) {
       const path = of.path(name)
-      const { told } = this.serving?.asks ?? {}
       if (!(layouts || hook || told || this.cuts.has(path)) || !this.acts(path)) continue
       const why = hook
         ? DUORYN.hookActs()
@@ -234,6 +236,23 @@ class App {
             : DUORYN.cutAgain()
       of.attempt(name, () => of.refuse(why, of.known.get(name)?.fn.at ?? 0))
     }
+  }
+
+  /** Refuses what an `after` hook may not do: the route has done its work, so the JavaScript can't take over any more. */
+  private last(unit: Unit, name: string, told: boolean | undefined): void {
+    const path = unit.path(name)
+    const known = unit.known.get(name)
+    if (!known) return
+    const throws = [...known.calls].some((to) => this.duo.has(to) || this.knownOf(to)?.throws)
+    const why =
+      this.acts(path) || this.asks(path)
+        ? DUORYN.hookActs()
+        : throws
+          ? DUORYN.afterThrows()
+          : told && known.throws
+            ? DUORYN.toldAgain()
+            : undefined
+    if (why) unit.attempt(name, () => unit.refuse(why, known.fn.at))
   }
 
   private placed({ file }: Source, line: number | undefined): string {
@@ -295,9 +314,9 @@ class App {
         ),
       ),
     ]
-    const hooks = (this.serving?.hooks ?? []).flatMap(({ in: source, item }): Wanted[] => {
+    const hooks = (this.serving?.hooks ?? []).flatMap(({ in: source, item, list }): Wanted[] => {
       const unit = this.unitOf(source)
-      return unit ? [{ unit, method: '', name: item.name + HOOK, hook: true }] : []
+      return unit ? [{ unit, method: '', name: item.name + HOOK[list], hook: list }] : []
     })
     for (const one of [...hooks, ...all]) this.outside(one)
     let wanted = all
@@ -357,8 +376,8 @@ interface Wanted {
   readonly name: string
   /** Of a page: its layouts, the outermost first. */
   readonly layouts?: readonly Unit[]
-  /** It is a hook, which runs before all endpoints and pages. */
-  readonly hook?: true
+  /** It is a hook, which runs before or after all endpoints and pages. */
+  readonly hook?: HookList
 }
 
 /** The files of a page: its layouts with the outermost first. */
@@ -374,6 +393,8 @@ export interface Endpoint {
   /** Its function, which takes the request and then `inputs`, each made by its `taker`. */
   readonly name: string
   readonly inputs: readonly EndpointInput[]
+  /** It changes something outside of the program. */
+  readonly acts?: boolean
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
   /** It may have islands, and some of them start with the page (`client:load`). */
@@ -396,15 +417,33 @@ export interface ServerText {
   /** The standard modules that it uses. */
   readonly modules: readonly string[]
   readonly endpoints: readonly Endpoint[]
-  /** The functions of the app's hooks, in their order. */
-  readonly hooks: readonly string[]
+  /** The functions of the app's hooks. */
+  readonly hooks: ServerHooks
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
   /** Why a hook has no form, and with it no endpoint. */
   readonly around?: readonly PortableError[]
 }
 
-const NO_SERVER: ServerText = { code: '', modules: [], endpoints: [], hooks: [], stays: [] }
+/** The functions of the hooks that run around each route, in the order of their lists. */
+export interface ServerHooks {
+  readonly before: readonly string[]
+  /** `throws`: whether it gives a `Result`. */
+  readonly after: readonly { readonly name: string; readonly throws: boolean }[]
+  /** The fields of `ctx.locals` that `after` reads, by their name in Duoryn: without one, the JavaScript answers. */
+  readonly needed: readonly string[]
+}
+
+export const NO_HOOKS: ServerHooks = { before: [], after: [], needed: [] }
+
+/** What a server has none of whose routes has a form. */
+export const NO_SERVER: ServerText = {
+  code: '',
+  modules: [],
+  endpoints: [],
+  hooks: NO_HOOKS,
+  stays: [],
+}
 
 /** One try at the text of a module. */
 class ModuleText {
@@ -480,11 +519,14 @@ class ModuleText {
     let whole = true
     // The hooks first: what they give is known when the code that reads it is written.
     const before: string[] = []
-    for (const { unit, name } of hooks) {
+    const after: { name: string; throws: boolean }[] = []
+    for (const { unit, name, hook } of hooks) {
       const known = unit.known.get(name)
       if (!known || unit.stays.has(name)) continue
       open.add(unit.path(name))
-      before.push(this.around(unit).called(unit.path(name), known.fn.at).name)
+      const called = this.around(unit).called(unit.path(name), known.fn.at)
+      if (hook === 'after') after.push({ name: called.name, throws: called.throws })
+      else before.push(called.name)
     }
     for (const { unit, method, name, layouts } of wanted) {
       const known = unit.known.get(name)
@@ -500,7 +542,8 @@ class ModuleText {
             open.add(of.path(name))
             return this.around(of).called(of.path(name), known.fn.at).name
           })
-          const of = { file: unit.source.file, method, name: own, inputs }
+          const acts = this.app.acts(unit.path(name))
+          const of = { file: unit.source.file, method, name: own, inputs, acts }
           const drawn = [unit, ...(layouts ?? [])].flatMap((from) =>
             this.app.islands(from.path(name)),
           )
@@ -514,6 +557,7 @@ class ModuleText {
     const own = this.around(this.unit)
     const modules = modulesOf(this.helpers)
     const locals = this.app.locals ? localsCode(own) : []
+    const needed = [...(this.app.locals?.needed ?? [])].map(fieldName)
     const parts = [
       ...locals,
       ...recordCode(own),
@@ -521,7 +565,7 @@ class ModuleText {
       ...takers.code,
       ...this.code,
     ]
-    return { code: `${parts.join('\n\n')}\n`, modules, endpoints, hooks: before }
+    return { code: `${parts.join('\n\n')}\n`, modules, endpoints, hooks: { before, after, needed } }
   }
 
   /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
@@ -668,8 +712,14 @@ export interface Asks {
   readonly compared?: ReadonlySet<string> | undefined
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
-  /** The app's `src/hooks.ts` with its text, when it has `before` hooks. */
-  readonly hooks?: { readonly file: string; readonly text: string } | undefined
+  /** The app's `src/hooks.ts` with its text, and which hooks it has. */
+  readonly hooks?:
+    | {
+        readonly file: string
+        readonly text: string
+        readonly lists: readonly HookList[]
+      }
+    | undefined
 }
 
 /** The pages of a server, by the absolute paths of their files. */
@@ -701,9 +751,11 @@ export async function duorynServer(
   let hooks: readonly HookOf[] = []
   try {
     if (around)
-      hooks = hooksIn(around, (refusal, at) => {
-        throw new PortableError(refusal, around.file, around.text, at)
-      })
+      hooks = (asks.hooks?.lists ?? []).flatMap((list) =>
+        hooksIn(around, list, (refusal, at) => {
+          throw new PortableError(refusal, around.file, around.text, at)
+        }),
+      )
   } catch (error) {
     if (!(error instanceof PortableError)) throw error
     return { ...NO_SERVER, around: [error] }

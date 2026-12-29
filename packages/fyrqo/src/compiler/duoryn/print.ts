@@ -17,6 +17,7 @@ import {
   typeText,
   unknownIn,
 } from '../targets/types.ts'
+import { leaving } from './after.ts'
 import type { HelperName } from './helpers.ts'
 import { goesOn, type Locals } from './hooks.ts'
 import { asMarkup } from './markup.ts'
@@ -458,6 +459,7 @@ export class Printer {
   returned(value: Value | undefined): string {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
     if (gives.is === 'passed') return goesOn(this, value).join('\n')
+    if (gives.is === 'leaving') return leaving(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
@@ -506,6 +508,8 @@ export class Printer {
 
   /** What `code` gives, which is the error of a cut through a character in its place (`HALF`). */
   cut(code: string): string {
+    // The JavaScript would do the work of the route once more.
+    if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
     this.around.cuts()
     if (this.throws || !this.gives) return this.risky(code)
     // It is written once more, as one that throws.
@@ -547,6 +551,7 @@ export function typeCode(around: Around, type: Type): string {
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
     case 'answer':
+    case 'leaving':
       return 'Answer'
     case 'received':
       return 'Received'
@@ -626,6 +631,8 @@ function functionOnce(
   const first = called.endpoint
     ? [`${p.fresh('ctx')}: Asked`, ...(around.locals ? [`${p.fresh('locals')}: Locals`] : [])]
     : []
+  const leaves = gives.is === 'leaving'
+  if (leaves) first.push(`${p.fresh('response')}: Answer`)
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER
     const code = p.fresh(nameIn(fn.body.takes, name, name))
@@ -636,11 +643,15 @@ function functionOnce(
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
   if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
-  const lines = [...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []), ...statements(p, takes)]
+  const lines = [
+    ...(leaves ? [`var ${p.fresh('answer')} = _response`] : []),
+    ...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []),
+    ...statements(p, takes),
+  ]
   if ('gives' in does) lines.push(p.returned(does.gives))
   else {
     lines.push(...statements(p, does.steps))
-    const mayEnd = missing(gives) === 'undefined' || /^(never|passed)$/.test(gives.is)
+    const mayEnd = missing(gives) === 'undefined' || /^(never|passed|leaving)$/.test(gives.is)
     if (!ends(does.steps))
       lines.push(
         mayEnd
