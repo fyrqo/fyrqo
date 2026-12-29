@@ -324,12 +324,12 @@ Small JSON on 64 connections, on a virtual machine with 4 processors for the ser
 
 | Connections with calculations | Small answers a second | Slowest 1% of them | Calculations a second |
 | --- | --- | --- | --- |
-| none | 173,000 | 10 ms | |
-| 4 | 120,000 | 10 ms | 17 |
-| 16 | 120,000 | 10 ms | 16 |
-| 64 | 109,000 | 11 ms | 17 |
+| none | 150,000 | 10 ms | |
+| 4 | 103,000 | 10 ms | 16 |
+| 16 | 101,000 | 10 ms | 16 |
+| 64 | 100,000 | 10 ms | 17 |
 
-The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program keeps [`server.reserve`](/docs/deployment#capacity) as the other servers do: while the machine is full, new requests wait and those that run go on. A request that waits holds no worker. All that wait start together every 10 milliseconds, so under full load the slowest 1% of small answers took about 10 milliseconds, measured with 64 connections on four processors. There were 23% fewer of them than with `reserve: 0`.
+The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program keeps [`server.reserve`](/docs/deployment#capacity) as the other servers do: while the machine is full, new requests wait and those that run go on. A request that waits holds no worker. All that wait start together every 10 milliseconds, so under full load the slowest 1% of small answers took about 10 milliseconds, measured with 64 connections on four processors. There were 15% fewer of them than with `reserve: 0`.
 
 **Where it runs.** On the systems with a native form in [the table above](#where-they-run), as a server or in a container. On the other systems, and on hosts such as Cloudflare, the build stops and names what works there: the TypeScript or Rust server, with your `.duo` files in the form for that place.
 
