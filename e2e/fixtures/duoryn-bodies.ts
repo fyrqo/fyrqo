@@ -113,7 +113,7 @@ export const STRANGE_BODIES: Record<string, string | Uint8Array<ArrayBuffer>> = 
   'more than 16 KB': goods(`,"more":"${'m'.repeat(20_000)}"`),
 }
 
-/** JavaScript has texts with half of a pair. Duoryn's are UTF-8, which has no form for one, so the program refuses it. */
+/** JavaScript has texts with half of a pair. Duoryn's are UTF-8, which has no form for one: the JavaScript answers. */
 export const HALVES: Record<string, string> = {
   'the first half of a pair': goods('', '"\\ud83d"'),
   'the second half of a pair': goods('', '"a\\ude00"'),
@@ -153,8 +153,11 @@ export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolea
       for (const status of [200, 400]) expect([...statuses]).toContain(status)
       for (const body of DEEP) expect((await said(duo, body, 'application/json')).status).toBe(200)
       for (const [name, body] of Object.entries(HALVES)) {
-        const { status, body: text } = await said(duo, body, 'application/json')
-        expect([status, text], name).toEqual([400, expect.stringContaining('Invalid JSON')])
+        const [is, wants] = await Promise.all(
+          [duo, alone].map((server) => said(server, body, 'application/json')),
+        )
+        expect(is, name).toEqual(wants)
+        expect(is?.status, name).toBe(200)
       }
     },
     60_000,

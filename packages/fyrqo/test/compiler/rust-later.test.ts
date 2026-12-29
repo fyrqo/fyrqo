@@ -43,6 +43,12 @@ test('a change that rendering does not make leaves it on the server', () => {
     expect([body, island(body).notes]).toEqual([body, []])
 })
 
+test('`signal.peek()` has the first value on the server, as `.value` does', () => {
+  const { code, notes } = island('return <b onClick={() => n.value++}>{n.peek()}</b>')
+  expect(notes).toEqual([])
+  expect(code).toBe(island('return <b onClick={() => n.value++}>{n.value}</b>').code)
+})
+
 describe('a function given to `ctx.defer` sees what JavaScript shows it', () => {
   const later = 'ctx.defer(async () => { await load(i) })'
   /** The Rust of a loader, or why there is none. */

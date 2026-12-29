@@ -14,10 +14,12 @@ import { dataOf, unlessError } from '#router/answers'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import type { App, AppOptions } from './app-types.ts'
+import { ANY_ROUTE } from './inventory.ts'
 import {
   collectState,
   escapeHtml,
   type IslandUse,
+  island,
   type RenderContext,
   type RenderStream,
   SWAP_SCRIPT,
@@ -45,7 +47,8 @@ function tag(name: string, attrs: Record<string, string>): string {
   return `${html}>`
 }
 
-function resourceLink(
+/** The `<link>` of a file of the build. */
+export function resourceLink(
   rel: 'stylesheet' | 'modulepreload',
   href: string,
   sri: ClientManifest['integrity'],
@@ -212,6 +215,15 @@ export function document(
 function withPolicy(build: string, rules: readonly HeaderRule[] | undefined, path: string): string {
   const key = rules ? policyKey(rules, path) : ''
   return key ? `${build}#${key}` : build
+}
+
+/** Draws the island behind a page of `route` that loads the page's custom elements, where it has some. */
+export function pageElements(
+  { islands }: Pick<App['manifest'], 'islands'>,
+  route: string | null,
+): (() => unknown) | undefined {
+  const id = `:elements:${route ?? ANY_ROUTE}`
+  return islands[id] ? () => island(id, 'Elements', () => null)({ 'client:load': true }) : undefined
 }
 
 /**

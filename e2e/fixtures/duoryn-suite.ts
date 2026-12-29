@@ -33,6 +33,9 @@ const { create, remove } = projects()
 const work = mkdtempSync(join(tmpdir(), 'duoryn-main-'))
 
 const SERVER = "import { type EndpointHandler, error, json } from 'fyrqo/server'\n"
+/** A file that is worth compressing. */
+const LONG_FILE = 'a line of a long file\n'.repeat(200)
+
 const FILES = {
   'package.json': '{"name":"shop","private":true,"type":"module"}',
   'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
@@ -128,6 +131,10 @@ export const GET: EndpointHandler = (ctx) => {
   if (way === 'error') throw error(409, 'none')
   if (way === 'broken') throw new Error('broken')
   if (way === 'type') ctx.setHeader('content-type', 'text/csv')
+  if (way === 'mine') {
+    ctx.setHeader('x-mine', ctx.cookies.get('a') ?? '')
+    return json(1)
+  }
   ctx.setHeader('cache-control', 'max-age=60')
   if (way === 'late') throw error(404, 'late')
   if (way === 'away') throw redirect('/there')
@@ -193,7 +200,7 @@ export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { bod
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
-  'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }) => request.headers.get('x-key') === 'open'
+  'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }: { request: Request }) => request.headers.get('x-key') === 'open'
 export const GET = () => json({ in: true })\n`,
   'src/routes/api/who/+server.ts': `${SERVER}export const GET = (ctx) => json({ ip: ctx.clientAddress ?? ctx.platform.clientAddress, pid: process.pid })\n`,
   'src/routes/api/cookies/+server.ts': `export const GET = () => {
@@ -264,6 +271,9 @@ export interface Behind {
   alone: 'ts' | 'rust'
   /** What such an app has more. */
   files: Record<string, string>
+  /** The pages that the program answers, and why others do not. */
+  pages: readonly string[]
+  stays: Readonly<Record<string, RegExp>>
   /** A line of the config. */
   config: string
   /** What a request gets whose JavaScript ended while it worked on it. */
@@ -396,33 +406,37 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const answers = /Duoryn answers (.*), and sends the files of the app/
         .exec(built)?.[1]
         ?.split(', ')
-      expect(answers?.sort()).toEqual([
-        'DELETE /api/text',
-        'GET /api/bill',
-        'GET /api/cut',
-        'GET /api/deep',
-        'GET /api/endless',
-        'GET /api/head',
-        'GET /api/hello',
-        'GET /api/jar',
-        'GET /api/jar/late',
-        'GET /api/jar/set',
-        'GET /api/kept',
-        'GET /api/new',
-        'GET /api/text',
-        'GET /api/users/[id]',
-        'POST /api/cut',
-        'POST /api/forever',
-        'POST /api/goods',
-        'POST /api/head',
-        'POST /api/jar/late',
-        'POST /api/jar/set',
-        'POST /api/order',
-        'POST /api/text',
-        'PUT /api/text',
-      ])
-      expect(built).toContain('/api/guarded: it exports `guard`')
-      expect(built).toContain('/: a page')
+      expect(answers?.sort()).toEqual(
+        [
+          ...server.pages.map((page) => `GET ${page}`),
+          'DELETE /api/text',
+          'GET /api/bill',
+          'GET /api/cut',
+          'GET /api/deep',
+          'GET /api/endless',
+          'GET /api/guarded',
+          'GET /api/head',
+          'GET /api/hello',
+          'GET /api/jar',
+          'GET /api/jar/late',
+          'GET /api/jar/set',
+          'GET /api/kept',
+          'GET /api/new',
+          'GET /api/text',
+          'GET /api/users/[id]',
+          'POST /api/cut',
+          'POST /api/forever',
+          'POST /api/goods',
+          'POST /api/head',
+          'POST /api/jar/late',
+          'POST /api/jar/set',
+          'POST /api/order',
+          'POST /api/text',
+          'PUT /api/text',
+        ].sort(),
+      )
+      for (const [page, why] of Object.entries(server.stays))
+        expect(built.split('\n').find((line) => line.startsWith(`  ${page}: `))).toMatch(why)
       expect(built).toMatch(/\/api\/users\/me: line \d+: /)
     })
 
@@ -527,6 +541,24 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ['/api/text', { ...post(''), method: 'PUT' }],
       ['/api/text', { ...post(''), method: 'DELETE' }],
       ['/api/text', { ...post(''), method: 'PATCH' }],
+      // Without a body, from several places.
+      ...[
+        { origin: 'https://other.example' },
+        { origin: 'null' },
+        { origin: 'https://other.example', 'sec-fetch-site': 'cross-site' },
+        { origin: 'https://other.example', 'sec-fetch-site': 'same-origin' },
+        { 'sec-fetch-site': 'cross-site' },
+        { 'sec-fetch-site': 'same-site' },
+        { 'sec-fetch-site': 'none' },
+      ].flatMap((headers): [string, RequestInit][] => [
+        ['/api/text', { method: 'POST', headers }],
+        ['/api/text', { method: 'DELETE', headers }],
+        [
+          '/api/text',
+          post('', { ...headers, 'content-type': 'application/x-www-form-urlencoded' }),
+        ],
+        ['/api/text', post('', { ...headers, ...json })],
+      ]),
       ...[
         '/a',
         '/%C3%A9 é"<☕>',
@@ -564,7 +596,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           [`/api/jar/set?way=${way}&out`, { headers: { cookie: 'seen=1' } }],
         ],
       ),
-      ...['error', 'broken', 'type', 'late', 'away', 'empty', 'cookie', 'own', 'other'].map(
+      ...['error', 'broken', 'type', 'mine', 'late', 'away', 'empty', 'cookie', 'own', 'other'].map(
         (way): [string, RequestInit] => [`/api/head?way=${way}`, { headers: { cookie: 'a=1' } }],
       ),
       ...['é', '%E2%98%95', '%0Aa', 'a%0Ab', '', '%20'].map((say): [string] => [
@@ -610,11 +642,18 @@ export const duorynSuite = (server: Behind, name: string): void =>
         expect(await ask(duo, path, init)).toEqual(await ask(alone, path, init))
       })
 
-    test('files come from the program, also while the JavaScript is away', async () => {
+    test('files and pages come from the program, also while the JavaScript is away', async () => {
       const server = await start('duoryn')
       const { pid } = await (await fetch(`${server.url}/api/who`)).json()
       process.kill(pid, 'SIGSTOP')
       try {
+        // As a browser asks: `accept` says which answers of an endpoint the JavaScript has to make.
+        const headers = { accept: 'text/html,*/*;q=0.8' }
+        for (const page of behind.pages)
+          expect(
+            (await fetch(server.url + page.replace('[name]', 'a'), { headers })).status,
+            page,
+          ).toBe(200)
         const answer = await fetch(`${server.url}/robots.txt`)
         expect(await answer.text()).toBe('User-agent: *\n')
         const date = answer.headers.get('last-modified') ?? ''
@@ -872,8 +911,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const path = join(work, 'shop.sock')
       const app = create({
         ...files,
+        'public/long.txt': LONG_FILE,
         'fyrqo.config.ts': configured(`import { defineConfig } from 'fyrqo/config'
+import { compression } from 'fyrqo/plugins'
 export default defineConfig({
+  plugins: [compression()],
   server: { trustProxy: true, listen: ['unix:${path}'], static: { etag: true }, limits: { requestTimeout: 1000 } },
   headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
 })\n`),
@@ -957,6 +999,19 @@ export default defineConfig({
             // Its first part is there in time. What follows may take longer than `requestTimeout`.
             await get('/api/parts?slow'),
           ])
+          for (const coding of ['br', 'gzip', 'br']) {
+            const init = { unix: path, headers: { 'accept-encoding': coding } }
+            const long = await fetch('http://localhost/long.txt', init)
+            expect(long.headers.get('content-encoding')).toBe(coding)
+            expect(await long.text()).toBe(LONG_FILE)
+          }
+          // The server behind the program makes the copies, and the program finds them.
+          const copies = (): string[] =>
+            readdirSync(work, { recursive: true, encoding: 'utf8' }).filter((name) =>
+              /copies\/!long\.txt\.[a-z\d]+-[a-z\d]{8}\.(?:br|gzip)$/.test(name),
+            )
+          if (runtime === 'duoryn')
+            await until(async () => copies().length >= 2, 'the copies of the file are there')
           child.kill(signal)
           await ended(child)
         }

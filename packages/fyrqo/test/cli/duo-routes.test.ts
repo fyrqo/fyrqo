@@ -1,8 +1,18 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import {
+  COMPRESS_MIN_BYTES,
+  COMPRESSIBLE,
+  CSP_NONCE_SOURCE,
+  SESSION_COOKIE,
+  SESSION_MAX_AGE,
+} from '#config/defaults'
+import type { HeaderRule } from '#config/headers'
 import type { RouteDef } from '#router'
+import { pathRules, type Rules } from '#router/rules'
 import { checkAdapter, loadConfig } from '../../src/cli/config.ts'
 import { checkDuorynServer } from '../../src/cli/duo-build.ts'
 import { type BuiltRoutes, duoRoutes } from '../../src/cli/duo-routes.ts'
+import type { SetHeaders } from '../../src/cli/duo-rules.ts'
 import { duoryn } from '../../src/cli/languages/duoryn.ts'
 import { leads } from '../../src/cli/languages/matrix.ts'
 import { projects } from './fixtures/app.ts'
@@ -24,7 +34,14 @@ async function said(app: Partial<BuiltRoutes> = {}, files: Record<string, string
   const root = create({ 'src/routes/a/+server.ts': '', ...files })
   const config = await loadConfig(root, 'production')
   const { may, ...rest } = duoRoutes(config, { routes: [route('a')], ...app })
-  return { ...rest, may: may.map(({ pattern }) => pattern) }
+  return {
+    ...rest,
+    may: may.map(({ pattern }) => pattern),
+    rules: may.map(({ rules }) => rules),
+    asked: may.map(({ asked = [] }) =>
+      asked.map(({ file, lists }) => [file.split('/routes/')[1], lists]),
+    ),
+  }
 }
 
 describe('the routes that a server in Duoryn may answer', () => {
@@ -33,54 +50,222 @@ describe('the routes that a server in Duoryn may answer', () => {
       around: [],
       may: ['/a'],
       stays: [],
-      headers: [],
+      rules: [new Map([['GET', { set: [] }]])],
       files: true,
+      made: true,
+      islands: undefined,
+      compared: undefined,
+      hooks: undefined,
+      told: false,
+      begins: false,
+      session: undefined,
+      tags: false,
+      packs: undefined,
+      profiled: false,
+      versions: undefined,
+      asked: [[]],
     })
+  })
+
+  test('sessions in their cookies, with the defaults, and none with a store', async () => {
+    const cookies = await said({ options: { session: { idle: 60 } } })
+    expect(cookies).toMatchObject({
+      around: [],
+      may: ['/a'],
+      session: { idle: 60, maxAge: SESSION_MAX_AGE, cookie: SESSION_COOKIE },
+    })
+    const stored = await said({ options: { session: { store: 'kv' } } })
+    expect(stored).toMatchObject({ around: ['`session.store`'], may: [] })
   })
 
   test('none when something of the app runs around every request', async () => {
     const hooks = await said({}, { 'src/hooks.ts': '' })
     expect(hooks.around).toEqual(['`hooks.ts`'])
     expect(hooks.may).toEqual([])
-    const options = await said({ options: { etag: true, lang: 'de', prerender: false } })
-    expect(options.around).toEqual(['`etag`'])
+    const options = await said({
+      options: { trailingSlash: 'ignore', lang: 'de', prerender: false },
+    })
+    expect(options.around).toEqual(['`trailingSlash`'])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
-    const server = await said({ serveOptions: { port: 1, compression: true, reserve: 0.2 } })
-    expect(server.around).toEqual(['`server.compression`'])
+    const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })
+    expect(server.around).toEqual(['`server.logs`'])
     expect(server.files).toBe(false)
   })
 
-  test('headers that every answer has are no reason, others are', async () => {
-    const all = [{ path: '/*', set: { 'X-A': '1' } }]
-    expect((await said({ options: { headers: all } })).headers).toEqual([['x-a', '1']])
-    const removed = [...all, { path: '/', remove: ['x-a'] }]
-    expect((await said({ options: { headers: removed } })).headers).toEqual([['x-a', null]])
-    for (const rule of [
-      { path: '/a', set: { 'x-a': '1' } },
-      { path: '/*', set: { 'cache-control': 'no-store' } },
+  test('tags, compression and profiles, but for settings that only the JavaScript can follow', async () => {
+    const all = { compression: true, profile: true, fetch: { responseBytes: 9 } }
+    expect(await said({ options: { etag: true }, serveOptions: all })).toMatchObject({
+      around: [],
+      tags: true,
+      profiled: true,
+      packs: { least: COMPRESS_MIN_BYTES, types: COMPRESSIBLE },
+      files: true,
+    })
+    const off = await said({ serveOptions: { compression: { enabled: false }, profile: false } })
+    expect(off).toMatchObject({ around: [], packs: undefined, profiled: false })
+    const own = { minBytes: 9, types: '^text/', gzipLevel: { static: 5 }, cacheEntries: 3 }
+    expect((await said({ serveOptions: { compression: own } })).packs).toEqual({
+      least: 9,
+      types: '^text/',
+    })
+    for (const [name, options] of Object.entries({
+      'compression.encodings': { compression: { encodings: ['gzip'] } },
+      'compression.types': { compression: { types: /^text/i } },
+      'compression.brotliQuality.dynamic': { compression: { brotliQuality: { dynamic: 1 } } },
+      'profile.slow': { profile: { slow: 100 } },
+    }))
+      expect((await said({ serveOptions: options })).around).toEqual([`\`server.${name}\``])
+  })
+
+  test('an endpoint answers by `api.version`, but not where a rule names its other address', async () => {
+    const routes = ['a', 'v2/a', 'v2/b', 'b'].map((id) => route(`api/${id}`))
+    const files = Object.fromEntries(routes.map(({ id }) => [`src/routes/${id}/+server.ts`, '']))
+    const version = { header: 'Api-Version', prefix: '/api', segment: 'v{version}' }
+    const rules = pathRules({ '/api/b': { cache: 'no-store' } })
+    const { around, versions } = await said({ routes, options: { api: { version }, rules } }, files)
+    expect(around).toEqual([])
+    expect(versions).toEqual({ rule: version, own: new Set(['/api/v2/a']) })
+  })
+
+  test('a route has the header rules that hold for all of its addresses', async () => {
+    const files = { 'src/routes/b/[id]/+server.ts': '', 'src/routes/b/new/+server.ts': '' }
+    const routes = [
+      route('a'),
+      route('b/[id]', { pattern: '/b/[id]' }),
+      route('b/new', { pattern: '/b/new' }),
+    ]
+    const setsOf = async (...headers: HeaderRule[]) => {
+      const { around, rules, stays } = await said({ routes, options: { headers } }, files)
+      expect(around).toEqual([])
+      return {
+        sets: rules.map((all) => all?.get('GET')?.set),
+        why: stays.map(({ pattern, why }) => `${pattern}: ${why}`),
+      }
+    }
+    const all = { path: '/*', set: { 'X-A': '1' } }
+    const one: SetHeaders = [['x-a', '1']]
+    expect(await setsOf(all)).toEqual({ sets: [one, one, one], why: [] })
+    expect((await setsOf(all, { path: '/', remove: ['x-a'] })).sets[0]).toEqual([['x-a', null]])
+    // The last rule that names a header has the say.
+    const under = { path: '/b/*', set: { 'x-a': '2', 'X-B': 'b' } }
+    const two: SetHeaders = [
+      ['x-a', '2'],
+      ['x-b', 'b'],
+    ]
+    expect((await setsOf(all, under)).sets).toEqual([one, two, two])
+    expect((await setsOf(under, all)).sets[1]).toEqual([
+      ['x-a', '1'],
+      ['x-b', 'b'],
     ])
-      expect((await said({ options: { headers: [rule] } })).around).toEqual(['`headers`'])
+    expect(await setsOf({ path: '/b/new', set: { 'x-a': '3' } })).toEqual({
+      sets: [[], [['x-a', '3']]],
+      why: ['/b/[id]: the rule for `/b/new` holds for some of its addresses only'],
+    })
+    // What an answer has of its own depends on the answer.
+    expect(await setsOf({ path: '/a', set: { 'cache-control': 'no-store' } })).toEqual({
+      sets: [[], []],
+      why: ['/a: a header rule for `cache-control`'],
+    })
+    const policy = { 'content-security-policy': `script-src ${CSP_NONCE_SOURCE}` }
+    expect((await setsOf({ path: '/a', set: policy })).why).toEqual([
+      '/a: its answers have a nonce (`security.cspNonce`)',
+    ])
+  })
+
+  test('rules of the config, the route and its methods, the most specific last', async () => {
+    const files = { 'src/routes/b/[id]/+server.ts': '' }
+    const cors = { origins: ['https://a.example'] }
+    const post = Object.assign(() => answer(), {
+      openapi: { rules: { bodyLimit: 5, cors: false } },
+    })
+    const layouts = [{ default: () => null, rules: { headers: { 'x-l': 'layout' } } }]
+    const endpoint = { GET: answer, POST: post, cache: 'public' }
+    const one = { ...route('b/[id]', { pattern: '/b/[id]', layouts, endpoint }) }
+    const rulesAt = async (path: string, rule: Rules) => {
+      const [first] = pathRules({ [path]: rule })
+      const options = { cors, rules: first ? [first] : [] }
+      const { around, rules, stays } = await said({ routes: [one], options }, files)
+      expect(around).toEqual([])
+      return stays[0]?.why ?? Object.fromEntries(rules[0] ?? [])
+    }
+    const set: SetHeaders = [['x-l', 'layout']]
+    expect(await rulesAt('/b/**', { bodyLimit: 9 })).toEqual({
+      GET: { set, cors, cache: 'public', bodyLimit: 9 },
+      POST: { set, cors: undefined, cache: 'public', bodyLimit: 5 },
+    })
+    expect(await rulesAt('/b/one', { bodyLimit: 9 })).toBe(
+      'the rule for `/b/one` holds for some of its addresses only',
+    )
+    expect(await rulesAt('/c', { timeout: 5 })).toHaveProperty('GET')
+    for (const [name, rule] of [
+      ['timeout', { timeout: 5 }],
+      ['rateLimit', { rateLimit: { limit: 1, window: 1 } }],
+      ['revalidate', { revalidate: 5 }],
+    ] as const)
+      expect(await rulesAt('/**', rule)).toBe(`a rule for \`${name}\``)
+    expect(await rulesAt('/**', { headers: { a: 'b' } })).toHaveProperty('GET')
+  })
+
+  test('`security.report` is no reason, and the compiler learns which headers it compares', async () => {
+    const headers = [{ path: '/*', set: { 'X-Frame-Options': 'DENY' }, remove: ['Server'] }]
+    const securityReport = { inventory: { version: 1, build: 'a', scripts: {}, headers } }
+    const { around, compared } = await said({ options: { securityReport } })
+    expect(around).toEqual([])
+    expect(compared).toEqual(['x-frame-options', 'server'])
   })
 
   test('a route that needs more than its own code stays JavaScript, with the reason', async () => {
-    const guarded = { default: () => null, guard: () => true }
+    const shown = { default: () => null }
+    const page = (id: string, more: Partial<RouteDef> = {}): RouteDef => {
+      const { endpoint: _none, ...rest } = route(id, { page: shown, ...more })
+      return rest
+    }
+    const timed = { default: () => null, search: {} }
     const limited = Object.assign(() => answer(), {
       openapi: { summary: 'A', rateLimit: { max: 1 } },
     })
     const routes = [
-      route('a', { layouts: [guarded] }),
-      route('b', { page: { default: () => null } }),
+      route('a', { layouts: [timed] }),
+      route('b', { page: shown }),
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
+      page('f', { page: { ...shown, ssr: false } }),
+      page('g', { page: { ...shown, search: {} } }),
+      page('h', { layouts: [timed] }),
+      page('i', { loading: shown }),
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/b', why: 'a page' },
+      { pattern: '/b', why: 'a page and an endpoint at one address' },
       { pattern: '/c', why: 'it has no `+server.ts`' },
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
+      { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
+      { pattern: '/g', why: 'it exports `search`' },
+      { pattern: '/h', why: 'a layout above it does more than wrap pages' },
+      { pattern: '/i', why: 'a page with a `+loading` page' },
+    ])
+  })
+
+  test('the files on the way to a route that have a guard or hooks, the outermost first', async () => {
+    const hook = (): undefined => undefined
+    const layouts = [
+      { default: () => null, before: [hook], guard: hook },
+      { default: () => null, before: [] },
+      { default: () => null, after: [hook] },
+    ]
+    const layoutIds = ['+layout', 'a/+layout', 'a/b/+layout']
+    const files = { 'src/routes/+layout.tsx': '', 'src/routes/a/b/c/+server.ts': '' }
+    const endpoint = { GET: answer, guard: hook }
+    const routes = [route('a/b/c', { layouts, layoutIds, endpoint })]
+    expect((await said({ routes }, files)).asked).toEqual([
+      [
+        ['+layout.tsx', ['guard', 'before']],
+        ['a/b/+layout.ts', ['after']],
+        ['a/b/c/+server.ts', ['guard']],
+      ],
     ])
   })
 })

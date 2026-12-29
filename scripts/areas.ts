@@ -63,6 +63,8 @@ export const AREAS = {
     // What the server and the jobs do once for several requests.
     'shared-run': 'shared-run.ts',
     'standard-schema': 'standard-schema.ts',
+    // Patterns of raw text in HTML, for the servers alone: a browser's bundle takes in all of `text`.
+    'raw-text': 'raw-text.ts',
     text: 'text.ts',
     // Timers of any length, for the server and the jobs.
     timer: 'timer.ts',

@@ -1,34 +1,56 @@
 // The app's files, which this server sends itself. What there is, and with which headers, says a table that the process
-// beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request.
+// beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request. Small files are in
+// the memory from the start, which all workers share: then that look is all that a request asks of the disk.
 use http
 use web
 
 /// What some files are sent with.
 private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, dated: Bool, ranges: Bool }
 
-/// A file as it was at the start: what `fileInfo` said, and what follows from that.
-private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: Text }
+/// A file changed so many milliseconds ago may change again without another time on it.
+private const DUORYN_FILE_SETTLED = 3000
 
-record FileTable { sets: List<Sent>, files: Map<Text, Seen> }
+/// A file as it was at the start: what `fileInfo` said, what follows from that, and its bytes when they were kept.
+private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: Text, kept: Bytes }
+
+/// `root`: the folder of the files. `copies`: that of the compressed ones, which the process beside this one makes.
+record FileTable { sets: List<Sent>, files: Map<Text, Seen>, root: Text, copies: Text }
 
 private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, dated: false, ranges: false } }
 
 /// A date before 1970 has no form here, and such a file is never sent (`sentFile`).
-private fn seen(set: Int, place: Text, info: List<Int>) -> Seen {
-    return Seen { set: set, place: place, info: info, date: httpDate(max(info[1], 0) / 1000), tag: "\"" + base36(info[0]) + "-" + base36(info[1]) + "\"" }
+private fn seen(set: Int, place: Text, info: List<Int>, kept: Bytes) -> Seen {
+    return Seen { set: set, place: place, info: info, date: httpDate(max(info[1], 0) / 1000), tag: "\"" + base36(info[0]) + "-" + base36(info[1]) + "\"", kept: kept }
 }
 
-/// Reads the table: lines with headers, then the names of the files that have them, and so on.
-fn fileTable(root: Text, path: Text) -> FileTable uses files {
-    var table = FileTable { sets: emptyList<Sent>(), files: emptyMap<Text, Seen>() }
+/// The bytes of a file that has been the same for a while, or none.
+private fn settled(place: Text, info: List<Int>) -> Bytes uses clock, files {
+    if info[2] != 0 || unixMillis() - info[1] < DUORYN_FILE_SETTLED { return bytes(0) }
+    let data = readFile(place, info[0]).getOr(bytes(0))
+    return if data.len == info[0] && fileInfo(place).getOr([]) == info { data } else { bytes(0) }
+}
+
+/// Reads the table: lines with headers, then the names of the files that have them, and so on. Files of up to `each`
+/// bytes are kept, as long as all of them have no more than `most`. `made`: whether what the build has made of routes is
+/// the same for each request.
+fn fileTable(root: Text, path: Text, copies: Text, each: Int, most: Int, made: Bool) -> FileTable uses clock, files {
+    var table = FileTable { sets: emptyList<Sent>(), files: emptyMap<Text, Seen>(), root: root, copies: copies }
     if root == "" { return table }
     var one = nothing()
     var named = true
+    var left = most
     for line in readText(path).getOr("").split("\n") {
         if line == "" { continue }
-        if line.startsWith("/") {
+        if line.startsWith("/") || line.startsWith(">") {
             if !named { table.sets.push(one) named = true }
-            table.files[line] = seen(table.sets.len - 1, root + line, fileInfo(root + line).getOr([0, 0, 1]))
+            let route = line.startsWith(">")
+            if route && !made { continue }
+            let space = line.indexOf(" ")
+            let name = if route { line.slice(space + 1) } else { line }
+            let info = fileInfo(root + name).getOr([0, 0, 1])
+            let kept = if info[0] <= min(each, left) { settled(root + name, info) } else { bytes(0) }
+            left -= kept.len
+            table.files[if route { line.slice(1, space) } else { line }] = seen(table.sets.len - 1, root + name, info, kept)
             continue
         }
         if named { one = nothing() named = false }
@@ -48,7 +70,7 @@ fn fileTable(root: Text, path: Text) -> FileTable uses files {
     return table
 }
 
-private fn base36(number: Int) -> Text {
+fn base36(number: Int) -> Text {
     if number == 0 { return "0" }
     let signs = "0123456789abcdefghijklmnopqrstuvwxyz"
     var out = ""
@@ -60,10 +82,29 @@ private fn base36(number: Int) -> Text {
     return out
 }
 
+/// The type of the file at this address.
+fn typeOf(table: FileTable, path: Text) -> Text { return match table.files.get(path) { Some(file) { table.sets[file.set].kind } None { "" } } }
+
+/// How long it was at the start.
+fn sizeOf(table: FileTable, path: Text) -> Int { return match table.files.get(path) { Some(file) { file.info[0] } None { 0 } } }
+
 private fn withoutWeak(tag: Text) -> Text { return if tag.startsWith("W/") { tag.slice(2) } else { tag } }
 
-/// The answer with the file at this address, or none where the JavaScript has to look.
-fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> uses files, net {
+/// Whether one of the tags in `known` is `tag`, which is written without its `W/`.
+fn isKnown(known: Text, tag: Text) -> Bool { return known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == tag) }
+
+/// The compressed copy of this version of a file, once there is one.
+private fn copyOf(table: FileTable, file: Seen, coding: Text) -> Option<Bytes> uses files {
+    let place = file.place.slice(table.root.len)
+    // Its copy would have the name of the one of a file in a folder.
+    if place.contains("!") { return None }
+    let name = place.replace("/", "!")
+    return match fileBytes(table.copies + "/" + name + "." + file.tag.slice(1, file.tag.len - 1) + "." + coding) { Ok(copy) { Some(copy) } Err(_none) { None } }
+}
+
+/// The answer with the file at this address, or none where the JavaScript has to look. `coding`: what the visitor takes
+/// the file in, or "" for the file as it is.
+fn sentFile(table: FileTable, request: Request, path: Text, coding: Text) -> Option<Response> uses files, net {
     if request.method != "GET" && request.method != "HEAD" { return None }
     let before = match table.files.get(path) { Some(file) { file } None { return None } }
     let sent = table.sets[before.set]
@@ -71,30 +112,24 @@ fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> 
     // Without a tag of its own the server looks at the date alone. One that no answer had is for JavaScript to read.
     let since = if known == "" || !sent.tag { requestHeader("if-modified-since") } else { "" }
     if requestHeader("range") != "" || (since != "" && !sent.dated) { return None }
-    match fileBytes(before.place) {
-        Ok(first) {
-            var data = first
-            var file = before
-            // The date and the tag are of these bytes only when the file is the same before and after it is opened.
-            let info = fileInfo(file.place).getOr([0, 0, 1])
-            if info != file.info {
-                data = fileBytes(file.place).getOr(bytes(0))
-                if fileInfo(file.place).getOr([]) != info { return None }
-                file = seen(file.set, file.place, info)
-            }
-            if info[2] != 0 || info[1] < 0 || data.len != info[0] { return None }
+    let still = before.kept.len > 0 && fileInfo(before.place).getOr([]) == before.info
+    match if still || coding != "" { Ok(before.kept) } else { fileBytes(before.place) } {
+        Ok(data) {
+            // What was opened says itself how long and how old it is, also when another file has its name by now. An empty
+            // one can't.
+            let info = if still { before.info } else { if coding != "" { fileInfo(before.place).getOr([0, 0, 1]) } else { fileInfo(data).getOr(fileInfo(before.place).getOr([0, 0, 1])) } }
+            let file = if info == before.info { before } else { seen(before.set, before.place, info, bytes(0)) }
+            if info[2] != 0 || info[1] < 0 || (coding == "" && data.len != info[0]) { return None }
             if since != "" && since != file.date { return None }
+            let has = since != "" || (sent.tag && isKnown(known, file.tag))
+            var body = data
+            if coding != "" && !has { match copyOf(table, file, coding) { Some(copy) { body = copy } None { return None } } }
             for i in 0..sent.names.len { responseHeader(sent.names[i], sent.values[i]) }
             if sent.dated { responseHeader("last-modified", file.date) }
-            if sent.tag {
-                responseHeader("etag", "W/" + file.tag)
-                if known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == file.tag) {
-                    return Some(Response { status: 304, contentType: sent.kind, body: "" })
-                }
-            }
-            if since != "" { return Some(Response { status: 304, contentType: sent.kind, body: "" }) }
+            if sent.tag { responseHeader("etag", "W/" + file.tag) }
+            if has { return Some(Response { status: 304, contentType: sent.kind, body: "" }) }
             if sent.ranges { responseHeader("accept-ranges", "bytes") }
-            return Some(Response { status: 200, contentType: sent.kind, body: data })
+            return Some(Response { status: 200, contentType: sent.kind, body: body })
         }
         Err(_reason) { return None }
     }

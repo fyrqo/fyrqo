@@ -806,6 +806,7 @@ These can't be changed, and this is why.
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
 | `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SESSION_SECRET_LENGTH` | `32` | A shorter one could be guessed. It is what the docs of SESSION_SECRET ask for. |
 | `SESSION_OWNER_PREFIX` | `"fyrqo:session-owner:"` | Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys. |
 | `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
 | `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |
@@ -935,7 +936,13 @@ These can't be changed, and this is why.
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_BEGUN` | `"begun"` | a file that the server and its program know, and nobody else sees |
+| `DUORYN_COPIES` | `"copies"` | a folder that the server and its program know, and nobody else sees |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
+| `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
+| `DUORYN_FILES_PART` | `64` | Bounds memory only. The files that do not fit are sent from the disk. |
+| `DUORYN_FILES_KEPT_ENV` | `"FYRQO_FILES_KEPT"` | As `DUORYN_BEHIND`. |
+| `DUORYN_FILE_SETTLED` | `3000` | Decides only what is kept: a file as new as this is sent from the disk. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `65536` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `1073741824` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |

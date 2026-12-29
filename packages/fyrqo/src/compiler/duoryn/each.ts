@@ -1,6 +1,6 @@
 /** The methods of a list that call a function for each item, in Duoryn. */
 
-import type { Step } from '../targets/form.ts'
+import type { Step, Value } from '../targets/form.ts'
 import { FLAG, listOf, maybe, missing, type Type } from '../targets/types.ts'
 import { itemsOf, originOf } from './origin.ts'
 import type { Code, Loop, Printer } from './print.ts'
@@ -36,11 +36,8 @@ interface Callback {
 /** `on.map((item) => …)` and the like. */
 export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Code {
   const { way, on, helpers, takes, gives, start, at } = value
-  const list = there(p, p.value(on.value))
-  p.here = at
+  const list = listed(p, p.value(on.value), way, at)
   const { type } = list
-  if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
-  if (type.is !== 'list') return p.refuse(DUORYN.method(way))
   const first = start && p.value(start, paramType(p, takes, helpers.total ?? ''))
   const total = first && {
     name: p.fresh(nameIn(takes, helpers.total ?? '', 'total')),
@@ -48,12 +45,7 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
   }
   const loop: Loop = {}
   const written = (): Callback => {
-    const [item, index] = [
-      p.fresh(nameIn(takes, helpers.item, 'item')),
-      p.fresh(nameIn(takes, helpers.index, 'at')),
-    ]
-    p.hold(helpers.item, { code: item, type: type.of, ...originOf(list) })
-    p.hold(helpers.index, wholeNumber(index))
+    const { item, index } = itemNames(p, takes, helpers, list)
     if (total && helpers.total)
       p.hold(helpers.total, p.variable(helpers.total, total.name, total.type))
     const before = p.leaves
@@ -160,23 +152,80 @@ function long(p: Printer, way: string, callback: Callback): Code {
 }
 
 /** Runs `body` for each item after `starts`, and gives `out`. */
-function run(
+const run = (
   p: Printer,
-  { list, item, index, takes, loop }: Callback,
+  callback: Turns,
   starts: readonly string[],
   body: readonly string[],
   out: string,
-): string {
+): string => p.block(turns(p, callback, starts, body), out)
+
+type Turns = Pick<Callback, 'list' | 'item' | 'index' | 'takes' | 'loop'>
+
+/** The loop. `none`: what runs in its place for a list without items. */
+function turns(
+  p: Printer,
+  { list, item, index, takes, loop }: Turns,
+  starts: readonly string[],
+  body: readonly string[],
+  none: readonly string[] = [],
+): string[] {
   const all = p.fresh('list')
   const counts = index ? [`${index} += 1`] : []
-  return p.block(
-    [
-      `let ${all} = ${list.code}`,
-      ...starts,
-      ...(index ? [`var ${index} = 0`] : []),
-      `for ${item} in ${all} ${braces([...takes, ...body, ...counts])}`,
-      ...passed(loop),
-    ],
-    out,
+  return [
+    `let ${all} = ${list.code}`,
+    ...starts,
+    ...(index ? [`var ${index} = 0`] : []),
+    `for ${item} in ${all} ${braces([...takes, ...body, ...counts])}`,
+    ...(none.length ? [`if ${all}.len == 0 ${braces(none)}`] : []),
+    ...passed(loop),
+  ]
+}
+
+/** `list.map((item) => <li>{item}</li>)` in a page: `write` adds each row to it, and `none` stands for an empty list. */
+export function rowsWritten(
+  p: Printer,
+  { on, helpers, takes, gives, at }: Of<'each'>,
+  write: (gives: Value) => string[],
+  none: readonly string[] = [],
+): string[] {
+  const list = listed(p, p.value(on.value), 'map', at)
+  const loop: Loop = {}
+  return p.scoped(() =>
+    p.within(loop, () => {
+      const { item, index } = itemNames(p, takes, helpers, list)
+      const before = statements(p, takes)
+      const body = write(gives)
+      const counted = p.read.has(helpers.index) ? index : undefined
+      return turns(p, { list, item, index: counted, takes: before, loop }, [], body, none)
+    }),
   )
+}
+
+/** The value as a list, which no other kind of value is taken for. */
+function listed(p: Printer, code: Code, way: string, at: number): Code & { type: ListType } {
+  const list = there(p, code)
+  p.here = at
+  const { type } = list
+  if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
+  if (type.is !== 'list') return p.refuse(DUORYN.method(way))
+  return { ...list, type }
+}
+
+type ListType = Extract<Type, { is: 'list' }>
+
+/** Variables for the item and its position, which the callback's parameters are taken from. */
+function itemNames(
+  p: Printer,
+  takes: readonly Step[],
+  helpers: Of<'each'>['helpers'],
+  list: Code & { type: ListType },
+): { item: string; index: string } {
+  const [item, index] = [
+    p.fresh(nameIn(takes, helpers.item, 'item')),
+    p.fresh(nameIn(takes, helpers.index, 'at')),
+  ]
+  p.hold(helpers.item, { code: item, type: list.type.of, ...originOf(list) })
+  p.hold(helpers.index, wholeNumber(index))
+  return { item, index }
 }

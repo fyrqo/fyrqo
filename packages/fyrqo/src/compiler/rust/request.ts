@@ -3,43 +3,140 @@
 import { serializeCookie } from '#config/http'
 import type { CookieOptions } from '#router'
 import { unwrapTs } from '../ast.ts'
-import type { Answer, RequestPart, Value } from '../targets/form.ts'
+import type { Answer, RequestPart, Step, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
-function behindContext(node: Node, scope: Scope): string | undefined {
+export function behindContext(node: Node, scope: Scope): string | undefined {
   const path: string[] = []
   let e = unwrapTs(node)
   while (e.type === 'MemberExpression' && !e.computed) {
     path.unshift(e.property.name)
     e = unwrapTs(e.object)
   }
-  return e.type === 'Identifier' && scope.get(e.name)?.kind === 'ctx' ? path.join('.') : undefined
+  const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+  if (b?.kind === 'field') path.unshift(b.name)
+  return b?.kind === 'ctx' || b?.kind === 'field' ? path.join('.') : undefined
 }
+
+/** The parts of the context that are no values for a target with types: a name for one stands for its path. */
+const HOLDERS: ReadonlySet<string> = new Set([
+  'cookies',
+  'locals',
+  'params',
+  'platform',
+  'platform.env',
+  'request',
+  'request.headers',
+  // The answer, which only an `after` hook has.
+  'response',
+  'response.headers',
+  'route',
+  'session',
+  'url',
+  'url.searchParams',
+])
+
+/**
+ * Binds the names of `pat` to what stands at `path` behind the context: `{ id }` of `ctx.params`, `{ url: { pathname } }`
+ * of the context itself, or one name for all of it. `undefined` for a `path` that is a value like any other.
+ */
+export function bindBehind(
+  em: AnswerEmitter & {
+    bind(pat: Node, value: Value, scope: Scope): Step[]
+  },
+  pat: Node,
+  path: string,
+  scope: Scope,
+): Step[] | undefined {
+  if (path !== '' && !HOLDERS.has(path)) return undefined
+  if (pat.type === 'Identifier') {
+    scope.set(pat.name, path ? { kind: 'field', name: path } : { kind: 'ctx', variable: 'ctx' })
+    return []
+  }
+  if (pat.type !== 'ObjectPattern') return em.fail(pat, CONTEXT.nameMembers())
+  const properties: Node[] = pat.properties
+  return properties.flatMap((prop) => {
+    const key: unknown = prop.computed ? undefined : (prop.key?.name ?? prop.key?.value)
+    if (typeof key !== 'string') return em.fail(prop, CONTEXT.nameMembers())
+    const to: Node = prop.value
+    const inner = path ? `${path}.${key}` : key
+    const bound = bindBehind(em, to, inner, scope)
+    if (bound) return bound
+    // Whatever else the context has is told where it is used.
+    if (path === '' && to.type === 'Identifier') {
+      scope.set(to.name, { kind: 'field', name: key })
+      return []
+    }
+    const at = { start: to.start, end: to.end }
+    const object = { type: 'Identifier', name: '\0ctx', ...at }
+    // One with a value of its own for what is missing: TypeScript says at its name what it is after that.
+    const property = {
+      ...at,
+      type: 'Identifier',
+      name: inner,
+      start: to.type === 'Identifier' ? to.start : -1,
+    }
+    const member = { type: 'MemberExpression', object, property, computed: false, ...at }
+    return em.bind(to, em.value(member, scope), scope)
+  })
+}
+
+export const CONTEXT_PART = refused(
+  'other parts of `ctx`',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { path: string }) => json(ctx.path)",
+  ),
+  (name: string) => `\`${name}\` has no Duoryn form yet.`,
+)
 
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.pathname', 'path'],
+  ['url.search', 'search'],
+  ['url.href', 'href'],
+  ['url.origin', 'origin'],
+  ['url.protocol', 'protocol'],
+  ['url.host', 'host'],
+  ['url.hostname', 'hostname'],
+  ['url.port', 'port'],
   ['request.method', 'method'],
+  ['requestId', 'id'],
+  ['route.id', 'route'],
+  ['session.id', 'sessionId'],
+  ['session.isNew', 'sessionNew'],
+  ['response', 'response'],
+  ['response.status', 'status'],
+  ['response.ok', 'ok'],
 ])
 
-/** `ctx.params.id`, `ctx.url.pathname` and `ctx.request.method`. */
-export function requestPart(e: Node, scope: Scope): Value | undefined {
+const PARTS: ReadonlyMap<string, RequestPart> = new Map([
+  ['params', 'param'],
+  ['platform.env', 'env'],
+  ['locals', 'local'],
+])
+
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the only language of the app. */
+export function requestPart(e: Node, scope: Scope, lang?: string): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined
+  if (path === 'locale' && lang !== undefined) return { op: 'text', value: lang }
   const part = WHOLE.get(path)
-  const at = e.property.start
+  const at = e.type === 'MemberExpression' ? e.property.start : e.start
   if (part) return { op: 'request', part, name: '', at }
-  const param = /^params\.(\w+)$/.exec(path)?.[1]
-  return param ? { op: 'request', part: 'param', name: param, at } : undefined
+  const [, of = '', name] = /^(params|platform\.env|locals)\.([\w$]+)$/.exec(path) ?? []
+  const named = PARTS.get(of)
+  return named && name ? { op: 'request', part: named, name, at } : undefined
 }
 
 const NAMED: ReadonlyMap<string, RequestPart> = new Map([
   ['url.searchParams.get', 'query'],
   ['request.headers.get', 'header'],
   ['cookies.get', 'cookie'],
+  ['response.headers.get', 'sent'],
+  ['session.get', 'session'],
 ])
 
 /** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`, and `has` in the place of `get`. */
@@ -47,10 +144,14 @@ export function requestCall(e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope) ?? ''
   const part = NAMED.get(path.replace(/\.has$/, '.get'))
   const [name, more] = e.arguments
+  if (path === 'session.authAge' && !name)
+    return { op: 'request', part: 'sessionAge', name: '', at: e.start }
   if (!part || more || name?.type !== 'Literal' || typeof name.value !== 'string') return undefined
   const value: Value = { op: 'request', part, name: name.value, at: e.start }
   if (!path.endsWith('.has')) return value
   if (part === 'cookie') return undefined
+  // One that is there may be `null`.
+  if (part === 'session') return { ...value, part: 'sessionHas' }
   return { op: 'compare', operator: '!==', left: value, right: { op: 'null' }, at: e.start }
 }
 
@@ -70,9 +171,18 @@ export const SET_COOKIE = refused(
     "Write the name and the options where the cookie is set, as texts, `true` and `false`: `cookies.set('theme', theme, { path: '/', maxAge: 3600 })`. Only the value and `maxAge` may be worked out, and `expires` has no form here.",
 )
 
+/** What changes the session. */
+export const SET_SESSION = refused(
+  'changing the session',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { set(name: string, value: string): void } }) => {\n  ctx.session.set('user', 'ada')\n  return json(1)\n}",
+  ),
+  () => 'The JavaScript writes sessions. Reading one has a form.',
+)
+
 /** Headers set on the context that a target with types has no form for. */
 export const SET_HEADER = refused(
-  '`setHeader` with a name that is worked out',
+  'a header whose name is worked out or belongs to the connection',
   inEndpoint(
     "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { setHeader(name: string, value: string): void }) => {\n  const name = 'x-a'\n  ctx.setHeader(name, '1')\n  return json(1)\n}",
   ),
@@ -94,6 +204,8 @@ const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
 /** `ctx.cookies.set('theme', theme, { maxAge: 3600 })` and `ctx.cookies.delete('theme')`. */
 export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope)
+  if (/^session\.(set|delete|regenerate|destroy)$/.test(path ?? ''))
+    return em.fail(e, SET_SESSION())
   if (path !== 'cookies.set' && path !== 'cookies.delete') return undefined
   const deletes = path === 'cookies.delete'
   const [name, ...others] = e.arguments
@@ -121,14 +233,45 @@ export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | un
   }
 }
 
-/** `ctx.setHeader('x-shop', name)` */
+const SENT = {
+  'headers.set': 'set',
+  'headers.append': 'append',
+  'headers.delete': 'delete',
+} as const
+
+/** Whether the call changes the headers of the answer: `ctx.setHeader()`, or `response.headers.set()` in an `after` hook. */
+export function changesHeaders(e: Node, scope: Scope): boolean {
+  const path = behindContext(e.callee, scope) ?? ''
+  return path === 'setHeader' || path.replace(/^response\./, '') in SENT
+}
+
+/** The name in `ctx.locals.name = value`, for a target with types. */
+export function localIn(target: Node, scope: Scope): string | undefined {
+  return /^locals\.([\w$]+)$/.exec(behindContext(target, scope) ?? '')?.[1]
+}
+
+/** `ctx.setHeader('x-shop', name)`, and `response.headers.set('x-shop', name)` in an `after` hook. */
 export function headerCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
-  if (behindContext(e.callee, scope) !== 'setHeader') return undefined
+  const path = behindContext(e.callee, scope)
   const [given, value, more] = e.arguments
-  const name = literalOf(given)
-  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
-  if (!known || NOT_HERE.has(known) || !value || more) return em.fail(e, SET_HEADER())
+  for (const [name, how] of Object.entries(SENT)) {
+    if (path !== `response.${name}`) continue
+    const known = headerName(given)
+    if (!known || more || !value !== (how === 'delete')) return em.fail(e, SET_HEADER())
+    const to = value && em.value(value, scope)
+    return { op: 'sentHeader', how, name: known, value: to, at: e.start }
+  }
+  if (path !== 'setHeader') return undefined
+  const known = headerName(given)
+  if (!known || !value || more) return em.fail(e, SET_HEADER())
   return { op: 'setHeader', name: known, value: em.value(value, scope), at: e.start }
+}
+
+/** The name of a header in small letters, or none where it is worked out or belongs to the connection. */
+function headerName(node: Node): string | undefined {
+  const name = literalOf(node)
+  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
+  return NOT_HERE.has(known) ? undefined : known || undefined
 }
 
 /** The options of a cookie as they are written, and the code of its `maxAge`. */

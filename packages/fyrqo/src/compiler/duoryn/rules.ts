@@ -2,8 +2,12 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
-import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
+
+import { GROWING } from '../rust/lists-alone.ts'
+import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
+import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
+import { PAGE_PART } from '../rust/typed-pages.ts'
 import {
   inEndpoint,
   inModule,
@@ -11,9 +15,17 @@ import {
   type Refusal,
   type Rule,
   refused,
+  refusedElsewhere,
 } from '../targets/rule.ts'
 
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
+
+/** Why something stays JavaScript that uses what stays JavaScript for `why`: the first reason of all, and where it is. */
+function rootOf(why: string): string {
+  const [, used, root = why] =
+    /^(`.+?` \(.+?\)) stays JavaScript, so what uses it does too: (.*)$/s.exec(why) ?? []
+  return used && !root.startsWith('in `') ? `in ${used}, ${root}` : root
+}
 
 export const DUORYN = {
   generator: refused(
@@ -27,7 +39,7 @@ export const DUORYN = {
       'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
     ),
     () =>
-      '`await` has a Duoryn form before a call of a function of the app, and not before `fetch()`, `Promise.all()` or what the server gives.',
+      '`await` has a Duoryn form before a call of a function of the app and, in an endpoint or a page, before `fetch()`. It has none before `Promise.all()` or what the server gives.',
   ),
   asyncCircle: refused(
     'async functions that call themselves',
@@ -36,11 +48,6 @@ export const DUORYN = {
     ),
     () =>
       'Each `await` frees the stack in JavaScript, so such calls can go deeper there than in Duoryn.',
-  ),
-  unnamed: refused(
-    'a default export without a name',
-    inModule('export default function (n: number) { return n }'),
-    () => 'Give the function a name: its types are asked for by it.',
   ),
   generic: refused(
     'functions with type parameters',
@@ -78,7 +85,7 @@ export const DUORYN = {
   ),
   otherType: refused(
     'an object where one with other fields is wanted',
-    fn('a: { x: number; y: number }', 'const b: { x: number } = a; return b.x'),
+    fn('a: { x: number; y: number }', 'let b: { x: number } = a; b = { x: 1 }; return b.x'),
     (has: string, wants: string) =>
       `This is ${has}, and ${wants} is wanted: an object in Duoryn has exactly the fields of its type, in their order. Make one with these fields.`,
   ),
@@ -121,12 +128,54 @@ export const DUORYN = {
     () => 'A field of a Duoryn record has a fixed name.',
   ),
   cutAgain: refused(
-    'cutting a text in an endpoint that calls a `.duo` function which does something',
+    'cutting a text in an endpoint that changes something, on another server or with a `.duo` function',
     inEndpoint(
       "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
     ),
     () =>
-      'A cut through an emoji is for JavaScript, which then runs the endpoint once more, and the `.duo` function would do its work twice.',
+      'A cut through an emoji is for JavaScript, which then runs the endpoint once more: what the `.duo` function or the other server does would happen twice.',
+  ),
+  askedAgain: refused(
+    'asking another server after something that is done once',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const POST = async () => {\n  const made = await fetch('https://example.com/orders', { method: 'POST' })\n  const list = await fetch('https://example.com/orders')\n  return json([made.status, list.status])\n}",
+    ),
+    () =>
+      'Some servers and answers are for JavaScript alone, which then runs the endpoint once more. After a call that changes something it can not, so such a call has to be the last one here, and its JSON can only be passed on.',
+  ),
+  session: refusedElsewhere(
+    '`ctx.session` in an app without sessions, or outside of an endpoint',
+    () => 'The app has no `sessions()` in its plugins.',
+  ),
+  sessionType: refusedElsewhere(
+    'a value of the session that has no type',
+    (name: string) =>
+      `Nothing says what \`session.get('${name}')\` is. Say it once for the app: \`declare module 'fyrqo/router' { interface SessionData { ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`}: string } }\`.`,
+  ),
+  callsPerHost: refusedElsewhere(
+    'calls to other servers with `server.fetch.connectionsPerHost`',
+    () =>
+      '`server.fetch.connectionsPerHost` counts the calls of the whole server, which the program makes in many processes.',
+  ),
+  comparedScript: refusedElsewhere(
+    'a `<script>` in a page of an app with `security.report`',
+    () =>
+      '`security.report` compares the scripts of a page that has its own with those of the build, which the JavaScript does.',
+  ),
+  comparedHeader: refusedElsewhere(
+    'a header that `security.report` compares, or HTML from an endpoint, in an app with it',
+    (name: string) =>
+      `\`security.report\` compares pages with \`${name}\` set here with what the build knows, which the JavaScript does.`,
+  ),
+  fetchForm: FETCH_FORM,
+  fetchAnswer: FETCH_ANSWER,
+  jsonType: refused(
+    'reading a part of the JSON of another server that has no type',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const GET = async () => {\n  const answer = await fetch('https://example.com/user')\n  const user = await answer.json()\n  return json(user.name)\n}",
+    ),
+    () =>
+      'Say what this JSON has: `const user: User = await answer.json()`. Without a type it can only be passed on.',
   ),
   method: refused(
     'other methods of strings and lists',
@@ -139,9 +188,12 @@ export const DUORYN = {
     (what: string) => what,
   ),
   regex: NO_PATTERNS,
+  growing: GROWING,
+  contextPart: CONTEXT_PART,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
+  setSession: SET_SESSION,
   cookieAgain: refused(
     'reading a cookie after it was set',
     inEndpoint(
@@ -314,19 +366,99 @@ export const DUORYN = {
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
     inModule('const half = (n: number) => n ** 2\nexport const f = (n: number) => half(n) + 1'),
-    (name: string, where: string) =>
-      `\`${name}\`${where && ` (${where})`} stays JavaScript, so what uses it does too.`,
+    (name: string, where: string, why?: string) =>
+      `\`${name}\` (${where}) stays JavaScript, so what uses it does too${why ? `: ${rootOf(why)}` : '.'}`,
   ),
   halfCharacter: refused(
     'half an emoji in a text',
     fn('t: string', "return t + '\\ud83c'"),
     () => 'A text in Duoryn holds whole characters.',
   ),
+  shownTruth: refused(
+    'asking whether an element is there',
+    inModule(
+      "import type { JSX } from 'fyrqo'\nexport const f = (icon: JSX.Element) => (icon ? 1 : 2)",
+    ),
+    () =>
+      'An element is a text in Duoryn, which does not say whether it was `null`. Ask for the value that it was made from.',
+  ),
+  pagePart: PAGE_PART,
+  pageActs: refusedElsewhere(
+    'a page that changes something, on another server or with a `.duo` function',
+    () =>
+      'This page calls a `.duo` function that does more than calculate, or sends another server something else than a `GET`. When the page then fails, the JavaScript makes the error page and would do that again.',
+  ),
+  hookFunction: refusedElsewhere(
+    'a hook that is no function of the app here',
+    () =>
+      'List the functions themselves, `export const before = [identify, limit]`: from this file, from another one of the app, or in `sequence()`.',
+  ),
+  handleForm: refusedElsewhere(
+    '`handle` that calls `resolve()` somewhere else than once in its middle',
+    () =>
+      'Write it as `async ({ ctx, resolve }) => { … const response = await resolve(ctx) … return response }`, with this line in no other block. `return resolve(ctx)` may stand anywhere before it.',
+  ),
+  localSet: refusedElsewhere(
+    '`ctx.locals.name = value` outside of a hook that runs before the route',
+    () =>
+      'Only a `before` hook, and `handle` before it calls `resolve()`, can add to `ctx.locals` here.',
+  ),
+  hookResult: refusedElsewhere(
+    'a hook that returns something else than an answer, `{ locals: { … } }` or nothing',
+    () =>
+      'A hook returns an answer, nothing, or, in `before`, `{ locals: { user } }` with the names written out.',
+  ),
+  hookActs: refusedElsewhere(
+    'a hook that changes something, on another server or with a `.duo` function',
+    () =>
+      'This hook calls a `.duo` function that does more than calculate, or sends another server something else than a `GET`. A request that goes on to the JavaScript runs the hooks there too, and would do that again.',
+  ),
+  toldAgain: refusedElsewhere(
+    'an endpoint that changes something, in an app with `handleError`',
+    () =>
+      'After an unexpected error the JavaScript answers the request again to tell `handleError`, and this endpoint would then do its work twice.',
+  ),
+  afterThrows: refusedElsewhere(
+    'an `after` hook that throws',
+    () =>
+      'An `after` hook here gives another answer or none: it does not throw, and calls nothing that does.',
+  ),
+  lateHeader: refusedElsewhere(
+    '`ctx.setHeader()` in an `after` hook',
+    () =>
+      "The answer is made when an `after` hook runs. Set the header on it: `response.headers.set('x-shop', name)`.",
+  ),
+  hookCookie: refusedElsewhere(
+    'a hook that sets a cookie',
+    () =>
+      'A cookie that a hook sets is one of the request for all that comes after it, which has no Duoryn form yet.',
+  ),
+  unknownLocal: refusedElsewhere(
+    'a field of `ctx.locals` that no compiled hook gives',
+    (name: string) =>
+      `No hook of \`src/hooks.ts\` that runs before this returns \`{ locals: { ${name} } }\`.`,
+  ),
+  pageFunction: refusedElsewhere(
+    'a page, a loader or a `head` that another file or a call gives',
+    (name: string) =>
+      `\`${name}\` is no function that this file has itself, and a server in Duoryn compiles only those of a page.`,
+  ),
+  headList: refusedElsewhere(
+    '`meta` and `links` of a `head` function that are not written out',
+    () =>
+      "Write `meta` and `links` as lists of objects here: `meta: [{ name: 'robots', content }]`.",
+  ),
   syntax: internal('a file that does not parse', (text: string) => text),
   /** `about`: what no portable code can have, whose own text says what to do for Rust. */
   portable: internal(
     'what no portable code can have',
     (about: string) => `Duoryn has no form for this: ${about}.`,
+  ),
+  constantLooks: refused(
+    'a constant of a file that looks at the clock',
+    inModule('const STARTED = Date.now()\nexport const age = (now: number) => now - STARTED'),
+    (name: string) =>
+      `\`${name}\` is worked out when the server starts, and in Duoryn when something reads it first, which is another time.`,
   ),
   unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
 } as const

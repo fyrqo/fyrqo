@@ -11,6 +11,7 @@ use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderValue, Method, header};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -75,9 +76,45 @@ struct Copies {
     max_bytes: usize,
     bytes: usize,
     order: VecDeque<String>,
-    kept: HashMap<String, Bytes>,
+    kept: HashMap<String, Copy>,
     /// The copies on their way: whoever asks for one meanwhile waits for it.
     making: HashMap<String, Making>,
+}
+
+/// A copy, and the file with it where a server in Duoryn in front sends it too.
+struct Copy {
+    bytes: Bytes,
+    place: Option<PathBuf>,
+}
+
+/// Where the copies of files are for a server in Duoryn in front (RFC 0046).
+struct Folder {
+    /// The folder of the files.
+    files: PathBuf,
+    copies: PathBuf,
+}
+
+impl Folder {
+    /// The place of a file's copy, by the name that the program looks for (`compiler/duoryn/server/files.duo`).
+    fn place(&self, file: &WholeFile, enc: Encoding) -> Option<PathBuf> {
+        let name = file.path.strip_prefix(&self.files).ok()?.to_str()?;
+        // `a!b` and `a/b` would have one name.
+        let name = (!name.contains('!')).then(|| name.replace('/', "!"))?;
+        let tag = fyrqo::download::file_etag(file.size, file.mtime);
+        let version = tag.strip_prefix("W/\"")?.strip_suffix('"')?;
+        Some(self.copies.join(format!("!{name}.{version}.{}", enc.name())))
+    }
+}
+
+/// Puts a file at `place`, whole or not at all. Without it, this server goes on to send the copy itself.
+fn put(place: &Path, copy: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = place.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut part = place.as_os_str().to_owned();
+    part.push(format!(".{}", std::process::id()));
+    std::fs::write(&part, copy)?;
+    std::fs::rename(part, place)
 }
 
 type Store = Arc<Mutex<Copies>>;
@@ -96,17 +133,20 @@ fn open(store: &Mutex<Copies>) -> MutexGuard<'_, Copies> {
 }
 
 impl Copies {
-    fn keep(&mut self, key: String, copy: &Bytes) {
+    fn keep(&mut self, key: String, copy: &Bytes, place: Option<PathBuf>) {
         if self.max == 0 || copy.len() > self.max_bytes || self.kept.contains_key(&key) {
             return;
         }
         while self.kept.len() >= self.max || self.bytes + copy.len() > self.max_bytes {
             let Some(old) = self.order.pop_front().and_then(|k| self.kept.remove(&k)) else { break };
-            self.bytes -= old.len();
+            self.bytes -= old.bytes.len();
+            if let Some(place) = old.place {
+                let _ = std::fs::remove_file(place);
+            }
         }
         self.bytes += copy.len();
         self.order.push_back(key.clone());
-        self.kept.insert(key, copy.clone());
+        self.kept.insert(key, Copy { bytes: copy.clone(), place });
     }
 }
 
@@ -140,6 +180,7 @@ pub struct Compressor {
     answer_runs: Arc<Semaphore>,
     /// How long a request waits for a file's copy.
     wait: Duration,
+    folder: Option<Folder>,
 }
 
 impl Compressor {
@@ -177,7 +218,13 @@ impl Compressor {
             file_runs: Arc::new(Semaphore::new((cores / 2).max(1))),
             answer_runs: Arc::new(Semaphore::new(cores)),
             wait: Duration::from_millis(d::COMPRESS_COPY_WAIT),
+            folder: None,
         }
+    }
+
+    /// Puts the copies of the files in `files` into the folder `copies` too.
+    pub(crate) fn share(&mut self, files: PathBuf, copies: PathBuf) {
+        self.folder = Some(Folder { files, copies });
     }
 
     /// The level for this encoding: the best one for a hashed file, whose copy is kept, or the quick one.
@@ -250,7 +297,7 @@ impl Compressor {
             // The file, not the URL: a query or another spelling of the path is the same file.
             let key = format!("{}:{}-{}:{}", enc.name(), file.size, file.mtime, file.path.display());
             if let Some(copy) = files.kept.get(&key) {
-                return Some(copy.clone());
+                return Some(copy.bytes.clone());
             }
             files.making.entry(key.clone()).or_insert_with(|| self.make(key, file.clone(), enc)).clone()
         };
@@ -260,16 +307,21 @@ impl Compressor {
     /// Makes a file's copy in its own task: it is for the next visitors too, whether or not this one stays.
     fn make(&self, key: String, file: WholeFile, enc: Encoding) -> Making {
         let (files, runs, level) = (Arc::downgrade(&self.files), self.file_runs.clone(), self.level(enc, file.hashed));
+        let place = self.folder.as_ref().and_then(|folder| folder.place(&file, enc));
         let made = tokio::spawn(async move {
             // Once the server is gone, nobody asks for the copy: the run ends, and does not hold the process.
             let server = files.clone();
-            let run = move || compress_while(&file.read()?, enc, level, || server.strong_count() > 0).map(Bytes::from);
-            let copy = off_workers(&runs, run).await.flatten();
+            let run = move || {
+                let copy = compress_while(&file.read()?, enc, level, || server.strong_count() > 0).map(Bytes::from)?;
+                let place = place.filter(|place| put(place, &copy).is_ok());
+                Some((copy, place))
+            };
+            let (copy, place) = off_workers(&runs, run).await.flatten().unzip();
             let files = files.upgrade()?;
             let mut files = open(&files);
             files.making.remove(&key);
             if let Some(copy) = &copy {
-                files.keep(key, copy);
+                files.keep(key, copy, place.flatten());
             }
             copy
         });
@@ -283,12 +335,12 @@ impl Compressor {
         let (answers, body) = (self.answers.clone(), raw.clone());
         let work = move || {
             let key = (keep && open(&answers).max > 0).then(|| content_key(enc, level, &body));
-            if let Some(copy) = key.as_ref().and_then(|k| open(&answers).kept.get(k).cloned()) {
+            if let Some(copy) = key.as_ref().and_then(|k| open(&answers).kept.get(k).map(|copy| copy.bytes.clone())) {
                 return copy;
             }
             let out = Bytes::from(compress_all(&body, enc, level));
             if let Some(key) = key {
-                open(&answers).keep(key, &out);
+                open(&answers).keep(key, &out, None);
             }
             out
         };
@@ -570,6 +622,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_in_front_finds_the_copies_by_the_version_of_the_file() {
+        let site = Site::new("front", &"console.log(1)//".repeat(600));
+        let copies = site.0.join("copies");
+        let mut c = Compressor::new(&CompressionOptions { cache_entries: Some(1), ..Default::default() });
+        c.share(site.0.clone(), copies.clone());
+        let there = || {
+            let mut names: Vec<_> = std::fs::read_dir(&copies).unwrap().map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        let file = site.script().await.extensions_mut().remove::<WholeFile>().unwrap();
+        let version = |enc: &str| {
+            let tag = fyrqo::download::file_etag(file.size, file.mtime);
+            format!("!_fyrqo!app-1.js.{}.{enc}", tag.trim_start_matches("W/").trim_matches('"'))
+        };
+        let sent = full(c.compress(&Method::GET, &asks("gzip"), site.script().await).await);
+        assert_eq!(there(), [version("gzip").as_str()]);
+        assert_eq!(std::fs::read(copies.join(version("gzip"))).unwrap(), sent);
+        // One that makes room takes its file along.
+        c.compress(&Method::GET, &asks("br"), site.script().await).await;
+        assert_eq!(there(), [version("br").as_str()]);
+        // Two files never have one name.
+        let folder = Folder { files: "/site".into(), copies };
+        let place = |path: &str| {
+            let file = WholeFile { path: path.into(), size: file.size, mtime: file.mtime, hashed: false };
+            folder
+                .place(&file, Encoding::Br)
+                .map(|p| p.file_name().unwrap().to_str().unwrap().split('.').next().unwrap().to_string())
+        };
+        assert_eq!((place("/site/a/b"), place("/site/a!b")), (Some("!a!b".into()), None));
+    }
+
+    #[tokio::test]
     async fn requests_for_a_file_share_one_run_and_one_copy_for_each_version() {
         let first = "console.log(1)//".repeat(600);
         let site = Site::new("once", &first);
@@ -622,19 +707,19 @@ mod tests {
         c.max_bytes = 10;
         let names = |c: &Copies| c.order.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
         for (name, size) in [("a", 2), ("b", 2), ("c", 2)] {
-            c.keep(name.into(), &Bytes::from(vec![0; size]));
+            c.keep(name.into(), &Bytes::from(vec![0; size]), None);
         }
         assert_eq!((names(&c).as_str(), c.bytes), ("a b c", 6));
-        c.keep("c".into(), &Bytes::from(vec![0; 2]));
+        c.keep("c".into(), &Bytes::from(vec![0; 2]), None);
         assert_eq!((names(&c).as_str(), c.bytes), ("a b c", 6));
         // One more than three: the oldest goes.
-        c.keep("d".into(), &Bytes::from(vec![0; 2]));
+        c.keep("d".into(), &Bytes::from(vec![0; 2]), None);
         assert_eq!((names(&c).as_str(), c.bytes), ("b c d", 6));
         // Too much memory together: as many as it takes.
-        c.keep("e".into(), &Bytes::from(vec![0; 7]));
+        c.keep("e".into(), &Bytes::from(vec![0; 7]), None);
         assert_eq!((names(&c).as_str(), c.bytes), ("d e", 9));
         // Larger than all of it: not kept, and nothing goes for it.
-        c.keep("f".into(), &Bytes::from(vec![0; 11]));
+        c.keep("f".into(), &Bytes::from(vec![0; 11]), None);
         assert_eq!((names(&c).as_str(), c.bytes, c.kept.len()), ("d e", 9, 2));
         assert_eq!(open(&store(5000)).max_bytes as u64, 5000 * d::COMPRESS_CACHE_ENTRY_BYTES);
     }

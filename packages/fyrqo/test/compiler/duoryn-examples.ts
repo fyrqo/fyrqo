@@ -1,5 +1,30 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
-export const EXAMPLES = `import { error, notFound } from 'fyrqo/server'
+export const EXAMPLES = `export function grown(ns: number[]): { all: number[][]; row: number[]; copy: number[]; text: string } {
+  const all: number[][] = []
+  const row = [0]
+  for (const n of ns) {
+    const own: number[] = []
+    if (n > 1) own.push(n, own.length)
+    own.unshift(...ns.slice(0, 1), -n)
+    all.push(own)
+    row.push(n * row.length)
+    row.push(...row.filter((x) => x > 100))
+  }
+  let copy = row.map((x) => x + 1)
+  copy.push(all.length)
+  if (copy.length > 5) { all.push(row); return { all, row, copy, text: 'long' } }
+  ns.forEach((n, i) => copy.push(n + i))
+  return { all, row, copy, text: \`\${row.length} \${copy.join('-')}\` }
+}
+export function grownTry(n: number): string[] {
+  const seen: string[] = []
+  try {
+    for (let i = 0; i < 9; i++) { seen.push(\`\${i}\`); if (i >= n) throw new Error('full') }
+  } catch { seen.push('caught') }
+  switch (n) { case 1: seen.push('one'); break; default: seen.unshift('other') }
+  return seen.length > 3 ? seen : [...seen, 'end']
+}
+import { error, notFound } from 'fyrqo/server'
 export interface Line { name: string; cents: number; quantity: number; note?: string }
 export interface Order { lines: Line[]; coupon: string | null }
 const VAT = 0.19 * 2
@@ -425,6 +450,8 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   eachGiven: SOME,
   whileGiven: SOME,
   ties: [[TIES]],
+  grown: [[[]], [[1]], [[2, 3]], [[1, 5, 40, 7]], [[0.5, -2, 9, 9, 9]]],
+  grownTry: [[0], [1], [2], [20]],
   told: ERRORS,
   looseJson: [
     ['x', 1],

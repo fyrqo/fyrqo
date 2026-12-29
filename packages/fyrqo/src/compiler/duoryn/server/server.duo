@@ -76,8 +76,8 @@ private fn word(data: Bytes, from: Int) -> Result<ReadText> {
                     at += 6
                 }
             }
-            // Half of a character is no text here.
-            if code >= 55296 && code < 57344 { return Err("half of a character") }
+            // Half of a character is no text here, and only the JavaScript has one.
+            if code >= 55296 && code < 57344 { return Err("\u0004") }
             out += encoded(code)
         } else {
             let one = match e { 34 { 34 } 92 { 92 } 47 { 47 } 98 { 8 } 102 { 12 } 110 { 10 } 114 { 13 } 116 { 9 } else { -1 } }
@@ -190,6 +190,24 @@ fn readJson(data: Bytes) -> Result<Json> {
 fn fieldOf(names: List<Text>, values: List<Json>, name: Text) -> Json {
     let at = names.indexOf(name)
     return if at < names.len { values[at] } else { Json.Missing }
+}
+
+/// Whether an object has only names of `known`, in their order.
+fn inOrder(names: List<Text>, known: List<Text>) -> Bool {
+    var at = 0
+    for name in names {
+        while at < known.len && known[at] != name { at += 1 }
+        if at == known.len { return false }
+        at += 1
+    }
+    return true
+}
+
+/// How many names JSON has at most: those in it, and what looks like one in its texts.
+fn namesIn(data: Bytes) -> Int {
+    var all = 0
+    for i in 0..data.len { if data[i] == 58 { all += 1 } }
+    return all
 }
 
 // Addresses
@@ -568,8 +586,72 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 // Requests and answers
 
-/// What an endpoint is asked. `names`: those of the route's parameters.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>> }
+/// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
+/// when the app asks for them.
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit }
+
+fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
+    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit() }
+}
+
+/// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
+record Visit { known: Bool, id: Text, names: List<Text>, values: List<Json>, signedIn: Option<Float> }
+
+fn newVisit() -> Visit { return Visit { known: false, id: "", names: emptyList<Text>(), values: emptyList<Json>(), signedIn: None } }
+
+/// `ctx.session.get(name)`
+fn visitValue(asked: Asked, name: Text) -> Json { return fieldOf(asked.visit.names, asked.visit.values, name) }
+
+/// `ctx.session.id`, of a visitor who has a session.
+fn visitId(asked: Asked) -> Json { return if asked.visit.known { Json.Word(asked.visit.id) } else { Json.Missing } }
+
+/// `ctx.session.authAge()`
+fn visitAge(asked: Asked) -> Option<Float> uses clock {
+    return match asked.visit.signedIn { Some(at) { Some(toFloat(unixMillis() / 1000) - at) } None { None<Float>() } }
+}
+
+/// `ctx.requestId`: a valid id that the header `name` brings, the trace of `traceparent`, or a new one.
+fn requestId(name: Text) -> Text uses net, random {
+    let sent = askedHeader(name).getOr("")
+    if sent != "" && sent.len <= 128 && every(sent, c => isWord(c) || c == 45 || c == 46 || c == 58) { return sent }
+    return traceOf(askedHeader("traceparent").getOr("")).getOr(newId())
+}
+
+/// Whether each byte of the text is one that `is` takes.
+private fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
+    for c in text.asBytes() { if !is(c) { return false } }
+    return true
+}
+
+private fn isWord(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 }
+
+/// The trace that `traceparent` names. Version 00 has four parts, and a later one may have more.
+private fn traceOf(header: Text) -> Option<Text> {
+    if header == "" { return None }
+    let parts = header.trim().split("-")
+    if parts.len < 4 || (parts[0] == "00" && parts.len > 4) || parts[0] == "ff" { return None }
+    if parts[0].len != 2 || parts[1].len != 32 || parts[2].len != 16 || parts[3].len != 2 { return None }
+    if !every(parts.slice(0, 4).join(""), c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return None }
+    let none = every(parts[1], c => c == 48) || every(parts[2], c => c == 48)
+    return if none { None<Text>() } else { Some(parts[1]) }
+}
+
+/// A UUID of random bytes, as `crypto.randomUUID()` makes it.
+private fn newId() -> Text uses random {
+    var data = randomBytes(16).getOr(bytes(16))
+    data[6] = 64 + data[6] % 16
+    data[8] = 128 + data[8] % 64
+    let digits = "0123456789abcdef".asBytes()
+    var out = bytes(36, 45)
+    var at = 0
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { at += 1 }
+        out[at] = digits[data[i] / 16]
+        out[at + 1] = digits[data[i] % 16]
+        at += 2
+    }
+    return lossyText(out)
+}
 
 fn askedParam(asked: Asked, name: Text) -> Option<Text> {
     let at = asked.names.indexOf(name)
@@ -577,6 +659,74 @@ fn askedParam(asked: Asked, name: Text) -> Option<Text> {
 }
 
 fn askedQuery(name: Text) -> Option<Text> uses net { return queryFirst(name) }
+
+/// `ctx.url.search`: what a browser leaves as it is stays, and the rest is written as `URL` does it.
+fn askedSearch() -> Text uses net {
+    let query = requestQuery()
+    if query == "" { return "" }
+    let data = query.asBytes()
+    var strange = false
+    for c in data { if c <= 32 || c >= 127 || c == 34 || c == 35 || c == 39 || c == 60 || c == 62 { strange = true } }
+    if !strange { return "?" + query }
+    var out = "?"
+    for c in data { out += if c <= 32 || c >= 127 || c == 34 || c == 35 || c == 39 || c == 60 || c == 62 { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) } else { lossyText(bytes(1, c)) } }
+    return out
+}
+
+/// A name as it stands in an address, or an IPv4 address of four plain numbers.
+fn isHost(name: Text) -> Bool {
+    if name == "" || name.len > 253 || name.contains("xn--") { return false }
+    for c in name.asBytes() {
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95) { return false }
+    }
+    let parts = name.split(".")
+    if parts.any(part => part == "") { return false }
+    let last = parts[parts.len - 1].asBytes()
+    // Whatever ends with a number is an address of numbers, of which there are many forms.
+    if last[0] < 48 || last[0] > 57 { return true }
+    return parts.len == 4 && parts.all(part => isNumber(part, 255))
+}
+
+/// A number without zeros before it.
+fn isNumber(text: Text, most: Int) -> Bool {
+    let data = text.asBytes()
+    if data.len == 0 || data.len > 5 || (data.len > 1 && data[0] == 48) { return false }
+    for c in data { if c < 48 || c > 57 { return false } }
+    return parseInt(text).getOr(most + 1) <= most
+}
+
+/// Whether an address has this host as it was sent. The JavaScript answers for the others, such as one in capitals.
+fn isSite(host: Text) -> Bool {
+    let colon = host.indexOf(":")
+    if colon == host.len { return isHost(host) }
+    let port = host.slice(colon + 1)
+    return isHost(host.slice(0, colon)) && isNumber(port, 65535) && port != "80"
+}
+
+/// `ctx.url.host`
+fn askedHost() -> Text uses net { return requestHeader("host") }
+
+/// `ctx.url.port`
+fn askedPort() -> Text uses net {
+    let host = askedHost()
+    let colon = host.indexOf(":")
+    return if colon == host.len { "" } else { host.slice(colon + 1) }
+}
+
+/// `ctx.url.href`
+fn askedHref(asked: Asked) -> Text uses net {
+    let search = askedSearch()
+    return "http://" + askedHost() + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
+}
+
+/// `ctx.params` as JSON.
+fn paramsJson(asked: Asked) -> Text {
+    var parts = emptyList<Text>()
+    for i in 0..asked.names.len {
+        match asked.params[i] { Some(value) { parts.push(toJson(asked.names[i]) + ":" + toJson(value)) } None { } }
+    }
+    return "{" + parts.join(",") + "}"
+}
 
 fn askedHeader(name: Text) -> Option<Text> uses net {
     let all = requestHeaders(name)
@@ -635,6 +785,9 @@ fn bodyJson(body: Bytes) -> Result<Json> {
     return readJson(match tryText(data) { Ok(text) { text.asBytes() } Err(_wrong) { lossyText(data).asBytes() } })
 }
 
+/// `ctx.platform.env.NAME`
+fn askedEnv(name: Text) -> Option<Text> uses env { return match environment(name) { Ok(value) { Some(value) } Err(_none) { None } } }
+
 /// The value of a cookie that the request has, as `ctx.cookies.get` reads it: the first of its name.
 fn askedCookie(name: Text) -> Option<Text> uses net {
     for pair in requestHeaders("cookie").map(value => latin(value)).join("; ").split(";") {
@@ -645,6 +798,13 @@ fn askedCookie(name: Text) -> Option<Text> uses net {
         return Some(unescaped(value, false, true).getOr(value))
     }
     return None
+}
+
+/// Whether `Authorization` has something of the scheme `name`, which is in small letters.
+fn hasScheme(name: Text) -> Bool uses net {
+    let value = headerList("authorization").trim()
+    let at = value.indexOf(" ")
+    return at > 0 && at < value.len && value.slice(0, at).asciiLower() == name && value.slice(at + 1).trim() != ""
 }
 
 /// The value as `encodeURIComponent` writes it.
@@ -667,22 +827,17 @@ private fn percent(value: Text) -> Text {
     return lossyText(out.take(size))
 }
 
-/// `ctx.cookies.set(name, value)` with the rest of its header. It goes on whatever answer follows, also on that of an error.
-fn setCookie(name: Text, value: Text, rest: Text) -> Result<Bool> uses net {
-    match tryResponseHeader("set-cookie", name + "=" + percent(value) + rest) {
-        Ok(_done) { return Ok(true) }
-        Err(reason) { return Err("\u0002The cookie " + name + ": " + reason) }
-    }
-}
-
 /// What an endpoint answers, with the headers that its code names, in small letters.
-record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool }
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool }
 
 /// What the code of an endpoint has said so far of any answer: the headers of `ctx.setHeader`, and whether the answer is
 /// the visitor's own, as a cookie was read or set.
 record Given { own: Bool, names: List<Text>, values: List<Bytes> }
 
 fn nothingGiven() -> Given { return Given { own: false, names: emptyList<Text>(), values: emptyList<Bytes>() } }
+
+/// Of what was given, only whether the answer is the visitor's own.
+fn ownOnly(given: Given) -> Given { return Given { own: given.own, names: emptyList<Text>(), values: emptyList<Bytes>() } }
 
 /// `ctx.setHeader(name, value)`: the last value of a name counts.
 fn setHeader(given: Given, name: Text, value: Text) -> Result<Given> {
@@ -696,10 +851,19 @@ fn setHeader(given: Given, name: Text, value: Text) -> Result<Given> {
     return Ok(out)
 }
 
+/// `ctx.cookies.set(name, value)` with the rest of its header. An answer that gives the visitor a cookie is their own.
+fn setCookie(given: Given, name: Text, value: Text, rest: Text) -> Given {
+    var out = given
+    out.own = true
+    out.names.push("set-cookie")
+    out.values.push((name + "=" + percent(value) + rest).asBytes())
+    return out
+}
+
 /// `answer` with what was given for any. A header that the answer has itself stays.
 fn madeFor(answer: Answer, given: Given) -> Answer {
     var out = answer
-    out.own = given.own
+    out.own = answer.own || given.own
     for i in 0..given.names.len {
         let name = given.names[i]
         if name == "content-type" {
@@ -714,18 +878,126 @@ fn madeFor(answer: Answer, given: Given) -> Answer {
     return out
 }
 
+/// `response.headers.get(name)` of the answer.
+fn sentHeader(answer: Answer, name: Text) -> Option<Text> {
+    if name == "content-type" { return if answer.response.contentType == "" { None<Text>() } else { Some(answer.response.contentType) } }
+    let at = answer.names.indexOf(name)
+    return if at < answer.names.len { Some(latin(answer.values[at])) } else { None<Text>() }
+}
+
+/// `response.headers.set(name, value)`
+fn withHeader(answer: Answer, name: Text, value: Bytes) -> Answer {
+    var out = answer
+    if name == "content-type" {
+        out.response.contentType = lossyText(value)
+        return out
+    }
+    let at = out.names.indexOf(name)
+    if at < out.names.len { out.values[at] = value } else {
+        out.names.push(name)
+        out.values.push(value)
+    }
+    return out
+}
+
+/// `response.headers.append(name, value)`
+fn withMore(answer: Answer, name: Text, value: Bytes) -> Answer {
+    if name == "content-type" {
+        let of = answer.response.contentType
+        return withHeader(answer, name, if of == "" { value } else { of.asBytes() + ", ".asBytes() + value })
+    }
+    let at = answer.names.indexOf(name)
+    return withHeader(answer, name, if at < answer.names.len { answer.values[at] + ", ".asBytes() + value } else { value })
+}
+
+/// `response.headers.delete(name)`
+fn withoutHeader(answer: Answer, name: Text) -> Answer {
+    var out = answer
+    if name == "content-type" {
+        out.response.contentType = ""
+        return out
+    }
+    out.names = emptyList<Text>()
+    out.values = emptyList<Bytes>()
+    for i in 0..answer.names.len {
+        if answer.names[i] == name { continue }
+        out.names.push(answer.names[i])
+        out.values.push(answer.values[i])
+    }
+    return out
+}
+
+/// Another answer in the place of one: it is still the visitor's own when that one was.
+fn inPlaceOf(answer: Answer, other: Answer) -> Answer {
+    var out = other
+    out.own = answer.own || other.own
+    return out
+}
+
 /// An error of a route may be a page or JSON, as `accept` asks for it: caches have to know.
-fn variedOnAccept(answer: Answer) -> Answer {
+fn variedOnAccept(answer: Answer) -> Answer { return varied(answer, "Accept") }
+
+/// The answer with `field` in its `Vary`.
+fn varied(answer: Answer, field: Text) -> Answer {
     var out = answer
     let at = out.names.indexOf("vary")
     if at == out.names.len {
         out.names.push("vary")
-        out.values.push("Accept".asBytes())
+        out.values.push(field.asBytes())
         return out
     }
     let vary = latin(out.values[at])
     let listed = vary.split(",").map(name => name.trim().asciiLower())
-    if !listed.contains("accept") && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { "Accept" } else { vary + ", Accept" }).getOr(out.values[at]) }
+    if !listed.contains(field.asciiLower()) && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { field } else { vary + ", " + field }).getOr(out.values[at]) }
+    return out
+}
+
+/// The `cache` of a route's rules, where neither its code nor a hook (`given`) said a `Cache-Control`.
+fn cachedAs(answer: Answer, cache: Text, given: Bool) -> Result<Answer> {
+    return Ok(if given || answer.names.contains("cache-control") { answer } else { withHeader(answer, "cache-control", cache.asBytes()) })
+}
+
+/// What the `cors` of a route lets pages of other sites do with its answers.
+record Cors { origins: List<Text>, credentials: Bool, expose: Text }
+
+/// An answer that a page of another site may read, when `cors` names its site.
+fn withCors(answer: Answer, cors: Cors) -> Answer uses net {
+    let varies = varied(answer, "origin")
+    let origin = requestHeader("origin")
+    let named = origin != "" && cors.origins.contains(origin)
+    if !named && (origin == "" || !cors.origins.contains("*")) { return varies }
+    var out = withHeader(varies, "access-control-allow-origin", if named { origin.asBytes() } else { "*".asBytes() })
+    if cors.credentials { out = withHeader(out, "access-control-allow-credentials", "true".asBytes()) }
+    if cors.expose != "" { out = withHeader(out, "access-control-expose-headers", cors.expose.asBytes()) }
+    return out
+}
+
+/// What was given for any answer first, and then more: the last value of a header counts, and every cookie.
+fn givenAfter(first: Given, more: Given) -> Given {
+    var given = first
+    given.own = first.own || more.own
+    for i in 0..more.names.len {
+        let at = if more.names[i] == "set-cookie" { given.names.len } else { given.names.indexOf(more.names[i]) }
+        if at < given.names.len { given.values[at] = more.values[i] } else {
+            given.names.push(more.names[i])
+            given.values.push(more.values[i])
+        }
+    }
+    return given
+}
+
+/// What a page or a layout adds to a page: what its `head` says, its HTML with all in it, and what its loader gave.
+record Shown { title: Option<Text>, description: Option<Text>, meta: Text, links: Text, html: Text, given: Given }
+
+/// A page. `parts`: what its layouts and then the page itself gave, as the last value of a header counts.
+fn pageAnswer(html: Text, parts: List<Given>, cache: Text) -> Answer {
+    var given = parts[0]
+    for i in 1..parts.len { given = givenAfter(given, parts[i]) }
+    let page = madeFor(written(Response { status: 200, contentType: "text/html; charset=utf-8", body: html }), given)
+    if page.names.contains("cache-control") { return page }
+    var out = page
+    out.names.push("cache-control")
+    out.values.push(cache.asBytes())
     return out
 }
 
@@ -755,11 +1027,24 @@ fn thrownWith(text: Text) -> Thrown {
     return Thrown { reason: rest.slice(1), given: given }
 }
 
-private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false } }
+/// The error of code that ran after `given` was there.
+fn thrownAfter(text: Text, given: Given) -> Text {
+    let error = thrownWith(text)
+    return thrownFor(error.reason, givenAfter(given, error.given))
+}
+
+private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
+
+/// One whose body Fyrqo has written.
+private fn written(response: Response) -> Answer {
+    var out = plain(response)
+    out.whole = true
+    return out
+}
 
 /// `json(value, { status })`
 fn jsonAnswer(status: Int, body: Text) -> Answer {
-    return plain(Response { status: status, contentType: "application/json; charset=utf-8", body: body })
+    return written(Response { status: status, contentType: "application/json; charset=utf-8", body: body })
 }
 
 /// `new Response(text, { status })`
@@ -772,7 +1057,7 @@ fn emptyAnswer(status: Int) -> Answer { return plain(Response { status: status, 
 
 /// The bytes of a header's value as `Headers` takes it: without blanks and line ends around it, one byte for each
 /// character, and an error for a character that has none.
-private fn headerBytes(value: Text) -> Result<Bytes> {
+fn headerBytes(value: Text) -> Result<Bytes> {
     let data = value.asBytes()
     var from = 0
     var to = data.len
@@ -814,6 +1099,17 @@ fn redirected(status: Int, to: Text) -> Result<Answer> {
     return withHeaders(emptyAnswer(status), ["location"], [place])
 }
 
+/// Where a page sends its visitor, when that is what it threw: its status and the address stand behind the mark.
+fn ledAway(text: Text) -> Option<Answer> {
+    let error = thrownWith(text)
+    if !error.reason.startsWith("\u0005") { return None<Answer>() }
+    let end = error.reason.indexOf(" ")
+    match redirected(parseInt(error.reason.slice(1, end)).getOr(500), error.reason.slice(end + 1)) {
+        Ok(answer) { return Some(madeFor(answer, error.given)) }
+        Err(_reason) { return None<Answer>() }
+    }
+}
+
 private fn problem(status: Int, body: Text) -> Answer {
     return plain(Response { status: status, contentType: "application/problem+json", body: body })
 }
@@ -824,16 +1120,42 @@ fn failure(status: Int, title: Text, detail: Text) -> Answer {
 }
 
 /// The answer to an input that is not as its schema says.
-fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Answer {
+fn invalid(status: Int, title: Text, detail: Text, issues: List<Issue>) -> Answer {
     let all = issues.map(i => "{\"path\":" + toJson(i.path) + ",\"message\":" + toJson(i.message) + "}").join(",")
-    return problem(400, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":400,\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
+    return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
 }
 
-/// Whether a page of another site can send this body without asking first.
+/// Whether an answer with this type is compared with its schema (`openapi/check-response.ts`).
+fn isJsonType(kind: Text) -> Bool {
+    let name = kind.split(";")[0].trim().asciiLower()
+    return name == "application/json" || (name.startsWith("application/") && name.endsWith("+json"))
+}
+
+/// What of the JSON of an answer breaks the schema that `check` looks for.
+fn wrongIn(body: Bytes, check: fn(Json) -> List<Issue>) -> Result<List<Issue>> {
+    return match bodyJson(body) {
+        Err(wrong) { if wrong == "\u0004" { Err(wrong) } else { Ok(issue("", "Invalid JSON")) } }
+        Ok(json) { Ok(if json == Json.Missing { issue("", "Invalid JSON") } else { check(json) }) }
+    }
+}
+
+/// The answer in place of one that does not match its schema, which the log names.
+fn mismatch(title: Text, detail: Text, issues: List<Issue>) -> Answer uses console {
+    eprint("[fyrqo] " + detail + issues.map(i => "\n  " + (if i.path == "" { "/" } else { i.path }) + ": " + i.message).join(""))
+    return invalid(500, title, detail, issues)
+}
+
+/// Whether a page of another site can send this request without asking first.
 fn isForm(method: Text) -> Bool uses net {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" { return false }
     let kind = requestHeader("content-type").split(";")[0].trim().asciiLower()
     return ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"].contains(kind)
+}
+
+/// Whether a page of another site may have sent this request. The app decides: it knows its address and whom it trusts.
+fn mayCross() -> Bool uses net {
+    let site = requestHeader("sec-fetch-site")
+    return if site == "" { requestHeader("origin") != "" } else { site != "same-origin" && site != "none" }
 }
 
 /// A number of JavaScript for a function of the app's `.duo` files that takes an `Int`.

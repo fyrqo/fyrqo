@@ -8,7 +8,9 @@ import type { Code } from './print.ts'
 const holds = (type: Type, isIt: (type: Type) => boolean): boolean =>
   isIt(type) || ('of' in type && holds(type.of, isIt))
 
-const holdsRecord = (type: Type): boolean => holds(type, ({ is }) => /^(record|unclear)$/.test(is))
+/** Whether there is an object in it, whose fields are more than its type may say. */
+export const holdsRecord = (type: Type): boolean =>
+  holds(type, ({ is }) => /^(record|unclear)$/.test(is))
 const holdsObject = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|list|unclear)$/.test(is))
 

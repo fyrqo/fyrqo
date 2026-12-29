@@ -10,7 +10,8 @@ import { wholeText } from './whole.ts'
 /** An object whose fields are those of its type. */
 function known(p: Printer, code: Code): RecordType {
   if (code.type.is !== 'record') return p.refuse(DUORYN.builtin('Object.keys()'))
-  return made(code) ? code.type : p.refuse(DUORYN.outsideFields())
+  if (!made(code)) p.needsExact()
+  return code.type
 }
 
 /** `Object.keys(value)` */
@@ -52,13 +53,16 @@ export function json(p: Printer, code: Code): Code {
   // What is `undefined` has no JSON, and gives no text.
   const empty = missing(code.type)
   if (empty && empty !== 'null') p.refuse(DUORYN.mayBeMissing('undefined'))
-  if (!made(code)) p.refuse(DUORYN.outsideFields())
+  if (!made(code) && !code.from) p.needsExact()
   return { code: jsonOf(p, code, []), type: TEXT }
 }
 
 function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
   const { type } = code
+  if (code.from) return code.from
   switch (type.is) {
+    case 'json':
+      return code.code
     case 'text':
       return `toJson(${code.code})`
     case 'number':
@@ -88,19 +92,36 @@ function jsonRecord(p: Printer, code: Code, type: RecordType, around: readonly T
   // A type that holds itself has no end that could be written out.
   if (around.includes(type)) p.refuse(DUORYN.type('an object that holds others of its own type'))
   const all = p.fresh('all')
-  const inside = [...around, type]
-  const parts = [...type.fields].map(([name, of]) => {
-    const empty = missing(of)
+  const fields = [...type.fields].map(([name, of]): [string, Code] => [
+    name,
+    { code: `${all}.${fieldName(name)}`, type: of },
+  ])
+  return p.block([`let ${all} = ${code.code}`], jsonFields(p, fields, [...around, type]))
+}
+
+/** The JSON of an object with these fields. */
+function jsonFields(
+  p: Printer,
+  fields: readonly (readonly [string, Code])[],
+  around: readonly Type[],
+): string {
+  const parts = fields.map(([name, own]) => {
+    const empty = missing(own.type)
     if (empty === 'either') p.refuse(DUORYN.whichMissing())
-    const own = { code: `${all}.${fieldName(name)}`, type: of }
     const shown = (value: Code): string =>
-      `(${text(`${JSON.stringify(name)}:`)} + ${jsonOf(p, value, inside)})`
+      `(${text(`${JSON.stringify(name)}:`)} + ${jsonOf(p, value, around)})`
     if (empty !== 'undefined') return shown(own)
-    return of.is === 'nothing' ? '""' : p.match(own, shown, '""')
+    return own.type.is === 'nothing' ? '""' : p.match(own, shown, '""')
   })
-  const loose = [...type.fields.values()].some((of) => missing(of) === 'undefined')
+  const loose = fields.some(([, { type }]) => missing(type) === 'undefined')
   const part = p.fresh('part')
   const there = loose ? `.filter(${part} => ${part} != "")` : ''
   const list = parts.length ? `[${parts.join(', ')}]${there}.join(",")` : '""'
-  return p.block([`let ${all} = ${code.code}`], `("{" + ${list} + "}")`)
+  return `("{" + ${list} + "}")`
+}
+
+/** The JSON of an object that is nowhere but in its JSON, so that each field may have a type of its own. */
+export function jsonOfFields(p: Printer, fields: readonly (readonly [string, Code])[]): string {
+  for (const [, code] of fields) if (!made(code) && !code.from) p.needsExact()
+  return jsonFields(p, fields, [])
 }

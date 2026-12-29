@@ -8,6 +8,46 @@
 const BEYOND_ASCII = '-9187201950435737472'
 
 export const TEXT_HELPERS = {
+  /** Text between two tags, or in the quotes of an attribute. */
+  js_html: {
+    code: 'private fn js_html(_t: Text) -> Text { return escapeHtml(_t) }',
+    uses: 'web',
+  },
+  /** HTML by its author's word. Only the JavaScript can tell an island in it from one of the page. */
+  js_raw: {
+    code: `private fn js_raw(_t: Text) -> Result<Text> {
+    if _t.contains("<fyrqo-island") { return Err("\\u0004") }
+    return Ok(_t)
+}`,
+  },
+  /** The same where `security.report` looks for scripts: the JavaScript reports one that the build does not know. */
+  js_raw_script: {
+    code: `private fn js_raw_script(_t: Text) -> Result<Text> {
+    if _t.asciiLower().contains("<script") { return Err("\\u0004") }
+    return Ok(_t)
+}`,
+  },
+  /** `encodeURIComponent(text)` */
+  js_uri: {
+    code: `private fn js_uri(_t: Text) -> Text {
+    let _d = _t.asBytes()
+    let _hex = "0123456789ABCDEF".asBytes()
+    var _out = bytes(_d.len * 3)
+    var _n = 0
+    for _c in _d {
+        if (_c >= 97 && _c <= 122) || (_c >= 65 && _c <= 90) || (_c >= 48 && _c <= 57) || _c == 45 || _c == 95 || _c == 46 || _c == 33 || _c == 126 || (_c >= 39 && _c <= 42) {
+            _out[_n] = _c
+            _n += 1
+        } else {
+            _out[_n] = 37
+            _out[_n + 1] = _hex[_c / 16]
+            _out[_n + 2] = _hex[_c % 16]
+            _n += 3
+        }
+    }
+    return lossyText(_out.take(_n))
+}`,
+  },
   /** `text.length` */
   js_length: {
     code: `private fn js_length(_t: Text) -> Int {

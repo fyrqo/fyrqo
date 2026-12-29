@@ -1,6 +1,8 @@
 /** The checks of `route()` schemas in Duoryn, made from the same description as those in JavaScript and Rust. */
 import { text } from '#compiler/duoryn'
 import type * as Defaults from '#config/defaults-schema'
+import { isRecord } from '#config/guards'
+import { formats, isData } from '#openapi/portable'
 import { type CheckNode, type Limit, NONE, NOT_ONE, NOTHING } from './validator-nodes.ts'
 
 /** The constant of `server.duo` with this number. It has the name of the default, which `scripts/gen-defaults.ts` checks. */
@@ -53,10 +55,48 @@ function others(n: CheckNode): string[] {
   return [...all, ...any, ...one, ...not]
 }
 
+/** What a text of the schema has to match, with what to say where it does not. A format that nobody knows says nothing. */
+export function patternsOf({ pattern, format }: CheckNode): { source: string; message: string }[] {
+  const known = format !== undefined && Object.hasOwn(formats, format) ? formats[format] : undefined
+  return [
+    ...(pattern === undefined ? [] : [{ source: pattern, message: `Does not match ${pattern}` }]),
+    ...(known ? [{ source: known.source, message: `Invalid ${format}` }] : []),
+  ]
+}
+
+/** That the Text `value` matches. The program prepares a pattern that is written out once. */
+export const fits = (source: string, value: string): string =>
+  `matches(pattern(${text(source)}), ${value})`
+
+/** The most steps that all repetitions of a pattern may come to. Duoryn takes 10,000 of its own kind, some more to a sign. */
+const STEPS = 2000
+
+/**
+ * Whether Duoryn's patterns mean the same as JavaScript's with `source`. They do for all that Rust's take too
+ * (`patternIssue`), but for what has more steps than they can hold, `(?i:…)`, and halves of a character.
+ */
+function isKnown(source: string): boolean {
+  if (/\\u[dD][89a-fA-F]|\p{Surrogate}/u.test(source) || /\(\?(?!:|<\w)/.test(source)) return false
+  const times = [...source.matchAll(/\{(\d+)(?:,(\d*))?\}/g)].map(([, least, most]) =>
+    Math.max(1, Number(most || least)),
+  )
+  return times.reduce((all, one) => all * one, source.length) <= STEPS
+}
+
+/** Whether a schema has no check in Duoryn: one of its parts is a file, or a pattern that Duoryn has not. */
+export function hasNoCheck(schema: unknown): boolean {
+  if (Array.isArray(schema)) return schema.some(hasNoCheck)
+  if (!isRecord(schema)) return false
+  return Object.entries(schema).some(
+    ([key, value]) =>
+      key === 'x-fyrqo-file' ||
+      (key === 'pattern' && typeof value === 'string' && !isKnown(value)) ||
+      (!isData(key) && hasNoCheck(value)),
+  )
+}
+
 /** The check of one schema, a function `(value, path, issues so far, whether values are texts)`. */
 export function duorynCheck(name: string, n: CheckNode): string {
-  if (n.file || n.pattern !== undefined || n.format)
-    throw new Error('Schemas with `pattern`, `format` or files are not part of this trial.')
   const head = `private fn ${name}(_x: Json, _p: Text, _n: Int, _t: Bool) -> Checked {`
   if (n.nothing)
     return `${head} return Checked { value: _x, issues: issue(_p, ${text(NOTHING)}) } }`
@@ -74,8 +114,15 @@ export function duorynCheck(name: string, n: CheckNode): string {
       .map((l) => `if ${value} ${l.op} ${float(l.value)} { _e += issue(_p, ${text(l.message)}) }`)
       .join(' ')
   out.push('match _v {')
-  if (n.lengths.length)
-    out.push(`    Word(_w) { let _len = toFloat(_w.chars().len) ${bounds(n.lengths, '_len')} }`)
+  const words = [
+    ...(n.lengths.length
+      ? [`let _len = toFloat(_w.chars().len) ${bounds(n.lengths, '_len')}`]
+      : []),
+    ...patternsOf(n).map(
+      ({ source, message }) => `if !${fits(source, '_w')} { _e += issue(_p, ${text(message)}) }`,
+    ),
+  ]
+  if (words.length) out.push(`    Word(_w) { ${words.join(' ')} }`)
   if (n.numbers.length) out.push(`    Number(_w) { ${bounds(n.numbers, '_w')} }`)
   if (n.sizes.length || n.item) {
     const long = n.sizes

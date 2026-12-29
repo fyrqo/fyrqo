@@ -3,6 +3,7 @@ import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
 import { type Maybe, thenOver, whenHere } from '#config/maybe'
+import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
 import { booleanText, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
@@ -306,9 +307,9 @@ export function ssrTag(
       return place(after, new Late(() => new SSRNode(ssrTag(tag, props, () => filled(text)))), true)
     if (tag === 'option' && selection?.has(String(read(attrs.value) ?? optionText(text))))
       start += ' selected'
-    if (tag === 'style') text = text.replaceAll('</', '<\\/')
-    if (tag === 'script' && /^application\/(?:ld\+)?json$/i.test(String(attrs.type)))
-      text = text.replaceAll('<', '\\u003c')
+    if (tag === 'style') text = text.replaceAll(...KEPT_OUT.style)
+    if (tag === 'script' && JSON_TYPE.test(String(attrs.type)))
+      text = text.replaceAll(...KEPT_OUT.json)
     if (tag === 'textarea' && text.startsWith('\n')) text = '\n' + text
     return start + '>' + text + '</' + tag + '>'
   } finally {

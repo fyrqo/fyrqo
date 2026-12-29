@@ -1,10 +1,11 @@
 /** The expressions of the form as Duoryn, each with its type. */
 
 import type { Builtin } from '../targets/builtins.ts'
-import type { Comparison, Item, MathOperator, RecordPart, Value } from '../targets/form.ts'
+import type { Comparison, Item, MathOperator, Value } from '../targets/form.ts'
 import {
   type Empty,
   FLAG,
+  JSON_TEXT,
   listOf,
   maybe,
   missing,
@@ -12,27 +13,23 @@ import {
   NUMBER,
   nothing,
   present,
-  type RecordType,
+  same,
   TEXT,
   type Type,
   typeText,
 } from '../targets/types.ts'
 import { each } from './each.ts'
 import type { HelperName } from './helpers.ts'
+import { perhaps } from './hooks.ts'
 import { json, keysOf, valuesOf } from './json.ts'
+import { component, flow, island, markup, part } from './markup.ts'
 import { method } from './methods.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
+import { fetched, received } from './outside.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
-import {
-  type Code,
-  fieldName,
-  fieldsOf,
-  NOTHING,
-  type Printer,
-  sameNames,
-  unread,
-} from './print.ts'
+import { type Code, fieldName, NOTHING, type Printer, unread } from './print.ts'
+import { isIndex, record } from './records.ts'
 import { answered, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
@@ -111,6 +108,17 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return withDefault(p, value, want)
     case 'fields':
       return there(p, p.value(value.value))
+    case 'markup':
+      return markup(p, value)
+    case 'component':
+      return component(p, value)
+    case 'island':
+      return island(p, value)
+    case 'part':
+      return part(p, value)
+    case 'shown':
+    case 'rows':
+      return flow(p, value)
     case 'items': {
       const code = p.value(value.value)
       return iterated(p, code)
@@ -130,8 +138,13 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return requested(p, value)
     case 'answer':
       return answered(p, value)
+    case 'fetch':
+      return fetched(p, value)
+    case 'received':
+      return received(p, value, want)
     case 'setCookie':
     case 'setHeader':
+    case 'sentHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
       return value.waits === undefined
@@ -186,7 +199,7 @@ function either(p: Printer, a: Value, b: Value, want: Type | undefined): [Code, 
   return [p.value(a, present(second.type)), second]
 }
 
-function literal(p: Printer, value: string): string {
+export function literal(p: Printer, value: string): string {
   if (/\p{Surrogate}/u.test(value)) p.refuse(DUORYN.halfCharacter())
   return text(value)
 }
@@ -274,7 +287,8 @@ export function math(p: Printer, operator: MathOperator, left: Code, right: Code
 const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
-  const [a, b] = [side(p, left, right), side(p, right, left)]
+  const loose = operator === '==' || operator === '!='
+  const [a, b] = [side(p, left, right, loose), side(p, right, left, loose)]
   p.here = at
   const whole = wholeCompare(operator, a, b)
   if (whole) return flag(whole)
@@ -283,10 +297,7 @@ function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code
       return flag(ordered(p, operator, a, b))
     return flag(`(${numeric(p, a)} ${operator} ${numeric(p, b)})`)
   }
-  const equal =
-    isLetter(a, right) ??
-    isLetter(b, left) ??
-    equals(p, a, b, operator === '==' || operator === '!=')
+  const equal = isLetter(a, right) ?? isLetter(b, left) ?? equals(p, a, b, loose)
   return flag(operator.startsWith('!') ? `(!${equal})` : equal)
 }
 
@@ -332,6 +343,8 @@ export function truth(p: Printer, { code, type }: Code): string {
         : p.match({ code, type }, (value) => truth(p, value), 'false')
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
+    case 'markup':
+      return p.refuse(DUORYN.shownTruth())
     case 'never':
       return p.fit({ code, type }, FLAG)
     default:
@@ -343,7 +356,7 @@ export function condition(p: Printer, value: Value): string {
   if (value.op === 'unary' && value.operator === '!') return `(!${p.test(value.value)})`
   if (value.op === 'logical' && value.operator !== '??')
     return `(${p.test(value.left)} ${value.operator} ${p.test(value.right)})`
-  return truth(p, p.value(value))
+  return truth(p, perhaps(p, value))
 }
 
 function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
@@ -369,7 +382,7 @@ const falsy = (type: Type): Type => {
 }
 
 function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Type): Code {
-  const first = p.value(left, want)
+  const first = perhaps(p, left, want)
   if (operator === '??') {
     if (!missing(first.type)) return first
     return orElse(p, first, p.value(right, want ?? present(first.type)))
@@ -410,7 +423,7 @@ function orElse(p: Printer, first: Code, second: Code): Code {
 
 /** `value`, and `or` in place of `undefined`, but not of `null`. */
 function withDefault(p: Printer, { value, or }: Of<'default'>, want?: Type): Code {
-  const first = p.value(value, want)
+  const first = perhaps(p, value, want)
   const empty = missing(first.type)
   if (empty === 'either') p.refuse(DUORYN.whichMissing())
   if (empty !== 'undefined') return first
@@ -436,12 +449,18 @@ export interface Part {
 }
 
 function list(p: Printer, items: readonly Item[], want: Type | undefined): Code {
+  // Where only the JSON counts, the items need no type in common.
+  if (p.writesJson && !items.some(({ spread }) => spread)) {
+    const each = items.map(({ value }) => json(p, p.inside(value)).code)
+    const code = each.length ? `("[" + ${each.join(' + "," + ')} + "]")` : '"[]"'
+    return { code, type: JSON_TEXT, made: true, own: true }
+  }
   const wanted = want && present(want)
   const of = wanted?.is === 'list' ? wanted.of : undefined
   // Without a type that is wanted, each item is taken for one like those before it.
   let like = of
   const parts = items.map(({ spread, value }): Part => {
-    const code = p.value(value, spread ? like && listOf(like) : like)
+    const code = spread ? p.value(value, like && listOf(like)) : p.inside(value, like)
     const part = { spread, code: spread ? iterated(p, code) : code }
     like ??= itemType(part)
     return part
@@ -478,122 +497,6 @@ export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
   return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
 }
 
-/** The fields that a literal has so far, in the order that JavaScript gives them. */
-type Fields = Map<string, Code>
-
-const fieldKey = (p: Printer, key: string | Value): string => {
-  if (typeof key === 'string') return key
-  return key.op === 'text' ? key.value : p.refuse(DUORYN.computedField())
-}
-
-/** JavaScript puts names like `1` before all others, in the order of the numbers. */
-const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
-
-function record(p: Printer, { parts, at }: Of<'record'>, want: Type | undefined): Code {
-  const wanted = want && present(want)
-  const type = wanted?.is === 'record' ? wanted : undefined
-  const fields: Fields = new Map()
-  const before: string[] = []
-  const spreads = parts.some((part) => 'spread' in part)
-  const sources: Code[] = []
-  /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
-  const loose = new Set<string>()
-  const put = (key: string, code: Code): void => {
-    if (isIndex(key)) p.refuse(DUORYN.numberField(key), at)
-    // The place of the field depends on whether it was there.
-    if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
-    loose.delete(key)
-    if (!spreads) {
-      fields.set(key, code)
-      return
-    }
-    const name = p.fresh(key)
-    before.push(`let ${name} = ${code.code}`)
-    fields.set(key, { ...code, code: name, whole: undefined })
-  }
-  for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
-  p.here = at
-  const record = finished(p, fields, before, type)
-  // A spread copies all that is there.
-  const origin = originOf(...fields.values())
-  return { ...record, ...origin, made: origin.made && sources.every(made) }
-}
-
-interface Putting {
-  fields: Fields
-  loose: Set<string>
-  before: string[]
-  /** What is spread into it. */
-  sources: Code[]
-  put(key: string, code: Code): void
-  at: number
-}
-
-function fieldsIn(
-  p: Printer,
-  part: RecordPart,
-  type: RecordType | undefined,
-  { fields, loose, before, sources, put, at }: Putting,
-): void {
-  if ('fields' in part) {
-    for (const { name, value } of part.fields) {
-      const key = fieldKey(p, name)
-      put(key, p.value(value, type?.fields.get(key)))
-    }
-    return
-  }
-  const from = there(p, p.value(part.spread))
-  if (from.type.is !== 'record') {
-    p.refuse(DUORYN.otherType(typeText(from.type), 'an object'))
-    return
-  }
-  sources.push(from)
-  const all = p.fresh('all')
-  before.push(`let ${all} = ${from.code}`)
-  for (const [key, of] of from.type.fields) {
-    const open = missing(of) === 'undefined'
-    if (open && fields.has(key)) p.refuse(DUORYN.spreadOver(key), at)
-    put(key, { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) })
-    if (open) loose.add(key)
-  }
-}
-
-/** The record of these fields. */
-function finished(
-  p: Printer,
-  fields: Fields,
-  before: readonly string[],
-  type: RecordType | undefined,
-): Code {
-  const own: RecordType = {
-    is: 'record',
-    name: type?.name,
-    fields: new Map([...fields].map(([key, { type: of }]) => [key, of])),
-  }
-  const all = type ? asWanted(p, own, type) : own
-  const code = [...all.fields].map(([key, of]) => {
-    const value = fields.get(key)
-    return `${fieldName(key)}: ${value ? p.fit(value, of) : p.none(of)}`
-  })
-  return {
-    code: p.block(before, `${p.typed(all)} { ${code.join(', ')} }`),
-    type: all,
-  }
-}
-
-/** The type of a record with the fields of `own` where one of the type `type` is wanted. */
-function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
-  const order = [...type.fields.keys()].filter((key) => own.fields.has(key))
-  const left = [...type.fields].filter(([key]) => !own.fields.has(key))
-  if (order.length < own.fields.size || left.some(([, of]) => missing(of) !== 'undefined'))
-    return p.refuse(DUORYN.otherType(fieldsOf(own), fieldsOf(type)))
-  if ([...own.fields.keys()].every((key, i) => key === order[i])) return type
-  // TypeScript has the fields of a type that nobody wrote in an order of its own.
-  if (type.name !== undefined || !sameNames(own, type)) p.refuse(DUORYN.fieldOrder(fieldsOf(type)))
-  const fields = [...own.fields].map(([key, of]) => [key, type.fields.get(key) ?? of] as const)
-  return { is: 'record', name: undefined, fields: new Map(fields) }
-}
-
 /* ------------------------------------------------------------ members */
 
 function field(p: Printer, { of, name, at }: Of<'field'>): Code {
@@ -614,6 +517,7 @@ function field(p: Printer, { of, name, at }: Of<'field'>): Code {
   if (type.is === 'text' && isIndex(name))
     return letterOf(p, on, literalNumber(Number(name)), false)
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
+  if (type.is === 'received') p.refuse(DUORYN.fetchAnswer())
   const has = type.is === 'record' ? type.fields.get(name) : undefined
   if (!has) return p.refuse(DUORYN.method(name))
   const read = { code: `${code}.${fieldName(name)}`, type: has, ...originOf(on) }
@@ -668,7 +572,7 @@ function chain(p: Printer, { label, value }: Of<'chain'>): Code {
 
 /** What stands before a `?.`. */
 function tested(p: Printer, { value, label }: Of<'maybe'>): Code {
-  const from = p.value(value)
+  const from = perhaps(p, value)
   if (!missing(from.type)) return from
   if (from.type.is === 'nothing') p.refuse(DUORYN.unfinished())
   const name = p.fresh('some')
@@ -723,9 +627,18 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
 }
 
 function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
+  if (name === 'Date.now' || name === 'performance.now') {
+    p.here = at
+    // A constant is worked out where it is first read here, and when the server starts in JavaScript.
+    if (!p.around.outside || !p.gives) p.refuse(DUORYN.builtin(`${name}() here`))
+    return name === 'Date.now'
+      ? wholeNumber('unixMillis()')
+      : { code: '(toFloat(monotonicNanos()) / 1000000.0)', type: NUMBER }
+  }
   const constant = NUMBERS[name]
   if (constant !== undefined) return { code: number(constant), type: NUMBER }
-  const given = args.map((arg) => p.value(arg))
+  const shows = name === 'JSON.stringify'
+  const given = args.map((arg) => (shows ? p.shown(arg) : p.value(arg)))
   p.here = at
   const [first] = given
   if (name === 'String' || name === 'Boolean') {
@@ -736,7 +649,8 @@ function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
   if (/^(Number\.)?parse(Int|Float)$/.test(name))
     return { code: parsed(p, name, first, args[1]), type: NUMBER }
   if (name === 'Number') return numberOf(p, first)
-  if (name === 'JSON.stringify') return json(p, first)
+  if (shows) return json(p, first)
+  if (name === 'encodeURIComponent') return { code: p.js('js_uri', asText(p, first)), type: TEXT }
   if (name === 'JSON.parse') p.refuse(DUORYN.type('`any`'))
   if (name === 'Object.keys') return keysOf(p, there(p, first))
   if (name === 'Object.values') return valuesOf(p, there(p, first))
@@ -760,8 +674,9 @@ function call(p: Printer, { to, args, at }: Of<'call'>): Code {
     const arg = args[i]
     if (arg) {
       const value = p.value(arg, type)
-      isMade &&= made(value)
-      return p.fit(value, type)
+      // One that loses fields on the way is no longer all that JavaScript has.
+      isMade &&= made(value) && same(value.type, type)
+      return p.fit(value, type, true)
     }
     return missing(type) ? p.none(type) : p.refuse(DUORYN.mayBeMissing(typeText(type)), at)
   })

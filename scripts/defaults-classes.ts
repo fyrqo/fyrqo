@@ -309,6 +309,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),
+  SESSION_SECRET_LENGTH: fixed(
+    'A shorter one could be guessed. It is what the docs of SESSION_SECRET ask for.',
+  ),
   SESSION_OWNER_PREFIX: fixed(
     "Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys.",
   ),
@@ -602,8 +605,18 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_FILES: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
+  DUORYN_BEGUN: fixed('a file that the server and its program know, and nobody else sees'),
+  DUORYN_COPIES: fixed('a folder that the server and its program know, and nobody else sees'),
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
+  ),
+  DUORYN_FILE_KEPT: fixed(
+    'Bounds memory only. A longer file is sent from the disk, which is no slower.',
+  ),
+  DUORYN_FILES_PART: fixed('Bounds memory only. The files that do not fit are sent from the disk.'),
+  DUORYN_FILES_KEPT_ENV: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_FILE_SETTLED: fixed(
+    'Decides only what is kept: a file as new as this is sent from the disk.',
   ),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
   DUORYN_MOST_WORKERS: fixed('More than these Duoryn does not start.'),

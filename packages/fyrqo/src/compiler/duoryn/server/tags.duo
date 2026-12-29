@@ -1,0 +1,50 @@
+/// The tags of the `etag()` plugin, the same as `config/download.ts` makes.
+use http
+use web
+use files
+use server
+
+/// The answer with the tag of its body, or without a body for who has it already.
+fn tagged(request: Request, answer: Answer) -> Answer uses net {
+    if !answer.whole || answer.response.status != 200 || !["GET", "HEAD"].contains(request.method) { return answer }
+    let cache = answer.names.indexOf("cache-control")
+    if cache < answer.names.len && lossyText(answer.values[cache]).contains("no-store") { return answer }
+    if answer.names.contains("etag") { return answer }
+    let tag = tagOf(answer.response.body)
+    var out = withHeader(answer, "etag", ("W/" + tag).asBytes())
+    if isKnown(headerList("if-none-match"), tag) {
+        out.response = Response { status: 304, contentType: answer.response.contentType, body: "" }
+    }
+    return out
+}
+
+/// Of a text in UTF-8: its length and its hash (FNV-1a), both by the units that JavaScript counts.
+private fn tagOf(text: Bytes) -> Text {
+    var hash = 2166136261
+    var units = 0
+    var at = 0
+    while at < text.len {
+        let first = text[at]
+        if first < 128 {
+            hash = hashed(hash, first)
+            units += 1
+            at += 1
+        } else if first < 224 {
+            hash = hashed(hash, (first - 192) * 64 + text[at + 1] - 128)
+            units += 1
+            at += 2
+        } else if first < 240 {
+            hash = hashed(hash, ((first - 224) * 64 + text[at + 1] - 128) * 64 + text[at + 2] - 128)
+            units += 1
+            at += 3
+        } else {
+            let sign = (((first - 240) * 64 + text[at + 1] - 128) * 64 + text[at + 2] - 128) * 64 + text[at + 3] - 128 - 65536
+            hash = hashed(hashed(hash, 55296 + sign / 1024), 56320 + sign % 1024)
+            units += 2
+            at += 4
+        }
+    }
+    return "\"" + base36(units) + "-" + base36(hash) + "\""
+}
+
+private fn hashed(hash: Int, unit: Int) -> Int { return bitXor(hash, unit) * 16777619 % 4294967296 }

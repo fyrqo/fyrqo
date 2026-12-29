@@ -6,12 +6,14 @@ import { afterAll, expect, test } from 'bun:test'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { partsOf, queryCall } from '../packages/fyrqo/src/cli/duo-server.ts'
+import { queryCall } from '../packages/fyrqo/src/cli/duo-runner.ts'
+import { partsOf } from '../packages/fyrqo/src/cli/duo-server.ts'
 import { checksOf } from '../packages/fyrqo/src/cli/validator-code.ts'
-import { duorynCheck } from '../packages/fyrqo/src/cli/validator-duoryn.ts'
+import { duorynCheck, fits, hasNoCheck } from '../packages/fyrqo/src/cli/validator-duoryn.ts'
 import { text } from '../packages/fyrqo/src/compiler/duoryn/names.ts'
 import { queryValues } from '../packages/fyrqo/src/openapi/fields.ts'
-import { validate } from '../packages/fyrqo/src/openapi/validate.ts'
+import { patternIssue } from '../packages/fyrqo/src/openapi/portable.ts'
+import { FORMATS, validate } from '../packages/fyrqo/src/openapi/validate.ts'
 import { byPrecedence, createMatcher } from '../packages/fyrqo/src/router/match.ts'
 import { randomOf } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
 import { COMPILER } from '../packages/fyrqo/test/compiler/duoryn-run.ts'
@@ -52,7 +54,10 @@ function printed(name: string, code: string): string[] {
     join(root, 'packages/fyrqo/src/compiler/duoryn/server/server.duo'),
     join(dir, 'server.duo'),
   )
-  writeFileSync(join(dir, 'main.duo'), `use server\n${SHOW}\n${code}`)
+  writeFileSync(
+    join(dir, 'main.duo'),
+    `use server\n${code.includes('pattern(') ? 'use pattern\n' : ''}${SHOW}\n${code}`,
+  )
   const command = /\.[cm]?js$/.test(COMPILER ?? '') ? [process.execPath] : []
   const run = Bun.spawnSync([...command, COMPILER ?? '', 'run', join(dir, 'main.duo')])
   expect(run.stderr.toString() + (run.success ? '' : run.stdout.toString())).toBe('')
@@ -223,6 +228,10 @@ test.skipIf(!COMPILER)('JSON is what `JSON.parse` takes', () => {
 })
 
 const SCHEMAS: Record<string, unknown>[] = [
+  { type: 'string', pattern: '^[a-z]+$', minLength: 2 },
+  { type: 'string', format: 'email', maxLength: 3 },
+  { type: 'array', items: { type: ['string', 'null'], format: 'date' } },
+  { type: 'object', properties: { a: { type: 'string', pattern: '\\d', format: 'other' } } },
   { type: 'string', minLength: 1, maxLength: 3 },
   { type: 'integer', minimum: 0, maximum: 100 },
   { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1e21 },
@@ -342,6 +351,135 @@ test.skipIf(!COMPILER)('a check finds the same issues, and gives the same value'
   expect(got.length).toBe(wants.length)
   for (const [i, line] of got.entries())
     expect(JSON.parse(line)).toEqual(JSON.parse(JSON.stringify(wants[i])))
+})
+
+test.skipIf(!COMPILER)('patterns and formats fit the same texts', () => {
+  const random = randomOf(17)
+  const pick = <T>(all: readonly T[]): T => all[Math.floor(random() * all.length)] as T
+  const atoms = [
+    ...[
+      'a',
+      'b',
+      'Z',
+      '0',
+      '9',
+      '_',
+      '-',
+      ' ',
+      'é',
+      '😀',
+      '.',
+      '\\d',
+      '\\D',
+      '\\w',
+      '\\W',
+      '\\s',
+      '\\S',
+    ],
+    ...[
+      '[a-c]',
+      '[^a-c]',
+      '[\\d_-]',
+      '[^\\s@]',
+      '[é-ü😀]',
+      '[\\w.]',
+      '\\.',
+      '\\n',
+      '\\t',
+      '\\f',
+      '\\v',
+      '\\x41',
+    ],
+    ...['\\u00e9', '\\u{1F600}', '\\/', '\\$', '^', '$', '\\b', '\\B'],
+  ]
+  const part = (depth: number): string => {
+    const kind = random()
+    if (depth === 0 || kind < 0.5) return pick(atoms)
+    if (kind < 0.7) return `(?:${part(depth - 1)}${pick(['', '|'])}${part(depth - 1)})`
+    if (kind < 0.8) return `(${part(depth - 1)}|${part(depth - 1)})`
+    const of = part(depth - 1)
+    // Neither runtime repeats a place.
+    return /^(\^|\$|\\b|\\B)$/.test(of)
+      ? of
+      : `(?:${of})${pick(['*', '+', '?', '{2}', '{1,3}', '{2,}', '*?', '+?'])}`
+  }
+  const sources = [
+    ...Object.values(FORMATS).map((format) => format.source),
+    ...['^[a-z0-9-]+$', '^\\+?[1-9]\\d{1,14}$', '^(?=a)', '(?<year>\\d{4})-\\d\\d', '^.{3,5}$', ''],
+    ...Array.from({ length: 400 }, () =>
+      Array.from({ length: 1 + Math.floor(random() * 4) }, () => part(2)).join(''),
+    ),
+  ].filter((source) => !patternIssue(source) && !hasNoCheck({ pattern: source }))
+  const letters = [...'abcZ09_-. @é😀/$+:T\n\t\f\v\r\u00a0\u2028\ufeff\u0085']
+  const texts = [
+    ...[
+      '',
+      'a@b.co',
+      'a@b',
+      'a b@c.de',
+      'ada@x.example.org',
+      'https://a.example/b?c',
+      'mailto:a',
+      ':a',
+    ],
+    ...[
+      '2024-02-29',
+      '2023-02-29',
+      '2100-02-29',
+      '2000-02-29',
+      '2024-13-01',
+      '2024-04-31',
+      '2024-1-1',
+    ],
+    ...[
+      '2024-02-29T23:59:60Z',
+      '2024-02-29T24:00:00Z',
+      '2024-02-29T10:00:00.123+05:30',
+      '2024-02-29T10:00:00',
+    ],
+    ...[
+      '123e4567-e89b-12d3-a456-426614174000',
+      '123e4567e89b12d3a456426614174000',
+      'a-slug-9',
+      '+4915112345678',
+    ],
+    ...Array.from({ length: 150 }, () =>
+      Array.from({ length: Math.floor(random() * 7) }, () => pick(letters)).join(''),
+    ),
+  ]
+  // In parts, as a function has a largest size.
+  const parts = Array.from({ length: Math.ceil(sources.length / 50) }, (_, i) =>
+    sources.slice(i * 50, i * 50 + 50),
+  )
+  const line = (source: string): string =>
+    `    print(TEXTS.map(t => if ${fits(source, 't')} { "1" } else { "0" }).join(""))`
+  const got = printed(
+    'patterns',
+    `private const TEXTS: List<Text> = ${lists(texts)}\n${parts.map((all, i) => `fn part${i}() uses console {\n${all.map(line).join('\n')}\n}`).join('\n')}\nfn main() uses console {\n${parts.map((_, i) => `    part${i}()\n`).join('')}}`,
+  )
+  expect(sources.length).toBeGreaterThan(300)
+  expect(got.length).toBe(sources.length)
+  for (const [i, source] of sources.entries()) {
+    const own = new RegExp(source, 'u')
+    const wants = texts.map((t) => (own.test(t) ? '1' : '0'))
+    const wrong = texts.filter((_, at) => got[i]?.[at] !== wants[at])
+    expect([source, wrong]).toEqual([source, []])
+  }
+})
+
+test('a schema with a pattern that Duoryn has not has no check', () => {
+  for (const pattern of ['(?=a)', '(?i:a)', '\\ud83d', '(?:a{100}){100}', `${'a'.repeat(3000)}`])
+    expect([pattern, hasNoCheck({ type: 'object', properties: { a: { pattern } } })]).toEqual([
+      pattern,
+      true,
+    ])
+  for (const schema of [
+    { pattern: '^a{100}$' },
+    { const: { pattern: '(?=a)' } },
+    { format: 'other' },
+  ])
+    expect(hasNoCheck(schema)).toBe(false)
+  expect(hasNoCheck({ items: { 'x-fyrqo-file': {} } })).toBe(true)
 })
 
 test.skipIf(!COMPILER)('a query gives its schema the same fields', () => {

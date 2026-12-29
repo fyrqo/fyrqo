@@ -39,7 +39,7 @@ export interface Result {
 type Schema = { [key: string]: unknown }
 
 /** The formats checked, from the rules both runtimes share (`#config/defaults`). */
-const FORMATS: Record<string, RegExp> = {
+export const FORMATS: Record<string, RegExp> = {
   email: new RegExp(SCHEMA_FORMAT_EMAIL),
   uuid: new RegExp(SCHEMA_FORMAT_UUID),
   uri: new RegExp(SCHEMA_FORMAT_URI),

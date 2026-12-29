@@ -6,9 +6,11 @@
 import { record } from '#config/guards'
 import { schemaRules } from './rules.ts'
 
+export { answersByLibrary } from './check-response.ts'
 export { fields, holdsList, mayList, onlyList } from './fields.ts'
 export { referenced } from './rules.ts'
 export { checkedByLibrary } from './source.ts'
+export { FORMATS as formats } from './validate.ts'
 
 /** Why `pattern` is outside the portable subset, or `undefined` when both runtimes compile it. */
 export function patternIssue(pattern: string): string | undefined {
@@ -59,6 +61,8 @@ export interface PatternProblem {
 
 /** Keywords whose values are data, not schemas: a `pattern` key in them is not the keyword. */
 const DATA = new Set(['const', 'default', 'enum', 'example', 'examples'])
+
+export const isData = (keyword: string): boolean => DATA.has(keyword)
 
 const pointer = (key: string): string => key.replaceAll('~', '~0').replaceAll('/', '~1')
 

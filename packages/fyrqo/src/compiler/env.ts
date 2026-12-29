@@ -81,19 +81,38 @@ export function propertyName(node: Node): string | undefined {
     : undefined
 }
 
+/** The read that `node` is: `import.meta.env.NAME` or `process.env['NAME']`. */
+export function envRead(node: AnyNode): EnvRead | undefined {
+  if (node.type !== 'MemberExpression') return undefined
+  const object = envObject(node.object)
+  const name = object ? propertyName(node) : undefined
+  return object && name !== undefined
+    ? { object, name, start: node.start, end: node.end }
+    : undefined
+}
+
+/** The code of what the build puts in the place of a read, or `undefined` for a variable that the server has. */
+export function builtInto(read: EnvRead, options: EnvOptions): string | undefined {
+  const { object, name } = read
+  if (object === 'import.meta.env' && name.startsWith(options.publicPrefix)) {
+    const value = Object.hasOwn(options.values, name) ? options.values[name] : undefined
+    return value === undefined ? 'undefined' : JSON.stringify(value)
+  }
+  if (options.dev === undefined) return undefined
+  const own = builtInEnv(options.dev, options.form)
+  return Object.hasOwn(own, `${object}.${name}`) ? own[`${object}.${name}`] : undefined
+}
+
 function collect(value: unknown, out: EnvRead[]): void {
   if (Array.isArray(value)) {
     for (const item of value) collect(item, out)
     return
   }
   if (!isNode(value)) return
-  if (value.type === 'MemberExpression') {
-    const object = envObject(value.object)
-    const name = object ? propertyName(value) : undefined
-    if (object && name !== undefined) {
-      out.push({ object, name, start: value.start, end: value.end })
-      return
-    }
+  const read = envRead(value)
+  if (read) {
+    out.push(read)
+    return
   }
   for (const key in value) if (key !== 'type') collect(value[key], out)
 }
@@ -122,16 +141,11 @@ export function inlineEnv(
   let changed = false
   for (const read of envReads(program)) {
     const text = `${read.object}.${read.name}`
-    const own = Object.hasOwn(builtIn, text) ? builtIn[text] : undefined
-    if (read.object === 'import.meta.env' && read.name.startsWith(options.publicPrefix)) {
-      const value = Object.hasOwn(options.values, read.name) ? options.values[read.name] : undefined
-      s.overwrite(read.start, read.end, value === undefined ? 'undefined' : JSON.stringify(value))
+    const put = builtInto(read, options)
+    if (put !== undefined) {
+      s.overwrite(read.start, read.end, put)
       changed = true
-    } else if (own === undefined) serverOnly.add(text)
-    else if (options.dev !== undefined) {
-      s.overwrite(read.start, read.end, own)
-      changed = true
-    }
+    } else if (!Object.hasOwn(builtIn, text)) serverOnly.add(text)
   }
   return { code: changed ? s.toString() : source, serverOnly: [...serverOnly] }
 }

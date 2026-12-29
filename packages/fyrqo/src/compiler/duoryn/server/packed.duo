@@ -1,0 +1,42 @@
+/// The `compression()` plugin, by the rules of `serve/compress.ts`. The process beside this one compresses files: the first
+/// visitor of one gets it from there, and the next ones get the copy that it keeps in a folder.
+use compress
+use http
+use web
+use files
+use server
+
+private fn noTransform(cache: Text) -> Bool { return cache.asciiLower().split(",").any(part => part.trim() == "no-transform") }
+
+/// The answer in a coding that the visitor takes. `packs`: whether its type is worth it. `least`: bytes of the smallest one.
+fn packed(request: Request, answer: Answer, packs: Bool, least: Int) -> Answer uses net {
+    let status = answer.response.status
+    let body = answer.response.body
+    if !packs || status == 206 || status == 204 || answer.names.contains("content-encoding") || !mayPack() { return answer }
+    let cache = answer.names.indexOf("cache-control")
+    if cache < answer.names.len && noTransform(lossyText(answer.values[cache])) { return answer }
+    let varies = varied(answer, "accept-encoding")
+    let coding = encodingFor(headerList("accept-encoding"))
+    let bodiless = status == 304 || request.method == "HEAD"
+    if coding == "" || (body.len < least && !bodiless) { return varies }
+    var out = withHeader(varies, "content-encoding", coding.asBytes())
+    if !bodiless { out.response.body = compress(coding, body) }
+    let tag = out.names.indexOf("etag")
+    if tag < out.names.len && !lossyText(out.values[tag]).startsWith("W/") { out.values[tag] = "W/".asBytes() + out.values[tag] }
+    return out
+}
+
+/// Whether the visitor takes an answer that is not as it was.
+fn mayPack() -> Bool uses net { return !noTransform(headerList("cache-control")) }
+
+/// What the answer with a file says of its coding. A visitor who has the file already is told the one that they take.
+fn saysCoding(coding: Text, status: Int) uses net {
+    responseHeader("vary", "accept-encoding")
+    let one = if status == 304 { encodingFor(headerList("accept-encoding")) } else { coding }
+    if one != "" { responseHeader("content-encoding", one) }
+}
+
+/// In which coding the visitor takes the file at `path`, of a type that is worth it, or "".
+fn codingOf(table: FileTable, path: Text, least: Int) -> Text uses net {
+    return if sizeOf(table, path) >= least { encodingFor(headerList("accept-encoding")) } else { "" }
+}

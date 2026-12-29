@@ -4,23 +4,53 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { HookList, PageFile } from '#compiler/duoryn'
+import { ETAG, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
-import { resolveHeaders, wantsNonce } from '#config/headers'
+import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
-import type { AppOptions } from '#server'
+import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
+import type { AppHooks } from './duo-hooks.ts'
+import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
+import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
+import { type Packs, servingOf } from './duo-serving.ts'
+import { type Versions, versionsOf } from './duo-versions.ts'
 
 /** The app as its build made it: the server entry. */
 export interface BuiltRoutes {
   routes: RouteDef[]
+  manifest?: App['manifest']
+  /** What `src/hooks.ts` exports, when the app has one. */
+  serverHooks?: App['hooks']
   options?: AppOptions
   serveOptions?: object
 }
 
-/** An endpoint file of the app and the pattern of its route. */
+/** An endpoint or a page of the app: its file and the pattern of its route. */
 export interface ServedRoute {
   readonly pattern: string
   readonly file: string
+  readonly page?: ServedPage
+  /** The files on the way to it that have a guard or hooks: its layouts, the outermost first, and its own. */
+  readonly asked?: readonly AppHooks[] | undefined
+  /** What the rules say of its answers, by the method (`GET` for a page). */
+  readonly rules?: ReadonlyMap<string, AnswerRules>
+}
+
+/** What a page has around it. */
+export interface ServedPage {
+  /** Its layouts, the outermost first, and then the page itself. */
+  readonly parts: readonly (PageFile & { readonly file: string })[]
+  readonly frame: Frame
+}
+
+/** The islands of an app. */
+export interface ServedIslands {
+  /** Where the browser finds their code, by the path of their file from the root of the app. */
+  readonly urls: Readonly<Record<string, string>>
+  /** What the program knows of their scripts (`islandScripts`). */
+  readonly scripts: string
 }
 
 /** A route that the JavaScript answers, and why. */
@@ -38,6 +68,7 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const QUIET = new Set([
   'builtins',
   'cache',
+  'cors',
   'csrf',
   'data',
   'deferMaxTasks',
@@ -56,57 +87,32 @@ const QUIET = new Set([
   'renderTimeout',
   'revalidate',
   'routes',
+  'rules',
+  'securityReport',
   'trustedOrigins',
   'viewTransitions',
   'viewport',
 ])
 
-/** Headers that an endpoint's answer has of its own, so a rule for them depends on the answer. */
-const OWN_HEADERS = [
-  'cache-control',
-  'clear-site-data',
-  'content-length',
-  'content-type',
-  'set-cookie',
-]
-
-/** Options of the server that hold for its process, or that the JavaScript beside it follows by itself. */
-const OF_PROCESS = new Set([
-  'admin',
-  'compress',
-  'forwardedHeaders',
-  'forwardedHost',
-  'health',
-  'host',
-  'limits',
-  'listen',
-  'perProcess',
-  'port',
-  'queue',
-  'queueTime',
-  'requiredEnv',
-  'reserve',
-  'reserveInterval',
-  'restartDelay',
-  'retryAfter',
-  'shutdown',
-  'static',
-  'trustProxy',
-  'workers',
-])
-
 /** What of `route({ … })` only describes the operation, or is checked by the compiled server too. */
 const DESCRIBES = new Set([
   'body',
+  // `askedOf` in `duo-rules.ts`.
+  'deprecated',
   'description',
   'group',
+  'method',
   'operationId',
   'params',
+  'path',
   'query',
   'responses',
+  'rules',
+  'security',
   'status',
   'successor',
   'summary',
+  'sunset',
   'tags',
 ])
 
@@ -120,53 +126,130 @@ const others = (of: unknown, known: ReadonlySet<string>): string[] =>
 
 const code = (name: string): string => `\`${name}\``
 
-/** The headers that all answers get from the config, or may not have (`null`), or `undefined` where they differ from one to another. */
-function sameHeaders({ headers: rules = [] }: AppOptions): [string, string | null][] | undefined {
-  const some = rules.filter(({ set, remove }) => Object.keys(set ?? {}).length || remove?.length)
-  if (some.some(({ path }) => path !== '/*' && path !== '/') || wantsNonce(some)) return undefined
-  const all = resolveHeaders(some, '/')
-  if (OWN_HEADERS.some((name) => all.has(name))) return undefined
-  return [...all]
-}
+/**
+ * What `src/hooks.ts` may export that has a part in every answer and no form in the program (`LISTS` have one). The others run
+ * in the JavaScript beside it, when it starts, for its own work or when it is told of something.
+ */
+const AROUND = ['codecs'] as const
+
+/** Those that are compiled. */
+const LISTS = ['handle', 'before', 'after'] as const
+
+const HOOKS = 'hooks.ts'
 
 /** What of the app runs around every request that is no file's, or changes every answer to one. */
 function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
-  const files = ['hooks', 'plugins']
-    .map((name) => join(config.srcDir, `${name}.ts`))
-    .filter((file) => existsSync(file))
-    .map((file) => code(file.slice(config.srcDir.length + 1)))
+  const { serverHooks: hooks } = app
+  const files = ['plugins.ts', ...(hooks ? [] : [HOOKS])]
+    .filter((name) => existsSync(join(config.srcDir, name)))
+    .map(code)
+  const own = AROUND.filter((name) => hooks?.[name]).map(
+    (name) => `${code(name)} in ${code(HOOKS)}`,
+  )
   const { api, ...rest } = app.options ?? {}
-  const options = others(rest, new Set([...QUIET, 'headers']))
-  if (api?.version) options.push('api.version')
-  if (api?.defaultSecurity) options.push('api.defaultSecurity')
-  if (config.api.validateResponses) options.push('api.validateResponses')
-  if (!sameHeaders(rest)) options.push('headers')
-  return [...files, ...options.map(code)]
+  const options = others(rest, new Set([...QUIET, 'etag', 'headers', 'rateLimit', 'session']))
+  if (rest.session && !readable(rest.session)) options.push('session.store')
+  return [...files, ...own, ...options.map(code)]
 }
 
-/** What of the server does something with every request or answer, files included. */
-const aroundServer = (app: BuiltRoutes): string[] =>
-  others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
+/** The settings of sessions with the defaults. */
+export type SessionConfig = ReturnType<typeof sessionsCode.config>
+
+/** Whether the program can read these sessions: those of a store are elsewhere. */
+const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store === 'cookie'
+
+/** What a layout, a page or an endpoint may have around it, in the order in which it runs. */
+const ASKS = ['guard', 'before', 'after'] as const
+
+/** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
+const OF_PAGE = new Set([...ASKS, 'action', 'cache', 'default', 'head', 'loader', 'rules'])
+
+/** What of a layout only wraps pages. */
+const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
+
+/** Why the page of `route` needs more than its own code and that of its layouts. */
+function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
+  if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
+  const exported = others(page, OF_PAGE)
+  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (endpoint) return 'a page and an endpoint at one address'
+  if (loading) return 'a page with a `+loading` page'
+  for (const layout of layouts)
+    if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
+  return undefined
+}
+
+/** What of the app's options the program can't do for a page. */
+function aroundPages({ preferences, trailingSlash }: AppOptions): string | undefined {
+  if (preferences?.declared?.length) return 'the app has preferences of the reader'
+  return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
+}
+
+/** Which of `lists` a file exports. */
+const listsIn = <L extends HookList>(of: object | undefined, lists: readonly L[]): L[] =>
+  lists.filter((list) => {
+    const hook: unknown = of && Reflect.get(of, list)
+    return typeof hook === 'function' || (Array.isArray(hook) && hook.length > 0)
+  })
+
+/** The files with a guard or hooks on the way to `route`, whose own file is `file`. */
+function askedBy(config: ResolvedConfig, route: RouteDef, file: string): AppHooks[] | undefined {
+  const files = (route.ruleLayouts ?? route.layouts).map((of, i) => {
+    const path = join(config.routesDir, route.layoutIds?.[i] ?? '')
+    return { file: existsSync(`${path}.tsx`) ? `${path}.tsx` : `${path}.ts`, of }
+  })
+  const all = [...files, { file, of: route.page ?? route.endpoint }].flatMap(
+    ({ file: from, of }) => {
+      const lists = listsIn(of, ASKS)
+      return lists.length ? [{ file: from, lists }] : []
+    },
+  )
+  return all.length ? all : undefined
+}
+
+/** The files of a page, or why it can't be compiled. */
+function servedPage(
+  config: ResolvedConfig,
+  app: BuiltRoutes,
+  route: RouteDef,
+): ServedRoute | string {
+  const { manifest, options = {} } = app
+  const why = aroundPages(options)
+  if (why) return why
+  if (!manifest) return 'a page'
+  const { page, layouts, layoutIds = [] } = route
+  const frame = frameOf({ manifest, options, routes: [] }, route)
+  if (!page || !frame) return 'a page'
+  const parts = [...layouts, page].map((of, i) => ({
+    kind: of === page ? ('page' as const) : ('layout' as const),
+    file: join(config.routesDir, `${layoutIds[i] ?? join(route.id, '+page')}.tsx`),
+    loader: of.loader !== undefined,
+    head: typeof of.head === 'function',
+  }))
+  const file = parts.at(-1)?.file ?? ''
+  if (parts.some((part) => !existsSync(part.file))) return 'it is no `.tsx` file'
+  return { pattern: route.pattern, file, page: { parts, frame } }
+}
 
 /** Why the endpoint of `route` needs more than its own code. */
-function needs(route: RouteDef): string | undefined {
-  if (route.page) return 'a page'
+function needs(route: RouteDef, checked: boolean): string | undefined {
+  if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
-  const exported = others(endpoint, new Set([...METHODS, 'docs']))
+  const exported = others(endpoint, new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rules']))
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
-    if (others(layout, new Set(['default', 'docs', 'head', 'loader'])).length)
-      return 'a layout above it does more than wrap pages'
+    if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
     const spec: unknown = typeof endpoint[method] === 'function' ? endpoint[method] : undefined
+    if (checked && answersByLibrary(spec)) return 'only its library can check an answer of it'
     const more = others(spec && Reflect.get(Object(spec), 'openapi'), DESCRIBES)
     if (more.length) return `${code('route()')} has ${more.map(code).join(', ')}`
   }
   return undefined
 }
 
-/** The endpoints that Duoryn may answer when their code compiles, and the routes that stay JavaScript already now. */
+/** The endpoints and pages that Duoryn may answer when their code compiles, and the routes that stay JavaScript already now. */
 export function duoRoutes(
   config: ResolvedConfig,
   app: BuiltRoutes,
@@ -174,27 +257,73 @@ export function duoRoutes(
   around: string[]
   may: ServedRoute[]
   stays: Stay[]
-  headers: [string, string | null][]
   /** The program can send the app's files itself. */
   files: boolean
+  /** What the build has made of routes too: where no request chooses the language of a page. */
+  made: boolean
+  islands: ServedIslands | undefined
+  /** The headers that `security.report` compares on pages, in an app with it. */
+  compared: string[] | undefined
+  /** The file with the app's hooks, when some run around its routes. */
+  hooks: AppHooks | undefined
+  /** The app has `handleError`. */
+  told: boolean
+  /** It has `init`, which runs before the first answer. */
+  begins: boolean
+  /** `compression()`: which answers are compressed. */
+  packs: Packs | undefined
+  /** `profile()`: who has its token is told the times of a request. */
+  profiled: boolean
+  /** `api.version`: the rule, and the endpoints that the program may answer by it. */
+  versions: Versions | undefined
+  /** `etag()`: its answers have a tag. */
+  tags: boolean
+  /** Its sessions, which are in their cookies. */
+  session: SessionConfig | undefined
 } {
-  const server = aroundServer(app)
+  const { around: server, packs, profiled } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
   const may: ServedRoute[] = []
   const stays: Stay[] = []
   for (const route of app.routes) {
-    const why = needs(route)
+    const why = needs(route, config.api.validateResponses)
     const file = join(config.routesDir, route.id, '+server.ts')
-    if (why) stays.push({ pattern: route.pattern, why })
-    else if (!existsSync(file))
-      stays.push({ pattern: route.pattern, why: 'it has no `+server.ts`' })
-    else may.push({ pattern: route.pattern, file })
+    const page = why || !route.page ? undefined : servedPage(config, app, route)
+    const { pattern } = route
+    const rules = why ? '' : rulesOfRoute(route, app.options ?? {}, packs !== undefined)
+    if (why) stays.push({ pattern, why })
+    else if (typeof page === 'string') stays.push({ pattern, why: page })
+    else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
+    else if (typeof rules === 'string') stays.push({ pattern, why: rules })
+    else {
+      const served = page ?? { pattern, file }
+      may.push({ ...served, rules, asked: askedBy(config, route, served.file) })
+    }
   }
+  const report = app.options?.securityReport
+  const { headers = [], rules = [], rateLimit = {}, api } = app.options ?? {}
+  const paths = [...[...headers, ...rules].map(({ path }) => path), ...Object.keys(rateLimit)]
+  const rule = api?.version
+  const own = may.filter(({ page }) => !page).map(({ pattern }) => pattern)
+  const lists = listsIn(app.serverHooks, LISTS)
   return {
     around,
+    hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,
+    told: app.serverHooks?.handleError !== undefined,
+    begins: app.serverHooks?.init !== undefined,
+    compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
-    headers: sameHeaders(app.options ?? {}) ?? [],
+    tags: app.options?.etag ?? ETAG,
+    session: app.options?.session && sessionsCode.config(app.options.session, false),
+    packs,
+    profiled,
+    versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
+    made: !app.options?.i18n,
+    islands: app.manifest && {
+      urls: app.manifest.islands,
+      scripts: islandScripts({ manifest: app.manifest, options: app.options ?? {} }),
+    },
   }
 }

@@ -12,6 +12,18 @@ export type Type =
   | RecordType
   /** What an endpoint answers. */
   | { readonly is: 'answer' }
+  /** What a page or a layout adds to a page. */
+  | { readonly is: 'part' }
+  /** What a hook gives: an answer, or what those after it get. */
+  | { readonly is: 'passed' }
+  /** The answer that an `after` hook lets go out. */
+  | { readonly is: 'leaving' }
+  /** What a page shows, as HTML: `JSX.Element`, of which `null` and `undefined` are a part. */
+  | { readonly is: 'markup' }
+  /** JSON that the program has only as its text: what `await answer.json()` gives. */
+  | { readonly is: 'json' }
+  /** What another server answered. */
+  | { readonly is: 'received' }
   /** No value at all: the item of `[]`, and what a function gives that always throws. */
   | { readonly is: 'never' }
   /** A type that no target has. `what` it is, for the message. */
@@ -29,6 +41,12 @@ export const TEXT: Type = { is: 'text' }
 export const NUMBER: Type = { is: 'number' }
 export const FLAG: Type = { is: 'flag' }
 export const ANSWER: Type = { is: 'answer' }
+export const PART: Type = { is: 'part' }
+export const PASSED: Type = { is: 'passed' }
+export const LEAVING: Type = { is: 'leaving' }
+export const MARKUP: Type = { is: 'markup' }
+export const JSON_TEXT: Type = { is: 'json' }
+export const RECEIVED: Type = { is: 'received' }
 export const NEVER: Type = { is: 'never' }
 export const unclear = (what: string): Type => ({ is: 'unclear', what })
 export const listOf = (of: Type): Type => ({ is: 'list', of })
@@ -39,6 +57,7 @@ const emptyOf = (a: Empty, b: Empty): Empty => (a === b ? a : 'either')
 /** `of`, or missing. */
 export function maybe(of: Type, empty: Empty): Type {
   if (of.is === 'never') return nothing(empty)
+  if (of.is === 'markup') return of
   if (of.is === 'maybe' || of.is === 'nothing') return { ...of, empty: emptyOf(of.empty, empty) }
   return of.is === 'unclear' ? of : { is: 'maybe', of, empty }
 }
@@ -75,6 +94,8 @@ export function same(a: Type, b: Type, seen: readonly (readonly [Type, Type])[] 
 export function join(a: Type, b: Type): Type | undefined {
   if (a.is === 'never') return b
   if (b.is === 'never') return a
+  if (a.is === 'markup' || b.is === 'markup')
+    return [a, b].every((type) => canShow(present(type))) ? MARKUP : undefined
   const [x, y] = [present(a), present(b)]
   const [p, q] = [missing(a), missing(b)]
   const of =
@@ -89,6 +110,10 @@ export function join(a: Type, b: Type): Type | undefined {
   const empty = p && q ? emptyOf(p, q) : (p ?? q)
   return empty ? maybe(of, empty) : of
 }
+
+/** Whether a page can show a value of this type. */
+const canShow = (type: Type): boolean =>
+  type.is === 'list' ? canShow(present(type.of)) : /^(markup|text|number|flag|never)$/.test(type.is)
 
 function lists(a: Type, b: Type): Type | undefined {
   const of = join(a, b)
@@ -130,6 +155,12 @@ export function typeText(type: Type): string {
       return type.of.is === 'maybe' ? `(${typeText(type.of)})[]` : `${typeText(type.of)}[]`
     case 'record':
       return type.name ?? `{ ${[...type.fields.keys()].join(', ')} }`
+    case 'markup':
+      return 'JSX.Element'
+    case 'json':
+      return '`any`'
+    case 'received':
+      return 'Response'
     case 'unclear':
       return type.what
     default:

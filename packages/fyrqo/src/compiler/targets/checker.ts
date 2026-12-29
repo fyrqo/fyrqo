@@ -10,7 +10,16 @@ import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Checker, Program, Signature as TsSignature } from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
-import { join, listOf, NEVER, nothing, type RecordType, type Type, unclear } from './types.ts'
+import {
+  join,
+  listOf,
+  MARKUP,
+  NEVER,
+  nothing,
+  type RecordType,
+  type Type,
+  unclear,
+} from './types.ts'
 
 type TsType = Awaited<ReturnType<Checker['getStringType']>>
 
@@ -19,6 +28,8 @@ export interface Questions {
   readonly source: string
   readonly names: readonly number[]
   readonly functions: readonly number[]
+  /** Where the file's default export begins when that is a function without a name. */
+  readonly unnamed?: number | undefined
 }
 
 /** What a function takes and gives. */
@@ -33,7 +44,7 @@ export interface Signature {
 export interface Types {
   /** The type of what the name at an offset holds there, or of the field with that name: narrowed by the code before. */
   at(offset: number): Type | undefined
-  /** The function whose name is at an offset. */
+  /** The function whose name is at an offset, or that begins there when it has none. */
   signature(offset: number): Signature | undefined
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
@@ -72,6 +83,7 @@ async function compilerOf(root: string): Promise<Compiler> {
 class Reader {
   /** By the checker's number of a type. A record is there before its fields are, which may lead back to it. */
   private readonly known = new Map<number, Type>()
+  private node: Promise<number | undefined> | undefined
 
   constructor(
     private readonly checker: Checker,
@@ -113,6 +125,7 @@ class Reader {
 
   /** A union of texts is a text. One of different kinds is no type of a target. */
   private async union(types: readonly TsType[]): Promise<Type> {
+    for (const type of types) if (await this.isNode(type)) return MARKUP
     let all: Type = NEVER
     for (const type of types) {
       const read = await this.read(type)
@@ -124,12 +137,32 @@ class Reader {
     return all
   }
 
+  /** The browser's `Node`, which only what a page shows can be: `JSX.Element`, however the code has narrowed it. */
+  private async isNode(type: TsType): Promise<boolean> {
+    if (!type.isObjectType()) return false
+    const symbol = await type.getSymbol()
+    // An app may have a type of its own with this name.
+    return symbol?.name === 'Node' && symbol.id === (await this.browserNode())
+  }
+
+  private browserNode(): Promise<number | undefined> {
+    this.node ??= this.checker
+      .resolveName('Node', this.symbols.Interface)
+      .then((symbol) => symbol?.id)
+    return this.node
+  }
+
   private async record(type: TsType): Promise<Type> {
     if ((await type.getCallSignatures()).length > 0) return unclear('a function')
     if ((await type.getIndexInfos()).length > 0) return unclear('an object used as a table')
     const properties = await type.getProperties()
     const { Method, Class } = this.symbols
     const symbol = await type.getSymbol()
+    // Where the server draws an island, a signal is the value that it begins with.
+    const holds = /^(Readonly)?Signal$/.test(symbol?.name ?? '') && properties.some(isPeek)
+    const value = holds ? properties.find((p) => p.name === 'value') : undefined
+    const [held] = value ? await this.checker.getTypeOfSymbol([value]) : []
+    if (held) return this.read(held)
     // Before the fields are read: those of an element of a page lead to all of the browser.
     if ((symbol && symbol.flags & Class) || properties.some((p) => p.flags & Method))
       return unclear('an object with methods')
@@ -163,18 +196,29 @@ class Reader {
   }
 }
 
+const isPeek = ({ name }: { readonly name: string }): boolean => name === 'peek'
+
+/** The type of what a file exports as its default. */
+async function defaultOf(checker: Checker, file: string): Promise<TsType | undefined> {
+  const module = await checker.getSymbolOfSourceFile(file)
+  const symbol = [...((await module?.getExports()) ?? [])].find(([name]) => name === 'default')?.[1]
+  const [type] = symbol ? await checker.getTypeOfSymbol([symbol]) : []
+  return type
+}
+
 /** What the checker says of one file. */
 async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions }: Questions,
+  { names, functions, unnamed }: Questions,
 ): Promise<Types> {
   const { checker } = program.getProject()
-  const [ofNames, ofFunctions, wrong] = await Promise.all([
+  const [ofNames, ofFunctions, wrong, ofDefault] = await Promise.all([
     checker.getTypeAtPosition(file, names),
     checker.getTypeAtPosition(file, functions),
     program.getSemanticDiagnostics(file),
+    unnamed === undefined ? undefined : defaultOf(checker, file),
   ])
   const types = new Map<number, Type>()
   for (const [i, type] of ofNames.entries()) {
@@ -182,8 +226,11 @@ async function answers(
     if (type && at !== undefined) types.set(at, await reader.read(type))
   }
   const signatures = new Map<number, Signature>()
-  for (const [i, type] of ofFunctions.entries()) {
-    const at = functions[i]
+  const all = [
+    ...ofFunctions.map((type, i) => [functions[i], type] as const),
+    [unnamed, ofDefault] as const,
+  ]
+  for (const [at, type] of all) {
     const [signature, other] = type ? await type.getCallSignatures() : []
     if (signature && !other && at !== undefined)
       signatures.set(at, await reader.signature(signature))
@@ -224,7 +271,8 @@ export async function askTypes(
     const own = { target: api.ScriptTarget.ESNext, module: api.ModuleKind.Preserve }
     const program = await checker.createProgram(
       [...new Set([...(app?.fileNames ?? []), ...files.keys()])],
-      { ...(app?.options ?? own), ...STRICT },
+      // The compiler reads the JSX of every app, also of one whose tsconfig does not name it.
+      { jsx: api.JsxEmit.Preserve, jsxImportSource: 'fyrqo', ...(app?.options ?? own), ...STRICT },
     )
     const reader = new Reader(program.getProject().checker, api.TypeFlags, api.SymbolFlags)
     const out = new Map<string, Types>()

@@ -4,6 +4,7 @@
  * target can't have and decided what stays JavaScript. A printer for each target writes it.
  */
 
+import type { KEPT_OUT } from '#config/raw-text'
 import type { Builtin } from './builtins.ts'
 
 /** A kind of value that has methods. */
@@ -178,14 +179,149 @@ export type Value =
   | SetCookie
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
+  /** `response.headers.set(name, value)` and its like in an `after` hook. Without a value, the header goes. */
+  | {
+      op: 'sentHeader'
+      how: 'set' | 'append' | 'delete'
+      name: string
+      value: Value | undefined
+      at: number
+    }
+  | Fetch
+  | Received
+  /** HTML: an element with all that is in it, or a fragment. */
+  | { op: 'markup'; pieces: readonly Piece[]; at: number }
+  /** A component of the app with its properties, for a target with types. */
+  | { op: 'component'; to: string; props: Value; at: number }
+  /** The same for one that the browser brings to life. `name`: as its file exports it. `file`: the path of that file. */
+  | {
+      op: 'island'
+      to: string
+      props: readonly Field[]
+      name: string
+      file: string
+      strategy: string
+      at: number
+    }
+  /** `<Show>` whose child takes the value, for a target with types. `name`: a variable for `when`. */
+  | {
+      op: 'shown'
+      when: Value
+      name: string
+      takes: readonly Step[]
+      then: Value
+      otherwise: Value
+      at: number
+    }
+  /** `<For>` with a fallback, for a target with types: `rows`, or `none` when there are none. */
+  | { op: 'rows'; rows: Value; none: Value; at: number }
+  /**
+   * What a page or a layout adds to the page, for a target with types: what its loader gives has the name `data` in
+   * `head` and in what it shows. `loader.at`: where the file names it.
+   */
+  | {
+      op: 'part'
+      data: string
+      loader: { value: Taken; at: number } | undefined
+      head: Taken | undefined
+      shown: Taken
+      /** The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. */
+      island: { name: string; file: string } | undefined
+      at: number
+    }
   /**
    * Code that has no operation here yet: the Rust of it. `waits`: where it waits for something. `writes`: of HTML, the
    * statements that write it into the page that it is in (`rust/markup.ts`).
    */
   | { op: 'rust'; code: string; waits?: number; writes?: string }
 
-/** The parts of a request. `path` and `method` have no name. */
-export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'method'
+/** A value that is worked out once the names that it uses have theirs. */
+export interface Taken {
+  takes: readonly Step[]
+  gives: Value
+}
+
+/** An element whose text is no HTML, by what it holds. */
+export type HoldsRaw = keyof typeof KEPT_OUT
+
+/** A piece of HTML, in the order of the page. */
+export type Piece =
+  /** Text that is HTML already. */
+  | { is: 'html'; html: string }
+  /**
+   * A value between the tags. `child`: of an element, which an island marks. `inside`: of a fragment. `text`: of an
+   * element that holds nothing but text.
+   */
+  | { is: 'child' | 'inside' | 'text'; value: Value }
+  /** A value of a template that an attribute has. */
+  | { is: 'word'; value: Value }
+  /** `innerHTML`: a value that is HTML by its author's word. `inside`: what a `<style>` or a `<script>` with JSON holds. */
+  | { is: 'raw'; value: Value; inside?: HoldsRaw | undefined }
+  /** An attribute with its name, or nothing. `own`: of a custom element. */
+  | { is: 'attribute'; name: string; value: Value; own: boolean }
+  /** An element that has no pieces yet: the Rust of it. */
+  | { is: 'rust'; code: string }
+
+/** The parts of a request. Those that there is one of have no name. */
+export type RequestPart =
+  | 'param'
+  | 'query'
+  | 'header'
+  | 'cookie'
+  /** A variable of the environment: `ctx.platform.env.NAME`. */
+  | 'env'
+  | 'path'
+  | 'search'
+  | 'href'
+  | 'origin'
+  | 'protocol'
+  | 'host'
+  | 'hostname'
+  | 'port'
+  | 'method'
+  /** What a hook added: `ctx.locals.NAME`. */
+  | 'local'
+  /** `ctx.requestId` */
+  | 'id'
+  /** `ctx.route.id` */
+  | 'route'
+  /** `ctx.session.get(name)` and `has(name)`, `isNew`, `id` and `authAge()`. */
+  | 'session'
+  | 'sessionHas'
+  | 'sessionNew'
+  | 'sessionId'
+  | 'sessionAge'
+  /** What an `after` hook asks of the answer: all of it, `status`, `ok`, or a header. */
+  | 'response'
+  | 'status'
+  | 'ok'
+  | 'sent'
+
+/** `await fetch(url, { method, headers, body })`, for a target with types. */
+export interface Fetch {
+  op: 'fetch'
+  method: string
+  url: Value
+  headers: readonly SentHeader[]
+  body: Value | undefined
+  at: number
+}
+
+/** A header of a call, with its name in small letters. `sent`: false for one that only the connection has. */
+export interface SentHeader {
+  readonly name: string
+  readonly value: Value
+  readonly sent: boolean
+}
+
+/** What is read of the answer to a `fetch`. `name`: of a header. */
+export interface Received {
+  op: 'received'
+  of: Value
+  part: 'ok' | 'status' | 'header' | 'text' | 'json'
+  name: string
+  at: number
+}
 
 /** `json(value, init)`, `new Response(text, init)` or `redirect(to, status)`. */
 export interface Answer {
@@ -324,8 +460,12 @@ export type Step =
       place: Place
       operator: Assignment | undefined
       value: Value
+      /** `list.push(item)`: `value` is the list of `place` with this behind it. */
+      adds?: Value | undefined
       at: number
     }
+  /** `ctx.locals.name = value`, for a target with types. */
+  | { op: 'give'; name: string; value: Value; at: number }
   /** An expression whose value nobody takes. */
   | { op: 'do'; value: Value }
   | {

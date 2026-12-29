@@ -1,6 +1,7 @@
 import './bun-responses.ts'
 import cluster from 'node:cluster'
 import { closeSync, existsSync, fstatSync, statSync } from 'node:fs'
+import { fileAnswers } from '#config/at-once'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
@@ -20,7 +21,6 @@ import {
   shutdownTimeout,
   startOrClose,
 } from '../shutdown.ts'
-import { fileAnswers } from '../static.ts'
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, type SocketShim } from '../websocket.ts'

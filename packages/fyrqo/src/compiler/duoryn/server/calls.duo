@@ -1,0 +1,469 @@
+// Calls to other servers: `fetch` as the app's code has it on every runtime, within `server.fetch` (`server/outbound.ts`).
+// What this program can't do as the others do it, such as an address in another form or a server without TLS 1.3, the
+// JavaScript does: `BY_JS` in the place of an answer, as long as nothing was done that may not be done twice.
+use client
+use server
+use web
+
+/// `HALF`, `PLAIN` in `errors.ts`.
+private const BY_JS = "\u0004"
+private const PLAIN = "\u0002"
+
+/// `server.fetch`. `allow`: the hosts that may be asked, or all of them (`any`).
+record Calls { timeout: Int, most: Int, hops: Int, any: Bool, allow: List<Text>, agent: Text }
+
+/// What another server answered.
+record Received { status: Int, headers: List<Text>, body: Bytes }
+
+/// An address, taken apart. `host` has the port when it is not the usual one, and `name` never has.
+private record Address { secure: Bool, host: Text, name: Text, target: Text }
+
+/// `href` as `new URL` has it, or none when that would write it in another way.
+private fn address(href: Text) -> Option<Address> {
+    let secure = href.startsWith("https://")
+    if !secure && !href.startsWith("http://") { return None }
+    let data = href.asBytes()
+    let start = if secure { 8 } else { 7 }
+    var end = data.len
+    var query = data.len
+    var path = data.len
+    for i in start..data.len {
+        let c = data[i]
+        // `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`, blanks and all that is no ASCII are written as something else.
+        if c < 33 || c > 122 || c == 34 || c == 60 || c == 62 || c == 92 || c == 94 || c == 96 { return None }
+        if c == 35 { end = i break }
+        if c == 39 && query < data.len { return None }
+        if c == 63 && query == data.len { query = i }
+        if c == 47 && path == data.len && query == data.len { path = i }
+    }
+    query = min(query, end)
+    path = min(path, query)
+    let place = data.slice(start, path).asText()
+    let colon = place.indexOf(":")
+    let name = place.slice(0, colon)
+    if !isHost(name) { return None }
+    var host = name
+    if colon < place.len {
+        let port = place.slice(colon + 1)
+        if !isNumber(port, 65535) { return None }
+        if port != (if secure { "443" } else { "80" }) { host = place }
+    }
+    let way = data.slice(path, query).asText()
+    // `.` and `..` are steps, also as `%2e`.
+    if way.contains("/.") || way.contains("%2e") || way.contains("%2E") { return None }
+    let rest = data.slice(query, end).asText()
+    return Some(Address { secure: secure, host: host, name: name, target: (if way == "" { "/" } else { way }) + rest })
+}
+
+private fn origin(to: Address) -> Text { return (if to.secure { "https://" } else { "http://" }) + to.host }
+
+private fn isAllowed(calls: Calls, to: Address) -> Bool {
+    return calls.any || calls.allow.any(one => one == to.name || one == to.host || (one.startsWith("*.") && to.name.endsWith(one.slice(1))))
+}
+
+/// Where a redirect leads, or none for an address in another form.
+private fn led(from: Address, location: Text) -> Option<Address> {
+    if location.startsWith("//") { return address((if from.secure { "https:" } else { "http:" }) + location) }
+    if location.startsWith("/") { return address(origin(from) + location) }
+    if location.startsWith("?") { return address(origin(from) + from.target.slice(0, from.target.indexOf("?")) + location) }
+    return address(location)
+}
+
+/// The value of a header as it is sent, or none for one that has to be looked at.
+private fn headerValue(value: Text) -> Option<Text> {
+    let out = value.trim()
+    for c in out.asBytes() { if c < 32 || c > 126 { return None } }
+    return Some(out)
+}
+
+/// What every call sends besides the headers of its own. A coding is undone here.
+private fn usual(names: List<Text>, calls: Calls, body: Bool) -> List<Text> {
+    var out = emptyList<Text>()
+    if !names.contains("accept") { out.push("accept: */*") }
+    if !names.contains("accept-encoding") { out.push("accept-encoding: gzip, deflate") }
+    if !names.contains("user-agent") { out.push("user-agent: " + calls.agent) }
+    if body && !names.contains("content-type") { out.push("content-type: text/plain;charset=UTF-8") }
+    return out
+}
+
+/// Not carried to another origin, and dropped with a body that a redirect does not send again.
+private const OF_ORIGIN: List<Text> = ["authorization", "proxy-authorization", "cookie", "host"]
+private const OF_BODY: List<Text> = ["content-encoding", "content-language", "content-location", "content-type"]
+
+private fn without(lines: List<Text>, names: List<Text>) -> List<Text> {
+    return lines.filter(line => !names.contains(line.slice(0, line.indexOf(":"))))
+}
+
+/// Why no answer came. `untouched`: the other server has seen nothing of the request yet.
+private fn lost(calls: Calls, reason: Text, again: Bool, untouched: Bool) -> Text {
+    if reason.startsWith("timed out") { return late(calls) }
+    let plain = ["connection refused", "connection lost", "connection closed", "no address for this host", "unknown host", "network unreachable", "host unreachable"]
+    if again { return if plain.any(one => reason.startsWith(one)) { PLAIN + "fetch failed" } else { BY_JS } }
+    if reason.startsWith("the response is larger than") { return large(calls) }
+    // What a handshake ends with, before the request itself is sent.
+    let greeting = ["TLS refused by the server: it may not support", "TLS: unknown certificate authority", "TLS: certificate ", "TLS: no trusted authorities"]
+    return if untouched && greeting.any(one => reason.startsWith(one)) { BY_JS } else { PLAIN + "fetch failed" }
+}
+
+private fn late(calls: Calls) -> Text { return PLAIN + "fetch: no answer within " + intText(calls.timeout) + " ms (server.fetch.timeoutMs)" }
+
+private fn large(calls: Calls) -> Text { return PLAIN + "fetch: the response is over " + intText(calls.most) + " bytes (server.fetch.responseBytes)" }
+
+/// `await fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other
+/// server has seen it.
+fn callOut(calls: Calls, method: Text, href: Text, names: List<Text>, values: List<Text>, body: Option<Text>, again: Bool) -> Result<Received> uses clock, connect, files, random {
+    var to = match address(href) { Some(one) { one } None { return Err(BY_JS) } }
+    var lines = usual(names, calls, body.isSome())
+    for i in 0..names.len {
+        match headerValue(values[i]) { Some(value) { lines.push(names[i] + ": " + value) } None { return Err(BY_JS) } }
+    }
+    let until = monotonicNanos() + calls.timeout * 1000000
+    var way = method
+    var sends = match body { Some(text) { text.asBytes() } None { bytes(0) } }
+    var hops = 0
+    while true {
+        if !isAllowed(calls, to) { return Err(PLAIN + "fetch: " + to.host + " is not in server.fetch.allow") }
+        let left = (until - monotonicNanos()) / 1000000
+        if left < 1 { return Err(late(calls)) }
+        let request = FetchRequest { method: way, url: origin(to) + to.target, headers: lines, body: sends, timeoutMillis: left, maxBytes: calls.most }
+        let answer = match fetch(request) { Ok(one) { one } Err(reason) { return Err(lost(calls, reason, again, hops == 0)) } }
+        let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
+        if location == "" {
+            match decoded(calls, answer) {
+                Ok(data) { return Ok(Received { status: answer.status, headers: answer.headers, body: data }) }
+                Err(reason) { return Err(if again { BY_JS } else { reason }) }
+            }
+        }
+        if hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
+        let next = match led(to, location) { Some(one) { one } None { return Err(if again { BY_JS } else { PLAIN + "fetch failed" }) } }
+        if (way == "POST" && answer.status < 303) || (answer.status == 303 && way != "GET" && way != "HEAD") {
+            way = "GET"
+            sends = bytes(0)
+            lines = without(lines, OF_BODY)
+        }
+        if origin(next) != origin(to) { lines = without(lines, OF_ORIGIN) }
+        to = next
+        hops += 1
+    }
+}
+
+/// The body without its coding.
+private fn decoded(calls: Calls, answer: FetchResponse) -> Result<Bytes> {
+    let coding = fetchedHeader(answer, "content-encoding")
+    if coding == "" || answer.body.len == 0 || coding == "identity" { return Ok(answer.body) }
+    let data = match coding { "gzip", "x-gzip" { gunzip(answer.body, calls.most) } "deflate" { inflated(answer.body, calls.most) } else { Err<Bytes>("another coding") } }
+    match data {
+        Ok(all) { return Ok(all) }
+        Err(reason) { return Err(if reason == TOO_LARGE { large(calls) } else { PLAIN + "fetch failed" }) }
+    }
+}
+
+/// `answer.headers.get(name)`: all of its values, or none.
+fn receivedHeader(answer: Received, name: Text) -> Option<Text> {
+    var out = emptyList<Text>()
+    for line in answer.headers {
+        let colon = line.indexOf(":")
+        if colon == name.len && line.slice(0, colon).lower() == name { out.push(line.slice(colon + 1).trim()) }
+    }
+    return if out.len == 0 { None } else { Some(out.join(", ")) }
+}
+
+fn receivedOk(answer: Received) -> Bool { return answer.status >= 200 && answer.status < 300 }
+
+private fn withoutMark(data: Bytes) -> Bytes { return if data.len >= 3 && data[0] == 239 && data[1] == 187 && data[2] == 191 { data.slice(3) } else { data } }
+
+/// `await answer.text()`
+fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.body)) }
+
+/// What the text of a body that is no JSON ends with. The JavaScript has the exact words, when it may ask `again`.
+fn noJson(again: Bool) -> Text { return if again { BY_JS } else { PLAIN + "the answer is no JSON" } }
+
+/// Whether `JSON.stringify(JSON.parse(text))` is surely the same text: JSON without blanks, whose numbers and texts are
+/// written as JavaScript writes them, and whose objects have no name twice and none that is a number.
+fn isPlainJson(text: Text) -> Bool {
+    let data = text.asBytes()
+    // For each list and object that is open: where the names of an object begin in `starts`, or -1 for a list.
+    var open = emptyList<Int>()
+    var starts = emptyList<Int>()
+    var ends = emptyList<Int>()
+    var at = 0
+    // 0: a value. 1: a value or the end of a list. 2: a name or the end of an object. 3: a name. 4: what follows a value.
+    var next = 0
+    while at < data.len {
+        let c = data[at]
+        if next == 4 {
+            if open.len == 0 { return false }
+            let names = open[open.len - 1]
+            if c == 44 { next = if names < 0 { 0 } else { 3 } } else {
+                if c != (if names < 0 { 93 } else { 125 }) { return false }
+                if names >= 0 {
+                    starts = starts.slice(0, names)
+                    ends = ends.slice(0, names)
+                }
+                open.remove(open.len - 1)
+            }
+            at += 1
+            continue
+        }
+        if next == 2 && c == 125 { open.remove(open.len - 1) at += 1 next = 4 continue }
+        if next == 1 && c == 93 { open.remove(open.len - 1) at += 1 next = 4 continue }
+        if next == 2 || next == 3 {
+            if c != 34 { return false }
+            let end = plainEnd(data, at + 1)
+            if end < 0 || end + 1 >= data.len || data[end + 1] != 58 || (data[at + 1] >= 48 && data[at + 1] <= 57) { return false }
+            let from = open[open.len - 1]
+            // With many names, looking at each of them for each takes longer than the other way.
+            if starts.len - from > 32 { return false }
+            for i in from..starts.len {
+                if ends[i] - starts[i] == end - at - 1 && data.slice(starts[i], ends[i]) == data.slice(at + 1, end) { return false }
+            }
+            starts.push(at + 1)
+            ends.push(end)
+            at = end + 2
+            next = 0
+            continue
+        }
+        if c == 34 {
+            at = plainEnd(data, at + 1) + 1
+            if at == 0 { return false }
+            next = 4
+        } else if c == 123 {
+            open.push(starts.len)
+            at += 1
+            next = 2
+        } else if c == 91 {
+            open.push(-1)
+            at += 1
+            next = 1
+        } else if c == 116 || c == 110 {
+            if at + 4 > data.len || data.slice(at, at + 4) != (if c == 116 { "true" } else { "null" }).asBytes() { return false }
+            at += 4
+            next = 4
+        } else if c == 102 {
+            if at + 5 > data.len || data.slice(at, at + 5) != "false".asBytes() { return false }
+            at += 5
+            next = 4
+        } else {
+            at = plainNumber(data, at)
+            if at < 0 { return false }
+            next = 4
+        }
+        if open.len > 512 { return false }
+    }
+    return next == 4 && open.len == 0
+}
+
+/// The quote that ends a text, or -1 for a text with something that JavaScript writes in another way.
+private fn plainEnd(data: Bytes, from: Int) -> Int {
+    var at = from
+    while at < data.len {
+        let c = data[at]
+        if c == 34 { return at }
+        if c < 32 { return -1 }
+        if c == 92 {
+            if at + 1 >= data.len { return -1 }
+            let e = data[at + 1]
+            if e != 34 && e != 92 && e != 110 && e != 114 && e != 116 && e != 98 && e != 102 { return -1 }
+            at += 1
+        }
+        at += 1
+    }
+    return -1
+}
+
+/// The end of a number that JavaScript writes in the same way, or -1. Up to 15 digits it does; past them, this looks.
+private fn plainNumber(data: Bytes, from: Int) -> Int {
+    var at = from
+    if data[at] == 45 { at += 1 }
+    let first = at
+    while at < data.len && data[at] >= 48 && data[at] <= 57 { at += 1 }
+    if at == first || (data[first] == 48 && at > first + 1) { return -1 }
+    var digits = at - first
+    let zero = data[first] == 48
+    if at < data.len && data[at] == 46 {
+        let point = at
+        at += 1
+        while at < data.len && data[at] >= 48 && data[at] <= 57 { at += 1 }
+        digits += at - point - 1
+        if at == point + 1 || data[at - 1] == 48 { return -1 }
+        // `0.0000001` is `1e-7`.
+        if zero && point + 1 < at && data[point + 1] == 48 { return -1 }
+    } else if zero && first > from { return -1 }
+    if at < data.len && (data[at] == 101 || data[at] == 69) { return -1 }
+    if digits <= 15 { return at }
+    let text = data.slice(from, at).asText()
+    return if digits < 20 && floatText(parseFloat(text).getOr(0.0)) == text { at } else { -1 }
+}
+
+// gzip and deflate (RFC 1951, 1952)
+
+private const TOO_LARGE = "too large"
+
+/// Codes of up to 15 bits: how many there are of each length, and what they stand for in their order.
+private record Codes { counts: List<Int>, all: List<Int> }
+
+private fn codesOf(lengths: List<Int>) -> Codes {
+    var counts = filledList(16, 0)
+    for n in lengths { counts[n] = counts[n] + 1 }
+    var places = filledList(16, 0)
+    for n in 1..15 { places[n + 1] = places[n] + counts[n] }
+    var all = filledList(lengths.len, 0)
+    for i in 0..lengths.len {
+        let n = lengths[i]
+        if n > 0 {
+            all[places[n]] = i
+            places[n] = places[n] + 1
+        }
+    }
+    counts[0] = 0
+    return Codes { counts: counts, all: all }
+}
+
+private fn fixedLengths() -> List<Int> {
+    var out = filledList(288, 8)
+    for i in 144..256 { out[i] = 9 }
+    for i in 256..280 { out[i] = 7 }
+    return out
+}
+
+private const FIXED: Codes = codesOf(fixedLengths())
+private const FIXED_BACK: Codes = codesOf(filledList(30, 5))
+private const SIZES: List<Int> = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+private const SIZE_BITS: List<Int> = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+private const BACKS: List<Int> = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+private const BACK_BITS: List<Int> = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+private const ORDER: List<Int> = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// Data that is read bit by bit. `at` counts bits. Past the end there are zeros, which `inflate` notices.
+private fn bits(data: Bytes, at: Int, count: Int) -> Int {
+    var out = 0
+    for i in 0..count {
+        let byte = (at + i) / 8
+        if byte < data.len { out += shiftLeft(bitAnd(shiftRight(data[byte], (at + i) % 8), 1), i) }
+    }
+    return out
+}
+
+/// What the next code stands for, and how many bits it has, as `value * 16 + bits`, or -1.
+private fn coded(data: Bytes, from: Int, codes: Codes) -> Int {
+    var code = 0
+    var first = 0
+    var index = 0
+    var at = from
+    for n in 1..16 {
+        if at / 8 >= data.len { return -1 }
+        code += bitAnd(shiftRight(data[at / 8], at % 8), 1)
+        at += 1
+        let count = codes.counts[n]
+        if code - count < first { return codes.all[index + code - first] * 16 + n }
+        index += count
+        first = (first + count) * 2
+        code = code * 2
+    }
+    return -1
+}
+
+private fn inflate(data: Bytes, from: Int, most: Int) -> Result<Bytes> {
+    var out = bytes(min(most, max(1024, data.len * 4)))
+    var size = 0
+    var at = from * 8
+    var last = false
+    while !last {
+        if at / 8 >= data.len { return Err("no end") }
+        last = bits(data, at, 1) == 1
+        let kind = bits(data, at + 1, 2)
+        at += 3
+        if kind == 0 {
+            let start = (at + 7) / 8
+            if start + 4 > data.len { return Err("no end") }
+            let count = data[start] + data[start + 1] * 256
+            if count + data[start + 2] + data[start + 3] * 256 != 65535 || start + 4 + count > data.len { return Err("a wrong length") }
+            if size + count > most { return Err(TOO_LARGE) }
+            out = roomFor(out, size + count, most)
+            for i in 0..count { out[size + i] = data[start + 4 + i] }
+            size += count
+            at = (start + 4 + count) * 8
+            continue
+        }
+        if kind == 3 { return Err("no such block") }
+        var codes = FIXED
+        var backs = FIXED_BACK
+        if kind == 2 {
+            let many = bits(data, at, 5) + 257
+            let far = bits(data, at + 5, 5) + 1
+            let some = bits(data, at + 10, 4) + 4
+            at += 14
+            if many > 286 || far > 30 { return Err("too many codes") }
+            var short = filledList(19, 0)
+            for i in 0..some { short[ORDER[i]] = bits(data, at + 3 * i, 3) }
+            at += 3 * some
+            let how = codesOf(short)
+            var lengths = emptyList<Int>()
+            while lengths.len < many + far {
+                let one = coded(data, at, how)
+                if one < 0 { return Err("no such code") }
+                at += one % 16
+                let value = one / 16
+                if value < 16 { lengths.push(value) continue }
+                if value == 16 && lengths.len == 0 { return Err("nothing to repeat") }
+                let same = if value == 16 { lengths[lengths.len - 1] } else { 0 }
+                let extra = if value == 16 { 2 } else { if value == 17 { 3 } else { 7 } }
+                let times = bits(data, at, extra) + (if value == 18 { 11 } else { 3 })
+                at += extra
+                if lengths.len + times > many + far { return Err("too many codes") }
+                for _i in 0..times { lengths.push(same) }
+            }
+            codes = codesOf(lengths.slice(0, many))
+            backs = codesOf(lengths.slice(many, many + far))
+        }
+        while true {
+            let one = coded(data, at, codes)
+            if one < 0 { return Err("no such code") }
+            at += one % 16
+            let value = one / 16
+            if value == 256 { break }
+            if value < 256 {
+                if size + 1 > most { return Err(TOO_LARGE) }
+                out = roomFor(out, size + 1, most)
+                out[size] = value
+                size += 1
+                continue
+            }
+            if value > 285 { return Err("no such length") }
+            let count = SIZES[value - 257] + bits(data, at, SIZE_BITS[value - 257])
+            at += SIZE_BITS[value - 257]
+            let far = coded(data, at, backs)
+            if far < 0 || far / 16 > 29 { return Err("no such distance") }
+            at += far % 16
+            let back = BACKS[far / 16] + bits(data, at, BACK_BITS[far / 16])
+            at += BACK_BITS[far / 16]
+            if back > size { return Err("before the begin") }
+            if size + count > most { return Err(TOO_LARGE) }
+            out = roomFor(out, size + count, most)
+            for i in 0..count { out[size + i] = out[size + i - back] }
+            size += count
+        }
+        if at > data.len * 8 { return Err("no end") }
+    }
+    return Ok(out.take(size))
+}
+
+private fn roomFor(out: Bytes, size: Int, most: Int) -> Bytes { return if size <= out.len { out } else { out + bytes(min(most, max(size, out.len * 2)) - out.len) } }
+
+/// `deflate` has a frame of its own, which some servers leave out.
+private fn inflated(data: Bytes, most: Int) -> Result<Bytes> {
+    let framed = data.len > 2 && data[0] % 16 == 8 && (data[0] * 256 + data[1]) % 31 == 0
+    return inflate(data, if framed { 2 } else { 0 }, most)
+}
+
+private fn gunzip(data: Bytes, most: Int) -> Result<Bytes> {
+    if data.len < 18 || data[0] != 31 || data[1] != 139 || data[2] != 8 { return Err("no gzip") }
+    let flags = data[3]
+    var at = 10
+    if bitAnd(flags, 4) != 0 { at += 2 + data[at] + data[at + 1] * 256 }
+    if bitAnd(flags, 8) != 0 { at = data.indexOf(0, at) + 1 }
+    if bitAnd(flags, 16) != 0 { at = data.indexOf(0, at) + 1 }
+    if bitAnd(flags, 2) != 0 { at += 2 }
+    if at >= data.len { return Err("no end") }
+    return inflate(data, at, most)
+}

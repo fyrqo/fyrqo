@@ -12,20 +12,23 @@ import {
   typeText,
   unclear,
 } from '../targets/types.ts'
-import { ANSWER, HALF, PLAIN } from './errors.ts'
+import { sentHeaderSet } from './after.ts'
+import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
+import { localSet } from './hooks.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
+import { keptOutside } from './outside.ts'
 import {
   type Code,
+  hasNames,
   type Loop,
   NOTHING,
   type Out,
   type Printer,
-  sameNames,
   type Tried,
   unread,
 } from './print.ts'
-import { cookieSet, headerSet } from './request.ts'
+import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
@@ -106,9 +109,12 @@ function statement(p: Printer, step: Step): string[] {
       return p.scoped(() => statements(p, step.steps))
     case 'set':
       return set(p, step)
+    case 'give':
+      return localSet(p, step)
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
+      if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)
@@ -131,7 +137,8 @@ function statement(p: Printer, step: Step): string[] {
       return returned(p, step)
     case 'throw': {
       const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
-      return answer ? [p.returned(answer)] : p.thrown(failure(p, step.error))
+      if (p.gives?.is === 'leaving' && !answer && !p.tries) p.refuse(DUORYN.afterThrows())
+      return answer ? [p.returned(answer, true)] : p.thrown(failure(p, step.error))
     }
     case 'try':
       return attempt(p, step)
@@ -219,9 +226,12 @@ function leave(p: Printer, out: Out): string[] {
   return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
 
+/** Whether what the function gives may be an answer: that of an endpoint or a hook. */
+const answers = ({ gives }: Printer): boolean => /^(answer|passed|leaving)$/.test(gives?.is ?? '')
+
 /** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
 function redirected(p: Printer, error: Failure, at: number): Value | undefined {
-  if (error.is !== 'redirect' || p.gives?.is !== 'answer') return undefined
+  if (error.is !== 'redirect' || !answers(p)) return undefined
   const { to: value, status } = error
   return { op: 'answer', as: 'redirect', value, status, headers: [], at }
 }
@@ -230,7 +240,9 @@ function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>
   const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
   if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
-  if (value?.op === 'error' && p.gives?.is === 'answer')
+  if (value?.op === 'error' && p.gives?.is === 'leaving')
+    return p.refuse(DUORYN.afterThrows(), value.at)
+  if (value?.op === 'error' && answers(p))
     return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))
   if (ending.from !== 'body') return [p.returned(value)]
   // The callback of `forEach`, whose value nobody takes.
@@ -299,6 +311,10 @@ function declared(
   { place, changes, value, at }: Extract<Step, { op: 'let' }>,
 ): string[] {
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  if (value.op === 'fetch' || value.op === 'received') {
+    const lines = changes ? undefined : keptOutside(p, place.name, value, says)
+    if (lines) return lines
+  }
   if (value.op !== 'caught') p.typed(says, at)
   const word = changes ? 'var' : 'let'
   if (value.op === 'undefined' && !missing(says)) {
@@ -323,9 +339,20 @@ function declared(
   return [line, ...p.units(place.name)]
 }
 
-/** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */
-const inferred = (says: Type, has: Type): boolean =>
-  says.is === 'record' && says.name === undefined && has.is === 'record' && sameNames(says, has)
+/**
+ * Whether `says` is `has` with the fields in another order, or without some of them. A constant is the object as it was
+ * made either way: TypeScript has the fields of a type that nobody wrote in an order of its own.
+ */
+function inferred(says: Type, has: Type): boolean {
+  if (says.is === 'record') return has.is === 'record' && hasNames(has, says)
+  if (says.is === 'list') return has.is === 'list' && inferred(says.of, has.of)
+  return (
+    says.is === 'maybe' &&
+    has.is === 'maybe' &&
+    says.empty === has.empty &&
+    inferred(says.of, has.of)
+  )
+}
 
 /** The next value of a variable that is always a whole number. */
 function counted(p: Printer, step: Extract<Step, { op: 'set' }>, held: Code): string {
@@ -341,6 +368,11 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   const held = p.held(place.name)
   if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
   const assign = (code: string): string => `${held.code} = ${code}`
+  if (step.adds && held.type.is === 'list') {
+    const code = p.inside(step.adds, held.type.of)
+    p.sets(place.name, code)
+    return [`${held.code}.push(${p.fit(code, held.type.of)})`]
+  }
   const given = (): string => {
     const code = p.value(value, held.type)
     p.sets(place.name, code)
@@ -439,6 +471,20 @@ function failure(p: Printer, error: Failure): string {
       const again = p.value(error.value)
       return again.error ? again.code : p.refuse(DUORYN.thrown())
     }
+    case 'redirect': {
+      // What catches it would get an answer, which is no value here.
+      if (p.gives?.is !== 'part' || p.tries) return p.refuse(DUORYN.thrown())
+      const { to, status } = error
+      const code = statusOf(p, {
+        op: 'answer',
+        as: 'redirect',
+        value: to,
+        status,
+        headers: [],
+        at: p.here,
+      })
+      return `(${text(`${AWAY}${code} `)} + ${textOf(p, to, 'redirect() to something other than a text')})`
+    }
     default:
       return p.refuse(DUORYN.thrown())
   }
@@ -473,7 +519,7 @@ export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type)
 }
 
 /** Whether a `return` in the step gives the value of the body. */
-function returns(step: Step, label: string): boolean {
+export function returns(step: Step, label: string): boolean {
   switch (step.op) {
     case 'return':
       return step.ending.from === 'body' && step.ending.label === label

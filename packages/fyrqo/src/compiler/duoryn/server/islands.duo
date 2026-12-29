@@ -1,0 +1,130 @@
+// The islands of a page (`compiler/duoryn/markup.ts`): what the document says of them, as `document.ts` does for the others.
+use files
+use utf16
+
+/// A script that several others import, and its size.
+private record Shared { file: Text, bytes: Int }
+
+/// What `islandScripts` makes of the build: `links` has the `<link>` of each script, and `shared` what each one imports.
+record IslandScripts { router: Text, most: Int, links: Map<Text, Text>, shared: Map<Text, List<Shared>> }
+
+/// `files` with their `links`, and for each of `owners` what it imports from `imports`: names and sizes, one after the other.
+fn islandScripts(router: Text, most: Int, files: List<Text>, links: List<Text>, owners: List<Text>, imports: List<List<Text>>, sizes: List<List<Int>>) -> IslandScripts {
+    var all = emptyMap<Text, Text>()
+    for i in 0..files.len { all.put(files[i], links[i]) }
+    var shared = emptyMap<Text, List<Shared>>()
+    for i in 0..owners.len {
+        var some = emptyList<Shared>()
+        for j in 0..imports[i].len { some.push(Shared { file: imports[i][j], bytes: sizes[i][j] }) }
+        shared.put(owners[i], some)
+    }
+    return IslandScripts { router: router, most: most, links: all, shared: shared }
+}
+
+private const ISLAND = "<fyrqo-island data-c=\""
+
+/// Whether the browser has to bring something of this page to life.
+fn hasIsland(html: Text) -> Bool { return html.contains(ISLAND) }
+
+/// The scripts of the islands that start with the page, in their order there, each once. No value holds a quote.
+private fn atOnce(html: Text) -> List<Text> {
+    var files = emptyList<Text>()
+    var at = html.indexOf(ISLAND)
+    while at < html.len {
+        let from = at + ISLAND.len
+        let name = html.indexOf("\"", from) + 1
+        let props = html.indexOf("\"", html.indexOf(" data-p=\"", name) + 9)
+        let next = html.indexOf(ISLAND, props)
+        if html.slice(props, min(html.len, props + 15)) == "\" data-s=\"load\"" {
+            let file = html.slice(from, name - 1)
+            if !files.contains(file) { files.push(file) }
+        }
+        at = next
+    }
+    return files
+}
+
+/// The links that load these scripts with the page. A script that two of them import is loaded too, as long as there is
+/// room: up to `most` bytes of them.
+fn preloads(all: IslandScripts, html: Text) -> Text {
+    var files = atOnce(html)
+    if files.len == 0 { return "" }
+    var room = all.most
+    var roots = files
+    if all.router != "" && !files.contains(all.router) { roots.push(all.router) }
+    var seen = emptyList<Text>()
+    for root in roots {
+        for one in all.shared.getOr(root, emptyList<Shared>()) {
+            if room <= 0 || one.file == all.router || files.contains(one.file) || one.bytes > room { continue }
+            if seen.contains(one.file) {
+                files.push(one.file)
+                room -= one.bytes
+            } else { seen.push(one.file) }
+        }
+    }
+    return files.map(file => all.links.getOr(file, "")).join("")
+}
+
+/// What an island with children says of them: `json` for its properties, and `tag` for its element.
+record IslandChildren { json: Text, tag: Text }
+
+/// `childrenTag()` of `children-tag.ts`: a tag of the children in the HTML of an island, unless their text is elsewhere too.
+fn islandChildren(html: Text) -> IslandChildren {
+    let open = "<!--{-->"
+    let close = "<!--}-->"
+    let first = html.indexOf(open)
+    if first < html.len {
+        let from = first + open.len
+        var end = html.indexOf(close, from)
+        var next = end
+        while next < html.len {
+            end = next
+            next = html.indexOf(close, next + 1)
+        }
+        let children = html.slice(from, end)
+        if children == "" || !(html.slice(0, first).contains(children) || html.slice(end, html.len).contains(children)) {
+            return IslandChildren { json: "\"{}\"", tag: " data-k=\"" + bodyTag(children) + "\"" }
+        }
+    }
+    return IslandChildren { json: toJson(["W/\"" + bodyTag(html) + "\""]), tag: "" }
+}
+
+/// `etag()` of `download.ts` without what stands around it: the length and a hash (FNV-1a) of the units of UTF-16.
+private fn bodyTag(body: Text) -> Text {
+    let data = body.asBytes()
+    var hash = 2166136261
+    var plain = true
+    for byte in data {
+        if byte >= 128 {
+            plain = false
+            break
+        }
+        hash = bitXor(hash, byte) * 16777619 % 4294967296
+    }
+    if plain { return base36(data.len) + "-" + base36(hash) }
+    let units = utf16Units(body)
+    hash = 2166136261
+    for unit in units { hash = bitXor(hash, unit) * 16777619 % 4294967296 }
+    return base36(units.len) + "-" + base36(hash)
+}
+
+test "the scripts of the islands that start at once, and what they share" {
+    let island: fn(Text, Text) -> Text = (file, more) => "<fyrqo-island data-c=\"" + file + "\" data-e=\"A\" data-p=\"{&quot;a&quot;:&quot; data-s=load&quot;}\"" + more + "><b>1</b></fyrqo-island>"
+    let html = "<p>" + island("/a.js", " data-s=\"load\"") + island("/b.js", "") + island("/c.js", " data-s=\"load\"") + island("/a.js", " data-s=\"load\"")
+    assert(hasIsland(html) && !hasIsland("<fyrqo-outlet>"))
+    assert(atOnce(html) == ["/a.js", "/c.js"])
+    let files = ["/a.js", "/c.js", "/s.js", "/t.js"]
+    let all = islandScripts("", 100, files, files.map(file => "[" + file + "]"), ["/a.js", "/c.js"], [["/s.js", "/t.js"], ["/t.js", "/s.js"]], [[60, 50], [50, 60]])
+    assert(preloads(all, html) == "[/a.js][/c.js][/t.js]")
+    assert(preloads(all, island("/b.js", "")) == "")
+}
+
+test "the tag of an island's children" {
+    assert(bodyTag("") == "0-ztntfp" && bodyTag("<b>é☕🎉</b>") == "b-aaxtif")
+    let kids = "<!--{--><b>1</b><!--}-->"
+    assert(islandChildren("<p>" + kids + "</p>").tag == " data-k=\"" + bodyTag("<b>1</b>") + "\"")
+    assert(islandChildren("<p>" + kids + "</p>").json == "\"{}\"")
+    // Their text stands elsewhere too, or the island has not shown them.
+    assert(islandChildren("<b>1</b>" + kids).tag == "")
+    assert(islandChildren("<p></p>").json == "[\"W/\\\"" + bodyTag("<p></p>") + "\\\"\"]")
+}

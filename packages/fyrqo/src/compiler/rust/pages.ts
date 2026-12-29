@@ -4,6 +4,7 @@
  * runtime gives. The emitter compiles the expressions in them.
  */
 
+import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
 import { booleanText, escapeHtml } from '#config/text'
 import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
@@ -14,18 +15,27 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { held, itemOf, leaf, type Step, type Value } from '../targets/form.ts'
+import {
+  type HoldsRaw,
+  held,
+  itemOf,
+  leaf,
+  type Piece,
+  type Step,
+  type Value,
+} from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { isCallback } from './callbacks.ts'
 import type { About, EmitContext, FnState, Node, Scope } from './emit.ts'
 import { deferred } from './given.ts'
 import { knownOf } from './known.ts'
-import { filled, markup, pushed, type Writer, written } from './markup.ts'
+import { filled, pushed, type Writer, written } from './markup.ts'
 import { FAILED, THROWN } from './members.ts'
 import { captures, ident, variable } from './names.ts'
 import { isFn, literal } from './nodes.ts'
 import { record, refer, rust, rustStr, taking } from './print.ts'
 import { COMPONENTS } from './rules/context.ts'
+import { PAGE_PART, component as typedComponent, flow as typedFlow } from './typed-pages.ts'
 
 /** What this module needs of the emitter. */
 export interface PageEmitter {
@@ -43,7 +53,14 @@ export interface PageEmitter {
   promised(node: Node, scope: Scope): boolean
 }
 
-const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
+/** The components that are a part of the language of pages. */
+export const BUILTIN_FLOW: ReadonlySet<string> = new Set([
+  'Suspense',
+  'Await',
+  'Show',
+  'For',
+  'ErrorBoundary',
+])
 
 const isComponentTag = (name: Node): boolean =>
   name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && /^[A-Z]/.test(name.name))
@@ -70,20 +87,19 @@ function children(list: Node[]): Child[] {
 }
 
 export function jsx(em: PageEmitter, node: Node, scope: Scope): Value {
-  if (!em.fn.async) em.fail(node, COMPONENTS.jsxOutside())
-  if (node.type === 'JSXFragment') return fragment(em, node.children, scope)
+  if (!em.fn.async && !em.ctx.typed) em.fail(node, COMPONENTS.jsxOutside())
+  if (node.type === 'JSXFragment') return fragment(em, node.children, scope, node.start)
   const name = node.openingElement.name
   if (isComponentTag(name)) return component(em, node, scope)
   return element(em, node, scope)
 }
 
 /** A fragment: each child escaped like `esc()`, so text escapes quotes too. */
-export const fragment = (em: PageEmitter, list: Node[], scope: Scope): Value =>
-  markup(
-    children(list)
-      .map((p) => written(childValue(em, p, scope), 'fyrqo::html::esc_into'))
-      .join(''),
-  )
+export const fragment = (em: PageEmitter, list: Node[], scope: Scope, at: number): Value => ({
+  op: 'markup',
+  pieces: children(list).map((p) => ({ is: 'inside', value: childValue(em, p, scope) })),
+  at,
+})
 
 /** A child as a value: text as a string, everything else compiled. */
 export function childValue(em: PageEmitter, p: Child, scope: Scope): Value {
@@ -134,39 +150,52 @@ export function elementTag(
   return `${code} __h.push_str(&r.element(${rustStr(tag)}, &__attrs, ${kids.length ? 'Some(__children)' : 'None'}, ${VOID_ELEMENTS.has(tag)})); }`
 }
 
+/** What `el` holds, for a `<style>` or a `<script>` with JSON whose text a target with types writes itself. */
+function heldRaw(tag: string, el: Node): HoldsRaw | undefined {
+  const kids = children(el.children)
+  // What must not stand there may begin in one of two texts and end in the other.
+  if (tag === 'style' && kids.length < 2) return kids[0]?.kind === 'element' ? undefined : 'style'
+  const isJson = el.openingElement.attributes.some(
+    (a: Node) =>
+      a.type === 'JSXAttribute' &&
+      jsxAttrName(a) === 'type' &&
+      a.value?.type === 'Literal' &&
+      JSON_TYPE.test(String(a.value.value)),
+  )
+  return tag === 'script' && isJson && kids.every(({ kind }) => kind !== 'element')
+    ? 'json'
+    : undefined
+}
+
 /** An intrinsic element tree, written into one string. */
 export function element(em: PageEmitter, node: Node, scope: Scope): Value {
-  const ops: string[] = []
-  let pending = ''
-  const push = (s: string): void => {
-    pending += s
+  const pieces: Piece[] = []
+  const add = (piece: Piece): void => {
+    const last = pieces.at(-1)
+    if (piece.is === 'html' && last?.is === 'html')
+      pieces[pieces.length - 1] = { is: 'html', html: last.html + piece.html }
+    else pieces.push(piece)
   }
-  const flush = (): void => {
-    if (pending) ops.push(pushed(pending))
-    pending = ''
-  }
-  const op = (code: string): void => {
-    flush()
-    ops.push(code)
-  }
+  const push = (html: string): void => add({ is: 'html', html })
   const build = (el: Node): void => {
     const tag = jsxName(el.openingElement.name)
     const attrs: Node[] = el.openingElement.attributes
+    const holds = em.ctx.typed && heldRaw(tag, el)
     if (
       tag === 'option' ||
-      tag === 'style' ||
-      (tag === 'script' && children(el.children).length > 0) ||
+      (!holds && (tag === 'style' || (tag === 'script' && children(el.children).length > 0))) ||
       attrs.some(
         (a) =>
           a.type === 'JSXSpreadAttribute' ||
           ((tag === 'select' || tag === 'textarea') && jsxAttrName(a) === 'value'),
       )
     ) {
-      op(elementTag(em, el, scope, tag, attrs))
+      if (em.ctx.typed) em.fail(el, PAGE_PART(`This form of \`<${tag}>\``))
+      add({ is: 'rust', code: elementTag(em, el, scope, tag, attrs) })
       return
     }
     push(`<${tag}`)
-    let raw: string | undefined
+    let raw: Piece | undefined
     for (const attr of attrs) {
       let name = jsxAttrName(attr)
       if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
@@ -184,10 +213,7 @@ export function element(em: PageEmitter, node: Node, scope: Scope): Value {
       const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
       if (expr.type === 'JSXEmptyExpression') continue
       if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
-        raw =
-          name === 'innerHTML'
-            ? `__h.push_str(&fyrqo::html::raw(${refer(em.value(expr, scope))}));`
-            : written(em.value(expr, scope), 'fyrqo::html::text_into')
+        raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.value(expr, scope) }
         continue
       }
       const lit = name === 'style' ? undefined : literal(expr)
@@ -202,29 +228,33 @@ export function element(em: PageEmitter, node: Node, scope: Scope): Value {
       if (value.op === 'template') {
         // A text, whatever its parts are.
         push(` ${name}="`)
-        filled(value, push, op)
+        filled(value).forEach(add)
         push('"')
         continue
       }
-      const write = tag.includes('-') ? 'r.attr_into' : 'fyrqo::html::attr_into'
-      op(`${write}(&mut __h, ${rustStr(name)}, ${refer(value)});`)
+      add({ is: 'attribute', name, value, own: tag.includes('-') })
     }
     push('>')
     if (VOID_ELEMENTS.has(tag)) return
     // Dynamic children are marked inside islands (`hole`), like the TS runtime does.
-    const by: Writer = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::text_into' : 'r.hole'
-    if (raw !== undefined) op(raw)
+    const is = RAW_TEXT_ELEMENTS.has(tag) ? 'text' : 'child'
+    if (raw !== undefined) add(raw)
     else
       for (const kid of children(el.children)) {
-        if (kid.kind === 'text') push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
+        if (holds)
+          if (kid.kind === 'text') {
+            const [from, to] = KEPT_OUT[holds]
+            push(decodeEntities(kid.text ?? '').replaceAll(from, to))
+          } else add({ is: 'raw', value: childValue(em, kid, scope), inside: holds })
+        else if (kid.kind === 'text')
+          push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
         else if (kid.kind === 'element') build(kid.node)
-        else op(written(childValue(em, kid, scope), by))
+        else add({ is, value: childValue(em, kid, scope) })
       }
     push(`</${tag}>`)
   }
   build(node)
-  flush()
-  return markup(ops.join(' '))
+  return { op: 'markup', pieces, at: node.start }
 }
 
 /** Component props as a JS object, in source order (spreads merged like `mergeProps`). */
@@ -295,6 +325,16 @@ export function renderFn(em: PageEmitter, node: Node): Node | undefined {
   return isFn(e) ? e : undefined
 }
 
+/** What stands between the tags of a component: one value, or a list of them. */
+function between(em: PageEmitter, node: Node, scope: Scope): Value | undefined {
+  const [first, ...others] = children(node.children).map((k) => childValue(em, k, scope))
+  if (!first || others.length === 0) return first
+  const items = [first, ...others].map((value) => ({ spread: false, value }))
+  return { op: 'list', items, at: node.start }
+}
+
+const PARTS = { attrOf, renderFn, children: between }
+
 /** `async move` region rendered by a closure: `move |r| Box::pin(async move { Ok(...) })`. */
 export function region(
   nodes: (Node | null | undefined)[],
@@ -314,7 +354,9 @@ export function onError(node: Node | undefined, scope: Scope, body: () => string
 export function component(em: PageEmitter, node: Node, scope: Scope): Value {
   const name = jsxName(node.openingElement.name)
   const b = scope.get(name)
-  if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return flow(em, b.name, node, scope)
+  if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name))
+    return em.ctx.typed ? typedFlow(em, b.name, node, scope, PARTS) : flow(em, b.name, node, scope)
+  if (em.ctx.typed) return typedComponent(em, node, name, scope, PARTS)
   // `<Image>` from fyrqo/image: the same markup rules in Rust (`fyrqo::image`).
   if (b?.kind === 'builtin' && b.name === 'image.Image')
     return leaf(`fyrqo::image::render(&r, &${propsOf(em, node, scope)})`)
@@ -376,13 +418,7 @@ function rows(
 
 export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): Value {
   const kids = children(node.children)
-  const childrenValue = (s: Scope): Value => {
-    const [first, ...others] = kids.map((k) => childValue(em, k, s))
-    if (!first) return { op: 'undefined' }
-    if (others.length === 0) return first
-    const items = [first, ...others].map((value) => ({ spread: false, value }))
-    return { op: 'list', items, at: node.start }
-  }
+  const childrenValue = (s: Scope): Value => between(em, node, s) ?? { op: 'undefined' }
   const fallbackNode = attrOf(node, 'fallback')
   em.shows(fallbackNode)
   const fallback = (s: Scope): Value =>

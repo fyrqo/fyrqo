@@ -4,7 +4,7 @@
  */
 
 import { escapeHtml } from '#config/text'
-import type { Step, Value } from '../targets/form.ts'
+import type { Piece, Step, Value } from '../targets/form.ts'
 import { truth } from './numbers.ts'
 import { block, going, refer, rust, rustStr } from './print.ts'
 
@@ -14,12 +14,37 @@ export type Writer = 'r.hole' | 'fyrqo::html::esc_into' | 'fyrqo::html::text_int
 /** Statements that write `html` as it is. */
 export const pushed = (html: string): string => (html ? `__h.push_str(${rustStr(html)});` : '')
 
-/** HTML as a value. `writes`: the statements that write it. */
-export const markup = (writes: string): Value => ({
-  op: 'rust',
-  code: `{ let mut __h = String::new(); ${writes} fyrqo::Value::html(__h) }`,
-  writes,
-})
+/** HTML as a value. */
+export const markup = (pieces: readonly Piece[]): string =>
+  `{ let mut __h = String::new(); ${pieced(pieces)} fyrqo::Value::html(__h) }`
+
+const WRITERS = {
+  child: 'r.hole',
+  inside: 'fyrqo::html::esc_into',
+  text: 'fyrqo::html::text_into',
+} as const satisfies Record<string, Writer>
+
+/** Statements that write these pieces. */
+const pieced = (pieces: readonly Piece[]): string => pieces.map(piece).join(' ')
+
+function piece(of: Piece): string {
+  switch (of.is) {
+    case 'html':
+      return pushed(of.html)
+    case 'rust':
+      return of.code
+    case 'raw':
+      return `__h.push_str(&fyrqo::html::raw(${refer(of.value)}));`
+    case 'word':
+      return word(of.value)
+    case 'attribute':
+      return `${of.own ? 'r.attr_into' : 'fyrqo::html::attr_into'}(&mut __h, ${rustStr(of.name)}, ${refer(of.value)});`
+    default:
+      return written(of.value, WRITERS[of.is])
+  }
+}
+
+const word = (value: Value): string => `fyrqo::html::string_into(&mut __h, ${refer(value)});`
 
 /** Statements that write `value` into `__h`. */
 export function written(value: Value, by: Writer): string {
@@ -54,17 +79,12 @@ function inPlace(value: Value, by: Writer): string | undefined {
       return value.writes === undefined || by === 'fyrqo::html::text_into'
         ? undefined
         : `{ ${value.writes} }`
+    case 'markup':
+      return by === 'fyrqo::html::text_into' ? undefined : `{ ${pieced(value.pieces)} }`
     case 'text':
       return pushed(escapeHtml(value.value))
-    case 'template': {
-      const code: string[] = []
-      filled(
-        value,
-        (text) => code.push(pushed(text)),
-        (statement) => code.push(statement),
-      )
-      return code.join('')
-    }
+    case 'template':
+      return filled(value).map(piece).join('')
     case 'list':
       if (value.items.some(({ spread }) => spread)) return undefined
       return parts(
@@ -101,18 +121,13 @@ function inPlace(value: Value, by: Writer): string | undefined {
   }
 }
 
-/** The parts of a template literal, escaped: `html` gets each text, `code` the statement that writes a value. */
-export function filled(
-  { texts, values }: Extract<Value, { op: 'template' }>,
-  html: (text: string) => void,
-  code: (statement: string) => void,
-): void {
-  for (const [i, text] of texts.entries()) {
-    html(escapeHtml(text))
+/** The pieces of a template literal, its own text escaped. */
+export const filled = ({ texts, values }: Extract<Value, { op: 'template' }>): Piece[] =>
+  texts.flatMap((text, i): Piece[] => {
     const value = values[i]
-    if (value) code(`fyrqo::html::string_into(&mut __h, ${refer(value)});`)
-  }
-}
+    const html: Piece = { is: 'html', html: escapeHtml(text) }
+    return value ? [html, { is: 'word', value }] : [html]
+  })
 
 /**
  * The statements of a callback that write what they return. `made`: that saves something. Only where each `return`

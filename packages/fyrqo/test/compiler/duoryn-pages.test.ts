@@ -1,0 +1,212 @@
+/**
+ * The pages of a server in Duoryn (`compiler/duoryn/page-part.ts`, `markup.ts`): what each form of a page becomes, and why
+ * another one stays JavaScript. `e2e/duoryn-main.test.ts` asks the real program and Bun for the same pages.
+ */
+import { afterAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+import { duorynServer } from '../../src/compiler/duoryn/serve.ts'
+import type { Asks } from '../../src/compiler/duoryn/server-text.ts'
+import { typedApp } from '../cli/fixtures/app.ts'
+
+const { root, remove } = typedApp()
+afterAll(remove)
+const TYPES =
+  "import type { JSX } from 'fyrqo'\nimport type { RequestContext } from 'fyrqo/server'\n"
+
+interface Made {
+  code: string
+  /** The line and the reason of what stays JavaScript. */
+  why: string | undefined
+}
+
+/** What the compiler makes of these pages, which it is asked about at once. */
+async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[]> {
+  const files = sources.map((source, i) => [join(root, `page-${i}.tsx`), TYPES + source] as const)
+  const all = {
+    files: new Map(
+      files.map(([file, text]) => [
+        file,
+        {
+          kind: 'page' as const,
+          loader: text.includes('const loader'),
+          head: text.includes('const head = ('),
+          text,
+        },
+      ]),
+    ),
+    routes: files.map(([page]) => ({ page, layouts: [] })),
+    urls: () => '/_fyrqo/page.js',
+  }
+  const made = await duorynServer(root, new Map(), async () => [], all, asks)
+  return files.map(([file]) => {
+    const error = made.stays.find((e) => e.file === file)
+    const name = made.endpoints.find((e) => e.file === file)?.name
+    const code = made.code.split('\n\n').find((part) => part.includes(`fn ${name}(`)) ?? ''
+    return { code, why: error && `${error.line - 2}: ${error.reason}` }
+  })
+}
+
+const page = (body: string, before = ''): string =>
+  `${before}export default function Page({ url }: { url: URL }) { const q = url.searchParams.get('q')
+return ${body} }`
+
+/** An island, in one line. */
+const COUNT = `import { signal } from 'fyrqo'
+function Count(p: { of: number; children?: JSX.Element }) { const n = signal(p.of); return <button onClick={() => n.value++}>{n.value}{p.children}</button> }
+`
+
+test('a page is written into one text, where each part belongs', async () => {
+  const forms: Record<string, [source: string, ...has: string[]]> = {
+    'a text of the page itself': [page('<b title="&quot;">a &amp; b</b>'), '&amp;'],
+    'a value': [page("<b>{q ?? 'none'}</b>"), 'js_html('],
+    'a number, which has nothing to escape': [page('<b>{url.pathname.length}</b>'), '+= intText('],
+    'one side of a condition': [page("<b>{q === 'a' && <i>x</i>}</b>"), '"<i>x</i>"'],
+    'both sides': [page("<b>{q === 'a' ? <i>x</i> : 'y'}</b>"), '} else {', '"y"'],
+    'a class that depends on something': [
+      page("<b class={['a', q === 'b' && 'b', q === 'c' ? 'c' : 'd']} />"),
+      '" class=\\""',
+      '" b"',
+      '" c"',
+      '" d"',
+    ],
+    'classes of which none is sure': [page("<b class={[q === 'b' && 'b', q]} />"), '.filter('],
+    'an attribute without a value': [page("<input disabled={q === 'a'} />"), '" disabled"'],
+    'a list': [page("<ul>{['a', 'b'].map((one) => <li>{one}</li>)}</ul>"), 'for ', '"<li>"'],
+    'the query as it was sent': [page('<b>{url.search}</b>'), 'askedSearch()'],
+    'a component with children': [
+      page(
+        '<Box name="a"><i>1</i></Box>',
+        'function Box(p: { name: string; children?: JSX.Element }) { return <p title={p.name}>{p.children}</p> }\n',
+      ),
+      'f_Box(',
+      '"<i>1</i>"',
+    ],
+    'an app that has a type with the name of one of the browser': [
+      page(
+        '<Name of={{ name: q ?? "" }} />',
+        'interface Node { name: string }\nfunction Name(p: { of: Node }) { return <b>{p.of.name}</b> }\n',
+      ),
+      'f_Name(',
+    ],
+    'a head that depends on the request': [
+      `export const loader = ({ url }: RequestContext) => ({ name: url.searchParams.get('q') ?? 'a' })
+export const head = ({ data }: { data: { name: string } }) => ({ title: data.name, meta: [{ name: 'a', content: data.name }] })
+export default ({ data }: { data: { name: string } }) => <b>{data.name}</b>`,
+      'title: Some(',
+      '<meta name=',
+    ],
+    'a loader that names parts of its request': [
+      `export const loader = ({ params: { id }, url: { pathname, searchParams }, cookies }: RequestContext) =>
+  ({ all: \`\${id ?? ''}\${pathname}\${searchParams.get('a')}\${cookies.get('b')}\` })
+export default ({ data }: { data: { all: string } }) => <b>{data.all}</b>`,
+      'askedParam(_ctx, "id")',
+      '_ctx.path',
+      'askedQuery("a")',
+      'askedCookie("b")',
+    ],
+    'an island': [
+      `${COUNT}export default () => <main><Count of={2} client:load />{[1].map((of) => <Count of={of} />)}</main>`,
+      // It is called in the form that has the marks of the browser.
+      'f_Countu2b_live(',
+      '"<fyrqo-island data-c=\\"/_fyrqo/page.js\\" data-e=\\"Count\\" data-p=\\""',
+      '"\\" data-s=\\"load\\">"',
+    ],
+    'an island with children': [
+      `${COUNT}export default () => <Count of={1}><b>1</b></Count>`,
+      '"<!--{-->"',
+      'islandChildren(',
+    ],
+    'a loader that sends its visitor away': [
+      `import { redirect } from 'fyrqo/server'
+export const loader = ({ url }: RequestContext) => { if (url.searchParams.has('q')) throw redirect('/a?' + encodeURIComponent('é'), 307); return { a: 1 } }
+export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
+      '"\\u0005307 "',
+      'js_uri(',
+    ],
+  }
+  const made = await pages(Object.values(forms).map(([source]) => source))
+  for (const [i, [name, [, ...has]]] of Object.entries(forms).entries()) {
+    expect(made[i]?.why, name).toBeUndefined()
+    for (const part of has) expect(made[i]?.code, name).toContain(part)
+  }
+}, 30_000)
+
+test('a page that needs more stays JavaScript, with the line and the reason', async () => {
+  const forms: Record<string, [source: string, why: RegExp]> = {
+    'an island whose child may be nothing': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
+      /^3: An island with children that may be nothing has no Duoryn form yet/,
+    ],
+    'an island whose start is worked out': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1} client:load={url.search === ''} />`,
+      /^3: `client:load` has no Duoryn form yet/,
+    ],
+    Suspense: [
+      "import { Suspense } from 'fyrqo'\nexport default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>",
+      /^2: `<Suspense>` has no Duoryn form yet/,
+    ],
+    'attributes that are spread': [
+      page("<b {...{ title: 'a' }}>x</b>"),
+      /^2: .*has no Duoryn form/,
+    ],
+    'a component of a package': [
+      'import { Image } from \'fyrqo\'\nexport default () => <Image src="/a.png" alt="" />',
+      /^2: /,
+    ],
+    'the text of an element': [page('<b title={String(<i>1</i>)}>x</b>'), /^2: /],
+    'a redirect that something catches': [
+      `import { redirect } from 'fyrqo/server'
+export const loader = () => { try { throw redirect('/a') } catch { return { a: 1 } } }
+export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
+      /^2: Throw `new Error/,
+    ],
+  }
+  const made = await pages(Object.values(forms).map(([source]) => source))
+  for (const [i, [name, [, why]]] of Object.entries(forms).entries())
+    expect(made[i]?.why ?? 'compiled', name).toMatch(why)
+}, 30_000)
+
+/** A page with a loader that sets a header. */
+const setting = (name: string, value: string): string =>
+  `export const loader = (ctx: RequestContext) => { ctx.setHeader('${name}', '${value}'); return { a: 1 } }
+export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`
+
+test('with `security.report`, only what can change no script and no compared header is compiled', async () => {
+  const compared = new Set(['x-frame-options'])
+  const forms: Record<string, [source: string, expected: string | RegExp]> = {
+    'a page without scripts': [page('<b>{q}</b>'), 'js_html'],
+    'raw HTML, looked at while the page is made': [
+      page('<b innerHTML={q ?? ""} />'),
+      'js_raw_script(',
+    ],
+    'a header that nobody compares': [setting('x-shop', '1'), '"x-shop"'],
+    'a script of its own': [page('<b innerHTML="<SCRIPT>1</SCRIPT>" />'), /^2: .*scripts/],
+    'a header that is compared': [setting('x-frame-options', 'DENY'), /`x-frame-options`/],
+  }
+  const sources = Object.values(forms).map(([source]) => source)
+  const [made, without] = [await pages(sources, { compared }), await pages(sources)]
+  for (const [i, [name, [, expected]]] of Object.entries(forms).entries()) {
+    if (typeof expected === 'string') expect(made[i]?.code, name).toContain(expected)
+    else expect(made[i]?.why ?? 'compiled', name).toMatch(expected)
+    // An app that reports nothing pays nothing for it.
+    expect(without[i]?.why, name).toBeUndefined()
+    expect(without[i]?.code, name).not.toContain('js_raw_script(')
+  }
+}, 30_000)
+
+test('a page that is an island stands in one, with what every page is given', async () => {
+  const button = '<button onClick={() => console.log(1)}>x</button>'
+  const loader = 'export const loader = () => ({ n: 1, more: true })\n'
+  const forms = {
+    'by its name': `export default function Shop() { return ${button} }`,
+    'without a name': `export default () => ${button}`,
+    'with less in its type than the loader gives': `${loader}export default ({ data }: { data: { n: number } }) => <button onClick={() => {}}>{data.n}</button>`,
+  }
+  const [named, unnamed, less] = await pages(Object.values(forms))
+  expect([named?.why, unnamed?.why, less?.why]).toEqual([undefined, undefined, undefined])
+  expect(named?.code).toContain('data-e=\\"Shop\\"')
+  // The browser's code has it by this name.
+  expect(unnamed?.code).toContain('data-e=\\"DefaultIsland\\"')
+  expect(unnamed?.code).toContain('data-s=\\"load\\" data-u=\\"1\\"')
+  expect(less?.code).toContain('\\"more\\":')
+})

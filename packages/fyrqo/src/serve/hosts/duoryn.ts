@@ -7,7 +7,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import cluster from 'node:cluster'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir, totalmem } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import {
   CAPACITY_INTERVAL,
@@ -22,10 +22,14 @@ import {
 } from '#config/defaults'
 import {
   DUORYN_ALL_BEHIND,
+  DUORYN_BEGUN,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_COPIES,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
+  DUORYN_FILES_KEPT_ENV,
+  DUORYN_FILES_PART,
   DUORYN_GATE,
   DUORYN_GATE_INTERVAL,
   DUORYN_LISTENS,
@@ -46,7 +50,7 @@ import { fileTable } from '../duoryn-files.ts'
 import { internalPaths, stageOf } from '../features.ts'
 import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
-import type { AppLike, ServeOptions } from '../types.ts'
+import type { AppLike, CompressionOptions, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
 import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
@@ -173,6 +177,9 @@ class Program implements InFront {
         ),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
+        [DUORYN_FILES_KEPT_ENV]: String(
+          Math.floor(availableMemory(totalmem()) / DUORYN_FILES_PART),
+        ),
         ...frontGate(this.opts),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -236,6 +243,16 @@ class Program implements InFront {
   done = (): void => rmSync(this.folder, { recursive: true, force: true })
 }
 
+/** Once `init` of the app has run, the program may answer too: `mark` is there then. */
+function tellBegun(app: AppLike, mark: string): void {
+  const { init } = app
+  if (!init) return
+  app.init = async (env) => {
+    await init(env)
+    writeFileSync(mark, '')
+  }
+}
+
 /** Runs the compiled server `file` with `app` beside it. */
 export async function serveDuoryn(
   app: AppLike,
@@ -245,8 +262,16 @@ export async function serveDuoryn(
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
   const path = process.env[DUORYN_SOCKET_ENV]
-  if (cluster.isWorker && path)
-    return serveOn(app, { ...opts, addresses: [{ kind: 'unix', path }] }, true)
+  if (cluster.isWorker && path) {
+    const folder = dirname(path)
+    tellBegun(app, join(folder, DUORYN_BEGUN))
+    const { compress } = opts
+    const copies = join(folder, DUORYN_COPIES)
+    const packs = compress && {
+      compress: (settings: CompressionOptions) => compress(settings, copies),
+    }
+    return serveOn(app, { ...opts, ...packs, addresses: [{ kind: 'unix', path }] }, true)
+  }
   if (opts.jobs === 'only') return serveBun(app, options, argv)
   const address = publicAddress(opts)
   if (listed(opts))

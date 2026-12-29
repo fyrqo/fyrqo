@@ -201,33 +201,75 @@ export default defineConfig({
 
 ## A server in Duoryn
 
-`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints and pages to Duoryn where it can, and those are answered by the program alone. Everything else stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
 
 A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 
-The build says what goes where, and why:
+The build says what goes where, and why. For a route that calls code without a form through others, it names the first reason and where that is:
 
 ```text
-Duoryn answers GET /api/hello, POST /api/orders, and sends the files of the app
+Duoryn answers GET /, GET /api/hello, POST /api/orders, and sends the files of the app
 JavaScript answers
-  /: a page
-  /api/guarded: it exports `guard`
-  /api/report: line 5: Duoryn has no form for this: `Object.fromEntries`.
+  /cart: line 12: `<Suspense>` has no Duoryn form yet.
+  /api/limited: a rule for `rateLimit`
+  /api/report: line 5: `totals` (src/lib/report.ts, line 12) stays JavaScript, so what uses it does too: Duoryn has no form for this: `Object.fromEntries`.
 ```
 
 Start it as every build: `bun dist/index.js`, or `dist/server/app` with Rust in the app, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
 
-**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, `before` or `after` in `route()`, a rate limit, `revalidate`, a `timeout`. Some things hold for every request, and then the JavaScript answers all routes: `codecs` in `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request to an endpoint that asks for HTML goes to the JavaScript too, because an error is a page there.
 
-An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. It sets cookies with `cookies.set('theme', theme, { maxAge: 3600 })` and ends them with `cookies.delete('theme')`: the name and the options stand in the code, and the value and `maxAge` may be worked out. `ctx.setHeader('x-shop', name)` sets a header of whatever answer follows, also of an error. An endpoint that reads a cookie after it has set it, and one that uses the session, stay JavaScript for now.
+An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. `ctx.locale` is the language of the app there. It sets cookies with `cookies.set('theme', theme, { maxAge: 3600 })` and ends them with `cookies.delete('theme')`: the name and the options stand in the code, and the value and `maxAge` may be worked out. `ctx.setHeader('x-shop', name)` sets a header of whatever answer follows, also of an error. An endpoint that reads a cookie after it has set it stays JavaScript for now.
 
-**Your own functions** compile with the endpoint that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()`, an async function that calls itself and `fetch()` leave the endpoint to the JavaScript.
+**Pages.** A page is compiled with its layouts, and the program sends the same HTML as Bun, to the byte: the `loader`, `head` as an object or a function, your components with their properties and children, lists, conditions, `<For>` and `<Show>`, `class` and `style` in all their forms, and [islands](/docs/islands). An island is drawn with the first values of its signals and starts in the browser as it does with Bun. The page itself may be one. The loader reads what an endpoint reads, and may set cookies and headers. [Custom elements](/docs/elements) get their scripts as with Bun, and `<style>` and `<script type="application/ld+json">` may hold a text that is worked out. All of a page compiles, or all of it stays JavaScript. That is the case for one with `<Suspense>`, `<ErrorBoundary>`, attributes that are spread or a component of a package, such as [`<Image>`](/docs/images), for an island that reads a store, that changes a signal while it is drawn or whose only child may be nothing (`{open && <b />}`), and in an app with [reader preferences](/docs/persistence#reader-preferences-preference). It is the same for a page with a `+loading` page. A prerendered page is a file, which the program sends. A form that is sent to a page (`action`) goes to the JavaScript, and so does a page whose code throws, for example `notFound()`: the JavaScript runs it again and makes the error page. A page that calls a `.duo` function with an effect therefore stays JavaScript.
+
+**Hooks.** `before` and `after` in [`src/hooks.ts`](/docs/middleware) run in the program too. A `before` hook reads what an endpoint reads, adds values with `return { locals: { user } }` or `{ locals: { ...(user ? { user } : {}) } }`, sets headers with `ctx.setHeader()`, and answers in the place of the route with `return json(…)` or `throw error(401)`. Endpoints, loaders and the hooks after it read `ctx.locals.user`. An `after` hook reads the status and the headers of the answer and changes its headers. Both may use `ctx.requestId` and `ctx.route.id`. `handle` runs around them, with `await resolve(ctx)` once in its middle: `const response = await resolve(ctx)`, in no other block, and `return resolve(ctx)` wherever it goes on without a change. `handle` and a `before` hook may also write `ctx.locals.started = performance.now()`. When one of your hooks has no form, the JavaScript answers all routes, and the build names the line and the reason: a hook that sets a cookie, asks another server, calls a `.duo` function with an effect, or hands on `{ locals }` whose names are not known there, an `after` hook that throws or reads the body, and a `handle` with `resolve()` in a `try`.
+
+**Guards.** The `guard`, `before` and `after` of a [layout](/docs/sessions#guards), a page or an endpoint run in the program as well, in the order that they have in JavaScript. One without a form keeps only the routes below it in the JavaScript. Where a guard lets a visitor in, the program answers by itself. A visitor who is refused gets the answer from the JavaScript, which writes the refusal to the [audit log](/docs/sessions#audit-events) and has the error pages.
+
+**Sessions.** The program opens the cookie of a [session](/docs/sessions) itself, with the keys in `SESSION_SECRET`. Guards, hooks, loaders and endpoints read it: `ctx.session.get('user')`, `has()`, `isNew`, `id` and `authAge()`. The type of each value has to be known, as [`SessionData`](/docs/sessions) says it. Code that changes the session stays JavaScript, such as a sign-in. The JavaScript also answers a request whose cookie has to be written again or can't be read, whose session has an `owner`, or whose value is of another type than you said. Sessions with a `store` keep all routes in the JavaScript.
+
+**Rules.** [Route rules](/docs/routing#route-rules) of the config, a layout, a route or a method have a form when they set `headers`, `cors`, `bodyLimit` or `cache`. The JavaScript answers a preflight request and refuses a body that is too long. A route stays JavaScript when it has a [rate limit](/docs/sessions#rate-limits), when a rule of the config holds for some of its addresses only, such as `/users/me` for `/users/[id]`, and when a header rule names one that the answer has itself, such as `Cache-Control`.
+
+**For every answer.** The program follows the plugins `etag()` and `compression()`, with the same tags and the same choice between Brotli and gzip as Bun, and [`api.version`](/docs/openapi#versions): a request with `Api-Version: 2` gets the endpoint in `v2/`. It has one level of compression. An app that sets `encodings`, a `dynamic` level or a pattern for `types` that Duoryn has no form for keeps all routes in the JavaScript. With `profile()`, a request that has the profile token goes to the JavaScript, which measures it. The option `slow` needs the times of all requests, so with it the JavaScript answers them. An endpoint in a version's folder stays JavaScript for requests by the header when a rule of the config names its other address.
+
+**The start.** `init` in `src/hooks.ts` runs in the JavaScript, and the program answers nothing of the app before it has ended. What `init` changes in `env` is not seen by the program, which reads the variables that the server was started with.
+
+**Checked input.** A [contract](/docs/openapi#contract-first) and `route()` with schemas compile. An endpoint may show all that was sent, as in `json(body)`. Where a visitor sends fields that the schema does not name, the JavaScript answers that request, as only JavaScript has them. `security`, `deprecated` and `sunset` hold in the program too: a request without the credential gets its 401 from the JavaScript.
+
+**Addresses.** `url.pathname`, `url.search`, `url.href`, `url.origin`, `url.host`, `url.hostname`, `url.port` and `url.protocol` have a form. The host is the one of the request. One in an unusual form, such as with capitals or an IPv6 address, goes to the JavaScript.
+
+**Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()` and an async function that calls itself leave the endpoint to the JavaScript.
+
+**Lists** may be built up in a loop, with `rows.push(row)` and `rows.unshift(row)`. That works on a list that is made in the same block, as in `const rows: Row[] = []`, until it is given to something else. Afterwards JavaScript would show the change in both places, so such code stays JavaScript.
+
+**The environment.** `ctx.platform.env.API_URL` and `process.env.API_URL` read a variable of the server, in your functions and constants too. [Public variables](/docs/server-and-browser-code#environment-variables), such as `import.meta.env.FYRQO_PUBLIC_MODE`, are part of the program from the build.
+
+**Calls to other servers.** Endpoints and loaders ask other servers with `fetch()`. The rules are those of the other runtimes, from [`server.fetch`](/docs/config): the time limit, the largest answer, the redirects and the hosts that are allowed. A call that waits holds up no other request.
+
+```ts title="src/routes/api/user/+server.ts"
+import { type EndpointHandler, error, json } from 'fyrqo/server'
+
+interface User { name: string; roles: string[] }
+
+export const GET: EndpointHandler = async () => {
+  const answer = await fetch('https://users.example.com/me')
+  if (!answer.ok) throw error(502, 'The user service does not answer.')
+  const user: User = await answer.json()
+  return json({ name: user.name, admin: user.roles.includes('admin') })
+}
+```
+
+- The method and the names of the headers stand in the code. The address, the values and the `body`, a text, may be worked out. Of the answer there are `status`, `ok`, `headers.get('etag')`, `text()` and `json()`.
+- Give the JSON its type to read a part of it, as above or with `as User`. The program checks that the JSON has this type. Where it has not, the JavaScript answers the request, so that the result is the one of the other runtimes. JSON without a type can be passed on: `json(await answer.json())`.
+- Some servers and answers are for the JavaScript, which then runs the endpoint once more: a server without TLS 1.3, an answer that is compressed with Brotli only, a name that is not found, an address in an unusual form. That is only possible as long as nothing was done that must be done once. So after a `POST`, `PUT`, `PATCH` or `DELETE` a second call leaves the endpoint to the JavaScript from the start, and so does reading a part of the JSON of such an answer.
+- A `signal`, `fetchPublic()` and an app with `server.fetch.connectionsPerHost` stay JavaScript.
 
 **Texts** are as in JavaScript, whatever is in them: `length` and the positions in `slice()`, `indexOf()` and `name[0]`, `padStart()` and `padEnd()`, `toUpperCase()` and `toLowerCase()`, `name < other`, and `sort()` of a list of texts. JavaScript counts an emoji as two. Where code cuts one in half, as `slice(0, 1)` does with `🎉`, the program lets the JavaScript answer that request. An endpoint that cuts texts and also calls a `.duo` function with an effect, such as one that sends or writes something, stays JavaScript, so that nothing happens twice.
 
-**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
+**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Files of up to 64 KB are in the memory of the program from its start, as many as fit into a sixty-fourth of what the machine or the container has. It still looks at the file for each request, so one that you replace is sent at once. [Prerendered](/docs/rendering) pages and endpoints are such files too, so a site that is made at the build is sent by the program alone. In an app with `i18n` the JavaScript sends them, as it finds out the language of the visitor. With [`compression()`](/docs/caching#compression) the process beside the program compresses a file when the first visitor asks for it, and puts the copy where the program finds it: from then on the program sends that. Left to the JavaScript are a part of a file (`Range`), addresses with an escape such as `%20`, prerendered endpoints whose address has no ending, and files that came after the start.
 
 **How fast it is.** [Performance](/docs/performance) has the program beside Bun alone and beside the other runtimes, measured again for each minor version. A compiled route takes less time of the processor than on Bun, and so does a file. A route that is passed on takes more, as it goes through both. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile.
 
@@ -293,7 +335,7 @@ A very small call is slower in the program than in the other forms, because the 
 
 ## Limits
 
-- A `.duo` file gives functions, not routes or pages. TypeScript is compiled to Duoryn only for the endpoints of [a server in Duoryn](#a-server-in-duoryn).
+- A `.duo` file gives functions, not routes or pages. TypeScript is compiled to Duoryn only for the endpoints and pages of [a server in Duoryn](#a-server-in-duoryn).
 - The arguments of one call to a program take up to 32 MB as JSON, and so does the result.
 - As WebAssembly, each file that you import from is a module of its own, which is loaded once per process and takes about 13 MB of memory.
 - How deep a function can call itself depends on the form. All of them end the call with an error when it is too deep.

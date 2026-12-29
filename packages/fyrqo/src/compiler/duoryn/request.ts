@@ -2,12 +2,15 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
-import type { Value } from '../targets/form.ts'
-import { ANSWER, maybe, TEXT, type Type } from '../targets/types.ts'
+import type { RequestPart, Value } from '../targets/form.ts'
+import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
+import { sentPart } from './after.ts'
+import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
 import type { Code, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
+import { isSession, ofSession } from './session.ts'
 import { numeric, type Of } from './values.ts'
 
 /** The parameter of a compiled endpoint with its request. */
@@ -18,18 +21,43 @@ const FROM = {
   query: 'askedQuery',
   header: 'askedHeader',
   cookie: 'askedCookie',
+  env: 'askedEnv',
 } as const
 
-export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
-  if (part === 'path' || part === 'method') return { code: `${REQUEST}.${part}`, type: TEXT }
+/** What the address of a request is made of besides its path. The server takes no HTTPS itself. */
+const ADDRESS = {
+  search: 'askedSearch()',
+  href: `askedHref(${REQUEST})`,
+  origin: '("http://" + askedHost())',
+  protocol: '"http:"',
+  host: 'askedHost()',
+  hostname: 'askedHost().split(":")[0]',
+  port: 'askedPort()',
+} as const
+
+const isAddress = (part: RequestPart): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
+
+export function requested(p: Printer, of: Of<'request'>): Code {
+  const { part, name, at } = of
+  if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
+    return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (part === 'local') return localRead(p, name, at)
+  if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
+    return sentPart(p, part, name)
+  if (isSession(part)) return ofSession(p, part, name, at)
+  if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
-  const type: Type = maybe(TEXT, part === 'param' || part === 'cookie' ? 'undefined' : 'null')
+  // What the app says a variable is: one that is no text comes from a host of its own.
+  if (part === 'env' && present(p.around.types.at(at) ?? NEVER).is !== 'text')
+    return p.refuse(DUORYN.builtin(`ctx.platform.env.${name} that is no text`))
+  const absent = part === 'query' || part === 'header' ? 'null' : 'undefined'
+  const type: Type = maybe(TEXT, absent)
   const given = part === 'param' ? `${REQUEST}, ` : ''
   const asked = `${FROM[part]}(${given}${text(name)})`
   const code: Code = { code: part === 'cookie' ? noted(p, asked) : asked, type }
-  // Code may have tested a parameter before, but no call of `get()`.
-  return part === 'param' ? p.narrowed(code, at, false) : code
+  // Code may have tested one of these before, but no call of `get()`.
+  return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
 }
 
 /** The cookie that `asked` gives. An answer that is made after one was found is the visitor's own, which caches are told. */
@@ -44,39 +72,60 @@ function noted(p: Printer, asked: string): string {
 /** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
 export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   p.here = cookie.at
+  // What comes after the hook would have to see it among the cookies of the request.
+  if (p.gives?.is === 'passed' || p.gives?.is === 'leaving') p.refuse(DUORYN.hookCookie())
   const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)
   const all = age ? `"; Max-Age=" + ${p.js('js_number', `floor(${age})`)} + ${rest}` : rest
-  const set = p.risky(`setCookie(${text(cookie.name)}, ${value}, ${all})`)
-  // An answer that gives the visitor a cookie is their own.
-  return [`let _ = ${set}`, `${p.sent}.own = true`]
+  // A function behind `=>` can't set a variable around it.
+  p.leaves++
+  return [`${p.sent} = setCookie(${p.sent}, ${text(cookie.name)}, ${value}, ${all})`]
+}
+
+/** Refuses a header that makes a page of an answer, or that `security.report` compares on one. */
+export function compared(p: Printer, name: string, value: Value): void {
+  const { compared: names, page } = p.around
+  if (!names) return
+  const other = value.op === 'text' && !/^\s*text\/html/i.test(value.value)
+  const forPages = page || p.gives?.is === 'passed' || p.gives?.is === 'leaving'
+  if (name === 'content-type' ? !other : forPages && names.has(name))
+    p.refuse(DUORYN.comparedHeader(name))
 }
 
 /** `ctx.setHeader(name, value)`, for the answer that follows, whichever it is. */
 export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): string[] {
   p.here = at
+  if (p.gives?.is === 'leaving') p.refuse(DUORYN.lateHeader())
+  compared(p, name, value)
   const to = textOf(p, value, 'setHeader() of no text')
   // A function behind `=>` can't set a variable around it.
   p.leaves++
-  return [`${p.sent} = ${p.risky(`setHeader(${p.sent}, ${text(name)}, ${to})`)}`]
+  // The value first: when it is made of a cookie, it says so in what the call gets.
+  const kept = p.fresh('header')
+  return [
+    `let ${kept} = ${to}`,
+    `${p.sent} = ${p.risky(`setHeader(${p.sent}, ${text(name)}, ${kept})`)}`,
+  ]
 }
 
 /**
- * Whether the form reads or sets a cookie or sets a header, which its answers have to know of. One that reads a cookie after it was set would get the new value, for which
+ * Whether the form reads the session, reads or sets a cookie, or sets a header, which its answers have to know of. One that reads a cookie after it was set would get the new value, for which
  * the program has no place: such an endpoint has no form.
  */
 export function changesAnswers(p: Printer, form: unknown): boolean {
   const read: { name: string; at: number; loop: boolean }[] = []
   const set: { name: string; at: number; loop: boolean; inside: Set<number> }[] = []
   let headers = false
+  let session = false
   const walk = (of: unknown, loop: boolean): void => {
     if (typeof of !== 'object' || of === null) return
     const [op, name, at] = [Reflect.get(of, 'op'), Reflect.get(of, 'name'), Reflect.get(of, 'at')]
     if (op === 'setHeader') headers = true
     const known = typeof name === 'string' && typeof at === 'number'
-    if (known && op === 'request' && Reflect.get(of, 'part') === 'cookie')
-      read.push({ name, at, loop })
+    const part: unknown = op === 'request' ? Reflect.get(of, 'part') : undefined
+    if (known && part === 'cookie') read.push({ name, at, loop })
+    if (isSession(part)) session = true
     const before = read.length
     const inner = loop || op === 'loop' || op === 'while' || op === 'each'
     for (const child of Object.values(of)) walk(child, inner)
@@ -88,7 +137,7 @@ export function changesAnswers(p: Printer, form: unknown): boolean {
     for (const r of read)
       if (r.name === s.name && ((r.loop && s.loop) || (r.at > s.at && !s.inside.has(r.at))))
         p.refuse(DUORYN.cookieAgain(s.name), r.at)
-  return headers || read.length + set.length > 0
+  return headers || session || read.length + set.length > 0
 }
 
 /** Statuses whose answers have no body, which `Response` refuses in JavaScript. */
@@ -97,7 +146,7 @@ const EMPTY = new Set([204, 205, 304])
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
 /** The status that the code writes for an answer. One that is not a number there is not known to be allowed. */
-function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
+export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
   const code = status?.op === 'number' ? status.value : status ? 0 : undefined
   if (as === 'redirect') {
     if (REDIRECTS.has(code ?? REDIRECT_STATUS)) return code ?? REDIRECT_STATUS
@@ -109,7 +158,7 @@ function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
   return p.refuse(DUORYN.builtin(`${as === 'json' ? 'json()' : 'new Response()'} with this status`))
 }
 
-function textOf(p: Printer, value: Value | undefined, what: string): string {
+export function textOf(p: Printer, value: Value | undefined, what: string): string {
   const code = value && p.value(value)
   return code?.type.is === 'text' ? code.code : p.refuse(DUORYN.builtin(what))
 }
@@ -123,11 +172,12 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
   }
   const body =
     value.as === 'json' && value.value
-      ? `jsonAnswer(${status}, ${json(p, p.value(value.value)).code})`
+      ? `jsonAnswer(${status}, ${json(p, p.shown(value.value)).code})`
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
   if (!value.headers.length) return answer(body)
+  for (const { name, value: to } of value.headers) compared(p, name, to)
   const names = value.headers.map(({ name }) => text(name)).join(', ')
   const values = value.headers.map((h) => textOf(p, h.value, 'a header that is not a text'))
   return answer(p.risky(`withHeaders(${body}, [${names}], [${values.join(', ')}])`))

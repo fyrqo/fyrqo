@@ -20,6 +20,7 @@ import type {
 import { METHODS, type Method } from '../targets/methods.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
+import { markup } from './markup.ts'
 import { rustMethod } from './methods.ts'
 import { isBorrowed, isLent, reading } from './names.ts'
 import { compared, counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
@@ -153,12 +154,22 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${failure(value.error)})`
     case 'caught':
       return `fyrqo::answers::caught(${value.name})`
+    case 'markup':
+      return markup(value.pieces)
+    case 'component':
+    case 'island':
+    case 'part':
+    case 'shown':
+    case 'rows':
     case 'isError':
     case 'sort':
     case 'request':
     case 'answer':
     case 'setCookie':
     case 'setHeader':
+    case 'sentHeader':
+    case 'fetch':
+    case 'received':
       throw new Error(`The walk refuses \`${value.op}\` for Rust.`)
   }
 }
@@ -554,6 +565,8 @@ function step(of: Step): string {
       return taking(of.steps)
     case 'set':
       return set(of)
+    case 'give':
+      throw new Error('The walk refuses `give` for Rust.')
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {

@@ -29,13 +29,15 @@ function read(table: string): Map<string, Record<string, string>> {
   let headers: Record<string, string> = {}
   let named = false
   for (const line of table.split('\n').filter(Boolean)) {
-    if (line.startsWith('/')) all.set(line, headers)
+    // What the build has made of a route stands behind a `>`. The files come in the order of the disk.
+    const isName = /^[/>]/.test(line)
+    if (isName) all.set(line, headers)
     else {
       if (named) headers = {}
       const at = line.indexOf(': ')
       headers[line.slice(0, at)] = line.slice(at + 2)
     }
-    named = line.startsWith('/')
+    named = isName
   }
   return all
 }
@@ -54,6 +56,9 @@ test('only files that need no JavaScript are in it, with the headers that they h
     '/assets/more/app-2.js',
     '/robots.txt',
     '/tsconfig.json',
+    '>/ /index.html',
+    '>/about /about.html',
+    '>/feed.xml /feed.xml',
   ])
   expect(files.get('/assets/app-1.js')).toEqual({
     'accept-ranges': 'bytes',

@@ -1,7 +1,7 @@
 /** The fast way to a body in Duoryn: which schemas have it, what it asks, and which endpoints have a timer. */
 import { expect, test } from 'bun:test'
 import { serverMain } from '../../src/cli/duo-server.ts'
-import type { EndpointInput } from '../../src/compiler/duoryn/module.ts'
+import { type EndpointInput, NO_HOOKS } from '../../src/compiler/duoryn/server-text.ts'
 import { listOf, maybe, NUMBER, TEXT, type Type } from '../../src/compiler/targets/types.ts'
 import { DUORYN_SHORT_BODY } from '../../src/config/defaults/duoryn.ts'
 
@@ -20,6 +20,7 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
     {
       code,
       modules: [],
+      hooks: NO_HOOKS,
       endpoints: [{ file: 'a.ts', method: 'POST', name: 'f_POST', inputs: [input] }],
     },
     {
@@ -27,7 +28,6 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
       routes: [{ pattern: '/a', file: 'a.ts' }],
       operations: { 'POST /a': { body } },
       duo: { modules: 0, code: [], needs: [] },
-      set: [],
       bodyLimit: 1000,
       timeout: 5000,
       workers: 4,

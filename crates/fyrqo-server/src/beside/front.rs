@@ -88,6 +88,12 @@ impl Front {
         }))
     }
 
+    /// Where the program looks for the compressed copies of files.
+    #[cfg(feature = "compression")]
+    pub fn copies(&self) -> PathBuf {
+        self.folder.0.join(d::DUORYN_COPIES)
+    }
+
     /// Where this server listens for it. The program counts the sockets from 0.
     pub fn socket(&self) -> Address {
         Address::Unix(self.folder.0.join("0").to_string_lossy().into_owned())

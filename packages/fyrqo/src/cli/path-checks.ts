@@ -79,7 +79,7 @@ interface AnyVersion {
 }
 
 /** The endpoints among `patterns` that answer at a second address, by the rule that `api.version` makes. */
-function versionedEndpoints(
+export function versionedEndpoints(
   rule: VersionRule,
   patterns: readonly string[],
 ): (Versioned | AnyVersion)[] {

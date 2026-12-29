@@ -71,6 +71,15 @@ export function linkFyrqo(root: string, { typescript = false } = {}): string {
   return root
 }
 
+/**
+ * An empty app with the types of Fyrqo, for tests that ask TypeScript about files that they make up. The framework itself
+ * would do, but TypeScript reads all of its files each time.
+ */
+export function typedApp(): { root: string; remove: () => void } {
+  const { create, remove } = projects()
+  return { root: linkFyrqo(create({ 'package.json': '{"type":"module"}' }), { typescript: true }), remove }
+}
+
 /** Builds the project at `root` as `fyrqo build` does, with `env` as its environment. */
 export async function buildApp(root: string, env: BuildEnv = {}): Promise<BuildResult> {
   return build(await loadConfig(root, 'production'), { env })
