@@ -10,7 +10,7 @@ Changes (Languages): `fyrqo build --runtime duoryn` compiles pages to Duoryn too
 - An answer whose header was made from a cookie says `private`, as on the other runtimes.
 - `security.report`, which the preset `strict` of `securityHeaders()` turns on, no longer sends all routes of an app to the JavaScript. Pages with a script of their own, and those that set a header the report compares, still go there.
 
-Changes (Requests): `before` and `after` in `src/hooks.ts` compile to Duoryn as well, with `ctx.locals`, `ctx.requestId`, `ctx.route.id` and the headers of the answer. An app with such hooks had all of its routes answered by the JavaScript, and so had one with `init`: that still runs in the JavaScript, and the program waits for it. `handle` and `codecs` keep all routes there.
+Changes (Requests): `before` and `after` in `src/hooks.ts` compile to Duoryn as well, with `ctx.locals`, `ctx.requestId`, `ctx.route.id` and the headers of the answer. An app with such hooks had all of its routes answered by the JavaScript, and so had one with `init`: that still runs in the JavaScript, and the program waits for it. `codecs` keeps all routes there.
 
 Changes (Servers): route rules with `headers`, `cors`, `bodyLimit` or the `cache` of an endpoint hold in a server in Duoryn too, at every level. A header rule for some paths, or `cors()`, had all routes of the app answered by the JavaScript.
 

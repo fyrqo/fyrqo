@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   AROUND_FILES,
+  GUARD_ASKS,
+  GUARD_FILES,
   HEADER_ASKS,
   HEADER_RULES,
   INIT_FILES,
@@ -102,6 +104,49 @@ describe.skipIf(!hasDuoryn)(
           'access-control-allow-origin': origin,
           'cache-control': 'public, max-age=60',
         })
+      }))
+  },
+)
+
+describe.skipIf(!hasDuoryn)(
+  'guards and hooks of layouts, pages and endpoints, in a server in Duoryn',
+  () => {
+    let app: ReturnType<typeof bothServers>
+    let both: Both
+    beforeAll(async () => {
+      app = bothServers('duoryn-guards', GUARD_FILES)
+      both = await app.serve('guards', '')
+    }, 600_000)
+    afterAll(() => app?.end())
+
+    test('only the route whose guard has no form stays in the JavaScript', () => {
+      const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
+      expect(kept.map((line) => line.trim().replace(/: .*/, ''))).toEqual(['/session'])
+    })
+
+    for (const [path, init] of GUARD_ASKS)
+      test(`${init.method ?? 'GET'} ${path} ${String(init.body ?? '')} with ${JSON.stringify(init.headers)}`, async () => {
+        const { headers, ...duo } = await got(both.duo, path, init)
+        const same = headers.filter(([name]) => init.method !== 'HEAD' || name !== 'content-length')
+        expect({ ...duo, headers: same }).toEqual(await got(both.alone, path, init))
+      })
+
+    test('the program lets visitors in itself, and nobody else', () =>
+      both.withoutJavaScript(async () => {
+        const ask = (path: string, who?: string): Promise<number | string> =>
+          got(both.duo, path, {
+            headers: who ? { 'x-who': who } : {},
+            signal: AbortSignal.timeout(2000),
+          }).then(
+            ({ status }) => status,
+            () => 'waits for the JavaScript',
+          )
+        const paths = ['/open', '/members', '/members/list', '/members/admin', '/waits']
+        expect(await Promise.all(paths.map((path) => ask(path, 'ada')))).toEqual(
+          paths.map(() => 200),
+        )
+        const refused = [ask('/members'), ask('/members/list'), ask('/members/admin', 'bob')]
+        expect(await Promise.all(refused)).toEqual(refused.map(() => 'waits for the JavaScript'))
       }))
   },
 )

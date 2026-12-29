@@ -112,8 +112,12 @@ export interface Around {
   constant(path: string, at: number): Code
   /** The code is that of `handle`: what it returns itself has no header that was set on the context. */
   readonly handle?: boolean
+  /** The code is that of a guard. */
+  readonly guard?: boolean
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
   readonly locals?: Locals | undefined
+  /** Notes that the code reads this field of them as given. */
+  needs?(name: string): void
   /** What a function of a server has besides, which may call others. */
   readonly outside?: Outside | undefined
 }

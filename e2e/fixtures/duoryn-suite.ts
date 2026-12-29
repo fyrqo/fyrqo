@@ -197,7 +197,7 @@ export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { bod
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
-  'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }) => request.headers.get('x-key') === 'open'
+  'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }: { request: Request }) => request.headers.get('x-key') === 'open'
 export const GET = () => json({ in: true })\n`,
   'src/routes/api/who/+server.ts': `${SERVER}export const GET = (ctx) => json({ ip: ctx.clientAddress ?? ctx.platform.clientAddress, pid: process.pid })\n`,
   'src/routes/api/cookies/+server.ts': `export const GET = () => {
@@ -411,6 +411,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           'GET /api/cut',
           'GET /api/deep',
           'GET /api/endless',
+          'GET /api/guarded',
           'GET /api/head',
           'GET /api/hello',
           'GET /api/jar',
@@ -431,7 +432,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
           'PUT /api/text',
         ].sort(),
       )
-      expect(built).toContain('/api/guarded: it exports `guard`')
       for (const [page, why] of Object.entries(server.stays))
         expect(built.split('\n').find((line) => line.startsWith(`  ${page}: `))).toMatch(why)
       expect(built).toMatch(/\/api\/users\/me: line \d+: /)

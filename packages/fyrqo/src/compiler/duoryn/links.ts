@@ -163,6 +163,10 @@ function exportOf(
     : DUORYN.noExport(name, source)
 }
 
+/** What a file exports as `name`, itself or from another one of the app. */
+export const exportedAs = (of: Source, name: string): Found | Refusal =>
+  exportOf(of, name, of.file, new Set())
+
 /** What the name `local` of a file is, which it imports. */
 export const linkOf = (of: Source, local: string): Found | Refusal | undefined => {
   const taken = of.scan.imports.get(local)

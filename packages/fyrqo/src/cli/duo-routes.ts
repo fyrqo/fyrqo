@@ -4,7 +4,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { PageFile } from '#compiler/duoryn'
+import type { HookList, PageFile } from '#compiler/duoryn'
 import { isRecord } from '#config/guards'
 import type { RouteDef } from '#router'
 import type { App, AppOptions } from '#server'
@@ -28,6 +28,8 @@ export interface ServedRoute {
   readonly pattern: string
   readonly file: string
   readonly page?: ServedPage
+  /** The files on the way to it that have a guard or hooks: its layouts, the outermost first, and its own. */
+  readonly asked?: readonly AppHooks[] | undefined
   /** What the rules say of its answers, by the method (`GET` for a page). */
   readonly rules?: ReadonlyMap<string, AnswerRules>
 }
@@ -173,11 +175,14 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
 const aroundServer = (app: BuiltRoutes): string[] =>
   others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
 
+/** What a layout, a page or an endpoint may have around it, in the order in which it runs. */
+const ASKS = ['guard', 'before', 'after'] as const
+
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
-const OF_PAGE = new Set(['action', 'default', 'head', 'loader', 'rules'])
+const OF_PAGE = new Set([...ASKS, 'action', 'default', 'head', 'loader', 'rules'])
 
 /** What of a layout only wraps pages. */
-const OF_LAYOUT = new Set(['default', 'docs', 'head', 'loader', 'rules'])
+const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
 
 /** Why the page of `route` needs more than its own code and that of its layouts. */
 function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
@@ -195,6 +200,28 @@ function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | und
 function aroundPages({ preferences, trailingSlash }: AppOptions): string | undefined {
   if (preferences?.declared?.length) return 'the app has preferences of the reader'
   return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
+}
+
+/** Which of `lists` a file exports. */
+const listsIn = <L extends HookList>(of: object | undefined, lists: readonly L[]): L[] =>
+  lists.filter((list) => {
+    const hook: unknown = of && Reflect.get(of, list)
+    return typeof hook === 'function' || (Array.isArray(hook) && hook.length > 0)
+  })
+
+/** The files with a guard or hooks on the way to `route`, whose own file is `file`. */
+function askedBy(config: ResolvedConfig, route: RouteDef, file: string): AppHooks[] | undefined {
+  const files = (route.ruleLayouts ?? route.layouts).map((of, i) => {
+    const path = join(config.routesDir, route.layoutIds?.[i] ?? '')
+    return { file: existsSync(`${path}.tsx`) ? `${path}.tsx` : `${path}.ts`, of }
+  })
+  const all = [...files, { file, of: route.page ?? route.endpoint }].flatMap(
+    ({ file: from, of }) => {
+      const lists = listsIn(of, ASKS)
+      return lists.length ? [{ file: from, lists }] : []
+    },
+  )
+  return all.length ? all : undefined
 }
 
 /** The files of a page, or why it can't be compiled. */
@@ -226,7 +253,7 @@ function needs(route: RouteDef): string | undefined {
   if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
-  const exported = others(endpoint, new Set([...METHODS, 'cache', 'docs', 'rules']))
+  const exported = others(endpoint, new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rules']))
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
@@ -272,13 +299,13 @@ export function duoRoutes(
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
     else if (typeof rules === 'string') stays.push({ pattern, why: rules })
-    else may.push({ ...(page ?? { pattern, file }), rules })
+    else {
+      const served = page ?? { pattern, file }
+      may.push({ ...served, rules, asked: askedBy(config, route, served.file) })
+    }
   }
   const report = app.options?.securityReport
-  const lists = LISTS.filter((list) => {
-    const hook = app.serverHooks?.[list]
-    return typeof hook === 'function' || (hook?.length ?? 0) > 0
-  })
+  const lists = listsIn(app.serverHooks, LISTS)
   return {
     around,
     hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,

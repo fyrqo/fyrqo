@@ -14,6 +14,13 @@ export interface DuoCallable extends DuoFunction {
   readonly exported: string
 }
 
+/** A file of the app with hooks of its own, and which. */
+export interface HookFile {
+  readonly file: string
+  readonly text: string
+  readonly lists: readonly HookList[]
+}
+
 /** What the options of an app mean for its compiled code. */
 export interface Asks {
   /** The app limits its calls to one host (`server.fetch.connectionsPerHost`). */
@@ -26,14 +33,10 @@ export interface Asks {
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
   readonly schemas?: SchemasOf | undefined
-  /** The app's `src/hooks.ts` with its text, and which hooks it has. */
-  readonly hooks?:
-    | {
-        readonly file: string
-        readonly text: string
-        readonly lists: readonly HookList[]
-      }
-    | undefined
+  /** The app's `src/hooks.ts`. */
+  readonly hooks?: HookFile | undefined
+  /** What a request is asked on its way to a route, by the route's file: that of its layouts, the outermost first, and its own. */
+  readonly asked?: ReadonlyMap<string, readonly HookFile[]> | undefined
 }
 
 /** The pages of a server, by the absolute paths of their files. */
@@ -57,6 +60,8 @@ export interface Endpoint {
   readonly acts?: boolean
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
+  /** What its layouts and its own file have around it. */
+  readonly hooks?: RouteHooks | undefined
   /** It may have islands, and some of them start with the page (`client:load`). */
   readonly islands?: 'load' | 'later' | undefined
 }
@@ -83,23 +88,41 @@ export interface ServerText {
   readonly hooks: ServerHooks
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
+  /** Why a hook on the way to a route has no form, and with it the route, by the route's file. */
+  readonly closed?: ReadonlyMap<string, PortableError>
   /** Why a hook has no form, and with it no endpoint. */
   readonly around?: readonly PortableError[]
 }
 
+/** The function of a hook that runs after a route. */
+export interface AfterHook {
+  readonly name: string
+  /** It gives a `Result`. */
+  readonly throws: boolean
+}
+
+/** The functions of the hooks around one route, from the outside in. */
+export interface RouteHooks {
+  readonly before: readonly { readonly name: string; readonly guard: boolean }[]
+  readonly after: readonly AfterHook[]
+  /** As in `ServerHooks`. */
+  readonly needed: readonly string[]
+}
+
 /** The functions of the hooks that run around each route, in the order of their lists. */
 export interface ServerHooks {
+  /** Some hook of the app or of a route may add to `ctx.locals`: the functions of the routes take them. */
+  readonly locals: boolean
   readonly before: readonly string[]
-  /** `throws`: whether it gives a `Result`. */
-  readonly after: readonly { readonly name: string; readonly throws: boolean }[]
+  readonly after: readonly AfterHook[]
   /** What stands before `resolve()` in `handle`, around all of the others, and what stands behind it. */
   readonly handle?: string | undefined
-  readonly handled?: { readonly name: string; readonly throws: boolean } | undefined
+  readonly handled?: AfterHook | undefined
   /** The fields of `ctx.locals` that `after` reads, by their name in Duoryn: without one, the JavaScript answers. */
   readonly needed: readonly string[]
 }
 
-export const NO_HOOKS: ServerHooks = { before: [], after: [], needed: [] }
+export const NO_HOOKS: ServerHooks = { locals: false, before: [], after: [], needed: [] }
 
 /** What a server has none of whose routes has a form. */
 export const NO_SERVER: ServerText = {

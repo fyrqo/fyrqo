@@ -11,12 +11,15 @@ export { CALLS } from './outside.ts'
 export type { PageFile } from './page-part.ts'
 export { ENDPOINT_NEEDS, fieldName } from './print.ts'
 export {
+  type AfterHook,
   type DuoCallable,
   type Endpoint,
   type EndpointInput,
+  type HookFile,
   NO_HOOKS,
   NO_SERVER,
   type Pages,
+  type RouteHooks,
   type ServerHooks,
   type ServerText,
 } from './server-text.ts'

@@ -14,6 +14,7 @@ import {
   type Endpoint,
   FLAG,
   HALF,
+  type HookFile,
   lastingIn,
   listOf,
   listText,
@@ -72,7 +73,14 @@ import {
   type DuoOutput,
   duoSources,
 } from './duo-compiler.ts'
-import { type AppHooks, asksFor, calledCode, hasHooks, lastOf, STATE } from './duo-hooks.ts'
+import {
+  type AppHooks,
+  asksFor,
+  calledCode,
+  type HooksByRoute,
+  lastOf,
+  STATE,
+} from './duo-hooks.ts'
 import { ISLAND_SCRIPTS, pageCode } from './duo-pages.ts'
 import type { ServedIslands, ServedRoute } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
@@ -453,6 +461,20 @@ const effectsOf = (needs: readonly string[], random: boolean): string => {
   return [...new Set([...own, ...needs, ...(random ? ['random'] : [])])].sort().join(', ')
 }
 
+/** What the layouts and the own files of the routes `sorted` have around them. */
+const hooksByRoute = (
+  sorted: readonly string[],
+  routes: readonly ServedRoute[],
+  endpoints: ServerText['endpoints'],
+): HooksByRoute =>
+  new Map(
+    sorted.flatMap((pattern, i) => {
+      const file = routes.find((route) => route.pattern === pattern)?.file
+      const hooks = endpoints.find((one) => one.file === file)?.hooks
+      return hooks ? [[i, hooks] as const] : []
+    }),
+  )
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks }: Pick<ServerText, 'code' | 'modules' | 'endpoints' | 'hooks'>,
@@ -474,10 +496,11 @@ export function serverMain(
   const sorted = [...patterns].sort(byPrecedence)
   const matched = sorted.map(partsOf)
   const checks = { operations, roots, sure: new SureChecks(nodes) }
+  const around = hooksByRoute(sorted, routes, endpoints)
   const { own, runners } = runnersOf(
     sorted,
     endpoints,
-    { ...parts, uses, lasts, hooks: hasHooks(hooks) },
+    { ...parts, uses, lasts, hooks: hooks.locals },
     checks,
   )
   const titles = Object.entries(STATUS_TITLES).map(
@@ -513,10 +536,11 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
 ${whetherOf('isMine', own, () => true)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
-${lastOf(hooks).some(({ throws }) => throws) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
+${lastOf(hooks, around).some((hook) => hook.throws) || [...around.values()].some((one) => one.after.length) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
 ${calledCode({
   hooks,
-  calls: callsOf(own, hasHooks(hooks)),
+  routes: around,
+  calls: callsOf(own, hooks.locals),
   asks: wants,
   ids: sorted,
   uses,
@@ -643,7 +667,12 @@ export async function buildDuoServer(
     code = made.code
     return made.all
   }
-  const { stays, around, ...compiled }: ServerText = tried.length
+  const read = ({ file, lists }: AppHooks): HookFile => ({
+    file,
+    lists,
+    text: readFileSync(file, 'utf8'),
+  })
+  const { stays, around, closed, ...compiled }: ServerText = tried.length
     ? await duorynServer(root, sources, called, pages, {
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
@@ -653,9 +682,10 @@ export async function buildDuoServer(
           const schemas = route && parts.operations[`${method} ${route.pattern}`]
           return isRecord(schemas) ? schemas : undefined
         },
-        hooks: parts.hooks
-          ? { ...parts.hooks, text: readFileSync(parts.hooks.file, 'utf8') }
-          : undefined,
+        hooks: parts.hooks && read(parts.hooks),
+        asked: new Map(
+          tried.flatMap(({ file, asked }) => (asked ? [[file, asked.map(read)] as const] : [])),
+        ),
       })
     : NO_SERVER
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
@@ -697,7 +727,7 @@ export async function buildDuoServer(
         if (why) return [{ pattern, why }]
         // The first reason of a file that has no other: one is enough to know where to look.
         const files = page ? page.parts.map((part) => part.file) : [of]
-        const error = stays.find((e) => files.includes(e.file))
+        const error = stays.find((e) => files.includes(e.file)) ?? closed?.get(of)
         if (!error) return []
         const where = error.file === of ? '' : `${relative(root, error.file)}, `
         return [{ pattern, why: `${where}line ${error.line}: ${error.reason}` }]

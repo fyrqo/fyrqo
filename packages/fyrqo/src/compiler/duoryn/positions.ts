@@ -85,9 +85,10 @@ const isNoHalf = (value: Value): boolean =>
 
 /** One side of a comparison with `other`. */
 export function side(p: Printer, value: Value, other: Value, loose: boolean): Code {
+  if (value.op === 'item' && isNoHalf(other)) return p.compared(value)
   // `ctx.locals.name === undefined`. Whether one that may be `null` is, only its own type says.
   if (other.op === 'undefined' || (other.op === 'null' && loose)) return perhaps(p, value)
-  return value.op === 'item' && isNoHalf(other) ? p.compared(value) : p.value(value)
+  return p.value(value)
 }
 
 /** Whether the letter `code` is the written `value`, by its unit alone. */

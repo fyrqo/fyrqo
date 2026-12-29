@@ -28,7 +28,14 @@ async function said(app: Partial<BuiltRoutes> = {}, files: Record<string, string
   const root = create({ 'src/routes/a/+server.ts': '', ...files })
   const config = await loadConfig(root, 'production')
   const { may, ...rest } = duoRoutes(config, { routes: [route('a')], ...app })
-  return { ...rest, may: may.map(({ pattern }) => pattern), rules: may.map(({ rules }) => rules) }
+  return {
+    ...rest,
+    may: may.map(({ pattern }) => pattern),
+    rules: may.map(({ rules }) => rules),
+    asked: may.map(({ asked = [] }) =>
+      asked.map(({ file, lists }) => [file.split('/routes/')[1], lists]),
+    ),
+  }
 }
 
 describe('the routes that a server in Duoryn may answer', () => {
@@ -44,6 +51,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       hooks: undefined,
       told: false,
       begins: false,
+      asked: [[]],
     })
   })
 
@@ -153,19 +161,19 @@ describe('the routes that a server in Duoryn may answer', () => {
       const { endpoint: _none, ...rest } = route(id, { page: shown, ...more })
       return rest
     }
-    const guarded = { default: () => null, guard: () => true }
+    const timed = { default: () => null, search: {} }
     const limited = Object.assign(() => answer(), {
       openapi: { summary: 'A', rateLimit: { max: 1 } },
     })
     const routes = [
-      route('a', { layouts: [guarded] }),
+      route('a', { layouts: [timed] }),
       route('b', { page: shown }),
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
       page('f', { page: { ...shown, ssr: false } }),
-      page('g', { page: { ...shown, guard: () => true } }),
-      page('h', { layouts: [guarded] }),
+      page('g', { page: { ...shown, search: {} } }),
+      page('h', { layouts: [timed] }),
       page('i', { loading: shown }),
     ]
     expect((await said({ routes })).stays).toEqual([
@@ -175,9 +183,29 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
       { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
-      { pattern: '/g', why: 'it exports `guard`' },
+      { pattern: '/g', why: 'it exports `search`' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
       { pattern: '/i', why: 'a page with a `+loading` page' },
+    ])
+  })
+
+  test('the files on the way to a route that have a guard or hooks, the outermost first', async () => {
+    const hook = (): undefined => undefined
+    const layouts = [
+      { default: () => null, before: [hook], guard: hook },
+      { default: () => null, before: [] },
+      { default: () => null, after: [hook] },
+    ]
+    const layoutIds = ['+layout', 'a/+layout', 'a/b/+layout']
+    const files = { 'src/routes/+layout.tsx': '', 'src/routes/a/b/c/+server.ts': '' }
+    const endpoint = { GET: answer, guard: hook }
+    const routes = [route('a/b/c', { layouts, layoutIds, endpoint })]
+    expect((await said({ routes }, files)).asked).toEqual([
+      [
+        ['+layout.tsx', ['guard', 'before']],
+        ['a/b/+layout.ts', ['after']],
+        ['a/b/c/+server.ts', ['guard']],
+      ],
     ])
   })
 })
