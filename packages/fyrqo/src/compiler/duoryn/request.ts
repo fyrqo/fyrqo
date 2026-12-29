@@ -22,6 +22,7 @@ const FROM = {
 
 export function requested(p: Printer, { part, name, at }: Of<'request'>): Code {
   if (part === 'path' || part === 'method') return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (part === 'search') return { code: 'askedSearch()', type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   const type: Type = maybe(TEXT, part === 'param' || part === 'cookie' ? 'undefined' : 'null')
@@ -48,9 +49,9 @@ export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)
   const all = age ? `"; Max-Age=" + ${p.js('js_number', `floor(${age})`)} + ${rest}` : rest
-  const set = p.risky(`setCookie(${text(cookie.name)}, ${value}, ${all})`)
-  // An answer that gives the visitor a cookie is their own.
-  return [`let _ = ${set}`, `${p.sent}.own = true`]
+  // A function behind `=>` can't set a variable around it.
+  p.leaves++
+  return [`${p.sent} = setCookie(${p.sent}, ${text(cookie.name)}, ${value}, ${all})`]
 }
 
 /** `ctx.setHeader(name, value)`, for the answer that follows, whichever it is. */
@@ -59,7 +60,12 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
   const to = textOf(p, value, 'setHeader() of no text')
   // A function behind `=>` can't set a variable around it.
   p.leaves++
-  return [`${p.sent} = ${p.risky(`setHeader(${p.sent}, ${text(name)}, ${to})`)}`]
+  // The value first: when it is made of a cookie, it says so in what the call gets.
+  const kept = p.fresh('header')
+  return [
+    `let ${kept} = ${to}`,
+    `${p.sent} = ${p.risky(`setHeader(${p.sent}, ${text(name)}, ${kept})`)}`,
+  ]
 }
 
 /**
@@ -97,7 +103,7 @@ const EMPTY = new Set([204, 205, 304])
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
 /** The status that the code writes for an answer. One that is not a number there is not known to be allowed. */
-function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
+export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
   const code = status?.op === 'number' ? status.value : status ? 0 : undefined
   if (as === 'redirect') {
     if (REDIRECTS.has(code ?? REDIRECT_STATUS)) return code ?? REDIRECT_STATUS
@@ -109,7 +115,7 @@ function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
   return p.refuse(DUORYN.builtin(`${as === 'json' ? 'json()' : 'new Response()'} with this status`))
 }
 
-function textOf(p: Printer, value: Value | undefined, what: string): string {
+export function textOf(p: Printer, value: Value | undefined, what: string): string {
   const code = value && p.value(value)
   return code?.type.is === 'text' ? code.code : p.refuse(DUORYN.builtin(what))
 }

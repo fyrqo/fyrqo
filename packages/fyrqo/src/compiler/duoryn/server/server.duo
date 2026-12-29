@@ -578,6 +578,19 @@ fn askedParam(asked: Asked, name: Text) -> Option<Text> {
 
 fn askedQuery(name: Text) -> Option<Text> uses net { return queryFirst(name) }
 
+/// `ctx.url.search`: what a browser leaves as it is stays, and the rest is written as `URL` does it.
+fn askedSearch() -> Text uses net {
+    let query = requestQuery()
+    if query == "" { return "" }
+    let data = query.asBytes()
+    var strange = false
+    for c in data { if c <= 32 || c >= 127 || c == 34 || c == 35 || c == 39 || c == 60 || c == 62 { strange = true } }
+    if !strange { return "?" + query }
+    var out = "?"
+    for c in data { out += if c <= 32 || c >= 127 || c == 34 || c == 35 || c == 39 || c == 60 || c == 62 { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) } else { lossyText(bytes(1, c)) } }
+    return out
+}
+
 fn askedHeader(name: Text) -> Option<Text> uses net {
     let all = requestHeaders(name)
     if all.len == 0 { return None }
@@ -667,14 +680,6 @@ private fn percent(value: Text) -> Text {
     return lossyText(out.take(size))
 }
 
-/// `ctx.cookies.set(name, value)` with the rest of its header. It goes on whatever answer follows, also on that of an error.
-fn setCookie(name: Text, value: Text, rest: Text) -> Result<Bool> uses net {
-    match tryResponseHeader("set-cookie", name + "=" + percent(value) + rest) {
-        Ok(_done) { return Ok(true) }
-        Err(reason) { return Err("\u0002The cookie " + name + ": " + reason) }
-    }
-}
-
 /// What an endpoint answers, with the headers that its code names, in small letters.
 record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool }
 
@@ -694,6 +699,15 @@ fn setHeader(given: Given, name: Text, value: Text) -> Result<Given> {
         out.values.push(data)
     }
     return Ok(out)
+}
+
+/// `ctx.cookies.set(name, value)` with the rest of its header. An answer that gives the visitor a cookie is their own.
+fn setCookie(given: Given, name: Text, value: Text, rest: Text) -> Given {
+    var out = given
+    out.own = true
+    out.names.push("set-cookie")
+    out.values.push((name + "=" + percent(value) + rest).asBytes())
+    return out
 }
 
 /// `answer` with what was given for any. A header that the answer has itself stays.
@@ -726,6 +740,31 @@ fn variedOnAccept(answer: Answer) -> Answer {
     let vary = latin(out.values[at])
     let listed = vary.split(",").map(name => name.trim().asciiLower())
     if !listed.contains("accept") && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { "Accept" } else { vary + ", Accept" }).getOr(out.values[at]) }
+    return out
+}
+
+/// What a page or a layout adds to a page: what its `head` says, its HTML with all in it, and what its loader gave.
+record Shown { title: Option<Text>, description: Option<Text>, meta: Text, links: Text, html: Text, given: Given }
+
+/// A page. `parts`: what its layouts and then the page itself gave, as the last value of a header counts.
+fn pageAnswer(html: Text, parts: List<Given>, cache: Text) -> Answer {
+    var given = parts[0]
+    for i in 1..parts.len {
+        let more = parts[i]
+        given.own = given.own || more.own
+        for j in 0..more.names.len {
+            let at = if more.names[j] == "set-cookie" { given.names.len } else { given.names.indexOf(more.names[j]) }
+            if at < given.names.len { given.values[at] = more.values[j] } else {
+                given.names.push(more.names[j])
+                given.values.push(more.values[j])
+            }
+        }
+    }
+    let page = madeFor(plain(Response { status: 200, contentType: "text/html; charset=utf-8", body: html }), given)
+    if page.names.contains("cache-control") { return page }
+    var out = page
+    out.names.push("cache-control")
+    out.values.push(cache.asBytes())
     return out
 }
 
@@ -812,6 +851,17 @@ fn redirected(status: Int, to: Text) -> Result<Answer> {
     var place = ""
     for c in to.asBytes() { place += if c < 128 { lossyText(bytes(1, c)) } else { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) } }
     return withHeaders(emptyAnswer(status), ["location"], [place])
+}
+
+/// Where a page sends its visitor, when that is what it threw: its status and the address stand behind the mark.
+fn ledAway(text: Text) -> Option<Answer> {
+    let error = thrownWith(text)
+    if !error.reason.startsWith("\u0005") { return None<Answer>() }
+    let end = error.reason.indexOf(" ")
+    match redirected(parseInt(error.reason.slice(1, end)).getOr(500), error.reason.slice(end + 1)) {
+        Ok(answer) { return Some(madeFor(answer, error.given)) }
+        Err(_reason) { return None<Answer>() }
+    }
 }
 
 private fn problem(status: Int, body: Text) -> Answer {

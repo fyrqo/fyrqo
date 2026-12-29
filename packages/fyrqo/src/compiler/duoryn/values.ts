@@ -20,6 +20,7 @@ import {
 import { each } from './each.ts'
 import type { HelperName } from './helpers.ts'
 import { json, keysOf, valuesOf } from './json.ts'
+import { component, flow, markup, part } from './markup.ts'
 import { method } from './methods.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
@@ -111,6 +112,15 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return withDefault(p, value, want)
     case 'fields':
       return there(p, p.value(value.value))
+    case 'markup':
+      return markup(p, value)
+    case 'component':
+      return component(p, value)
+    case 'part':
+      return part(p, value)
+    case 'shown':
+    case 'rows':
+      return flow(p, value)
     case 'items': {
       const code = p.value(value.value)
       return iterated(p, code)
@@ -186,7 +196,7 @@ function either(p: Printer, a: Value, b: Value, want: Type | undefined): [Code, 
   return [p.value(a, present(second.type)), second]
 }
 
-function literal(p: Printer, value: string): string {
+export function literal(p: Printer, value: string): string {
   if (/\p{Surrogate}/u.test(value)) p.refuse(DUORYN.halfCharacter())
   return text(value)
 }
@@ -332,6 +342,8 @@ export function truth(p: Printer, { code, type }: Code): string {
         : p.match({ code, type }, (value) => truth(p, value), 'false')
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
+    case 'markup':
+      return p.refuse(DUORYN.shownTruth())
     case 'never':
       return p.fit({ code, type }, FLAG)
     default:
@@ -573,7 +585,8 @@ function finished(
   const all = type ? asWanted(p, own, type) : own
   const code = [...all.fields].map(([key, of]) => {
     const value = fields.get(key)
-    return `${fieldName(key)}: ${value ? p.fit(value, of) : p.none(of)}`
+    const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
+    return `${fieldName(key)}: ${value ? p.fit(value, of) : none}`
   })
   return {
     code: p.block(before, `${p.typed(all)} { ${code.join(', ')} }`),
@@ -585,7 +598,10 @@ function finished(
 function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
   const order = [...type.fields.keys()].filter((key) => own.fields.has(key))
   const left = [...type.fields].filter(([key]) => !own.fields.has(key))
-  if (order.length < own.fields.size || left.some(([, of]) => missing(of) !== 'undefined'))
+  if (
+    order.length < own.fields.size ||
+    left.some(([, of]) => of.is !== 'markup' && missing(of) !== 'undefined')
+  )
     return p.refuse(DUORYN.otherType(fieldsOf(own), fieldsOf(type)))
   if ([...own.fields.keys()].every((key, i) => key === order[i])) return type
   // TypeScript has the fields of a type that nobody wrote in an order of its own.
@@ -737,6 +753,7 @@ function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
     return { code: parsed(p, name, first, args[1]), type: NUMBER }
   if (name === 'Number') return numberOf(p, first)
   if (name === 'JSON.stringify') return json(p, first)
+  if (name === 'encodeURIComponent') return { code: p.js('js_uri', asText(p, first)), type: TEXT }
   if (name === 'JSON.parse') p.refuse(DUORYN.type('`any`'))
   if (name === 'Object.keys') return keysOf(p, there(p, first))
   if (name === 'Object.values') return valuesOf(p, there(p, first))

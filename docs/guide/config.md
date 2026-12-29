@@ -936,6 +936,10 @@ These can't be changed, and this is why.
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
+| `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
+| `DUORYN_FILES_PART` | `64` | Bounds memory only. The files that do not fit are sent from the disk. |
+| `DUORYN_FILES_KEPT_ENV` | `"FYRQO_FILES_KEPT"` | As `DUORYN_BEHIND`. |
+| `DUORYN_FILE_SETTLED` | `3000` | Decides only what is kept: a file as new as this is sent from the disk. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `65536` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `1073741824` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |

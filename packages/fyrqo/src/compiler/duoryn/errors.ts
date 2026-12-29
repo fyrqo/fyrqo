@@ -13,6 +13,9 @@ export const PLAIN = '\u0002'
  */
 export const HALF = '\u0004'
 
+/** Before `redirect(to, status)` that the code of a page throws. The status and a blank follow, and then the address. */
+export const AWAY = '\u0005'
+
 export type Thrown =
   /** `new Error(message)` */
   | { readonly is: 'error'; readonly message: string }

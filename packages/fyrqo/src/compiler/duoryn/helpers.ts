@@ -15,7 +15,10 @@ const HELPERS = {
   /** `String(x)` of a number: `1e+21`, `-0` as `0`, and no exponent below 1e21. */
   js_number: {
     code: `private fn js_number(_x: Float) -> Text {
-    if _x == 0.0 { return "0" }
+    if _x > -9007199254740992.0 && _x < 9007199254740992.0 {
+        let _n = toInt(_x)
+        if toFloat(_n) == _x { return intText(_n) }
+    }
     if _x != _x { return "NaN" }
     let _t = floatText(_x)
     if _t == "inf" { return "Infinity" }

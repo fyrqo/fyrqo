@@ -151,7 +151,7 @@ Every server adapter runs the same 14 checks (pages, islands, prerender, ISR, st
 
 ### Three runtimes: TypeScript, Rust or Duoryn
 
-Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints it can compile, with the rest as JavaScript in Bun beside it. Development always uses TypeScript. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
+Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints and pages it can compile, with the rest as JavaScript in Bun beside it. Development always uses TypeScript. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
 
 You can also import Rust crates and [`.duo` files](https://www.fyrqo.com/docs/duoryn) into TypeScript.
 

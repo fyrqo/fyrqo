@@ -605,6 +605,14 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
   ),
+  DUORYN_FILE_KEPT: fixed(
+    'Bounds memory only. A longer file is sent from the disk, which is no slower.',
+  ),
+  DUORYN_FILES_PART: fixed('Bounds memory only. The files that do not fit are sent from the disk.'),
+  DUORYN_FILES_KEPT_ENV: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_FILE_SETTLED: fixed(
+    'Decides only what is kept: a file as new as this is sent from the disk.',
+  ),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
   DUORYN_MOST_WORKERS: fixed('More than these Duoryn does not start.'),
   DUORYN_BODY_LIMIT: fixed(

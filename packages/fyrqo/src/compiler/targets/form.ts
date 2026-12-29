@@ -178,14 +178,66 @@ export type Value =
   | SetCookie
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
+  /** HTML: an element with all that is in it, or a fragment. */
+  | { op: 'markup'; pieces: readonly Piece[]; at: number }
+  /** A component of the app with its properties, for a target with types. */
+  | { op: 'component'; to: string; props: Value; at: number }
+  /** `<Show>` whose child takes the value, for a target with types. `name`: a variable for `when`. */
+  | {
+      op: 'shown'
+      when: Value
+      name: string
+      takes: readonly Step[]
+      then: Value
+      otherwise: Value
+      at: number
+    }
+  /** `<For>` with a fallback, for a target with types: `rows`, or `none` when there are none. */
+  | { op: 'rows'; rows: Value; none: Value; at: number }
+  /**
+   * What a page or a layout adds to the page, for a target with types: what its loader gives has the name `data` in
+   * `head` and in what it shows. `loader.at`: where the file names it.
+   */
+  | {
+      op: 'part'
+      data: string
+      loader: { value: Taken; at: number } | undefined
+      head: Taken | undefined
+      shown: Taken
+      at: number
+    }
   /**
    * Code that has no operation here yet: the Rust of it. `waits`: where it waits for something. `writes`: of HTML, the
    * statements that write it into the page that it is in (`rust/markup.ts`).
    */
   | { op: 'rust'; code: string; waits?: number; writes?: string }
 
+/** A value that is worked out once the names that it uses have theirs. */
+export interface Taken {
+  takes: readonly Step[]
+  gives: Value
+}
+
+/** A piece of HTML, in the order of the page. */
+export type Piece =
+  /** Text that is HTML already. */
+  | { is: 'html'; html: string }
+  /**
+   * A value between the tags. `child`: of an element, which an island marks. `inside`: of a fragment. `text`: of an
+   * element that holds nothing but text.
+   */
+  | { is: 'child' | 'inside' | 'text'; value: Value }
+  /** A value of a template that an attribute has. */
+  | { is: 'word'; value: Value }
+  /** `innerHTML`: a value that is HTML by its author's word. */
+  | { is: 'raw'; value: Value }
+  /** An attribute with its name, or nothing. `own`: of a custom element. */
+  | { is: 'attribute'; name: string; value: Value; own: boolean }
+  /** An element that has no pieces yet: the Rust of it. */
+  | { is: 'rust'; code: string }
+
 /** The parts of a request. `path` and `method` have no name. */
-export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'method'
+export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'search' | 'method'
 
 /** `json(value, init)`, `new Response(text, init)` or `redirect(to, status)`. */
 export interface Answer {

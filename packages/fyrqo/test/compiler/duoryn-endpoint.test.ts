@@ -136,9 +136,11 @@ test('an endpoint sets and deletes cookies', async () => {
   expect(stays).toEqual([])
   expect(code).toContain('"; Path=/a; Secure; HttpOnly; SameSite=Lax"')
   expect(code).toContain(
-    'setCookie("old", "", "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/a; Secure; HttpOnly; SameSite=Lax")',
+    'setCookie(_sent, "old", "", "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/a; Secure; HttpOnly; SameSite=Lax")',
   )
-  expect(code).toContain('setCookie("theme", "dark", "; Path=/; SameSite=Strict; Priority=High")')
+  expect(code).toContain(
+    'setCookie(_sent, "theme", "dark", "; Path=/; SameSite=Strict; Priority=High")',
+  )
   expect(code).toContain('_sent.own = true')
 }, 30_000)
 

@@ -4,23 +4,34 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { PageFile } from '#compiler/duoryn'
 import { isRecord } from '#config/guards'
 import { resolveHeaders, wantsNonce } from '#config/headers'
 import type { RouteDef } from '#router'
-import type { AppOptions } from '#server'
+import type { App, AppOptions } from '#server'
 import type { ResolvedConfig } from './config.ts'
+import { type Frame, frameOf } from './duo-pages.ts'
 
 /** The app as its build made it: the server entry. */
 export interface BuiltRoutes {
   routes: RouteDef[]
+  manifest?: App['manifest']
   options?: AppOptions
   serveOptions?: object
 }
 
-/** An endpoint file of the app and the pattern of its route. */
+/** An endpoint or a page of the app: its file and the pattern of its route. */
 export interface ServedRoute {
   readonly pattern: string
   readonly file: string
+  readonly page?: ServedPage
+}
+
+/** What a page has around it. */
+export interface ServedPage {
+  /** Its layouts, the outermost first, and then the page itself. */
+  readonly parts: readonly (PageFile & { readonly file: string })[]
+  readonly frame: Frame
 }
 
 /** A route that the JavaScript answers, and why. */
@@ -148,16 +159,63 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
 const aroundServer = (app: BuiltRoutes): string[] =>
   others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
 
+/** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
+const OF_PAGE = new Set(['action', 'default', 'head', 'loader'])
+
+/** What of a layout only wraps pages. */
+const OF_LAYOUT = new Set(['default', 'docs', 'head', 'loader'])
+
+/** Why the page of `route` needs more than its own code and that of its layouts. */
+function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
+  if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
+  const exported = others(page, OF_PAGE)
+  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (endpoint) return 'a page and an endpoint at one address'
+  if (loading) return 'a page with a `+loading` page'
+  for (const layout of layouts)
+    if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
+  return undefined
+}
+
+/** What of the app's options the program can't do for a page. */
+function aroundPages({ preferences, trailingSlash }: AppOptions): string | undefined {
+  if (preferences?.declared?.length) return 'the app has preferences of the reader'
+  return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
+}
+
+/** The files of a page, or why it can't be compiled. */
+function servedPage(
+  config: ResolvedConfig,
+  app: BuiltRoutes,
+  route: RouteDef,
+): ServedRoute | string {
+  const { manifest, options = {} } = app
+  const why = aroundPages(options)
+  if (why) return why
+  if (!manifest || manifest.islands?.[`:elements:${route.id}`]) return 'it has custom elements'
+  const { page, layouts, layoutIds = [] } = route
+  const frame = frameOf({ manifest, options, routes: [] }, route)
+  if (!page || !frame) return 'a page'
+  const parts = [...layouts, page].map((of, i) => ({
+    kind: of === page ? ('page' as const) : ('layout' as const),
+    file: join(config.routesDir, `${layoutIds[i] ?? join(route.id, '+page')}.tsx`),
+    loader: of.loader !== undefined,
+    head: typeof of.head === 'function',
+  }))
+  const file = parts.at(-1)?.file ?? ''
+  if (parts.some((part) => !existsSync(part.file))) return 'it is no `.tsx` file'
+  return { pattern: route.pattern, file, page: { parts, frame } }
+}
+
 /** Why the endpoint of `route` needs more than its own code. */
 function needs(route: RouteDef): string | undefined {
-  if (route.page) return 'a page'
+  if (route.page) return pageNeeds(route)
   const endpoint: unknown = route.endpoint
   if (!isRecord(endpoint)) return 'no endpoint'
   const exported = others(endpoint, new Set([...METHODS, 'docs']))
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   for (const layout of route.ruleLayouts ?? route.layouts)
-    if (others(layout, new Set(['default', 'docs', 'head', 'loader'])).length)
-      return 'a layout above it does more than wrap pages'
+    if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
     const spec: unknown = typeof endpoint[method] === 'function' ? endpoint[method] : undefined
     const more = others(spec && Reflect.get(Object(spec), 'openapi'), DESCRIBES)
@@ -166,7 +224,7 @@ function needs(route: RouteDef): string | undefined {
   return undefined
 }
 
-/** The endpoints that Duoryn may answer when their code compiles, and the routes that stay JavaScript already now. */
+/** The endpoints and pages that Duoryn may answer when their code compiles, and the routes that stay JavaScript already now. */
 export function duoRoutes(
   config: ResolvedConfig,
   app: BuiltRoutes,
@@ -185,7 +243,10 @@ export function duoRoutes(
   for (const route of app.routes) {
     const why = needs(route)
     const file = join(config.routesDir, route.id, '+server.ts')
+    const page = why || !route.page ? undefined : servedPage(config, app, route)
     if (why) stays.push({ pattern: route.pattern, why })
+    else if (typeof page === 'string') stays.push({ pattern: route.pattern, why: page })
+    else if (page) may.push(page)
     else if (!existsSync(file))
       stays.push({ pattern: route.pattern, why: 'it has no `+server.ts`' })
     else may.push({ pattern: route.pattern, file })

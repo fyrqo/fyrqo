@@ -128,6 +128,10 @@ export const GET: EndpointHandler = (ctx) => {
   if (way === 'error') throw error(409, 'none')
   if (way === 'broken') throw new Error('broken')
   if (way === 'type') ctx.setHeader('content-type', 'text/csv')
+  if (way === 'mine') {
+    ctx.setHeader('x-mine', ctx.cookies.get('a') ?? '')
+    return json(1)
+  }
   ctx.setHeader('cache-control', 'max-age=60')
   if (way === 'late') throw error(404, 'late')
   if (way === 'away') throw redirect('/there')
@@ -264,6 +268,9 @@ export interface Behind {
   alone: 'ts' | 'rust'
   /** What such an app has more. */
   files: Record<string, string>
+  /** The pages that the program answers, and why others do not. */
+  pages: readonly string[]
+  stays: Readonly<Record<string, RegExp>>
   /** A line of the config. */
   config: string
   /** What a request gets whose JavaScript ended while it worked on it. */
@@ -396,33 +403,37 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const answers = /Duoryn answers (.*), and sends the files of the app/
         .exec(built)?.[1]
         ?.split(', ')
-      expect(answers?.sort()).toEqual([
-        'DELETE /api/text',
-        'GET /api/bill',
-        'GET /api/cut',
-        'GET /api/deep',
-        'GET /api/endless',
-        'GET /api/head',
-        'GET /api/hello',
-        'GET /api/jar',
-        'GET /api/jar/late',
-        'GET /api/jar/set',
-        'GET /api/kept',
-        'GET /api/new',
-        'GET /api/text',
-        'GET /api/users/[id]',
-        'POST /api/cut',
-        'POST /api/forever',
-        'POST /api/goods',
-        'POST /api/head',
-        'POST /api/jar/late',
-        'POST /api/jar/set',
-        'POST /api/order',
-        'POST /api/text',
-        'PUT /api/text',
-      ])
+      expect(answers?.sort()).toEqual(
+        [
+          ...server.pages.map((page) => `GET ${page}`),
+          'DELETE /api/text',
+          'GET /api/bill',
+          'GET /api/cut',
+          'GET /api/deep',
+          'GET /api/endless',
+          'GET /api/head',
+          'GET /api/hello',
+          'GET /api/jar',
+          'GET /api/jar/late',
+          'GET /api/jar/set',
+          'GET /api/kept',
+          'GET /api/new',
+          'GET /api/text',
+          'GET /api/users/[id]',
+          'POST /api/cut',
+          'POST /api/forever',
+          'POST /api/goods',
+          'POST /api/head',
+          'POST /api/jar/late',
+          'POST /api/jar/set',
+          'POST /api/order',
+          'POST /api/text',
+          'PUT /api/text',
+        ].sort(),
+      )
       expect(built).toContain('/api/guarded: it exports `guard`')
-      expect(built).toContain('/: a page')
+      for (const [page, why] of Object.entries(server.stays))
+        expect(built.split('\n').find((line) => line.startsWith(`  ${page}: `))).toMatch(why)
       expect(built).toMatch(/\/api\/users\/me: line \d+: /)
     })
 
@@ -564,7 +575,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           [`/api/jar/set?way=${way}&out`, { headers: { cookie: 'seen=1' } }],
         ],
       ),
-      ...['error', 'broken', 'type', 'late', 'away', 'empty', 'cookie', 'own', 'other'].map(
+      ...['error', 'broken', 'type', 'mine', 'late', 'away', 'empty', 'cookie', 'own', 'other'].map(
         (way): [string, RequestInit] => [`/api/head?way=${way}`, { headers: { cookie: 'a=1' } }],
       ),
       ...['é', '%E2%98%95', '%0Aa', 'a%0Ab', '', '%20'].map((say): [string] => [
@@ -610,11 +621,18 @@ export const duorynSuite = (server: Behind, name: string): void =>
         expect(await ask(duo, path, init)).toEqual(await ask(alone, path, init))
       })
 
-    test('files come from the program, also while the JavaScript is away', async () => {
+    test('files and pages come from the program, also while the JavaScript is away', async () => {
       const server = await start('duoryn')
       const { pid } = await (await fetch(`${server.url}/api/who`)).json()
       process.kill(pid, 'SIGSTOP')
       try {
+        // As a browser asks: `accept` says which answers of an endpoint the JavaScript has to make.
+        const headers = { accept: 'text/html,*/*;q=0.8' }
+        for (const page of behind.pages)
+          expect(
+            (await fetch(server.url + page.replace('[name]', 'a'), { headers })).status,
+            page,
+          ).toBe(200)
         const answer = await fetch(`${server.url}/robots.txt`)
         expect(await answer.text()).toBe('User-agent: *\n')
         const date = answer.headers.get('last-modified') ?? ''

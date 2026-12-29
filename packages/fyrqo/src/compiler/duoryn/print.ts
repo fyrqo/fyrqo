@@ -17,6 +17,7 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import type { HelperName } from './helpers.ts'
+import { asMarkup } from './markup.ts'
 import { named } from './names.ts'
 import { made, own } from './origin.ts'
 import { countedOnce } from './positions.ts'
@@ -321,6 +322,7 @@ export class Printer {
     const { code, type } = from
     if (same(type, to)) return code
     if (type.is === 'never' && to.is !== 'list') return this.after(code, this.never(to))
+    if (to.is === 'markup') return asMarkup(this, from)
     if (to.is === 'maybe') return this.fitMaybe(from, to, to.of)
     if (missing(type)) this.refuse(DUORYN.mayBeMissing(typeText(type)))
     if (type.is === 'list' && to.is === 'list') {
@@ -474,6 +476,7 @@ export const sameNames = (a: RecordType, b: RecordType): boolean =>
 export function typeCode(around: Around, type: Type): string {
   switch (type.is) {
     case 'text':
+    case 'markup':
       return 'Text'
     case 'number':
       return 'Float'
@@ -483,6 +486,8 @@ export function typeCode(around: Around, type: Type): string {
       return `Option<${typeCode(around, type.of)}>`
     case 'answer':
       return 'Answer'
+    case 'part':
+      return 'Shown'
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name

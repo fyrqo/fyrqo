@@ -20,9 +20,13 @@ import { CALLS, EXAMPLES } from './duoryn-examples.ts'
 
 const root = resolve(import.meta.dir, '../..')
 
+/** The file of an example. What shows something of a page is a component. */
+const fileOf = (source: string, i: number): string =>
+  join(root, `example-${i}.${source.includes('</') ? 'tsx' : 'ts'}`)
+
 /** The modules of these files, which the compiler is asked about at once. */
 async function modules(sources: readonly string[], callers?: Callers): Promise<DuorynModule[]> {
-  const files = new Map(sources.map((source, i) => [join(root, `example-${i}.ts`), source]))
+  const files = new Map(sources.map((source, i) => [fileOf(source, i), source]))
   return [...(await duorynModules(root, files, [], callers)).values()]
 }
 
@@ -527,7 +531,7 @@ test('every rule has an example, which it refuses at its line', async () => {
     const errors = [...(all[i]?.stays.values() ?? [])]
     const error = errors.find((e) => e.rule === rule)
     expect(error?.rule.about ?? `not refused: ${code}`).toBe(rule.about)
-    expect(error?.message).toStartWith(`${join(root, `example-${i}.ts`)}:`)
+    expect(error?.message).toStartWith(`${fileOf(code, i)}:`)
     expect(all[i]?.functions.size).toBe(0)
   }
 })

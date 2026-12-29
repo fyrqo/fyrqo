@@ -3,13 +3,15 @@
 import { asNode } from '../ast.ts'
 import { type Binding, type EmitContext, Emitter, type Node, Scope } from '../rust/emit.ts'
 import { functionOf } from '../rust/functions.ts'
+import { BUILTIN_FLOW } from '../rust/pages.ts'
 import type { Types } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { ANSWER, type Type } from '../targets/types.ts'
+import { ANSWER, MARKUP, PART, type Type } from '../targets/types.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
+import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { paramTypes } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
@@ -39,6 +41,8 @@ export interface Known {
 /** What a file is compiled with when a server in Duoryn has its endpoints. */
 export interface Serving {
   readonly endpoints: boolean
+  /** What it is to a page, when the server has the page. */
+  readonly page?: PageFile | undefined
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
   duo(source: string, name: string): { path: string; params: number } | undefined
 }
@@ -53,7 +57,7 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
     op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
   if (op === 'throw' || op === 'setCookie' || op === 'setHeader' || checked || headers.length)
     out.throws = true
-  if (op === 'call' && 'to' in form) out.calls.add(String(form.to))
+  if ((op === 'call' || op === 'component') && 'to' in form) out.calls.add(String(form.to))
   // An error in a `try` goes no further than its `catch`.
   const parts =
     op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
@@ -87,6 +91,8 @@ export class Unit {
     const endpoints = new Set(serving?.endpoints ? endpointsOf(source.scan).values() : [])
     for (const item of endpoints)
       this.attempt(item.name, () => this.known.set(item.name, this.endpoint(item)))
+    const page = serving?.page
+    if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
     for (const item of functions.values())
       if (!endpoints.has(item))
         this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
@@ -131,6 +137,9 @@ export class Unit {
       const name = /^[$\p{ID_Continue}]+/u.exec(this.source.text.slice(at))?.[0] ?? ''
       const link = linkOf(this.source, name)
       if (link && !isFound(link)) return this.refuse(link, at)
+      // A rule of this target alone, whose text is about it.
+      if (error.rule === DUORYN.pagePart.rule)
+        return this.refuse({ rule: error.rule, text: error.reason }, at)
       return this.refuse(shared({ rule: error.rule, text: error.reason }), at)
     }
   }
@@ -157,6 +166,10 @@ export class Unit {
         scope.set(name, { kind: 'fn', async: true, ...duo })
         continue
       }
+      if (source === 'fyrqo' && BUILTIN_FLOW.has(imported)) {
+        scope.set(name, { kind: 'builtin', name: imported })
+        continue
+      }
       if (this.serving && source === 'fyrqo/server' && imported === 'json') {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
@@ -173,6 +186,8 @@ export class Unit {
     const { functions, constants, lets } = found.in.scan
     const path = this.pathOf(found)
     const fn = functions.get(name)
+    if (found.in.scan.islands.has(name))
+      return { kind: 'stays', name, shared: DUORYN.pagePart(`The island \`<${name}>\``) }
     if (fn) {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
       return { kind: 'fn', path, async: fn.node.async === true, params: params.length }
@@ -222,6 +237,19 @@ export class Unit {
     const { fn, inputs } = this.walked(() => endpointOf(ctx, this.scope(), of, name, refuse))
     const params = inputs.map(({ at }) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at))
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
+  }
+
+  /** What this file adds to a page. */
+  private part(file: PageFile): Known {
+    const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
+    const parts = partsIn(this.source.scan, file, refuse)
+    if (this.source.scan.islands.has(parts.shown.name))
+      this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
+    for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
+    const ctx = this.context()
+    const fn = this.walked(() => partOf(ctx, this.scope(), parts, file.kind, refuse))
+    const params = fn.params.map(() => MARKUP)
+    return { fn, inputs: [], params, gives: PART, uses: ctx.uses, ...risksOf(fn), throws: true }
   }
 
   private constant({ at, node }: Item): { value: Value; type: Type } {

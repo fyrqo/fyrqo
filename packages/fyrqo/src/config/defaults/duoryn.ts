@@ -105,6 +105,13 @@ export const DUORYN_ALL_BEHIND = 'FYRQO_BEHIND_ALL'
 /** The folder with the app's files, which the program sends itself, and the name of the table that says which. */
 export const DUORYN_FILES = 'FYRQO_FILES'
 export const DUORYN_FILE_TABLE = 'files'
+/** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
+export const DUORYN_FILE_KEPT = 65_536
+export const DUORYN_FILES_PART = 64
+/** How the server that starts the program tells it how many bytes that are. */
+export const DUORYN_FILES_KEPT_ENV = 'FYRQO_FILES_KEPT'
+/** Milliseconds that a file has been the same for before it is kept: some disks count their time in seconds. */
+export const DUORYN_FILE_SETTLED = 3000
 /** Which of the sockets a process with the JavaScript listens on. */
 export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
 /** The header with the address of who asks, from the server in front. No visitor can send it: it is not passed on. */

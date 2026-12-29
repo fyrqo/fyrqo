@@ -10,7 +10,16 @@ import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Checker, Program, Signature as TsSignature } from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
-import { join, listOf, NEVER, nothing, type RecordType, type Type, unclear } from './types.ts'
+import {
+  join,
+  listOf,
+  MARKUP,
+  NEVER,
+  nothing,
+  type RecordType,
+  type Type,
+  unclear,
+} from './types.ts'
 
 type TsType = Awaited<ReturnType<Checker['getStringType']>>
 
@@ -72,6 +81,7 @@ async function compilerOf(root: string): Promise<Compiler> {
 class Reader {
   /** By the checker's number of a type. A record is there before its fields are, which may lead back to it. */
   private readonly known = new Map<number, Type>()
+  private node: Promise<number | undefined> | undefined
 
   constructor(
     private readonly checker: Checker,
@@ -113,6 +123,7 @@ class Reader {
 
   /** A union of texts is a text. One of different kinds is no type of a target. */
   private async union(types: readonly TsType[]): Promise<Type> {
+    for (const type of types) if (await this.isNode(type)) return MARKUP
     let all: Type = NEVER
     for (const type of types) {
       const read = await this.read(type)
@@ -122,6 +133,21 @@ class Reader {
       all = both
     }
     return all
+  }
+
+  /** The browser's `Node`, which only what a page shows can be: `JSX.Element`, however the code has narrowed it. */
+  private async isNode(type: TsType): Promise<boolean> {
+    if (!type.isObjectType()) return false
+    const symbol = await type.getSymbol()
+    // An app may have a type of its own with this name.
+    return symbol?.name === 'Node' && symbol.id === (await this.browserNode())
+  }
+
+  private browserNode(): Promise<number | undefined> {
+    this.node ??= this.checker
+      .resolveName('Node', this.symbols.Interface)
+      .then((symbol) => symbol?.id)
+    return this.node
   }
 
   private async record(type: TsType): Promise<Type> {
@@ -224,7 +250,8 @@ export async function askTypes(
     const own = { target: api.ScriptTarget.ESNext, module: api.ModuleKind.Preserve }
     const program = await checker.createProgram(
       [...new Set([...(app?.fileNames ?? []), ...files.keys()])],
-      { ...(app?.options ?? own), ...STRICT },
+      // The compiler reads the JSX of every app, also of one whose tsconfig does not name it.
+      { jsx: api.JsxEmit.Preserve, jsxImportSource: 'fyrqo', ...(app?.options ?? own), ...STRICT },
     )
     const reader = new Reader(program.getProject().checker, api.TypeFlags, api.SymbolFlags)
     const out = new Map<string, Types>()

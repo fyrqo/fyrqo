@@ -1,34 +1,50 @@
 // The app's files, which this server sends itself. What there is, and with which headers, says a table that the process
-// beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request.
+// beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request. Small files are in
+// the memory from the start, which all workers share: then that look is all that a request asks of the disk.
 use http
 use web
 
 /// What some files are sent with.
 private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, dated: Bool, ranges: Bool }
 
-/// A file as it was at the start: what `fileInfo` said, and what follows from that.
-private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: Text }
+/// A file changed so many milliseconds ago may change again without another time on it.
+private const DUORYN_FILE_SETTLED = 3000
+
+/// A file as it was at the start: what `fileInfo` said, what follows from that, and its bytes when they were kept.
+private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: Text, kept: Bytes }
 
 record FileTable { sets: List<Sent>, files: Map<Text, Seen> }
 
 private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, dated: false, ranges: false } }
 
 /// A date before 1970 has no form here, and such a file is never sent (`sentFile`).
-private fn seen(set: Int, place: Text, info: List<Int>) -> Seen {
-    return Seen { set: set, place: place, info: info, date: httpDate(max(info[1], 0) / 1000), tag: "\"" + base36(info[0]) + "-" + base36(info[1]) + "\"" }
+private fn seen(set: Int, place: Text, info: List<Int>, kept: Bytes) -> Seen {
+    return Seen { set: set, place: place, info: info, date: httpDate(max(info[1], 0) / 1000), tag: "\"" + base36(info[0]) + "-" + base36(info[1]) + "\"", kept: kept }
 }
 
-/// Reads the table: lines with headers, then the names of the files that have them, and so on.
-fn fileTable(root: Text, path: Text) -> FileTable uses files {
+/// The bytes of a file that has been the same for a while, or none.
+private fn settled(place: Text, info: List<Int>) -> Bytes uses clock, files {
+    if info[2] != 0 || unixMillis() - info[1] < DUORYN_FILE_SETTLED { return bytes(0) }
+    let data = readFile(place, info[0]).getOr(bytes(0))
+    return if data.len == info[0] && fileInfo(place).getOr([]) == info { data } else { bytes(0) }
+}
+
+/// Reads the table: lines with headers, then the names of the files that have them, and so on. Files of up to `each`
+/// bytes are kept, as long as all of them have no more than `most`.
+fn fileTable(root: Text, path: Text, each: Int, most: Int) -> FileTable uses clock, files {
     var table = FileTable { sets: emptyList<Sent>(), files: emptyMap<Text, Seen>() }
     if root == "" { return table }
     var one = nothing()
     var named = true
+    var left = most
     for line in readText(path).getOr("").split("\n") {
         if line == "" { continue }
         if line.startsWith("/") {
             if !named { table.sets.push(one) named = true }
-            table.files[line] = seen(table.sets.len - 1, root + line, fileInfo(root + line).getOr([0, 0, 1]))
+            let info = fileInfo(root + line).getOr([0, 0, 1])
+            let kept = if info[0] <= min(each, left) { settled(root + line, info) } else { bytes(0) }
+            left -= kept.len
+            table.files[line] = seen(table.sets.len - 1, root + line, info, kept)
             continue
         }
         if named { one = nothing() named = false }
@@ -71,17 +87,13 @@ fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> 
     // Without a tag of its own the server looks at the date alone. One that no answer had is for JavaScript to read.
     let since = if known == "" || !sent.tag { requestHeader("if-modified-since") } else { "" }
     if requestHeader("range") != "" || (since != "" && !sent.dated) { return None }
-    match fileBytes(before.place) {
-        Ok(first) {
-            var data = first
-            var file = before
-            // The date and the tag are of these bytes only when the file is the same before and after it is opened.
-            let info = fileInfo(file.place).getOr([0, 0, 1])
-            if info != file.info {
-                data = fileBytes(file.place).getOr(bytes(0))
-                if fileInfo(file.place).getOr([]) != info { return None }
-                file = seen(file.set, file.place, info)
-            }
+    let still = before.kept.len > 0 && fileInfo(before.place).getOr([]) == before.info
+    match if still { Ok(before.kept) } else { fileBytes(before.place) } {
+        Ok(data) {
+            // What was opened says itself how long and how old it is, also when another file has its name by now. An empty
+            // one can't.
+            let info = if still { before.info } else { fileInfo(data).getOr(fileInfo(before.place).getOr([0, 0, 1])) }
+            let file = if info == before.info { before } else { seen(before.set, before.place, info, bytes(0)) }
             if info[2] != 0 || info[1] < 0 || data.len != info[0] { return None }
             if since != "" && since != file.date { return None }
             for i in 0..sent.names.len { responseHeader(sent.names[i], sent.values[i]) }

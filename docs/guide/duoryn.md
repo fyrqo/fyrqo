@@ -201,7 +201,7 @@ export default defineConfig({
 
 ## A server in Duoryn
 
-`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints and pages to Duoryn where it can, and those are answered by the program alone. Everything else stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
 
 A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
@@ -210,24 +210,26 @@ A `.duo` function that keeps numbers with `workspace` may use all of them but th
 The build says what goes where, and why:
 
 ```text
-Duoryn answers GET /api/hello, POST /api/orders, and sends the files of the app
+Duoryn answers GET /, GET /api/hello, POST /api/orders, and sends the files of the app
 JavaScript answers
-  /: a page
+  /cart: line 12: The island `<Total>` has no Duoryn form yet.
   /api/guarded: it exports `guard`
   /api/report: line 5: Duoryn has no form for this: `Object.fromEntries`.
 ```
 
 Start it as every build: `bun dist/index.js`, or `dist/server/app` with Rust in the app, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
 
-**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request to an endpoint that asks for HTML goes to the JavaScript too, because an error is a page there.
 
 An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. It sets cookies with `cookies.set('theme', theme, { maxAge: 3600 })` and ends them with `cookies.delete('theme')`: the name and the options stand in the code, and the value and `maxAge` may be worked out. `ctx.setHeader('x-shop', name)` sets a header of whatever answer follows, also of an error. An endpoint that reads a cookie after it has set it, and one that uses the session, stay JavaScript for now.
 
-**Your own functions** compile with the endpoint that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()`, an async function that calls itself and `fetch()` leave the endpoint to the JavaScript.
+**Pages.** A page is compiled with its layouts, and the program sends the same HTML as Bun, to the byte: the `loader`, `head` as an object or a function, your components with their properties and children, lists, conditions, `<For>` and `<Show>`, and `class` and `style` in all their forms. The loader reads what an endpoint reads, and may set cookies and headers. All of a page compiles, or all of it stays JavaScript. That is the case for one with an island, `<Suspense>`, `<ErrorBoundary>`, attributes that are spread or a component of a package, such as `<Link>`, and in an app with [reader preferences](/docs/persistence#reader-preferences-preference). It is the same for a page that also has a `guard`, a `+loading` page or another rule, and for prerendered pages. A form that is sent to a page (`action`) goes to the JavaScript, and so does a page whose code throws, for example `notFound()`: the JavaScript runs it again and makes the error page. A page that calls a `.duo` function with an effect therefore stays JavaScript.
+
+**Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. A promise that you keep for later, `Promise.all()`, `.then()`, an async function that calls itself and `fetch()` leave the endpoint to the JavaScript.
 
 **Texts** are as in JavaScript, whatever is in them: `length` and the positions in `slice()`, `indexOf()` and `name[0]`, `padStart()` and `padEnd()`, `toUpperCase()` and `toLowerCase()`, `name < other`, and `sort()` of a list of texts. JavaScript counts an emoji as two. Where code cuts one in half, as `slice(0, 1)` does with `🎉`, the program lets the JavaScript answer that request. An endpoint that cuts texts and also calls a `.duo` function with an effect, such as one that sends or writes something, stays JavaScript, so that nothing happens twice.
 
-**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
+**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Files of up to 64 KB are in the memory of the program from its start, as many as fit into a sixty-fourth of what the machine or the container has. It still looks at the file for each request, so one that you replace is sent at once. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
 **How fast it is.** [Performance](/docs/performance) has the program beside Bun alone and beside the other runtimes, measured again for each minor version. A compiled route takes less time of the processor than on Bun, and so does a file. A route that is passed on takes more, as it goes through both. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile.
 
@@ -293,7 +295,7 @@ A very small call is slower in the program than in the other forms, because the 
 
 ## Limits
 
-- A `.duo` file gives functions, not routes or pages. TypeScript is compiled to Duoryn only for the endpoints of [a server in Duoryn](#a-server-in-duoryn).
+- A `.duo` file gives functions, not routes or pages. TypeScript is compiled to Duoryn only for the endpoints and pages of [a server in Duoryn](#a-server-in-duoryn).
 - The arguments of one call to a program take up to 32 MB as JSON, and so does the result.
 - As WebAssembly, each file that you import from is a module of its own, which is loaded once per process and takes about 13 MB of memory.
 - How deep a function can call itself depends on the form. All of them end the call with an error when it is too deep.

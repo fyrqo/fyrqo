@@ -64,23 +64,36 @@ describe('the routes that a server in Duoryn may answer', () => {
   })
 
   test('a route that needs more than its own code stays JavaScript, with the reason', async () => {
+    const shown = { default: () => null }
+    const page = (id: string, more: Partial<RouteDef> = {}): RouteDef => {
+      const { endpoint: _none, ...rest } = route(id, { page: shown, ...more })
+      return rest
+    }
     const guarded = { default: () => null, guard: () => true }
     const limited = Object.assign(() => answer(), {
       openapi: { summary: 'A', rateLimit: { max: 1 } },
     })
     const routes = [
       route('a', { layouts: [guarded] }),
-      route('b', { page: { default: () => null } }),
+      route('b', { page: shown }),
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
+      page('f', { page: { ...shown, ssr: false } }),
+      page('g', { page: { ...shown, guard: () => true } }),
+      page('h', { layouts: [guarded] }),
+      page('i', { loading: shown }),
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/b', why: 'a page' },
+      { pattern: '/b', why: 'a page and an endpoint at one address' },
       { pattern: '/c', why: 'it has no `+server.ts`' },
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
+      { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
+      { pattern: '/g', why: 'it exports `guard`' },
+      { pattern: '/h', why: 'a layout above it does more than wrap pages' },
+      { pattern: '/i', why: 'a page with a `+loading` page' },
     ])
   })
 })

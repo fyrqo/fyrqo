@@ -2,6 +2,7 @@
 
 import { type Program, parseSync } from 'oxc-parser'
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
+import { findIslands } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
@@ -40,6 +41,8 @@ export interface Scan {
   readonly lets: Set<string>
   /** Classes and enums, constants made by a pattern, and a default export that is no function. */
   readonly others: Set<string>
+  /** The components that a browser brings to life. An imported hook of the app that does so has no form anyway. */
+  readonly islands: ReadonlySet<string>
 }
 
 const FUNCTIONS = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
@@ -51,7 +54,10 @@ export const nameOf = (v: unknown): string => {
 
 class Scanner implements Scan {
   readonly functions = new Map<string, Item>()
-  constructor(readonly program: Program) {
+  constructor(
+    readonly program: Program,
+    readonly islands: ReadonlySet<string>,
+  ) {
     for (const node of program.body) if (isNode(node)) this.statement(node)
   }
 
@@ -185,7 +191,8 @@ export function scan(file: string, source: string): Scan {
   const wrong = errors.find(({ severity }) => severity === 'Error')
   if (wrong)
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
-  return new Scanner(program)
+  const islands = lang === 'ts' ? [] : findIslands(program, source, { file }).sites
+  return new Scanner(program, new Set(islands.map(({ name }) => name)))
 }
 
 /** What the checker has to say before the functions of the file can be written. */

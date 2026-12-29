@@ -101,6 +101,8 @@ import { block, failure, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import {
   answerOf,
+  behindContext,
+  bindBehind,
   cookieCall,
   headerCall,
   requestCall,
@@ -1598,6 +1600,9 @@ export class Emitter {
 
   /** Binds a declaration's names to what `init` gives. */
   private declare(id: Node, init: Node, scope: Scope, mutable: boolean): Step[] {
+    const path = this.ctx.typed && !mutable ? behindContext(init, scope) : undefined
+    const part = path === undefined ? undefined : bindBehind(this, id, path, scope)
+    if (part) return part
     const ctx = id.type === 'ObjectPattern' ? contextName(init, scope) : undefined
     if (ctx !== undefined) return this.bindContext(id, ctx, scope, mutable)
     if (id.type === 'ObjectPattern') notAsObject(this, init, scope)

@@ -13,6 +13,7 @@ import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
+import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import {
   type Around,
@@ -63,13 +64,20 @@ class App {
     readonly callers: Callers,
     /** The functions of `.duo` files by their path in the form, and whose endpoints a server has. */
     readonly duo: ReadonlyMap<string, DuoFunction> = new Map(),
-    serving?: { readonly files: ReadonlySet<Source>; readonly duo: Serving['duo'] },
+    serving?: Pick<Serving, 'duo'> & {
+      readonly files: ReadonlySet<Source>
+      readonly pages: ReadonlyMap<string, PageFile>
+    },
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
     for (const [source, types] of sources) {
-      const endpoints = serving?.files.has(source) ?? false
-      this.units.push(new Unit(source, types, pathOf, serving && { endpoints, duo: serving.duo }))
+      const own = serving && {
+        endpoints: serving.files.has(source),
+        page: serving.pages.get(source.file),
+        duo: serving.duo,
+      }
+      this.units.push(new Unit(source, types, pathOf, own))
     }
     for (const unit of this.units) {
       this.fixed(unit)
@@ -150,11 +158,14 @@ class App {
     return this.shared.size + this.cuts.size
   }
 
-  /** Refuses an endpoint that JavaScript may have to run once more, after it did something. */
-  once({ unit, name }: Wanted): void {
-    const path = unit.path(name)
-    if (!this.cuts.has(path) || !this.acts(path)) return
-    unit.attempt(name, () => unit.refuse(DUORYN.cutAgain(), unit.known.get(name)?.fn.at ?? 0))
+  /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
+  once({ unit, name, layouts }: Wanted): void {
+    for (const of of [unit, ...(layouts ?? [])]) {
+      const path = of.path(name)
+      if (!(layouts || this.cuts.has(path)) || !this.acts(path)) continue
+      const why = layouts ? DUORYN.pageActs() : DUORYN.cutAgain()
+      of.attempt(name, () => of.refuse(why, of.known.get(name)?.fn.at ?? 0))
+    }
   }
 
   private placed({ file }: Source, line: number | undefined): string {
@@ -192,16 +203,30 @@ class App {
     return DUORYN.staysJavaScript(name, unit === from ? '' : where)
   }
 
-  /** The endpoints of those files among `sources` whose endpoints all have a form, and why the others have none. */
-  server(sources: readonly Source[]): ServerText {
-    const all = sources.flatMap((source) => {
-      const unit = this.units[this.bySource.get(source) ?? -1]
+  private unitOf(source: Source): Unit | undefined {
+    return this.units[this.bySource.get(source) ?? -1]
+  }
+
+  /** The endpoints and pages all of whose files have a form, and why the others have none. */
+  server(sources: readonly Source[], pages: readonly PageSources[]): ServerText {
+    const all: Wanted[] = sources.flatMap((source) => {
+      const unit = this.unitOf(source)
       return unit
         ? [...endpointsOf(source.scan)].map(([method, { name }]) => ({ unit, method, name }))
         : []
     })
-    const errorsOf = (wanted: readonly Wanted[]): PortableError[] =>
-      wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
+    for (const { page, layouts } of pages) {
+      const unit = this.unitOf(page)
+      const around = layouts.flatMap((layout) => this.unitOf(layout) ?? [])
+      if (unit) all.push({ unit, method: 'GET', name: PAGE_PART_NAME, layouts: around })
+    }
+    const errorsOf = (wanted: readonly Wanted[]): PortableError[] => [
+      ...new Set(
+        wanted.flatMap(({ unit, name, layouts = [] }) =>
+          [unit, ...layouts].flatMap((of) => of.stays.get(name) ?? []),
+        ),
+      ),
+    ]
     let wanted = all
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
@@ -214,7 +239,10 @@ class App {
       if (errors.length && errors.length === known) {
         // A file goes as a whole: its endpoints may share what it holds.
         const files = new Set(errors.map(({ file }) => file))
-        wanted = wanted.filter(({ unit }) => !files.has(unit.source.file))
+        wanted = wanted.filter(
+          ({ unit, layouts = [] }) =>
+            ![unit, ...layouts].some(({ source }) => files.has(source.file)),
+        )
         known = -1
       } else known = errors.length
     }
@@ -244,6 +272,14 @@ interface Wanted {
   readonly unit: Unit
   readonly method: string
   readonly name: string
+  /** Of a page: its layouts, the outermost first. */
+  readonly layouts?: readonly Unit[]
+}
+
+/** The files of a page: its layouts with the outermost first. */
+interface PageSources {
+  readonly page: Source
+  readonly layouts: readonly Source[]
 }
 
 /** A compiled endpoint. */
@@ -253,6 +289,8 @@ export interface Endpoint {
   /** Its function, which takes the request and then `inputs`, each made by its `taker`. */
   readonly name: string
   readonly inputs: readonly EndpointInput[]
+  /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
+  readonly layouts?: readonly string[]
 }
 
 /** A checked input of an endpoint. */
@@ -341,7 +379,7 @@ class ModuleText {
     const endpoints: Endpoint[] = []
     const open = new Set<string>()
     let whole = true
-    for (const { unit, method, name } of wanted) {
+    for (const { unit, method, name, layouts } of wanted) {
       const known = unit.known.get(name)
       if (!known || unit.stays.has(name)) continue
       whole =
@@ -351,9 +389,12 @@ class ModuleText {
             const taker = takers.taker(type, at)
             return { part, taker, type, named: (of: Type) => typeCode(this.around(unit), of) }
           })
-          const called = this.around(unit).called(unit.path(name), known.fn.at)
-          endpoints.push({ file: unit.source.file, method, name: called.name, inputs })
-          open.add(unit.path(name))
+          const [own = '', ...around] = [unit, ...(layouts ?? [])].map((of) => {
+            open.add(of.path(name))
+            return this.around(of).called(of.path(name), known.fn.at).name
+          })
+          const of = { file: unit.source.file, method, name: own, inputs }
+          endpoints.push(layouts ? { ...of, layouts: around } : of)
         }) && whole
     }
     const { learned } = this.app
@@ -487,17 +528,29 @@ export interface DuoCallable extends DuoFunction {
   readonly exported: string
 }
 
+/** The pages of a server, by the absolute paths of their files. */
+export interface Pages {
+  /** Each file with its text. */
+  readonly files: ReadonlyMap<string, PageFile & { readonly text: string }>
+  /** `layouts`: the outermost first. */
+  readonly routes: readonly { readonly page: string; readonly layouts: readonly string[] }[]
+}
+
 /**
- * The endpoints of the route `files` of the app at `root`, given with their text, that have a Duoryn form. `callables`:
- * the functions of the `.duo` files with these names, which the endpoints or what they import from the app call.
+ * The endpoints of the route `files` of the app at `root`, given with their text, and its `pages`, that have a Duoryn
+ * form. `callables`: the functions of the `.duo` files with these names, which these or what they import from the app
+ * call.
  */
 export async function duorynServer(
   root: string,
   files: ReadonlyMap<string, string>,
   callables: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
+  pages: Pages = { files: new Map(), routes: [] },
 ): Promise<ServerText> {
-  const all = new Files(root, files)
+  const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
+  const all = new Files(root, new Map([...files, ...texts]))
   const wanted = [...files].map(([file, text]) => all.read(file, text))
+  const shown = new Map(texts.map(([file, text]) => [file, all.read(file, text)]))
   const sources = all.sources()
   const types = await askTypes(
     root,
@@ -515,11 +568,16 @@ export async function duorynServer(
   const typed = sources.map((source): Typed => [source, types.get(source.file) ?? UNKNOWN])
   const app = new App(root, typed, [], 'duoryn', duo, {
     files: new Set(wanted),
+    pages: pages.files,
     duo: (from, name) => {
       const path = pathOf(from, name)
       const fn = duo.get(path)
       return fn && { path, params: fn.params.length }
     },
   })
-  return app.server(wanted)
+  const routes = pages.routes.flatMap(({ page, layouts }) => {
+    const [own, ...around] = [page, ...layouts].flatMap((file) => shown.get(file) ?? [])
+    return own ? [{ page: own, layouts: around }] : []
+  })
+  return app.server(wanted, routes)
 }

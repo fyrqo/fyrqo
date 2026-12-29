@@ -4,6 +4,7 @@
  */
 import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
+import { PAGE_PART } from '../rust/typed-pages.ts'
 import {
   inEndpoint,
   inModule,
@@ -11,6 +12,7 @@ import {
   type Refusal,
   type Rule,
   refused,
+  refusedElsewhere,
 } from '../targets/rule.ts'
 
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
@@ -321,6 +323,30 @@ export const DUORYN = {
     'half an emoji in a text',
     fn('t: string', "return t + '\\ud83c'"),
     () => 'A text in Duoryn holds whole characters.',
+  ),
+  shownTruth: refused(
+    'asking whether an element is there',
+    inModule(
+      "import type { JSX } from 'fyrqo'\nexport const f = (icon: JSX.Element) => (icon ? 1 : 2)",
+    ),
+    () =>
+      'An element is a text in Duoryn, which does not say whether it was `null`. Ask for the value that it was made from.',
+  ),
+  pagePart: PAGE_PART,
+  pageActs: refusedElsewhere(
+    'a page that calls a `.duo` function with an effect',
+    () =>
+      'A function in a `.duo` file that this page calls does more than calculate. When the page then fails, the JavaScript makes the error page and would call it again.',
+  ),
+  pageFunction: refusedElsewhere(
+    'a page, a loader or a `head` that another file or a call gives',
+    (name: string) =>
+      `\`${name}\` is no function that this file has itself, and a server in Duoryn compiles only those of a page.`,
+  ),
+  headList: refusedElsewhere(
+    '`meta` and `links` of a `head` function that are not written out',
+    () =>
+      "Write `meta` and `links` as lists of objects here: `meta: [{ name: 'robots', content }]`.",
   ),
   syntax: internal('a file that does not parse', (text: string) => text),
   /** `about`: what no portable code can have, whose own text says what to do for Rust. */

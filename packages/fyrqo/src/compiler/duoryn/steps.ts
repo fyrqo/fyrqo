@@ -12,7 +12,7 @@ import {
   typeText,
   unclear,
 } from '../targets/types.ts'
-import { ANSWER, HALF, PLAIN } from './errors.ts'
+import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import {
@@ -25,7 +25,7 @@ import {
   type Tried,
   unread,
 } from './print.ts'
-import { cookieSet, headerSet } from './request.ts'
+import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
@@ -439,6 +439,20 @@ function failure(p: Printer, error: Failure): string {
       const again = p.value(error.value)
       return again.error ? again.code : p.refuse(DUORYN.thrown())
     }
+    case 'redirect': {
+      // What catches it would get an answer, which is no value here.
+      if (p.gives?.is !== 'part' || p.tries) return p.refuse(DUORYN.thrown())
+      const { to, status } = error
+      const code = statusOf(p, {
+        op: 'answer',
+        as: 'redirect',
+        value: to,
+        status,
+        headers: [],
+        at: p.here,
+      })
+      return `(${text(`${AWAY}${code} `)} + ${textOf(p, to, 'redirect() to something other than a text')})`
+    }
     default:
       return p.refuse(DUORYN.thrown())
   }
@@ -473,7 +487,7 @@ export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type)
 }
 
 /** Whether a `return` in the step gives the value of the body. */
-function returns(step: Step, label: string): boolean {
+export function returns(step: Step, label: string): boolean {
   switch (step.op) {
     case 'return':
       return step.ending.from === 'body' && step.ending.label === label

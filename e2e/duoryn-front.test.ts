@@ -38,6 +38,8 @@ import { twice } from 'rust:shop_server'
 export const GET: EndpointHandler = async () => json(await twice(21))
 `,
     },
+    pages: ['/'],
+    stays: {},
     config: '  rust: { release: false },\n',
     // The Rust server answers it.
     lost: 500,

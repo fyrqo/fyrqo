@@ -26,6 +26,8 @@ import {
   DUORYN_BEHIND_COUNT,
   DUORYN_FILE_TABLE,
   DUORYN_FILES,
+  DUORYN_FILES_KEPT_ENV,
+  DUORYN_FILES_PART,
   DUORYN_GATE,
   DUORYN_GATE_INTERVAL,
   DUORYN_LISTENS,
@@ -173,6 +175,9 @@ class Program implements InFront {
         ),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
         [DUORYN_FILES]: this.opts.static?.dir ?? '',
+        [DUORYN_FILES_KEPT_ENV]: String(
+          Math.floor(availableMemory(totalmem()) / DUORYN_FILES_PART),
+        ),
         ...frontGate(this.opts),
       },
       stdio: ['ignore', 'pipe', 'inherit'],

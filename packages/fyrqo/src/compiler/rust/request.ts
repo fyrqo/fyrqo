@@ -3,25 +3,83 @@
 import { serializeCookie } from '#config/http'
 import type { CookieOptions } from '#router'
 import { unwrapTs } from '../ast.ts'
-import type { Answer, RequestPart, Value } from '../targets/form.ts'
+import type { Answer, RequestPart, Step, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
-function behindContext(node: Node, scope: Scope): string | undefined {
+export function behindContext(node: Node, scope: Scope): string | undefined {
   const path: string[] = []
   let e = unwrapTs(node)
   while (e.type === 'MemberExpression' && !e.computed) {
     path.unshift(e.property.name)
     e = unwrapTs(e.object)
   }
-  return e.type === 'Identifier' && scope.get(e.name)?.kind === 'ctx' ? path.join('.') : undefined
+  const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+  if (b?.kind === 'field') path.unshift(b.name)
+  return b?.kind === 'ctx' || b?.kind === 'field' ? path.join('.') : undefined
+}
+
+/** The parts of the context that are no values for a target with types: a name for one stands for its path. */
+const HOLDERS: ReadonlySet<string> = new Set([
+  'cookies',
+  'params',
+  'request',
+  'request.headers',
+  'url',
+  'url.searchParams',
+])
+
+/**
+ * Binds the names of `pat` to what stands at `path` behind the context: `{ id }` of `ctx.params`, `{ url: { pathname } }`
+ * of the context itself, or one name for all of it. `undefined` for a `path` that is a value like any other.
+ */
+export function bindBehind(
+  em: AnswerEmitter & {
+    bind(pat: Node, value: Value, scope: Scope): Step[]
+  },
+  pat: Node,
+  path: string,
+  scope: Scope,
+): Step[] | undefined {
+  if (path !== '' && !HOLDERS.has(path)) return undefined
+  if (pat.type === 'Identifier') {
+    scope.set(pat.name, path ? { kind: 'field', name: path } : { kind: 'ctx', variable: 'ctx' })
+    return []
+  }
+  if (pat.type !== 'ObjectPattern') return em.fail(pat, CONTEXT.nameMembers())
+  const properties: Node[] = pat.properties
+  return properties.flatMap((prop) => {
+    const key: unknown = prop.computed ? undefined : (prop.key?.name ?? prop.key?.value)
+    if (typeof key !== 'string') return em.fail(prop, CONTEXT.nameMembers())
+    const to: Node = prop.value
+    const inner = path ? `${path}.${key}` : key
+    const bound = bindBehind(em, to, inner, scope)
+    if (bound) return bound
+    // Whatever else the context has is told where it is used.
+    if (path === '' && to.type === 'Identifier') {
+      scope.set(to.name, { kind: 'field', name: key })
+      return []
+    }
+    const at = { start: to.start, end: to.end }
+    const object = { type: 'Identifier', name: '\0ctx', ...at }
+    // One with a value of its own for what is missing: TypeScript says at its name what it is after that.
+    const property = {
+      ...at,
+      type: 'Identifier',
+      name: inner,
+      start: to.type === 'Identifier' ? to.start : -1,
+    }
+    const member = { type: 'MemberExpression', object, property, computed: false, ...at }
+    return em.bind(to, em.value(member, scope), scope)
+  })
 }
 
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.pathname', 'path'],
+  ['url.search', 'search'],
   ['request.method', 'method'],
 ])
 
