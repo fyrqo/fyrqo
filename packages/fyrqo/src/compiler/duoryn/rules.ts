@@ -158,12 +158,12 @@ export const DUORYN = {
     () => 'Each item of this list has a type of its own: name the place with a number.',
   ),
   cutAgain: refused(
-    'cutting a text in an endpoint that changes something, on another server or with a `.duo` function',
+    'cutting a text after a change on another server or a `.duo` function with an effect',
     inEndpoint(
-      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
+      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => {\n  await sent(ctx.params.id)\n  return json(ctx.params.id.slice(0, 3))\n}",
     ),
     () =>
-      'A cut through an emoji is for JavaScript, which then runs the endpoint once more: what the `.duo` function or the other server does would happen twice.',
+      'After what is done once, such as a change on another server or in a `.duo` function, the JavaScript can not begin this endpoint again. Something there may need it: a text cut through an emoji, or a line without a form. Put it before the change.',
   ),
   askedAgain: refused(
     'asking another server after something that is done once',

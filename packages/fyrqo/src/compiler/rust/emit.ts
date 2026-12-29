@@ -1001,7 +1001,9 @@ export class Emitter {
       on = unwrapChain(callee.object)
     }
     const result = method !== undefined && Object.hasOwn(BINDING_RESULTS, method)
-    return result && envBinding(on, scope) ? BINDING_RESULTS[method ?? ''] : undefined
+    // A target with types has no bindings of a host: such an object is a package's, which says what it gives.
+    const isHosts = result && !this.ctx.typed && envBinding(on, scope)
+    return isHosts ? BINDING_RESULTS[method ?? ''] : undefined
   }
 
   /** Stops the build on a member the Rust runtime does not have of a value Fyrqo gives. */

@@ -63,8 +63,9 @@ export function nativeOf(root: string, name: string): Native | undefined {
 export const boundCalls = (files: readonly NativeFile[], first: number): string[] =>
   files.map(({ output }, i) => {
     const needs = output.functions.find((fn) => fn.name === CALL)?.needs ?? []
-    const uses = needs.length ? ` uses ${needs.join(', ')}` : ''
+    const uses = ` uses ${[...new Set([...needs, 'workspace'])].join(', ')}`
     return `private fn bound_${i}(path: Text, given: Text, again: Bool) -> Result<Text>${uses} {
+    if !again { doesOnce() }
     match m${first + i}.${CALL}(path, given) { Ok(json) { return Ok(json) } Err(reason) { return Err(boundError(reason, again)) } }
 }`
   })

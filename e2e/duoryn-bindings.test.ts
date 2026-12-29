@@ -58,6 +58,14 @@ describe.skipIf(!hasDuoryn)('an object of a package in a server in Duoryn', () =
     expect(calls()).toEqual(['duoryn odd', 'javascript odd'])
   })
 
+  test('what only JavaScript can have before a change begins again there, and changes once', async () => {
+    // The cut goes through the emoji.
+    const path = `/short/${encodeURIComponent('an🎉a')}`
+    const [alone, duo] = await answers(path, { method: 'POST' })
+    expect(duo).toEqual(alone)
+    expect(calls()).toEqual(['javascript put'])
+  })
+
   test('a call that may have changed something is not made twice', async () => {
     const answer = await got(both.duo, '/odd', { method: 'POST' })
     expect(answer.status).toBe(500)

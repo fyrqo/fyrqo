@@ -34,6 +34,7 @@ function asking(p: Printer, { method, url, headers, body, at }: Of<'fetch'>): [s
     : p.empty(TEXT)
   const values = sent.length ? `[${sent.map(([, code]) => code).join(', ')}]` : p.empty(TEXT)
   const data = body ? `Some(${textOf(p, body, 'a body that is not a text')})` : p.none(TEXT)
+  p.done ||= !ASKS.has(method)
   const again = ASKS.has(method) && !outsideOf(p, at).late(at)
   const fields = { method: text(method), href, names, values, body: data, again: String(again) }
   const all = Object.entries(fields).map(([name, code]) => `${name}: ${code}`)

@@ -544,6 +544,7 @@ ${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpo
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
     let since = if TARGET > 0 { awakeBefore(route) } else { emptyList<Int>() }
+    beginsOnce()
     let made = called(route, asked, request)
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {

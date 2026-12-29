@@ -70,6 +70,8 @@ export class App {
   readonly shared = new Map<string, number>()
   /** The functions that may cut through a character, also in one that they call (`HALF`). */
   readonly cuts = new Set<string>()
+  /** Those that may do it after they have done something that must be done once. */
+  readonly tooLate = new Set<string>()
   /** The functions with a side of a test that has no form, and why. */
   readonly losses = new Map<string, PortableError>()
   /** The functions that have an object with fewer fields than JavaScript has in it, or in another order. */
@@ -398,7 +400,9 @@ export class App {
     if (isLast(hook)) this.last(unit, name, told)
     for (const of of isLast(hook) ? [] : [unit, ...(layouts ?? [])]) {
       const path = of.path(name)
-      if (!(layouts || hook || told || this.cuts.has(path)) || !this.acts(path)) continue
+      const all = [path, ...this.called(path)]
+      const isLate = all.some((one) => this.tooLate.has(one))
+      if (!(layouts || hook || told || isLate) || !this.acts(path)) continue
       const why = hook
         ? DUORYN.hookActs()
         : layouts
@@ -409,7 +413,7 @@ export class App {
       const [lost] =
         layouts || hook
           ? []
-          : [path, ...this.called(path)].flatMap((one) => this.losses.get(one) ?? [])
+          : all.flatMap((one) => (this.tooLate.has(one) && this.losses.get(one)) || [])
       of.attempt(name, () => {
         if (lost) throw lost
         of.refuse(why, of.known.get(name)?.fn.at ?? 0)

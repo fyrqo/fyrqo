@@ -65,6 +65,11 @@ describe('an expression stays by itself', () => {
 
   test.each([
     ['return json(await marked(ctx.params.a))', 'async ($0) => (await marked($0))'],
+    ['return json((await marked(ctx.params.a))?.html)', 'async ($0) => ((await marked($0))?.html)'],
+    [
+      'return json(marked(ctx.params.a, async (x) => await x))',
+      '($0) => (marked($0, async (x) => await x))',
+    ],
     [
       'return json(marked(ctx.params.a, { gfm: true }).trim())',
       '($0) => (marked($0, { gfm: true }).trim())',

@@ -197,15 +197,23 @@ const EMPTY = new Set([204, 205, 304])
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
+/** Whether an answer may have the status `code`. */
+function mayHave({ as, value }: Pick<Of<'answer'>, 'as' | 'value'>, code: number): boolean {
+  if (as === 'redirect') return REDIRECTS.has(code)
+  return Number.isInteger(code) && code >= 200 && code <= 599 && !(value && EMPTY.has(code))
+}
+
+/** Whether `status` is one of some written numbers, which an answer may all have. */
+const isSure = (answer: Of<'answer'>, status: Value): boolean =>
+  status.op === 'choice'
+    ? isSure(answer, status.then) && isSure(answer, status.otherwise)
+    : status.op === 'number' && mayHave(answer, status.value)
+
 /** The status that the code writes for an answer, or `undefined` for one that is worked out. */
 export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number | undefined {
   if (status && status.op !== 'number') return undefined
   const written = status?.value ?? (as === 'redirect' ? REDIRECT_STATUS : 200)
-  const mayBe =
-    as === 'redirect'
-      ? REDIRECTS.has(written)
-      : Number.isInteger(written) && written >= 200 && written <= 599
-  if (mayBe && !(as !== 'redirect' && value && EMPTY.has(written))) return written
+  if (mayHave({ as, value }, written)) return written
   const call = as === 'text' ? 'new Response()' : `${as}()`
   return p.refuse(DUORYN.builtin(`${call} with this status`))
 }
@@ -216,6 +224,7 @@ function statusCode(p: Printer, answer: Of<'answer'>): string {
   if (written !== undefined || !answer.status) return String(written)
   const { as, value } = answer
   const code = numeric(p, p.value(answer.status))
+  if (isSure(answer, answer.status)) return `toInt(${code})`
   const allowed = as === 'redirect' ? [...REDIRECTS] : []
   const refused = as !== 'redirect' && value ? [...EMPTY] : []
   const list = (all: readonly number[]): string =>

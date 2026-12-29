@@ -31,6 +31,7 @@ function boundResult(p: Printer, value: Of<'bound'>): string {
     const all = list.map((one) => argument(p, one))
     return all.length ? `"[" + ${all.join(' + "," + ')} + "]"` : '"[]"'
   })
+  p.done ||= !value.asks
   const given = `"[" + ${lists.join(' + "," + ')} + "]"`
   return `${name}(${text(value.path)}, ${given}, ${mayRepeat(p, value)})`
 }

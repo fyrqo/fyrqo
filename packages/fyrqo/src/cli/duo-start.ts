@@ -1,6 +1,6 @@
 /** The parts of the generated main around its routes: how it starts, passes requests on and sends its answers. */
 import { join } from 'node:path'
-import { ANSWER, HALF, number, text } from '#compiler/duoryn'
+import { ANSWER, HALF, number, PLAIN, text } from '#compiler/duoryn'
 import {
   CACHE_GUARDED,
   CACHE_PAGE,
@@ -40,7 +40,7 @@ function crossed({ tags, versions }: MainParts): string {
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 export function helpers(parts: MainParts, uses: string): string {
   const { timeout, waiting, paged, ahead, behind, told, packs, notes } = parts
-  const reports = notes?.lines ? uses : 'console, net'
+  const reports = notes?.lines ? uses : 'console, net, workspace'
   const report = notes?.lines
     ? `loggedError(LOG[0], FOLDERS[route], PATTERNS[route], reason.slice(1), 500, ${text(REQUEST_ID_HEADER)})`
     : 'eprint("[fyrqo] route " + FOLDERS[route] + ": Error: " + oneLine(reason.slice(1)))'
@@ -112,6 +112,7 @@ private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
     match ledAway(reason) { Some(answer) { return Some(answer) } None { } }
     let why = thrownWith(reason).reason
+    if why == ${text(HALF)} && hasDone() { return Some(thrown(route, ${text(`${PLAIN}Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time.`)})) }
     // A cut may go through a character, and only the JavaScript has halves of one.
     return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }
 }

@@ -48,6 +48,10 @@ export interface Called {
   readonly own: boolean
   /** An endpoint, which has the request as its first parameter. */
   readonly endpoint?: boolean
+  /** It does something that must be done once. */
+  readonly once?: boolean
+  /** It may leave the request to the JavaScript. */
+  readonly halves?: boolean
   /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
   /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
@@ -91,6 +95,8 @@ export interface Around {
   shares(): void
   /** The function may cut through a character, which only JavaScript can do. */
   cuts(): void
+  /** Notes that this comes after something that must be done once, so that JavaScript can't take over any more. */
+  tooLate(): void
   /** Notes what the program leaves to the JavaScript, when a request gets there. */
   loses(error: PortableError): void
   /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */

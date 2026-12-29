@@ -301,6 +301,14 @@ export const PUT = async () => {
 export const POST = async () => json({ all: await Promise.all(['first', 'none'].map((id) => notes.find(id))) })
 `,
   // Objects from a list, which keep what their type does not name wherever they go.
+  'src/routes/short/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+type Ctx = RequestContext<'/short/[id]'>
+export const POST = async (ctx: Ctx) => {
+  const short = ctx.params.id.slice(0, 3)
+  const made = await ctx.platform.env.DB.collection('notes').put('short', { text: short })
+  return json(made, { status: made.id === 'short' ? 201 : 500 })
+}
+`,
   'src/crew.ts': `import { DB, type User } from './db.ts'
 export const crew = async (): Promise<User[]> => (await DB.collection('crews').get('all'))?.all ?? []
 export const older = (all: readonly User[], than: number): User[] => all.filter((one) => one.age > than)
@@ -417,6 +425,7 @@ export const BOUND_CASES: readonly [path: string, calls: string[], init?: Reques
   ['/each', ['get', 'get']],
   ['/each', ['find', 'find'], { method: 'POST' }],
   ['/each', ['get', 'get', 'get'], { method: 'PUT' }],
+  ['/short/anna', ['put'], { method: 'POST' }],
   ['/crew', ['get']],
   ['/crew', ['get'], { method: 'POST' }],
   ['/crew', ['get', 'get'], { method: 'PUT' }],

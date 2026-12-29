@@ -51,14 +51,16 @@ export function callables(files: readonly DuoOutput[]): { all: DuoCallable[]; co
       const name = `d${m}_${fn.name}`
       const given = fn.takes.map((duo, i) => into(`a${i}`, duo, fn.parameters[i] ?? '')).join(', ')
       const types = known.map((type, i) => `a${i}: ${jsType(type)}`).join(', ')
-      const uses = fn.needs.length ? ` uses ${fn.needs.join(', ')}` : ''
+      const effects = fn.needs.length > 0
+      const uses = effects ? ` uses ${[...new Set([...fn.needs, 'workspace'])].join(', ')}` : ''
       const call = `m${m}.${fn.name}(${given})`
       const body =
         fn.gives === 'result'
           ? `match ${call} { Ok(value) { return Ok(${out('value', result)}) } Err(reason) { return Err(${text(PLAIN)} + reason) } }`
           : `return Ok(${out(call, result)})`
-      code.push(`private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${body} }`)
-      const effects = fn.needs.length > 0
+      code.push(
+        `private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${effects ? 'doesOnce() ' : ''}${body} }`,
+      )
       all.push({ name, params: known, gives, effects, from: `duo:${file.name}`, exported: fn.name })
     }
   return { all, code }

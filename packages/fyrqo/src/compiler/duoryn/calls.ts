@@ -60,7 +60,8 @@ export function apply(p: Printer, { fn, args, loose, why, at }: Of<'apply'>): Co
 }
 
 export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
-  const { name, params, gives, throws, own, loose, speaks, tells } = p.around.called(to, at)
+  const called = p.around.called(to, at)
+  const { name, params, gives, throws, own, loose, speaks, tells } = called
   // What a function gives is made of its arguments, of constants and of what it makes itself.
   let isMade = !loose
   const given = params.map((type, i) => {
@@ -79,6 +80,8 @@ export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
   })
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
+  if (called.halves && (p.done || (called.once && p.around.recurses(to)))) p.around.tooLate()
+  p.done ||= called.once === true
   const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
   const is = { type: gives, made: isMade, own }
   if (tells) return { ...told(p, code, throws), ...is }

@@ -129,13 +129,23 @@ function statement(p: Printer, step: Step): string[] {
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)
-      const side = (steps: readonly Step[]): string => p.side(() => block(p, steps), braces)
-      const otherwise = step.otherwise?.length ? ` else ${side(step.otherwise)}` : ''
-      return [`if ${test} ${side(step.then)}${otherwise}`]
+      const { done } = p
+      const side = (steps: readonly Step[]): [code: string, done: boolean] => {
+        p.done = done
+        const code = p.side(() => block(p, steps), braces)
+        // Nothing after it runs when it leaves the function.
+        return [code, p.done && (p.loops.length > 0 || !ends(steps))]
+      }
+      const [then, first] = side(step.then)
+      const [otherwise, second] = side(step.otherwise ?? [])
+      p.done = done || first || second
+      return [`if ${test} ${then}${step.otherwise?.length ? ` else ${otherwise}` : ''}`]
     }
     case 'loop':
+      p.repeats(step)
       return loopOver(p, step)
     case 'while':
+      p.repeats(step)
       return repeat(p, step)
     case 'stop':
     case 'next':
@@ -298,7 +308,7 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
     const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
     // JavaScript would have the answer of a redirect here.
     const away = [...callsIn(step.steps)].some((to) => p.around.leads(to))
-    if (away) p.around.cuts()
+    if (away) p.cuts()
     const led = away ? [`if ${code}.startsWith(${text(AWAY)}) ${braces(p.thrown(text(HALF)))}`] : []
     return [...half, ...led, ...statements(p, caught.takes), ...statements(p, caught.steps)]
   })

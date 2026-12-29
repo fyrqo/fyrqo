@@ -108,8 +108,10 @@ export class Printer {
   private readonly uneven: ReadonlySet<string>
   /** The variables whose units are counted where they get their value. */
   private readonly counted: ReadonlySet<string>
-  /** It does more than work something out. */
-  private readonly acts: boolean
+  /** It does something that must be done once, somewhere. */
+  private readonly changes: boolean
+  /** What is written so far may have done that. */
+  done: boolean
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
@@ -152,7 +154,9 @@ export class Printer {
     this.changed = changedInside(form)
     this.uneven = notCounting(form)
     this.counted = countedOnce(form)
-    this.acts = outer?.acts === true || around.outside?.actsIn(form) === true
+    this.changes = outer?.changes === true || around.outside?.changesIn(form) === true
+    // Nobody knows when a function in another one is called.
+    this.done = outer?.changes === true
   }
 
   /** What `code` of a function in this one reads of the request, by the names that it has here. */
@@ -434,6 +438,7 @@ export class Printer {
     if ('at' in value) this.here = value.at
     const { showing } = this
     this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
+    if (value.op === 'each') this.repeats(value)
     try {
       const before = this.loose
       const found = written(this, value, want)
@@ -689,11 +694,22 @@ export class Printer {
     return `(match ${code} { Ok(${value}) { ${value} } Err(${reason}) { ${other} } })`
   }
 
+  /** Notes that the request may be left to the JavaScript here. */
+  cuts(): void {
+    this.around.cuts()
+    if (this.done) this.around.tooLate()
+  }
+
+  /** Notes that `form` is about to be written, which may run more than once: what it does at its end is done before it. */
+  repeats(form: unknown): void {
+    this.done ||= this.around.outside?.changesIn(form) === true
+  }
+
   /** What `code` gives, which is the error of a cut through a character in its place (`HALF`). */
   cut(code: string): string {
     // The JavaScript would do the work of the route once more.
     if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
-    this.around.cuts()
+    this.cuts()
     if (this.throws || !this.gives) return this.risky(code)
     // It is written once more, as one that throws.
     this.risks++
@@ -716,9 +732,9 @@ export class Printer {
 
   /** The statements that leave the request to the JavaScript. */
   lost(error: PortableError): string[] {
-    if (!this.gives || this.gives.is === 'leaving' || !this.around.outside || this.acts) throw error
+    if (!this.gives || this.gives.is === 'leaving' || !this.around.outside || this.done) throw error
     this.around.loses(error)
-    this.around.cuts()
+    this.cuts()
     if (this.throws) return this.thrown(text(HALF))
     // It is written once more, as one that throws.
     this.risks++
@@ -735,7 +751,7 @@ export class Printer {
   /** A function of this type with which the program can't go on (`HALF`). */
   half({ params }: FunctionType): string {
     if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
-    this.around.cuts()
+    this.cuts()
     const names = params.map((_, i) => this.fresh(`a${i}`))
     return `${names.length === 1 ? names.join('') : `(${names.join(', ')})`} => Err(${text(HALF)})`
   }

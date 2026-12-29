@@ -95,14 +95,16 @@ private fn without(lines: List<Text>, names: List<Text>) -> List<Text> {
 }
 
 /// Why no answer came. `untouched`: the other server has seen nothing of the request yet.
-private fn lost(calls: Calls, reason: Text, again: Bool, untouched: Bool) -> Text {
+private fn lost(calls: Calls, reason: Text, again: Bool, untouched: Bool) -> Text uses workspace {
     if reason.startsWith("timed out") { return late(calls) }
     let plain = ["connection refused", "connection lost", "connection closed", "no address for this host", "unknown host", "network unreachable", "host unreachable"]
     if again { return if plain.any(one => reason.startsWith(one)) { PLAIN + "fetch failed" } else { BY_JS } }
     if reason.startsWith("the response is larger than") { return large(calls) }
     // What a handshake ends with, before the request itself is sent.
     let greeting = ["TLS refused by the server: it may not support", "TLS: unknown certificate authority", "TLS: certificate ", "TLS: no trusted authorities"]
-    return if untouched && greeting.any(one => reason.startsWith(one)) { BY_JS } else { PLAIN + "fetch failed" }
+    if untouched && greeting.any(one => reason.startsWith(one)) { return BY_JS }
+    doesOnce()
+    return PLAIN + "fetch failed"
 }
 
 private fn late(calls: Calls) -> Text { return PLAIN + "fetch: no answer within " + intText(calls.timeout) + " ms (server.fetch.timeoutMs)" }
@@ -160,17 +162,17 @@ private fn taken(calls: Calls, one: Asking, answer: FetchResponse) -> Result<Rec
 private fn untilOf(calls: Calls) -> Int uses clock { return monotonicNanos() + calls.timeout * 1000000 }
 
 /// `await fetch(…)`
-fn callOut(calls: Calls, one: Asking) -> Result<Received> uses clock, connect, files, random {
+fn callOut(calls: Calls, one: Asking) -> Result<Received> uses clock, connect, files, random, workspace {
     var way = wayOf(calls, one)?
     let until = untilOf(calls)
     while true {
-        let answer = match fetch(sending(calls, way, until)?) { Ok(got) { got } Err(reason) { return Err(lost(calls, reason, one.again, way.hops == 0)) } }
+        let answer = match fetch(sending(calls, way, until)?) { Ok(got) { if !one.again { doesOnce() } got } Err(reason) { return Err(lost(calls, reason, one.again, way.hops == 0)) } }
         match onwards(calls, one, way, answer)? { Some(next) { way = next } None { return taken(calls, one, answer) } }
     }
 }
 
 /// `await Promise.all([fetch(…), fetch(…)])`: all are under way at once.
-fn callOutAll(calls: Calls, all: List<Asking>) -> Result<List<Received>> uses clock, connect, files, random {
+fn callOutAll(calls: Calls, all: List<Asking>) -> Result<List<Received>> uses clock, connect, files, random, workspace {
     var ways = emptyList<Way>()
     var open = emptyList<Int>()
     var done = emptyList<Received>()
@@ -184,6 +186,7 @@ fn callOutAll(calls: Calls, all: List<Asking>) -> Result<List<Received>> uses cl
         var requests = emptyList<FetchRequest>()
         for i in open { requests.push(sending(calls, ways[i], until)?) }
         let answers = fetchAllWith(requests, requests.len)
+        for n in 0..open.len { if answers[n].isOk() && !all[open[n]].again { doesOnce() } }
         var more = emptyList<Int>()
         for n in 0..open.len {
             let i = open[n]

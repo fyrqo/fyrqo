@@ -333,6 +333,9 @@ export class ModuleText {
       cuts: () => {
         if (self !== undefined) this.app.cut(self)
       },
+      tooLate: () => {
+        if (self !== undefined) this.app.tooLate.add(self)
+      },
       exact: () => {
         const inputs = self === undefined ? undefined : this.app.knownOf(self)?.inputs
         // It is written once more when one is found to need it.
@@ -414,7 +417,7 @@ export class ModuleText {
     instance: Instance | undefined,
   ): Called {
     const duo = this.app.duo.get(path)
-    if (duo) return { ...duo, throws: true, own: true }
+    if (duo) return { ...duo, throws: true, own: true, once: duo.effects === true }
     const [to, known] = [this.app.at(path), this.app.knownOf(path)]
     if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
     const { generic, throws } = known
@@ -434,7 +437,8 @@ export class ModuleText {
       const loose = this.app.loosens(path) || this.app.asks(path)
       const speaks = !endpoint && this.app.speaks(path)
       const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
-      called = { ...is, context, tells }
+      const [once, halves] = [this.app.acts(path), this.app.cuts.has(path)]
+      called = { ...is, context, tells, once, halves }
       this.functions.set(key, called)
     }
     return called

@@ -1280,6 +1280,17 @@ fn mayCross() -> Bool uses net {
     return if site == "" { requestHeader("origin") != "" } else { site != "same-origin" && site != "none" }
 }
 
+/// Numbers of the process that has the request, as in `logs.duo`.
+private const DUORYN_NOTES = 6289920
+/// 1: something was done for the request that must be done once, so that the JavaScript can't begin again.
+private const DONE = DUORYN_NOTES + 511
+
+fn beginsOnce() uses workspace { workSet(DONE, 0) }
+
+fn doesOnce() uses workspace { workSet(DONE, 1) }
+
+fn hasDone() -> Bool uses workspace { return workGet(DONE) == 1 }
+
 /// A number of JavaScript for a function of the app's `.duo` files that takes an `Int`.
 fn wholeNumber(value: Float, name: Text) -> Result<Int> {
     if value - value == 0.0 && floor(value) == value && abs(value) <= 9007199254740991.0 { return Ok(value.toInt()) }

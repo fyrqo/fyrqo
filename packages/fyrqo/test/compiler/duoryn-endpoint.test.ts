@@ -227,6 +227,66 @@ test('every rule about endpoints has an example, which it refuses', async () => 
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)
 
+test('what may need the JavaScript stands before what is done once', async () => {
+  const of = async (body: string, helpers = ''): Promise<string | undefined> => {
+    const source = `import { sent } from 'duo:mail'\n${helpers}
+export const POST = async ({ params }: Ctx) => {\n${body}\n}`
+    const file = join(root, 'src/routes/api/order/+server.ts')
+    const files = new Map([[file, TYPES + SERVER + source]])
+    const made = await duorynServer(root, files, async () => [SENT])
+    return made.stays[0]?.rule?.about
+  }
+  const refused =
+    'cutting a text after a change on another server or a `.duo` function with an effect'
+  const cut = 'params.id.slice(0, 3)'
+  // Before it, also in a function, a loop and on the way out of a side.
+  expect(await of(`return json(await sent(${cut}))`)).toBeUndefined()
+  expect(
+    await of(`const short = ${cut}\n  await sent(short)\n  return json(short)`),
+  ).toBeUndefined()
+  expect(
+    await of(
+      'return json(await mail(params.id))',
+      `const mail = async (id: string): Promise<string> => sent(id.slice(0, 3))`,
+    ),
+  ).toBeUndefined()
+  expect(
+    await of(
+      `const parts: string[] = []\n  for (const n of [1, 2]) parts.push(params.id.slice(0, n))\n  return json(await sent(parts.join()))`,
+    ),
+  ).toBeUndefined()
+  expect(
+    await of(
+      `if (params.id === 'a') {\n    return json(await sent('a'))\n  }\n  return json(${cut})`,
+    ),
+  ).toBeUndefined()
+  // Statuses that stand in the code need nobody.
+  expect(
+    await of(
+      `const done: string = await sent(params.id)\n  return new Response(null, { status: done ? 204 : 404 })`,
+    ),
+  ).toBeUndefined()
+  // Behind it, or behind one of its sides.
+  expect(await of(`await sent(params.id)\n  return json(${cut})`)).toBe(refused)
+  expect(await of(`if (params.id === 'a') await sent('a')\n  return json(${cut})`)).toBe(refused)
+  expect(
+    await of(
+      `await mail(params.id)\n  return json(${cut})`,
+      'const mail = async (id: string) => { await sent(id) }',
+    ),
+  ).toBe(refused)
+  expect(
+    await of(
+      `await sent(params.id)\n  return json(short(params.id))`,
+      'const short = (id: string) => id.slice(0, 3)',
+    ),
+  ).toBe(refused)
+  // The second time round, it comes after the first.
+  expect(
+    await of(`for (const n of [1, 2]) await sent(params.id.slice(0, n))\n  return json('ok')`),
+  ).toBe(refused)
+}, 60_000)
+
 test('input that an endpoint shows has the order of its schema and nothing more', async () => {
   const file = join(root, 'src/routes/api/echo/+server.ts')
   const source = `type Body = { [K in 'id' | 'at' | 'name']: K extends 'at' ? { y: number; x: number } : string }
