@@ -77,7 +77,7 @@ describe.if(hasDuoryn)('the shared vectors', () => {
   for (const c of vectors.head) {
     const o = optionsOf(c.options)
     const at = o.locales.findIndex((l) => l.code === c.locale)
-    const code = `toJson(languageLinks(${settingsOf(o)}, ${text(c.path)}, ${at}, ${text(c.search)}, "", "https:", false))`
+    const code = `toJson(languageLinks(${settingsOf(o)}, ${text(c.path)}, ${at}, ${text(c.search)}, "", "https:", false, false))`
     cases.push({ name: `head: ${c.name}`, code, wanted: c.expect })
   }
   const main = (): string => `use http

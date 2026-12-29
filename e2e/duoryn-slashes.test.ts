@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
 import { ADDRESSES, SLASH_APPS, SLASH_FILES } from './fixtures/duoryn-slashes.ts'
 
-/** What a visitor gets as text, of servers with one name, without the date of a file, which each build has made anew. */
+/** What a visitor gets as text, of servers with one name. */
 async function seen(url: string, path: string, init: RequestInit): Promise<string> {
   const named = new Headers(init.headers)
   named.set('host', 'shop.example')
@@ -15,7 +15,7 @@ async function seen(url: string, path: string, init: RequestInit): Promise<strin
   // Two compressors make the same text of another length.
   const packed = headers.some(([key]) => key === 'content-encoding')
   const own = headers.filter(([key]) => !(packed && key === 'content-length'))
-  const said = own.map(([key, value]) => (key === 'last-modified' ? key : `${key}: ${value}`))
+  const said = own.map(([key, value]) => `${key}: ${value}`)
   return [status, ...said, body.replaceAll(/( still)+/g, '')].join('\n')
 }
 

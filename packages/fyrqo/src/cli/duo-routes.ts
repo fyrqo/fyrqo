@@ -70,6 +70,8 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const QUIET = new Set([
   'builtins',
   'cache',
+  // It tags what `revalidate` keeps, which the JavaScript has.
+  'cdn',
   'cors',
   'csrf',
   'data',

@@ -97,7 +97,7 @@ describe('the routes that a server in Duoryn may answer', () => {
         prerender: false,
       },
     })
-    expect(options.around).toEqual(['`cdn`'])
+    expect(options.around).toEqual([])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
     const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })

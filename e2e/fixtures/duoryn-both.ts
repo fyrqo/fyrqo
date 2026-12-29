@@ -3,7 +3,15 @@
  * get the same answer. For the tests in `e2e/duoryn-*.test.ts`.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -91,14 +99,19 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
     async serve(as: string, options: string, env: Record<string, string> = {}): Promise<Both> {
       writeFileSync(join(root, 'fyrqo.config.ts'), configured(options))
       let log = ''
+      // The files of both builds are of one date, which visitors are told.
+      const made = new Date()
       const run = async (runtime: string) => {
-        const made = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+        const built = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
           cwd: root,
         })
-        if (!made.success) throw new Error(`${made.stdout}${made.stderr}`)
-        log = String(made.stdout)
+        if (!built.success) throw new Error(`${built.stdout}${built.stderr}`)
+        log = String(built.stdout)
         const build = join(work, as, runtime)
         cpSync(join(root, 'dist'), build, { recursive: true })
+        const files = join(build, 'client')
+        for (const name of readdirSync(files, { recursive: true, encoding: 'utf8' }))
+          utimesSync(join(files, name), made, made)
         return start(build, env)
       }
       const alone = await run('ts')
