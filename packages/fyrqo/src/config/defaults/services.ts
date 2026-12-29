@@ -9,6 +9,12 @@ export const SERVICE_ISOLATION = 'warn' as const
 export const SERVICES_WORK_DIR = 'services'
 /** `fyrqo dev`: every service on the dev port, under `/<name>` (`false`), or each on a port of its own (`true`). */
 export const DEV_SERVICE_PORTS = false
+
+/** The compiled targets that `fyrqo dev` checks the app for. */
+export const DEV_TARGETS = ['duoryn', 'rust'] as const
+
+/** How long `fyrqo dev` waits after a build before it checks them (ms): the next edit ends the wait. */
+export const DEV_TARGETS_DELAY = 500
 /** What a built service says about itself, in its output folder: what `fyrqo start` and `start()` read. */
 export const SERVICE_FILE = 'service.json'
 /** The OpenAPI document a service's build keeps in its work folder: the other services' reference pages read it. */

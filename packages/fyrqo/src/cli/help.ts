@@ -27,7 +27,8 @@ Commands:
             images, icons, og, cloudflare, tauri. Use --npm for a package with a feature name.
             api, contracts, service <name>, adapter <name>, i18n, pwa, api-docs, store <name>, channel <name>,
             sessions, prismora [--dry-run] [--service name] [--no-install]
-  check     Check project conventions and list islands without bundling (--json for tools)
+  check     Check project conventions and list islands without bundling (--json for tools).
+            --targets: what of the app stays JavaScript on a server in Duoryn and in Rust, and why
   packages  Check which npm packages compile to Rust, and write fyrqo.packages.json; packages <name>: that one.
             --check writes nothing and exits 1 when the file is out of date (CI), --target <name>: one target
   mcp       Serve the installed guide and project tools over stdio

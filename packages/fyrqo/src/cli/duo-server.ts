@@ -639,32 +639,42 @@ function pagesIn(
   return { files: new Map(files), routes: pages, urls }
 }
 
-/** Compiles the server: the endpoints and pages of `routes` that have a form in Duoryn, and the way to the JavaScript for the rest. */
-export async function buildDuoServer(
-  config: DuoConfig,
-  { routes, ...parts }: Omit<MainParts, 'duo'>,
-): Promise<DuoServer> {
-  const { root } = config
+/** What the program answers itself and what stays with the server behind it, before there is a program. */
+export type DuoReading = Omit<DuoServer, 'file'>
+
+type ServerParts = Omit<MainParts, 'duo'>
+
+const duoFiles = (config: DuoConfig, names: readonly string[]): Promise<DuoOutput[]> =>
+  Promise.all(names.map((name) => compileDuo(config, duoFile(config, name))))
+
+/** What the build of a server would say of the app, without the program. */
+export async function checkDuoServer(config: DuoConfig, parts: ServerParts): Promise<DuoReading> {
+  const { says } = await readDuoServer(
+    config.root,
+    parts,
+    async (names) => callables(await duoFiles(config, names)).all,
+  )
+  return says
+}
+
+/** Reads the endpoints and pages of `routes`, and compiles those that have a form in Duoryn. `called`: gives the functions of `.duo` files. */
+async function readDuoServer(
+  root: string,
+  { routes, ...parts }: ServerParts,
+  called: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
+): Promise<{ compiled: ServerText; tried: readonly ServedRoute[]; says: DuoReading }> {
   const without = unchecked(parts.operations)
   const tried = routes.filter(({ pattern }) => !without.has(pattern))
   const pages = pagesIn(root, tried, parts.islands)
   const sources = new Map(
     tried.flatMap(({ file, page }) => (page ? [] : [[file, readFileSync(file, 'utf8')] as const])),
   )
-  let files: readonly DuoOutput[] = []
-  let code: readonly string[] = []
-  const called = async (names: readonly string[]): Promise<readonly DuoCallable[]> => {
-    files = await Promise.all(names.map((name) => compileDuo(config, duoFile(config, name))))
-    const made = callables(files)
-    code = made.code
-    return made.all
-  }
   const read = ({ file, lists }: AppHooks): HookFile => ({
     file,
     lists,
     text: readFileSync(file, 'utf8'),
   })
-  const { stays, around, closed, ...compiled }: ServerText = tried.length
+  const compiled: ServerText = tried.length
     ? await duorynServer(root, sources, called, pages, {
         perHost: !!parts.calls?.connectionsPerHost,
         compared: parts.compared && new Set(parts.compared),
@@ -684,6 +694,48 @@ export async function buildDuoServer(
         ),
       })
     : NO_SERVER
+  const { stays, around, closed } = compiled
+  const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
+  const [first] = around ?? []
+  const says: DuoReading = {
+    given: compiled.given,
+    losses: [
+      ...new Set(
+        [...compiled.losses]
+          .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line))
+          .map((error) => `${relative(root, error.file)}, line ${error.line}: ${error.reason}`),
+      ),
+    ],
+    around:
+      first &&
+      `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
+    answers: compiled.endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
+    stays: [
+      ...routes.flatMap(({ pattern, file: of, page }) => {
+        const why = without.get(pattern)
+        if (why) return [{ pattern, why }]
+        // The first reason of a file that has no other: one is enough to know where to look.
+        const files = page ? page.parts.map((part) => part.file) : [of]
+        const error = stays.find((e) => files.includes(e.file)) ?? closed?.get(of)
+        if (!error) return []
+        const where = error.file === of ? '' : `${relative(root, error.file)}, `
+        return [{ pattern, why: `${where}line ${error.line}: ${error.reason}` }]
+      }),
+    ],
+  }
+  return { compiled, tried, says }
+}
+
+/** Compiles the server: the endpoints and pages that have a form in Duoryn, and the way to the JavaScript for the rest. */
+export async function buildDuoServer(config: DuoConfig, parts: ServerParts): Promise<DuoServer> {
+  let files: readonly DuoOutput[] = []
+  let code: readonly string[] = []
+  const { compiled, tried, says } = await readDuoServer(config.root, parts, async (names) => {
+    files = await duoFiles(config, names)
+    const made = callables(files)
+    code = made.code
+    return made.all
+  })
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })
@@ -713,33 +765,5 @@ export async function buildDuoServer(
     'main.duo',
     new Map(files.flatMap((file) => [...duoSources(duoFile(config, file.name))])),
   )
-  const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
-  const [first] = around ?? []
-  return {
-    file,
-    given: compiled.given,
-    losses: [
-      ...new Set(
-        [...compiled.losses]
-          .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line))
-          .map((error) => `${relative(root, error.file)}, line ${error.line}: ${error.reason}`),
-      ),
-    ],
-    around:
-      first &&
-      `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
-    answers: compiled.endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
-    stays: [
-      ...routes.flatMap(({ pattern, file: of, page }) => {
-        const why = without.get(pattern)
-        if (why) return [{ pattern, why }]
-        // The first reason of a file that has no other: one is enough to know where to look.
-        const files = page ? page.parts.map((part) => part.file) : [of]
-        const error = stays.find((e) => files.includes(e.file)) ?? closed?.get(of)
-        if (!error) return []
-        const where = error.file === of ? '' : `${relative(root, error.file)}, `
-        return [{ pattern, why: `${where}line ${error.line}: ${error.reason}` }]
-      }),
-    ],
-  }
+  return { file, ...says }
 }

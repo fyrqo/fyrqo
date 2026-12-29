@@ -3,7 +3,15 @@
  * fixing the file brings everything back.
  */
 import { afterAll, expect, test } from 'bun:test'
-import { cpSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { residentBytes } from '../scripts/soak.ts'
@@ -13,21 +21,41 @@ const app = mkdtempSync(join(tmpdir(), 'fyrqo-dev-'))
 cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: true })
 writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
 // The workspace's packages, as if installed.
-symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_modules'), 'dir')
+const installed = join(root, 'examples', 'basic', 'node_modules')
+mkdirSync(join(app, 'node_modules'))
+for (const name of readdirSync(installed))
+  symlinkSync(join(installed, name), join(app, 'node_modules', name), 'dir')
+symlinkSync(
+  join(root, 'node_modules', 'typescript'),
+  join(app, 'node_modules', 'typescript'),
+  'dir',
+)
+// The browser draws it, so no server in Duoryn does.
+mkdirSync(join(app, 'src', 'routes', 'plain'))
+writeFileSync(
+  join(app, 'src', 'routes', 'plain', '+page.tsx'),
+  'export const ssr = false\nexport default function Plain() {\n  return <p>plain</p>\n}\n',
+)
 const port = 4996
 const origin = `http://localhost:${port}`
 const proc = Bun.spawn(
   ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
   {
     cwd: app,
-    stdout: 'ignore',
+    stdout: 'pipe',
     stderr: 'ignore',
   },
 )
-afterAll(() => {
+afterAll(async () => {
   proc.kill()
+  await reading
   rmSync(app, { recursive: true, force: true })
 })
+
+let said = ''
+const reading = (async () => {
+  for await (const part of proc.stdout.pipeThrough(new TextDecoderStream())) said += part
+})()
 
 const page = () => fetch(`${origin}/`, { headers: { accept: 'text/html' } })
 async function until(check: () => Promise<boolean>): Promise<void> {
@@ -66,6 +94,32 @@ test('favicon and static files keep loading through a build error', async () => 
 
 const builds = () =>
   readdirSync(join(app, '.fyrqo', 'dev', String(proc.pid))).filter((name) => /^\d+$/.test(name))
+
+test('what a compiled target has no form for is said once', async () => {
+  const file = join(app, 'src', 'routes', '+page.tsx')
+  const good = await Bun.file(file).text()
+  const note = 'stays JavaScript on Rust: '
+  const loader = "\nexport const loader = () => ({ at: eval('1') })\n"
+  const late = join(app, 'src', 'routes', 'late')
+  try {
+    // `/plain` is what the first check has to say.
+    await until(async () => said.includes('stays JavaScript: 1 on Duoryn (`fyrqo check --targets`'))
+    expect(said).not.toContain(note)
+    writeFileSync(file, good + loader)
+    await until(async () => said.includes(note) && said.includes('stays JavaScript on Duoryn: /: '))
+    // The same code further down is known. That of the new route is not.
+    mkdirSync(late)
+    writeFileSync(join(late, '+server.ts'), "export const GET = () => new Response(eval('1'))\n")
+    writeFileSync(file, `\n\n${good}${loader}`)
+    const ofRust = () => said.split('\n').filter((line) => line.includes(note))
+    await until(async () => ofRust().some((line) => line.includes('late')))
+    expect(ofRust().filter((line) => !line.includes('late'))).toHaveLength(1)
+  } finally {
+    rmSync(late, { recursive: true, force: true })
+    writeFileSync(file, good)
+    await until(async () => (await fetch(`${origin}/late`)).status === 404)
+  }
+}, 60_000)
 
 test('CSS edits update the manifest without another JS build', async () => {
   const file = join(app, 'src', 'app.css')

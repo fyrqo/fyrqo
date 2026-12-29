@@ -742,6 +742,12 @@ export const configSpec: Spec = {
           'With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
           d.DEV_SERVICE_PORTS,
         ),
+        targets: {
+          type: 'array',
+          of: { type: 'enum', values: [...d.DEV_TARGETS] },
+          doc: 'The compiled targets that the app is checked for after each build, whatever it runs on. The terminal says what would stay JavaScript there. `[]` checks none.',
+          default: [...d.DEV_TARGETS],
+        },
       },
     },
   },

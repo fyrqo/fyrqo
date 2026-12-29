@@ -83,7 +83,7 @@ describe('without `services`, nothing changes', () => {
     expect(config.services).toEqual({})
     expect(config.service).toBeUndefined()
     expect(config.isolation).toBe('warn')
-    expect(config.dev).toEqual({ servicePorts: false, hosts: [] })
+    expect(config.dev).toEqual({ servicePorts: false, hosts: [], targets: ['duoryn', 'rust'] })
     expect(config.outDir).toBe(join(root, 'dist'))
     expect(config.workDir).toBe(join(root, '.fyrqo'))
   })

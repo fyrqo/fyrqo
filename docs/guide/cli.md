@@ -32,7 +32,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |
 | `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
-| `fyrqo check` | Check project setup, routes and island modules without bundling, and name [files and exports that are a letter off](/docs/routing#names-that-are-a-letter-off). Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
+| `fyrqo check` | Check project setup, routes and island modules without bundling, and name [files and exports that are a letter off](/docs/routing#names-that-are-a-letter-off). Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1. `fyrqo check --targets` lists [what stays JavaScript on Duoryn and Rust](#what-stays-javascript-on-duoryn-and-rust) |
 | `fyrqo packages [name]` | Checks which [npm packages compile to Rust](/docs/rust-backend#npm-packages) and writes `fyrqo.packages.json`. `--check` writes nothing and exits with 1 when the file is out of date (CI), `--target rust` checks for one target |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
@@ -386,6 +386,31 @@ Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+
+## What stays JavaScript on Duoryn and Rust
+
+`fyrqo dev` also reads your app as a build for [Duoryn](/docs/duoryn) and for [Rust](/docs/rust-backend) does, whatever
+it runs on. The first time it says how much would stay JavaScript there. After a save it says only what is new:
+
+```
+stays JavaScript: 2 on Duoryn (`fyrqo check --targets` lists them)
+stays JavaScript on Rust: src/routes/report/+page.tsx:4 loader: …
+```
+
+These are notes. Code that a target has no form for runs as JavaScript beside the compiled server and gives the same
+answers, only slower. The check runs in a process of its own with a low priority after the page is updated, and the next
+save ends it. It needs no cargo, and the Duoryn compiler only when your app has
+`.duo` files. For Duoryn your project needs TypeScript 7.1 or later.
+
+`bunx fyrqo check --targets` lists all of it with the reasons, and `--json` gives it to a tool. Choose the targets in the
+config:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({
+  dev: { targets: ['rust'] }, // [] checks none
+})
+```
 
 ## Other host names in dev
 

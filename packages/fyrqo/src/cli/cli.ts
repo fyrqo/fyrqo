@@ -251,6 +251,17 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
     return mcp(root, VERSION)
   }
   if (command === 'check') {
+    if (args.includes('--targets')) {
+      const [{ projectTargets }, { allNotes }] = await Promise.all([
+        import('./target-check.ts'),
+        import('./dev-targets.ts'),
+      ])
+      const found = await projectTargets(root)
+      if (args.includes('--json')) console.log(JSON.stringify(found))
+      else
+        for (const { name, notes } of found) for (const l of allNotes(name, notes)) console.log(l)
+      return
+    }
     const { projectCheck } = await import('./check.ts')
     const result = await projectCheck(root, VERSION)
     if (args.includes('--json')) console.log(JSON.stringify(result))

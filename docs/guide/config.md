@@ -585,6 +585,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `dev` | `object` | — | `fyrqo dev`. |
 | `dev.hosts` | `string[]` | — | Host names that the dev server answers for, such as `['app.test']` behind a proxy, or `['.example.com']` for a name and its subdomains. Always allowed: `localhost`, `*.localhost`, IP addresses, the name of this machine (also as `<name>.local`), the `hosts` of a service, the domains of `i18n` and its `site`. |
 | `dev.servicePorts` | `boolean` | `false` | With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
+| `dev.targets` | `"duoryn" \| "rust"[]` | `["duoryn","rust"]` | The compiled targets that the app is checked for after each build, whatever it runs on. The terminal says what would stay JavaScript there. `[]` checks none. |
 | `forms` | `object of object` | — | The forms the app is built in, by name: `{ web: {}, desktop: { adapter: tauri() } }`. Each takes the options of a named app over the app's own, and is one: `fyrqo build` writes `dist/<form>/` for each. In a project with `services`, write it in the app that has these forms. |
 
 <!-- options:end -->

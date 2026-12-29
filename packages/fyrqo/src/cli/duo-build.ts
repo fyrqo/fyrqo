@@ -68,34 +68,29 @@ export async function writeFileTable(outDir: string): Promise<void> {
   writeFileSync(join(server, `${DUORYN_FRONT}.${DUORYN_FILE_TABLE}`), table)
 }
 
-/**
- * Compiles the program of the app whose server bundle is `serverEntry` and whose pages at `prerendered` are files, and
- * says what it answers. The config's runtime is that of the server behind it. It gives what makes the app's JavaScript say
- * the constants that only it can work out.
- */
-export async function buildDuoryn(
-  config: ResolvedConfig,
-  serverEntry: string,
-  prerendered: readonly string[],
-  log: (m: string) => void,
-): Promise<ReturnType<typeof sayingGiven> | undefined> {
-  const started = performance.now()
+/** What the dev server gives to its bundle, and a built one has in itself. */
+type DevParts = Pick<BuiltRoutes, 'manifest' | 'options' | 'serveOptions'>
+
+/** The server bundle of a build for development, with what it starts with. */
+export interface DevBundle extends Pick<BuiltRoutes, 'manifest' | 'options'> {
+  readonly serverEntry: string
+}
+
+/** What the program of the app is made of, from its server bundle `serverEntry`. */
+async function duorynParts(config: ResolvedConfig, serverEntry: string, given: DevParts = {}) {
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
-  const rest = rust ? 'The Rust server' : 'JavaScript'
   const now = `?duoryn=${Date.now()}`
   const { serverHooks }: Pick<BuiltRoutes, 'serverHooks'> = await import(join(dir, 'app.js') + now)
   const built: BuiltRoutes = await import(serverEntry + now)
-  const app = { ...built, serverHooks }
+  const app = { ...built, ...given, serverHooks }
   const { around, may, stays, files, ...more } = duoRoutes(config, app)
   const { limits } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
   const waiting = config.duoryn?.waiting
   const paged = app.routes.some(({ page }) => page)
-  // It loads the type checker, which no other build has.
-  const { buildDuoServer } = await import('./duo-server.ts')
-  const server = await buildDuoServer(config, {
+  const parts = {
     patterns: app.routes.map(({ pattern }) => pattern),
     routes: may,
     operations: operationSchemas(app.routes, config.api.validateResponses),
@@ -118,7 +113,48 @@ export async function buildDuoryn(
     behind: rust
       ? { name: 'the Rust server', start: `server/${config.rust.binary}` }
       : { name: "the app's JavaScript", start: 'bun index.js' },
+  }
+  // The program sends these as files.
+  const ahead = app.routes.flatMap(({ page, pattern }) => (page?.prerender ? [pattern] : []))
+  return { parts, around, stays, files, made: more.made, prerendered: ahead }
+}
+
+/** What of the app would stay JavaScript beside a server in Duoryn, one line for each. */
+export async function staysInDuoryn(
+  config: ResolvedConfig,
+  { serverEntry, ...given }: DevBundle,
+): Promise<string[]> {
+  const { parts, around, stays, prerendered } = await duorynParts(config, serverEntry, {
+    ...given,
+    serveOptions: config.server,
   })
+  const { checkDuoServer } = await import('./duo-server.ts')
+  const says = await checkDuoServer(config, parts)
+  const all = [...around, ...(says.around ? [says.around] : [])]
+  if (all.length) return all.map((why) => `every route: ${why}`)
+  const routes = withoutMade([...stays, ...says.stays], prerendered)
+  return [...routes.map(({ pattern, why }) => `${pattern}: ${why}`), ...says.losses]
+}
+
+/**
+ * Compiles the program of the app whose server bundle is `serverEntry` and whose pages at `prerendered` are files, and
+ * says what it answers. The config's runtime is that of the server behind it. It gives what makes the app's JavaScript say
+ * the constants that only it can work out.
+ */
+export async function buildDuoryn(
+  config: ResolvedConfig,
+  serverEntry: string,
+  prerendered: readonly string[],
+  log: (m: string) => void,
+): Promise<ReturnType<typeof sayingGiven> | undefined> {
+  const started = performance.now()
+  const dir = dirname(serverEntry)
+  const rust = config.backend.runtime === 'rust'
+  const rest = rust ? 'The Rust server' : 'JavaScript'
+  const { parts, around, stays, files, made } = await duorynParts(config, serverEntry)
+  // It loads the type checker, which no other build has.
+  const { buildDuoServer } = await import('./duo-server.ts')
+  const server = await buildDuoServer(config, parts)
   const to = join(dir, rust ? DUORYN_FRONT : DUORYN_PROGRAM)
   copyFileSync(server.file, to)
   const size = (statSync(to).size / 1024).toFixed(0)
@@ -132,7 +168,7 @@ export async function buildDuoryn(
       `${rest} answers all routes, as this holds for every request: ${all.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${rust ? 'rust' : 'ts'}\` answers them faster`,
     )
   else {
-    const sends = files && more.made
+    const sends = files && made
     // An endpoint's file has a type of its own, which the program knows by the ending alone.
     const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
     const own = [...withoutMade(stays, sends ? [...prerendered, ...answers] : []), ...server.stays]

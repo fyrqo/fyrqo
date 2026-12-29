@@ -3765,7 +3765,7 @@ type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
 | `forms?` | `Record<string, FormConfig>` | The forms this app is built in, by name: a site, a desktop app, an extension. Each has the options of this config with its own over them, and is a named app: `fyrqo build` writes `dist/<form>/` for each. With `services`, write `forms` in the app that has them. Default: none. |
 | `defaultService?` | `string` | Named app to select for dev, preview and build when no name is given. Use --all for the workspace. |
 | `isolation?` | `Isolation` | Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks. |
-| `dev?` | `{ /** * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains. */ hosts?: string[]; /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev`. |
+| `dev?` | `{ /** * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains. */ hosts?: string[]; /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; /** * The compiled targets that the app is checked for after each build, whatever it runs on: what would stay JavaScript * there is said in the terminal. Default: `['duoryn', 'rust']`. `[]` checks none. */ targets?: ('duoryn' \| 'rust')[]; }` | `fyrqo dev`. |
 
 #### `I18nConfig`
 
@@ -3897,7 +3897,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `services` | `Record<string, ServiceConfig>` | `services` as written (each one's entry); `{}` without. |
 | `defaultService?` | `string` |  |
 | `isolation` | `Isolation` |  |
-| `dev` | `{ servicePorts: boolean; hosts: readonly string[]; }` |  |
+| `dev` | `{ servicePorts: boolean; hosts: readonly string[]; targets: readonly ('duoryn' \| 'rust')[]; }` |  |
 | `service?` | `ResolvedService` | Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). |
 
 #### `ResolvedI18n`
