@@ -109,8 +109,12 @@ export class TargetWatch {
     this.child = undefined
     const line = text.split('\n').find((one) => one.startsWith(NOTES_MARK))
     if (!line) return
-    const now: TargetNotes = JSON.parse(line.slice(NOTES_MARK.length))
+    this.tell(JSON.parse(line.slice(NOTES_MARK.length)))
+  }
+
+  /** Says what is new in `now`, which may be of some targets only. */
+  tell(now: TargetNotes): void {
     for (const note of targetLines(this.last, now)) this.say(colour('yellow', note))
-    this.last = now
+    this.last = { ...this.last, ...now }
   }
 }

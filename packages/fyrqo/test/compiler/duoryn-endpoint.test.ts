@@ -108,6 +108,37 @@ test('a file with one endpoint that has no form stays JavaScript as a whole, and
   expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['0'])
 }, 30_000)
 
+test('work after the answer that sets a local of the request stays JavaScript, and stops no build', async () => {
+  const { stays } = await compile([
+    "export const GET = async (ctx: Ctx & { defer(work: () => Promise<void>): void; locals: { after: string } }) => {\n  ctx.defer(async () => {\n    ctx.locals.after = 'it'\n  })\n  return json({ at: 1 })\n}",
+  ])
+  expect(stays.map(({ message }) => message)).toEqual([
+    expect.stringContaining('This has no Duoryn form yet.'),
+  ])
+}, 30_000)
+
+/** Something that has no form, in each place where a request may be left to the JavaScript. */
+const LOST = "new Intl.ListFormat('en').format(['a'])"
+
+test('a choice whose sides all have no form has none itself, and nothing stands behind one that leaves', async () => {
+  const get = (body: string) =>
+    `export const GET = (ctx: Ctx) => {\n  const q = ctx.url.searchParams.get('q')\n  let a = ''\n${body}\n  return json({ a })\n}`
+  const { code, stays } = await compile([
+    get(
+      `  if (q === 'a') a = ${LOST}\n  else if (q === 'b') a = ${LOST} + 'b'\n  else a = ${LOST} + 'c'`,
+    ),
+    get(`  if (q === 'a') return json({ a: 1 })\n  else a = ${LOST}`),
+    get(`  if (q !== 'z') {\n    if (q === 'a') a = ${LOST}\n    else a = ${LOST} + 'b'\n  }`),
+  ])
+  // The first one would reach the JavaScript whatever it is asked.
+  expect(stays.map(({ file, line }) => [file.match(/api\/(\d)/)?.[1], line])).toEqual([
+    ['0', expect.any(Number)],
+  ])
+  const second = code.slice(code.indexOf('Some("a")'))
+  // Nothing after the test: Duoryn refuses code that never runs.
+  expect(second.slice(0, second.indexOf('\n}\n'))).not.toMatch(/\n {4}return/)
+}, 30_000)
+
 test('an endpoint names headers, answers with a text, redirects and reads a cookie', async () => {
   const { code, stays } = await compile([
     `export const GET = (ctx: Ctx) => {

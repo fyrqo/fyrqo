@@ -37,6 +37,7 @@ import {
   DUORYN_LOG,
   DUORYN_METRICS,
   DUORYN_MOST_WORKERS,
+  DUORYN_OWN_SOCKET,
   DUORYN_SLOW,
   DUORYN_SOCKET_ENV,
   DUORYN_TRACES,
@@ -172,20 +173,34 @@ class Program implements InFront {
   private readonly folder = mkdtempSync(join(tmpdir(), 'fyrqo-'))
 
   private readonly telemetry: ReturnType<typeof frontTelemetry>
+  private address: Address
 
+  /** Without an `address` it has a socket in its folder. */
   constructor(
     private readonly file: string,
     private readonly count: number,
-    private address: Address,
+    address: Address | undefined,
     private readonly opts: Deployed,
     /** Those whose pages have a file beside that of the source. */
     private readonly languages: readonly string[],
+    private readonly variables: Readonly<Record<string, string | undefined>> = process.env,
   ) {
+    this.address = address ?? { kind: 'unix', path: join(this.folder, DUORYN_OWN_SOCKET) }
     this.telemetry = frontTelemetry(opts, this.folder)
   }
 
   env(place: number): Record<string, string> {
     return { [DUORYN_SOCKET_ENV]: join(this.folder, String(place)) }
+  }
+
+  /** Where it answers, when that is a socket. */
+  get socket(): string {
+    return this.address.kind === 'unix' ? this.address.path : ''
+  }
+
+  /** Says that `init` of the app has run. */
+  begun(): void {
+    writeFileSync(join(this.folder, DUORYN_BEGUN), '')
   }
 
   /** Tells it which files of the app it can send. */
@@ -202,7 +217,7 @@ class Program implements InFront {
     const [command, ...args] = [...endsWithThis(), this.file]
     const child = spawn(command, args, {
       env: {
-        ...process.env,
+        ...this.variables,
         [ENV_PORT]: tcp ? String(address.port) : '0',
         [ENV_HOST]: tcp ? address.host : addressText(address),
         [DUORYN_BEHIND]: this.folder,
@@ -347,4 +362,41 @@ export async function serveDuoryn(
     await running.stop()
     throw error
   }
+}
+
+/** A server in Duoryn whose JavaScript is in this process: that of `fyrqo dev`. */
+export interface BesideThis {
+  /** The socket where it answers. */
+  readonly socket: string
+  stop(): Promise<void>
+}
+
+/**
+ * Runs the compiled server `file` for this process, where `app` answers what it leaves to JavaScript. The app has begun.
+ * Nothing waits for a free processor: a machine that somebody works at is not a server. `variables`: its environment.
+ */
+export async function serveBesideThis(
+  app: AppLike,
+  options: Pick<ServeOptions, 'limits'>,
+  file: string,
+  variables: Readonly<Record<string, string | undefined>>,
+): Promise<BesideThis> {
+  const opts = withDeployArgs({ ...options, reserve: 0, shutdown: { signals: false } }, [])
+  const program = new Program(file, 1, undefined, opts, [], variables)
+  const path = program.env(0)[DUORYN_SOCKET_ENV] ?? ''
+  let behind: Running | undefined
+  const stop = async (): Promise<void> => {
+    await program.stop()
+    await behind?.stop()
+    program.done()
+  }
+  try {
+    behind = await serveOn(app, { ...opts, addresses: [{ kind: 'unix', path }] }, () => ({}))
+    program.begun()
+    await program.start()
+  } catch (error) {
+    await stop()
+    throw error
+  }
+  return { socket: program.socket, stop }
 }

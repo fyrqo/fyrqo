@@ -110,7 +110,7 @@ import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
-import { block, failure, rust, rustStr } from './print.ts'
+import { block, failure, NotInRust, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import {
   answerOf,
@@ -1922,7 +1922,7 @@ export class Emitter {
     const around = this.within
     this.within = body
     try {
-      for (const s of stmts) body.add(() => this.stmt(s, scope))
+      for (const s of stmts) body.add(() => NotInRust.placed(s.start, () => this.stmt(s, scope)))
     } finally {
       this.within = around
     }

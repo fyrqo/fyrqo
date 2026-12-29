@@ -372,7 +372,8 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     stays,
     tags: app.options?.etag ?? ETAG,
     refusesSearch: (app.options?.invalidSearch ?? INVALID_SEARCH) === '400',
-    session: app.options?.session && sessionsCode.config(app.options.session, false),
+    session:
+      app.options?.session && sessionsCode.config(app.options.session, app.options.dev === true),
     limits,
     packs,
     profiled,

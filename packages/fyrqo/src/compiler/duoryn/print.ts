@@ -1,7 +1,7 @@
 /** Writes the form between TypeScript and a target (`targets/form.ts`) as Duoryn, which has a type for every value. */
 
 import { PortableError } from '../targets/errors.ts'
-import type { Fn, Value } from '../targets/form.ts'
+import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import {
   FLAG,
@@ -105,6 +105,8 @@ export class Printer {
   private readonly changes: boolean
   /** What is written so far may have done that. */
   done: boolean
+  /** The choices with nothing behind them, as each side leaves the function or the request (`ends`). */
+  readonly over = new Set<Step>()
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
@@ -724,6 +726,27 @@ export class Printer {
       if (!(error instanceof PortableError)) throw error
       return lost(this.lost(error))
     }
+  }
+
+  /**
+   * All sides of a test, as `side` writes one. When none has a form, the test has none itself: code behind it would never
+   * run, and the JavaScript gets the request where the choice around it is made, or at once.
+   */
+  sides<T>(writes: readonly (() => T)[], lost: (lines: string[]) => T): T[] {
+    const { done } = this
+    const written = writes.map((write) => {
+      this.done = done
+      try {
+        return { side: write() }
+      } catch (error) {
+        if (!(error instanceof PortableError)) throw error
+        this.done = done
+        return { error }
+      }
+    })
+    if (written.every((one) => 'error' in one)) throw written[0]?.error
+    this.done = done
+    return written.map((one) => ('error' in one ? lost(this.lost(one.error)) : one.side))
   }
 
   /** The statements that leave the request to the JavaScript. */

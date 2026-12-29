@@ -328,6 +328,7 @@ async function writeCrate(
   features: readonly string[],
   crates: CrateInfo[],
   program?: ChosenProgram | undefined,
+  dev = false,
 ): Promise<{ dir: string; app: RustApp }> {
   const bindings = kindsOfBindings(config)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
@@ -351,8 +352,7 @@ async function writeCrate(
     crates,
     plugins,
     ...(bindings ? { bindings } : {}),
-    // The binary is built by `fyrqo build`, next to the production bundle: never the dev stage.
-    ...sourceTransform(config, env, false),
+    ...sourceTransform(config, env, dev),
     // The same `ImageSource` the TS build gave each import (a pure function of file and config).
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   }
@@ -377,16 +377,22 @@ async function writeCrate(
   return { dir, app }
 }
 
+/** The server of a Rust build before any page is made: its file, its crate and what runs in Bun beside it. */
+export interface RustServerBuild extends Omit<RustBuild, 'prerendered'> {
+  /** What of the app stays JavaScript, one line for each. */
+  stays: string[]
+}
+
 /**
- * Builds the crate, copies the binary to `dist/server`, prerenders the `prerender` pages with it. `features`: more
- * of `fyrqo-server`'s (`test`: the hooks `loadApp` uses; never in `fyrqo build`).
+ * Builds the crate and copies the binary to the `server` folder of the build. `features`: see `buildRust`. `dev`: for
+ * the dev server, whose `import.meta.env` it has.
  */
-export async function buildRust(
+export async function buildRustServer(
   config: ResolvedConfig,
   log: (message: string) => void,
   features: readonly string[] = [],
-  report?: RenderReport,
-): Promise<RustBuild> {
+  dev = false,
+): Promise<RustServerBuild> {
   // Says what is missing here for another system, before anything is compiled.
   chosen(rust, placeOf(config))
   const system = foreignSystem(config)
@@ -403,10 +409,10 @@ export async function buildRust(
       )
   }
   const program = await programOf(config)
-  const { dir, app } = await writeCrate(config, log, process.env, features, crates, program)
+  const { dir, app } = await writeCrate(config, log, process.env, features, crates, program, dev)
   // Before cargo, which takes longer to say that something is wrong. The binary renders pages with them below.
   const says = (message: string): void => log(`rust: ${message}`)
-  const beside = await buildBeside(config, app.staying, says, program)
+  const beside = await buildBeside(config, app.staying, says, program, dev)
   for (const line of (await program?.build(app.called, join(config.outDir, 'server'))) ?? [])
     log(line)
   const { targetDir, jobs, release, binary } = config.rust
@@ -422,6 +428,26 @@ export async function buildRust(
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(built, out)
   chmodSync(out, 0o755)
+  return {
+    binary: out,
+    manifest: join(dir, 'Cargo.toml'),
+    stays: stayingLines(config.root, app),
+    ...(beside ? { beside } : {}),
+  }
+}
+
+/**
+ * Builds the crate, copies the binary to `dist/server`, prerenders the `prerender` pages with it. `features`: more
+ * of `fyrqo-server`'s (`test`: the hooks `loadApp` uses; never in `fyrqo build`).
+ */
+export async function buildRust(
+  config: ResolvedConfig,
+  log: (message: string) => void,
+  features: readonly string[] = [],
+  report?: RenderReport,
+): Promise<RustBuild> {
+  const system = foreignSystem(config)
+  const { stays: _, ...built } = await buildRustServer(config, log, features)
   // The same pages as the TS build (`entries()` included), from the TS bundle's route list;
   // adapter-static renders every page itself.
   const prerendered =
@@ -431,16 +457,20 @@ export async function buildRust(
           join(config.outDir, 'server', 'entry.js'),
           join(config.outDir, 'client'),
           log,
-          { binary: out, outDir: config.outDir },
+          { binary: built.binary, outDir: config.outDir },
           report,
           config.og?.site,
         )
-  return {
-    binary: out,
-    prerendered,
-    manifest: join(dir, 'Cargo.toml'),
-    ...(beside ? { beside } : {}),
-  }
+  return { ...built, prerendered }
+}
+
+/** One line for each part of the app that a Rust server leaves to JavaScript. */
+function stayingLines(root: string, app: RustApp): string[] {
+  const [, ...pieces] = besideNotes(root, app.staying)
+  return [
+    ...pieces.map((line) => line.trim()),
+    ...app.clientOnlyIslands.map((island) => `an island for the browser only: ${island}`),
+  ]
 }
 
 /** What the Rust compiler gets of the app, for a check. */
@@ -472,12 +502,7 @@ export async function staysInRust(config: ResolvedConfig): Promise<string[]> {
   const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
   const options = await appOptions(config, crates, process.env, true)
   try {
-    const app = await compileRustApp({ ...options, beside: true })
-    const [, ...pieces] = besideNotes(config.root, app.staying)
-    return [
-      ...pieces.map((line) => line.trim()),
-      ...app.clientOnlyIslands.map((island) => `an island for the browser only: ${island}`),
-    ]
+    return stayingLines(config.root, await compileRustApp({ ...options, beside: true }))
   } catch (e) {
     if (e instanceof PortableError) return [`every route: ${e.message.split('\n')[0]}`]
     throw e

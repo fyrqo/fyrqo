@@ -448,6 +448,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   DEV_TARGETS_DELAY: fixed(
     'Joins the edits of one moment into one check, which runs beside the app.',
   ),
+  DUORYN_OWN_SOCKET: fixed(OWN_PARTS),
+  DEV_SOCKET_LOOK: fixed(
+    'A look at a file while a server starts on this machine, not at each request.',
+  ),
   API_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),

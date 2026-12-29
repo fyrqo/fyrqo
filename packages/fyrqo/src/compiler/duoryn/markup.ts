@@ -246,7 +246,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
     )
   switch (value.op) {
     case 'lost':
-      return p.lost(value.error)
+      throw value.error
     case 'undefined':
     case 'null':
     case 'boolean':
@@ -264,7 +264,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
       if (isMissing(p, value.test)) return part(value.otherwise)
       const test = p.test(value.test)
       if (value.test.op === 'isError') return part(value.then)
-      return either(test, side(value.then), side(value.otherwise))
+      return choice(p, test, [() => part(value.then), () => part(value.otherwise)])
     }
     case 'logical':
       return logical(p, value, side, to)
@@ -280,7 +280,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
       return rowsWritten(p, value.rows, (gives) => child(p, gives, is, to), none)
     }
     case 'shown':
-      return shown(p, value, side)
+      return shown(p, value, part)
     case 'region': {
       if (!isLater(p, value)) return region(p, value, () => child(p, value.value, is, to))
       const own = p.fresh('html')
@@ -301,6 +301,16 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
 export function either(test: string, yes: readonly string[], no: readonly string[]): string[] {
   if (yes.length) return [`if ${test} ${braces(yes)}${no.length ? ` else ${braces(no)}` : ''}`]
   return no.length ? [`if !${test} ${braces(no)}`] : unread(test)
+}
+
+/** `if test`, whose sides may have no form. */
+export function choice(
+  p: Printer,
+  test: string,
+  writes: readonly [yes: () => string[], no: () => string[]],
+): string[] {
+  const [yes = [], no = []] = p.sides(writes, (lines) => lines)
+  return either(test, yes, no)
 }
 
 /** `a && <b/>`, `a || <b/>` and `a ?? <b/>`. */
@@ -342,13 +352,13 @@ function shown(
   if (code.type.is === 'nothing') return [...unread(code.code), ...part(otherwise)]
   const kept = p.fresh('when')
   const test = truth(p, { ...code, code: kept, whole: undefined })
-  const none = part(otherwise)
-  const yes = p.scoped(() => {
-    const sure = p.sure({ code: kept, type: code.type })
-    p.hold(name, { ...code, code: sure, whole: undefined, type: present(code.type) })
-    return [...statements(p, takes), ...part(then)]
-  })
-  return [`let ${kept} = ${code.code}`, ...either(test, yes, none)]
+  const yes = (): string[] =>
+    p.scoped(() => {
+      const sure = p.sure({ code: kept, type: code.type })
+      p.hold(name, { ...code, code: sure, whole: undefined, type: present(code.type) })
+      return [...statements(p, takes), ...part(then)]
+    })
+  return [`let ${kept} = ${code.code}`, ...choice(p, test, [yes, () => part(otherwise)])]
 }
 
 /** Statements that add a value to the page as `esc()` does: `null`, `undefined` and flags show nothing. */

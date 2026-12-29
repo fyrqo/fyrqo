@@ -120,7 +120,7 @@ export function functionOnce(
     // The type of what a component shows does not tell that it may be nothing.
     const mayEnd =
       missing(gives) === 'undefined' || /^(never|acted|passed|leaving|markup)$/.test(gives.is)
-    if (!ends(does.steps))
+    if (!ends(does.steps, p.over))
       lines.push(
         mayEnd
           ? p.returned(undefined)

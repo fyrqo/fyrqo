@@ -127,6 +127,7 @@ export async function buildBeside(
   staying: Staying | undefined,
   log: (message: string) => void,
   program?: ServerProgram | undefined,
+  dev = false,
 ): Promise<string[] | undefined> {
   const serverDir = join(config.outDir, 'server')
   const out = join(serverDir, BESIDE_FILE)
@@ -147,7 +148,7 @@ export async function buildBeside(
       minify: true,
       sourcemap: config.sourcemap === false ? 'none' : 'linked',
       metafile: true,
-      define: builtInEnv(false, config.service?.form?.name),
+      define: builtInEnv(dev, config.service?.form?.name),
       plugins: [
         frameworkResolver(config.root),
         program?.plugin() ?? new DuoFiles(config).plugin({ kind: 'file' }),

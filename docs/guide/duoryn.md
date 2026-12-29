@@ -201,7 +201,7 @@ export default defineConfig({
 
 ## A server in Duoryn
 
-`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints and pages to Duoryn where it can, and those are answered by the program alone. Everything else stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints and pages to Duoryn where it can, and those are answered by the program alone. Everything else stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime. [`fyrqo dev --runtime duoryn`](/docs/cli#development-on-the-runtime-of-the-build) develops on it too.
 
 **`.duo` functions** are part of the program, so a call costs no more than one of your own functions. They take and give numbers, texts, flags, records, enums without values, `Option` and lists of these, as [everywhere](#values). A route stays JavaScript when its function takes or gives a `Map`, an enum whose variants hold values, a record or enum of another `.duo` file, or a record with an `Option` whose default is a value.
 

@@ -66,6 +66,8 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/cli/i18n/drafts.ts':
     'Only explicit i18n translate jobs may POST approved static messages to a configured HTTPS provider. No redirects, dry runs or build requests.',
   'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',
+  'packages/fyrqo/src/cli/dev-runtime.ts':
+    '`fyrqo dev`: asks the compiled server of the app over a socket on this machine',
   'packages/fyrqo/src/adapters/cloudflare/dev.ts':
     '`fyrqo dev` on Cloudflare: cron runs on the local Worker',
   'packages/fyrqo/src/adapters/cloudflare/dev-worker.ts':

@@ -2,9 +2,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, type Mock, spyOn, te
 import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { loadConfig } from '../../src/cli/config.ts'
-import { type DevApp, serveDev } from '../../src/cli/dev.ts'
 import { RELOAD_PATH } from '../../src/cli/dev-client.ts'
 import { devHosts, refuseHost } from '../../src/cli/dev-hosts.ts'
+import { type DevApp, serveDev } from '../../src/cli/dev-serve.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()

@@ -41,8 +41,11 @@ These are notes, never errors: what has no form runs as JavaScript beside the co
 ### 2. Development on the chosen runtime
 
 `backend.runtime` and `--runtime` already choose the runtime of a build. `fyrqo dev` follows them: the app's bundles are
-made by Bun as always, and the server is the compiled one. While a new one compiles, the last one that worked answers.
-Where the system has no compiler for the runtime, dev says so and uses Bun. Without a choice it is Bun.
+made by Bun as always, and the server is the compiled one. After a save the app's JavaScript answers at once, and the
+compiled server from when it is made until the next save. Both send the same, so no page is older than the code. (Amended
+2026-12-30: at first the last compiled server was to answer meanwhile, which would have shown old pages after a save.)
+The header `x-fyrqo-runtime` says who has answered. Where the system has no compiler for the runtime, dev says so and uses
+Bun. Without a choice it is Bun, and `fyrqo dev --runtime ts` leaves the choice of the config aside.
 
 ## Drawbacks
 

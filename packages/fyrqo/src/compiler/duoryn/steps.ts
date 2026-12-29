@@ -51,14 +51,15 @@ export function statements(p: Printer, steps: readonly Step[]): string[] {
   const out: string[] = []
   for (const step of steps) {
     out.push(...statement(p, step))
-    if (ends([step])) break
+    if (ends([step], p.over)) break
   }
   return out
 }
 
-/** Whether nothing comes after these. */
-export function ends(steps: readonly Step[]): boolean {
+/** Whether nothing comes after these. `over`: the choices that are known to have nothing behind them. */
+export function ends(steps: readonly Step[], over?: ReadonlySet<Step>): boolean {
   return steps.some((step) => {
+    if (over?.has(step)) return true
     switch (step.op) {
       case 'return':
       case 'throw':
@@ -69,17 +70,18 @@ export function ends(steps: readonly Step[]): boolean {
       case 'while':
         return step.test.op === 'boolean' && step.test.value && !stops(step, step.label)
       case 'try':
-        return ends(step.steps) && step.caught !== undefined && ends(step.caught.steps)
+        return ends(step.steps, over) && step.caught !== undefined && ends(step.caught.steps, over)
       case 'block':
       case 'group':
-        return ends(step.steps)
+        return ends(step.steps, over)
       case 'if':
-        return ends(step.then) && step.otherwise !== undefined && ends(step.otherwise)
+        return ends(step.then, over) && step.otherwise !== undefined && ends(step.otherwise, over)
       case 'switch':
         return (
           step.cases.some(({ test }) => !test) &&
           step.cases.every(
-            ({ steps }, i) => ends(steps) || (steps.length === 0 && i < step.cases.length - 1),
+            ({ steps }, i) =>
+              ends(steps, over) || (steps.length === 0 && i < step.cases.length - 1),
           )
         )
       default:
@@ -93,6 +95,12 @@ function stops(steps: unknown, label: string | undefined): boolean {
   if (label === undefined || typeof steps !== 'object' || steps === null) return false
   if (Reflect.get(steps, 'op') === 'stop' && Reflect.get(steps, 'label') === label) return true
   return Object.values(steps).some((step) => stops(step, label))
+}
+
+/** Refuses the side of a test that begins with what has no form, so that `sides` knows of it. */
+function begins([first]: readonly Step[]): void {
+  if (first?.op === 'lost') throw first.error
+  if (first?.op === 'group' || first?.op === 'block') begins(first.steps)
 }
 
 function statement(p: Printer, step: Step): string[] {
@@ -131,16 +139,20 @@ function statement(p: Printer, step: Step): string[] {
     case 'if': {
       const test = p.test(step.test)
       const { done } = p
-      const side = (steps: readonly Step[]): [code: string, done: boolean] => {
-        p.done = done
-        const code = p.side(() => block(p, steps), braces)
-        // Nothing after it runs when it leaves the function.
-        return [code, p.done && (p.loops.length > 0 || !ends(steps))]
-      }
-      const [then, first] = side(step.then)
-      const [otherwise, second] = side(step.otherwise ?? [])
-      p.done = done || first || second
-      return [`if ${test} ${then}${step.otherwise?.length ? ` else ${otherwise}` : ''}`]
+      const both = [step.then, step.otherwise ?? []]
+      const [then, otherwise] = p.sides(
+        both.map((steps) => () => {
+          begins(steps)
+          const code = block(p, steps)
+          const left = ends(steps, p.over)
+          // Nothing after it runs when it leaves the function.
+          return { code, left, done: p.done && (p.loops.length > 0 || !left) }
+        }),
+        (lines) => ({ code: braces(lines), left: true, done }),
+      )
+      p.done = done || then?.done === true || otherwise?.done === true
+      if (then?.left && otherwise?.left) p.over.add(step)
+      return [`if ${test} ${then?.code}${step.otherwise?.length ? ` else ${otherwise?.code}` : ''}`]
     }
     case 'loop':
       p.repeats(step)
@@ -224,7 +236,7 @@ function repeat(p: Printer, step: Extract<Step, { op: 'while' }>): string[] {
     const test = p.test(step.test)
     const leaves = p.leaves > before
     const turn = p.scoped(() => statements(p, step.steps))
-    const lines = ends(step.steps) ? turn : [...turn, ...update()]
+    const lines = ends(step.steps, p.over) ? turn : [...turn, ...update()]
     // What leaves the test has to stand in the loop.
     const code = leaves
       ? `while true ${braces([`if !${test} { break }`, ...lines])}`
@@ -300,9 +312,9 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
   const lines = p.scoped(() => p.within({ tried }, () => statements(p, step.steps)))
   p.leaves = leaves
   p.risks = risks
-  const always = ends(step.steps)
+  const always = ends(step.steps, p.over)
   if (!tried.thrown && tried.outs.length === 0)
-    return always && !ends(caught.steps) ? [`if true ${braces(lines)}`] : lines
+    return always && !ends(caught.steps, p.over) ? [`if true ${braces(lines)}`] : lines
   const handled = p.scoped(() => {
     const code = p.js('js_sure', tried.error)
     p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
@@ -668,7 +680,7 @@ function waysOf<T>(
       return ways.behind(lines, ways.value(step.value))
     if (!returns(step, label)) {
       lines.push(...statement(p, step))
-      if (ends([step])) return ways.behind(lines, ways.left())
+      if (ends([step], p.over)) return ways.behind(lines, ways.left())
       continue
     }
     const rest = p.later(() => {
@@ -680,13 +692,14 @@ function waysOf<T>(
     if (step.op === 'block' || step.op === 'group') return ways.behind(lines, inside(step.steps))
     if (step.op !== 'if') return p.refuse(DUORYN.callbackReturn())
     const test = p.test(step.test)
-    const side = (of: readonly Step[]): T =>
-      p.side(
-        () => inside(of),
-        (lost) => ways.behind(lost, ways.left()),
-      )
-    const yes = side(step.then)
-    return ways.behind(lines, ways.choice(test, yes, side(step.otherwise ?? [])))
+    const [yes = ways.left(), no = ways.left()] = p.sides(
+      [step.then, step.otherwise ?? []].map((of) => () => {
+        begins(of)
+        return inside(of)
+      }),
+      (lost) => ways.behind(lost, ways.left()),
+    )
+    return ways.behind(lines, ways.choice(test, yes, no))
   }
   return ways.behind(lines, after())
 }

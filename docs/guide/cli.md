@@ -59,7 +59,7 @@ loading project configuration. Arguments after `--` do not request help.
 
 | Option | What it does |
 | --- | --- |
-| `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
+| `--runtime <ts\|rust\|duoryn>` | Build for this runtime, or [develop on it](#development-on-the-runtime-of-the-build) (env `FYRQO_RUNTIME`; default `backend.runtime`) |
 | `--system <name>` | Build for a server on this [system](/docs/deployment#build-for-another-system), such as `linux-arm64` (default `backend.system`, else this machine) |
 | `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
 | `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
@@ -386,6 +386,31 @@ Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+
+## Development on the runtime of the build
+
+`fyrqo dev` runs your app on the runtime that you build it for: `backend.runtime` in the config, or
+`fyrqo dev --runtime duoryn` and `--runtime rust` for one start. Without a choice that is TypeScript on Bun.
+
+After a save the JavaScript of your app answers at once, so you never wait for a compiler. The compiled server is made
+beside it, and answers from when it is ready until the next save:
+
+```
+✓ built in 41 ms
+✓ the server in Duoryn answers, after 690 ms
+```
+
+The page is the same from both. The header `x-fyrqo-runtime` in the network panel of your browser says who has answered
+a request: `duoryn`, `rust`, or `bun` for what a program in Duoryn has passed on. It is missing while the compiled server
+is being made.
+
+- Error pages come from the JavaScript, which knows the line in your source. When the compiled server fails where the
+  JavaScript does not, the terminal says so.
+- WebSockets, live updates and the files of the app are always the dev server's.
+- With Rust, the first start compiles all crates, which takes a while. Later saves compile only your app. It is a
+  debug build, so measure speed with `fyrqo build`.
+- A system without the compiler, or an app that has no form there, runs on Bun, and the terminal gives the reason.
+- `fyrqo dev --runtime ts` leaves the runtime of the config aside.
 
 ## What stays JavaScript on Duoryn and Rust
 

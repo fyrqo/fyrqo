@@ -7,7 +7,7 @@ import type { Value } from '../targets/form.ts'
 import { MARKUP, missing, present, type Type } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import { rowsWritten } from './each.ts'
-import { child, either } from './markup.ts'
+import { child, choice, either } from './markup.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { isMissing, literal, type Of, truth } from './values.ts'
@@ -56,15 +56,12 @@ interface Places {
 function filled(p: Printer, value: Value, places: Places): string[] {
   const { to, gone, at } = places
   const none = (json: string): string[] => [`${gone} = ${literal(p, json)}`]
-  const side = (of: Value): string[] =>
-    p.side(
-      () => p.scoped(() => filled(p, of, places)),
-      (lines) => lines,
-    )
+  const write = (of: Value) => (): string[] => p.scoped(() => filled(p, of, places))
+  const side = (of: Value): string[] => p.side(write(of), (lines) => lines)
   if (p.around.draws(value)) return child(p, marked(value, at), 'inside', to)
   switch (value.op) {
     case 'lost':
-      return p.lost(value.error)
+      throw value.error
     case 'null':
     case 'undefined':
       return none(value.op)
@@ -73,7 +70,7 @@ function filled(p: Printer, value: Value, places: Places): string[] {
     case 'choice': {
       if (value.test.op === 'isError') break
       if (isMissing(p, value.test)) return side(value.otherwise)
-      return either(p.test(value.test), side(value.then), side(value.otherwise))
+      return choice(p, p.test(value.test), [write(value.then), write(value.otherwise)])
     }
     case 'logical':
       return guarded(p, value, side, none) ?? refused(p, at)

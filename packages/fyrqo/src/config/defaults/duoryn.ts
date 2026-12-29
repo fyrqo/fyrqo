@@ -120,6 +120,8 @@ export const DUORYN_FILE_SETTLED = 3000
 export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
 /** The header with the address of who asks, from the server in front. No visitor can send it: it is not passed on. */
 export const PEER_HEADER = 'x-fyrqo-peer'
+/** The socket of the program itself in the folder of the sockets, when it has no public address. */
+export const DUORYN_OWN_SOCKET = 'front'
 /** What a server in Duoryn writes once it listens, before its port. */
 export const DUORYN_LISTENS = 'fyrqo listens on '
 /**

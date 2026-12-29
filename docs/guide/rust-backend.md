@@ -14,6 +14,8 @@ fyrqo build --runtime rust
 ./dist/server/app --port 8080          # --include /api serves the API alone
 ```
 
+[`fyrqo dev --runtime rust`](/docs/cli#development-on-the-runtime-of-the-build) develops on it too.
+
 Pages marked `prerender` are rendered by the binary at build time, the `prerender = { entries }` of dynamic ones included (the build reads them the same way for both runtimes). The binary serves static files, compression (when the `compression()` plugin is listed), health checks, graceful shutdown and the rest of the [server options](/docs/config), like the TS server.
 
 ## Portable TS

@@ -23,6 +23,7 @@ import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { sayingGiven } from './duo-given.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
+import type { DuoServer } from './duo-server.ts'
 import { speechOf } from './duo-speech.ts'
 import { publicEnv } from './env.ts'
 import { describeImage, IMAGE_FILE } from './images/index.ts'
@@ -131,7 +132,7 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     preferences: app.options?.preferences?.declared?.length ? app.options.preferences : undefined,
     env: {
       ...publicEnv(config.env, process.env),
-      dev: false,
+      dev: given.options !== undefined,
       form: config.service?.form?.name,
     },
     ...more,
@@ -159,11 +160,35 @@ export async function staysInDuoryn(
     serveOptions: config.server,
   })
   const { checkDuoServer } = await import('./duo-server.ts')
-  const says = await checkDuoServer(config, parts, () => {})
+  return staying(around, stays, prerendered, await checkDuoServer(config, parts, () => {}))
+}
+
+/** One line for each part of the app that stays JavaScript. */
+function staying(
+  around: readonly string[],
+  stays: readonly Stay[],
+  prerendered: readonly string[],
+  says: Pick<DuoServer, 'around' | 'stays' | 'losses'>,
+): string[] {
   const all = [...around, ...(says.around ? [says.around] : [])]
   if (all.length) return all.map((why) => `every route: ${why}`)
   const routes = withoutMade([...stays, ...says.stays], prerendered)
   return [...routes.map(({ pattern, why }) => `${pattern}: ${why}`), ...says.losses]
+}
+
+/** The program of the app for `fyrqo dev`, whose JavaScript is in the process of the dev server, and what stays in that. */
+export async function devProgram(
+  config: ResolvedConfig,
+  { serverEntry, ...given }: DevBundle,
+): Promise<{ file: string; stays: string[] }> {
+  await checkDuorynServer(config)
+  const { parts, around, stays, prerendered } = await duorynParts(config, serverEntry, {
+    ...given,
+    serveOptions: config.server,
+  })
+  const { buildDuoServer } = await import('./duo-server.ts')
+  const server = await buildDuoServer(config, parts, () => {})
+  return { file: server.file, stays: staying(around, stays, prerendered, server) }
 }
 
 /**

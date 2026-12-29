@@ -82,10 +82,20 @@ type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 export class NotInRust extends Error {
   override name = 'NotInRust'
   constructor(
-    what: string,
+    readonly what: string,
     readonly at?: number,
   ) {
     super(`The walk refuses \`${what}\` for Rust.`)
+  }
+
+  /** Runs `walk`, and says that the place is `at` where the value itself does not know it. */
+  static placed<T>(at: number, walk: () => T): T {
+    try {
+      return walk()
+    } catch (error) {
+      if (!(error instanceof NotInRust) || error.at !== undefined) throw error
+      throw new NotInRust(error.what, at)
+    }
   }
 }
 
@@ -613,7 +623,7 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
-      throw new NotInRust(of.op)
+      throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {
