@@ -285,8 +285,8 @@ export function socketTests<S extends Server>(
     const most = (files / 2) * 0.75
     const all: Raw[] = []
     const statuses: string[] = []
-    // As many at once as a server may have to open after a restart.
-    while (all.length < files / 2) {
+    // As many at once as a server may have to open after a restart, until some are refused.
+    while (!statuses.includes('HTTP/1.1 503') && all.length < files / 2) {
       const some = Array.from({ length: 200 }, () => raw(server, CHAT))
       for (const one of some) statuses.push((await headOf(one, until))[0] ?? '')
       all.push(...some)
