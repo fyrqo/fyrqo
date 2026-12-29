@@ -46,6 +46,8 @@ export interface Asks {
   readonly lang?: string | undefined
   /** The languages of the app and all that it says in them. */
   readonly speech?: Speech | undefined
+  /** The names of the reader preferences that the app declares. */
+  readonly preferences?: readonly string[] | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */

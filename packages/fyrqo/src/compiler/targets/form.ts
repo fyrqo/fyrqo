@@ -269,6 +269,8 @@ export type Value =
     }
   /** The value of a signal of a store, which the function `to` gives, for a target with types. */
   | { op: 'stored'; to: string; at: number }
+  /** What a reader has chosen of a `preference()`, for a target with types. */
+  | { op: 'preference'; name: string; at: number }
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie

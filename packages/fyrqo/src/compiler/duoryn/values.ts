@@ -38,7 +38,7 @@ import { entry, keyed, sizeOf } from './keyed.ts'
 import { component, flow, island, markup, part, region } from './markup.ts'
 import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
-import { number, text } from './names.ts'
+import { number, PREFERENCES, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
 import { fetched, received, together } from './outside.ts'
 import { matching } from './patterns.ts'
@@ -197,6 +197,7 @@ function worked(
     | 'function'
     | 'apply'
     | 'stored'
+    | 'preference'
     | 'answer'
     | 'fetch'
     | 'together'
@@ -257,6 +258,8 @@ function worked(
       return lifted(p, value, want)
     case 'apply':
       return apply(p, value)
+    case 'preference':
+      return { code: `preferenceAsked(${PREFERENCES}, ${text(value.name)})`, type: TEXT }
     case 'stored': {
       const { name, gives, throws, speaks } = p.around.called(value.to, value.at)
       const call = `${name}(${passed(speaks, [])})`

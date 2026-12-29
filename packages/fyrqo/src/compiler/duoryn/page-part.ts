@@ -109,3 +109,9 @@ export function partOf(
   }
   return { fn, inputs: asked ? [asked] : [] }
 }
+
+/** What of a page or a layout runs before any of it is drawn: its `loader` and its `head`. */
+export function earlierIn({ body: { does } }: Fn): unknown {
+  const part = 'gives' in does ? does.gives : undefined
+  return part?.op === 'part' ? [part.loader, part.head] : undefined
+}

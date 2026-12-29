@@ -154,7 +154,7 @@ export type Deed =
   | 'sends'
   /** It reads JSON, which may be what only JavaScript can have. */
   | 'reads'
-  /** It looks at a clock. */
+  /** It looks at a clock, or at what the request has. */
   | 'looks'
   /** It reads a variable of the environment, which stays the same while the program runs. */
   | 'env'
@@ -175,8 +175,8 @@ const ONLY_SOME: ReadonlySet<unknown> = new Set(['session', 'sessionId'])
 
 export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
-  // A new id is another one each time, as the time is.
-  if (op === 'randomId') return 'looks'
+  // A new id is another one each time, as the time is, and the cookie with what a reader has chosen.
+  if (op === 'randomId' || op === 'preference') return 'looks'
   if (op === 'spoken') return Reflect.get(form, 'way') === 'escaped' ? undefined : 'speaks'
   if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
   if (op === 'apply' || (op === 'matching' && !isWritten(Reflect.get(form, 'by')))) return 'applies'

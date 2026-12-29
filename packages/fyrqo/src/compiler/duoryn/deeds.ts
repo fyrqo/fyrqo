@@ -95,3 +95,14 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
   follow(start, [])
   return { again, late }
 }
+
+/** Where `form` reads a reader preference. */
+export function preferenceIn(form: unknown): number | undefined {
+  if (typeof form !== 'object' || form === null) return undefined
+  if (Reflect.get(form, 'op') === 'preference') return Number(Reflect.get(form, 'at'))
+  for (const child of form instanceof Map ? form.values() : Object.values(form)) {
+    const at = preferenceIn(child)
+    if (at !== undefined) return at
+  }
+  return undefined
+}

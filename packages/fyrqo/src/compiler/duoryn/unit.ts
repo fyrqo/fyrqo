@@ -34,13 +34,13 @@ import {
   type Type,
 } from '../targets/types.ts'
 import { isWritten } from './after.ts'
-import { CALLS } from './deeds.ts'
+import { CALLS, preferenceIn } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
-import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
+import { earlierIn, PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
@@ -93,6 +93,8 @@ export interface Serving {
   readonly lang?: string | undefined
   /** The build knows what the app says in its languages. */
   readonly speaks?: boolean
+  /** The names of the app's reader preferences. */
+  readonly preferences?: readonly string[] | undefined
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
@@ -469,6 +471,8 @@ export class Unit {
     const node = this.serving && constants.get(name)?.node
     const format = node && writtenFormat(node, namesOf(found.in))
     if (format) return { kind: 'format', format }
+    const chosen = this.serving && this.preference(found)
+    if (chosen) return chosen
     const store = constants.has(name) && this.definedAt(found)
     if (store instanceof PortableError)
       return { kind: 'stays', name, shared: { rule: store.rule, text: store.reason } }
@@ -477,6 +481,23 @@ export class Unit {
     if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
+  }
+
+  /** `const textSize = preference('textSize', …)` of an app whose build knows it. */
+  private preference({ in: { scan }, name }: Found): Binding | undefined {
+    const init = asNode(scan.constants.get(name)?.node)
+    const call: Node | undefined = init && unwrapTs(init)
+    const taken = call?.type === 'CallExpression' && scan.imports.get(call.callee.name)
+    if (!taken || taken.source !== STORES_FROM || taken.imported !== 'preference') return undefined
+    const [first]: Node[] = call.arguments
+    const own = this.serving?.preferences?.find((one) => first && unwrapTs(first).value === one)
+    return own === undefined ? undefined : { kind: 'preference', name: own }
+  }
+
+  /** Refuses a preference that is read in `form`, which runs before the page is drawn or for all requests. */
+  private notChosen(form: unknown): void {
+    const at = preferenceIn(form)
+    if (at !== undefined) this.refuse(DUORYN.preferenceEarly(), at)
   }
 
   /** Which parameters of the function at `at` of `source` are the context of a request. */
@@ -579,6 +600,7 @@ export class Unit {
       fn,
       signature.params.filter((_, i) => !context.has(i)),
     )
+    if (signature.gives.is !== 'markup') this.notChosen(fn.body)
     const generic = signature.generic.length ? signature.generic : undefined
     const known = { fn, params, gives: signature.gives, uses: ctx.uses, generic }
     return { ...known, ...risksOf(fn), context: context.size > 0 }
@@ -672,6 +694,7 @@ export class Unit {
     const params = inputs.length
       ? inputs.map((input) => inSchemaOrder(this.inputType(input), search))
       : fn.params.map(() => MARKUP)
+    this.notChosen(earlierIn(fn))
     const known = { fn, inputs, params, gives: PART, uses: ctx.uses, live }
     return { ...known, ...risksOf(fn), throws: true }
   }
@@ -698,6 +721,7 @@ export class Unit {
         this.scope(live),
       ),
     )
+    this.notChosen(value)
     return { value, type, uses: ctx.uses }
   }
 }

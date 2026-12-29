@@ -122,6 +122,7 @@ export class App {
         env: serving.asks.env,
         lang: isMany(serving.asks.speech) ? SEVERAL : serving.asks.lang,
         speaks: serving.asks.speech !== undefined,
+        preferences: serving.asks.preferences,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],

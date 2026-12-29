@@ -50,7 +50,7 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import { checkedByLibrary, onlyInJavaScript } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
-import type { FetchOptions, I18nOptions } from '#spec'
+import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import {
   compileDuo,
@@ -69,7 +69,7 @@ import {
 } from './duo-hooks.ts'
 import { limitsCode, type ServedLimits } from './duo-limits.ts'
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
-import { ISLAND_SCRIPTS, PageTexts, pageCode } from './duo-pages.ts'
+import { ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
@@ -120,6 +120,8 @@ export interface MainParts {
   readonly tags?: boolean
   /** A query that does not fit the `search` of its route is refused (`routes.invalidSearch`). */
   readonly refusesSearch?: boolean
+  /** The app's reader preferences, in one that has some. */
+  readonly preferences?: PreferencesOptions | undefined
   /** The app's sessions. */
   readonly session?: SessionConfig | undefined
   /** The rate limits that the program counts. */
@@ -437,7 +439,7 @@ use files
 use gate
 ${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body, live })}
 
-${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
+${parts.preferences ? `${preferencesCode(parts.preferences)}\n\n` : ''}${asks ? `${callsCode(parts.calls)}\n\n` : ''}${scripts ? `${scripts}\n\n` : ''}${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${
   i18n
     ? `${languageCode(i18n).replaceAll(ENDPOINT_NEEDS, uses)}
@@ -614,6 +616,7 @@ async function readDuoServer(
         env: parts.env,
         lang: parts.lang,
         speech: parts.speech,
+        preferences: parts.preferences?.declared?.map(({ name }) => name),
         schemas: (file, method) => {
           const route = tried.find((one) => one.file === file)
           const schemas = route && parts.operations[`${method} ${route.pattern}`]

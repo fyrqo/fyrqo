@@ -178,6 +178,7 @@ export function rust(value: Value): string {
     case 'sort':
     case 'request':
     case 'stored':
+    case 'preference':
     case 'refused':
     case 'function':
     case 'apply':

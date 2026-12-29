@@ -3,10 +3,10 @@
  * at build time, with marks for what depends on the request, so a page is the same whichever server answers.
  */
 
-import { type Endpoint, LANGUAGES, tableOf, text } from '#compiler/duoryn'
-import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
+import { type Endpoint, LANGUAGES, listText, PREFERENCES, tableOf, text } from '#compiler/duoryn'
+import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES, LANG } from '#config/defaults'
 import type { HeadData, RouteDef } from '#router'
-import { type App, type IslandUse, renderToString } from '#server'
+import { type App, escapeHtml, type IslandUse, renderToString } from '#server'
 import {
   clientNavigation,
   document,
@@ -15,6 +15,7 @@ import {
   resourceLink,
 } from '#server/document'
 import { htmlLang, translateHead } from '#server/i18n'
+import type { PreferencesOptions } from '#spec'
 import { givenTo, STATE, takenBy } from './duo-hooks.ts'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
@@ -29,6 +30,8 @@ export type Piece =
   | { readonly is: 'preload' }
   /** The links to the page in the other languages. */
   | { readonly is: 'languages' }
+  /** The attributes of `<html>` with what the reader has chosen. */
+  | { readonly is: 'preferences' }
   /** What the `head` of the part at `from` lists: 0 is the outermost layout, and the last one the page. */
   | { readonly is: 'meta' | 'links'; readonly from: number }
 
@@ -92,7 +95,8 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     resolveHead({ head }, Object.create(null), undefined, own)
     return own
   })
-  const { i18n } = app.options ?? {}
+  const { i18n, preferences, lang = LANG } = app.options ?? {}
+  const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
   const own = app.manifest.routeCss?.[pattern]
@@ -101,8 +105,14 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
       languages.map((language, i) => {
         const more =
           i18n && language !== undefined
-            ? { html: ` ${htmlLang(i18n, language)}`, scripts: '', seo: marked('languages') }
-            : undefined
+            ? {
+                html: ` ${htmlLang(i18n, language)}${chosen}`,
+                scripts: '',
+                seo: marked('languages'),
+              }
+            : chosen
+              ? { html: ` lang="${escapeHtml(lang)}"${chosen}`, scripts: '', seo: '' }
+              : undefined
         const head = headOf(said[i] ?? [])
         const html = document(
           app,
@@ -164,7 +174,7 @@ function elementsOf({ manifest }: App, pattern: string, language: string | undef
 }
 
 const PLACES = new RegExp(
-  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages)${MARK}`,
+  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages|preferences)${MARK}`,
   'g',
 )
 
@@ -181,11 +191,21 @@ function piecesOf(html: string): Piece[] {
     if (list === 'meta' || list === 'links') out.push({ is: list, from: Number(from) })
     else if (description) out.push({ is: 'description' })
     else if (preload) out.push({ is: 'preload' })
-    else if (name === 'title' || name === 'languages') out.push({ is: name })
+    else if (name === 'title' || name === 'languages' || name === 'preferences')
+      out.push({ is: name })
     else out.push({ is: 'body' })
   }
   add(html.length)
   return out
+}
+
+/** The constant with the app's reader preferences, for `server.duo`. */
+export function preferencesCode({ cookie, declared = [] }: PreferencesOptions): string {
+  const all = declared.map(
+    ({ name, attribute, values, default: usual }) =>
+      `Preference { name: ${text(name)}, attribute: ${text(attribute)}, values: ${listText(values)}, default: ${text(usual)} }`,
+  )
+  return `private const ${PREFERENCES}: Preferences = Preferences { cookie: ${text(cookie)}, all: [${all.join(', ')}] }`
 }
 
 /** The scripts of the app's islands, for `islands.duo`. */
@@ -326,6 +346,8 @@ export function pageCode(
         return kept(piece.text)
       case 'languages':
         return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame)})`
+      case 'preferences':
+        return `preferenceAttributes(${PREFERENCES})`
       case 'title':
         return `escapeHtml(${lastOf(frame, 'title')})`
       case 'description':

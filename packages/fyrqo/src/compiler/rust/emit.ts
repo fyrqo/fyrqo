@@ -1059,6 +1059,7 @@ export class Emitter {
         const b = scope.get(obj.name)
         if (b?.kind === 'signal' && prop === 'value') return signalValue(b.variable, e)
         if (b?.kind === 'preference' && prop === 'value') {
+          if (this.ctx.typed) return { op: 'preference', name: b.name, at: e.start }
           pageLocale(this, e, obj.name)
           return leaf(`r.preference(${rustStr(b.name)})`)
         }

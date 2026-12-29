@@ -510,6 +510,11 @@ export const DUORYN = {
     (name: string) =>
       `\`${name}\` is no function that this file has itself, and a server in Duoryn compiles only those of a page.`,
   ),
+  preferenceEarly: refusedElsewhere(
+    'a reader preference outside of a component',
+    () =>
+      'Only what a page draws knows what the reader has chosen: read a `preference()` in a component, and give the value to your functions.',
+  ),
   headList: refusedElsewhere(
     '`meta` and `links` of a `head` function that are not written out',
     () =>

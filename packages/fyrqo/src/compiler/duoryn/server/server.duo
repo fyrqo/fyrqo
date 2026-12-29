@@ -830,6 +830,31 @@ fn askedCookie(name: Text) -> Option<Text> uses net {
     return None
 }
 
+/// A reader preference: its name, the attribute of `<html>` with it, and what it may be.
+record Preference { name: Text, attribute: Text, values: List<Text>, default: Text }
+
+/// The app's reader preferences, and the cookie that keeps them.
+record Preferences { cookie: Text, all: List<Preference> }
+
+private fn chosenIn(saved: List<List<Text>>, one: Preference) -> Text {
+    let said = match saved.find(pair => pair[0] == one.name) { Some(pair) { pair[1] } None { one.default } }
+    return if one.values.contains(said) { said } else { one.default }
+}
+
+/// What the reader has chosen, as the cookie of the request says.
+private fn savedPreferences(of: Preferences) -> List<List<Text>> uses net { return queryPairs(askedCookie(of.cookie).getOr("")) }
+
+/// The value of the preference `name`.
+fn preferenceAsked(of: Preferences, name: Text) -> Text uses net {
+    return match of.all.find(one => one.name == name) { Some(one) { chosenIn(savedPreferences(of), one) } None { "" } }
+}
+
+/// The attributes of `<html>` with all of them, each after a space.
+fn preferenceAttributes(of: Preferences) -> Text uses net {
+    let saved = savedPreferences(of)
+    return of.all.map(one => " " + one.attribute + "=\"" + escapeHtml(chosenIn(saved, one)) + "\"").join("")
+}
+
 /// Whether `Authorization` has something of the scheme `name`, which is in small letters.
 fn hasScheme(name: Text) -> Bool uses net {
     let value = headerList("authorization").trim()

@@ -199,8 +199,7 @@ function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
 }
 
 /** What of the app's options the program can't do for a page. */
-function aroundPages({ preferences, trailingSlash }: AppOptions): string | undefined {
-  if (preferences?.declared?.length) return 'the app has preferences of the reader'
+function aroundPages({ trailingSlash }: AppOptions): string | undefined {
   return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
 }
 

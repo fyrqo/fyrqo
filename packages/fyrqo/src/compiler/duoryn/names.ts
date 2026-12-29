@@ -56,3 +56,6 @@ export function tableOf(all: readonly string[]): string {
 
 /** What an endpoint may do, in place of what the functions that it calls need. The generated main writes it. */
 export const ENDPOINT_NEEDS = '@needs@'
+
+/** The name of the constant with the app's reader preferences. */
+export const PREFERENCES = 'PREFERENCES'
