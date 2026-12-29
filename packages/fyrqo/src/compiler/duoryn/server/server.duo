@@ -1154,6 +1154,26 @@ fn thrownAfter(text: Text, given: Given) -> Text {
     return thrownFor(error.reason, givenAfter(given, error.given))
 }
 
+/// Whether a text is what `outcomeOf` gives.
+fn isOutcome(text: Text) -> Bool { return text.startsWith("\u0006") }
+
+/// What the action of a page came to when it ended with the error `text`, as JSON for the JavaScript that draws the page
+/// (`server/acted.ts`): the headers that it has set, and its data or its error.
+fn outcomeOf(text: Text) -> Text {
+    let error = thrownWith(text)
+    var set = emptyList<Text>()
+    for i in 0..error.given.names.len { set.push("[" + toJson(error.given.names[i]) + "," + toJson(latin(error.given.values[i])) + "]") }
+    let head = "\u0006{\"set\":[" + set.join(",") + "]"
+    let rest = if error.reason == "" { "" } else { error.reason.slice(1) }
+    if error.reason.startsWith("\u0006") { return head + (if rest == "" { "}" } else { ",\"form\":" + rest + "}" }) }
+    if error.reason.startsWith("\u0001") {
+        let end = rest.indexOf(" ")
+        return head + ",\"status\":" + rest.slice(0, end) + ",\"error\":" + toJson(rest.slice(end + 1)) + "}"
+    }
+    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else { error.reason }
+    return head + ",\"error\":" + toJson(why) + "}"
+}
+
 private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
 
 /// One whose body Fyrqo has written.

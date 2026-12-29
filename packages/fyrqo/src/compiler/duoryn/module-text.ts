@@ -291,8 +291,9 @@ export class ModuleText {
       return this.around(of).called(of.path(name), known?.fn.at ?? 0).name
     })
     const acts = this.app.acts(unit.path(name))
-    const made = { file: unit.source.file, method, name: own, inputs, acts }
-    if (!layouts) return made
+    const forms = this.app.does(unit.path(name), (deed) => deed === 'forms')
+    const made = { file: unit.source.file, method, name: own, inputs, acts, forms }
+    if (!layouts) return route.action ? { ...made, action: true } : made
     const drawn = files.flatMap((from) => this.app.islands(from.path(name)))
     const islands = drawn.length ? (drawn.includes('load') ? 'load' : 'later') : undefined
     return { ...made, layouts: around, islands }

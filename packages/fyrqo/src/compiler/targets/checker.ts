@@ -22,6 +22,7 @@ import {
   BIG,
   DATE,
   FLAG,
+  FORM,
   fixed,
   join,
   keyedOf,
@@ -199,7 +200,7 @@ class Reader {
     if (has(flags.VoidLike)) return nothing('undefined')
     if (has(flags.Null)) return nothing('null')
     if (has(flags.Never)) return NEVER
-    if (type.isUnionType()) return this.union(await type.getTypes(), way)
+    if (type.isUnionType()) return this.union(await this.withoutFiles(await type.getTypes()), way)
     if (type.isTypeParameter())
       return { is: 'param', name: (await type.getSymbol())?.name ?? 'T', id: type.id }
     if (type.isTupleType()) return this.tuple(type, way)
@@ -216,6 +217,26 @@ class Reader {
     }
     if (type.isObjectType() || type.isIntersectionType()) return this.record(type, way)
     return unclear('a type of TypeScript alone')
+  }
+
+  /** `string | File`, what a form has for a field: a program with types reads only forms without files. */
+  private async withoutFiles(parts: readonly TsType[]): Promise<readonly TsType[]> {
+    if (!parts.some((part) => part.flags & this.flags.StringLike)) return parts
+    const left: TsType[] = []
+    for (const part of parts) if (!(await this.isFile(part))) left.push(part)
+    return left
+  }
+
+  /** Whether each value of the type `from` is one of `to`, files aside. */
+  async fitsIn(from: TsType, to: TsType): Promise<boolean> {
+    for (const part of from.isUnionType() ? await this.withoutFiles(await from.getTypes()) : [from])
+      if (!(await this.checker.isTypeAssignableTo(part, to))) return false
+    return true
+  }
+
+  private async isFile(type: TsType): Promise<boolean> {
+    if (!type.isObjectType() || (await type.getSymbol())?.name !== 'File') return false
+    return (await type.getProperties()).some((p) => p.name === 'lastModified')
   }
 
   /** Whether it is made of lists, texts and numbers alone, so that only the length of a list could be wrong. */
@@ -356,6 +377,7 @@ class Reader {
     if (symbol?.name === 'URL' && properties.some((p) => p.name === 'searchParams')) return ADDRESS
     if (symbol?.name === 'URLSearchParams' && properties.some((p) => p.name === 'getAll'))
       return SEARCH
+    if (symbol?.name === 'FormData' && properties.some((p) => p.name === 'getAll')) return FORM
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER
     if (
@@ -551,9 +573,7 @@ async function answers(
     const { type, from: expression } = said
     const says = await checker.getTypeFromTypeNode(type)
     const has = await checker.getNonNullableType(await checker.getTypeAtLocation(expression))
-    const only = (await checker.isTypeAssignableTo(has, says))
-      ? undefined
-      : await writtenIn(checker, says)
+    const only = (await reader.fitsIn(has, says)) ? undefined : await writtenIn(checker, says)
     if (only?.length !== 0) claimed.set(at, { type: await reader.read(says), only })
     else if (await reader.isPlain(says))
       claimed.set(at, { type: await reader.read(says), only: undefined, long: true })

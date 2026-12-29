@@ -56,7 +56,10 @@ export function typeCode(around: Around, type: Type): string {
     case 'address':
     case 'search':
       return 'Asked'
+    case 'form':
+      return 'List<List<Text>>'
     case 'answer':
+    case 'acted':
     case 'leaving':
       return 'Answer'
     case 'received':

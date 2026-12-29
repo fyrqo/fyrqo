@@ -36,13 +36,10 @@ export function createCookies(
   const read = (): Record<string, string> => {
     if (jar) return jar
     jar = parseCookies(request.headers.get('cookie'))
-    for (const line of set) {
-      if (/;\s*max-age=0\s*(?:;|$)/i.test(line)) delete jar[line.slice(0, line.indexOf('='))]
-      else Object.assign(jar, parseCookies(line.split(';', 1)[0] ?? ''))
-    }
+    for (const line of set) take(jar, line)
     return jar
   }
-  return {
+  const cookies: Cookies = {
     get(name) {
       const value = read()[name]
       if (value !== undefined) found()
@@ -65,4 +62,20 @@ export function createCookies(
       delete read()[name]
     },
   }
+  readers.set(cookies, read)
+  return cookies
+}
+
+/** What the cookies of a request are read from. */
+const readers = new WeakMap<Cookies, () => Record<string, string>>()
+
+/** The `Set-Cookie` value `line` counts among `cookies` from now on, whoever has put it on the answer. */
+export function cookieLine(cookies: Cookies, line: string): void {
+  const jar = readers.get(cookies)?.()
+  if (jar) take(jar, line)
+}
+
+function take(jar: Record<string, string>, line: string): void {
+  if (/;\s*max-age=0\s*(?:;|$)/i.test(line)) delete jar[line.slice(0, line.indexOf('='))]
+  else Object.assign(jar, parseCookies(line.split(';', 1)[0] ?? ''))
 }

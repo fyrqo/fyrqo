@@ -254,7 +254,8 @@ function leave(p: Printer, out: Out): string[] {
 }
 
 /** Whether what the function gives may be an answer: that of an endpoint or a hook. */
-const answers = ({ gives }: Printer): boolean => /^(answer|passed|leaving)$/.test(gives?.is ?? '')
+const answers = ({ gives }: Printer): boolean =>
+  /^(answer|acted|passed|leaving)$/.test(gives?.is ?? '')
 
 /** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
 function redirected(p: Printer, error: Failure, at: number): Value | undefined {

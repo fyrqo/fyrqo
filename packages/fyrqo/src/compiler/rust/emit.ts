@@ -1231,8 +1231,7 @@ export class Emitter {
         this.ctx.typed &&
         (method === 'get' || method === 'has' || method === 'getAll') &&
         key &&
-        !more &&
-        !isForm(obj, scope)
+        !more
       ) {
         const { value } = this.link(callee.object, callee.optional, scope, e)
         return { op: 'entry', way: method, of: value, key: this.value(key, scope), at: e.start }

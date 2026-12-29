@@ -8,22 +8,27 @@ import {
   FLAG,
   listOf,
   maybe,
+  missing,
   NEVER,
   present,
   RECEIVED,
   SEARCH,
   TEXT,
   type Type,
+  typeText,
   ADDRESS as URL,
 } from '../targets/types.ts'
 import { sentPart } from './after.ts'
-import type { Code } from './code.ts'
+import { type Code, unread } from './code.ts'
+import { SHOWN } from './errors.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
+import { own } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
+import { braces } from './steps.ts'
 import { numeric, type Of } from './values.ts'
 
 /** The parameter of a compiled endpoint with its request. */
@@ -61,7 +66,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (isSession(part)) return ofSession(p, part, name, at)
   if (part === 'body') {
     // The code of the route could not read it once more.
-    if (p.gives?.is !== 'answer') return p.refuse(DUORYN.bodyAgain(), at)
+    if (!/^(answer|acted)$/.test(p.gives?.is ?? '')) return p.refuse(DUORYN.bodyAgain(), at)
     return { code: `askedBody(${REQUEST})`, type: RECEIVED }
   }
   if (part === 'url') return { code: REQUEST, type: URL }
@@ -100,6 +105,15 @@ export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code 
   if (way === 'getAll')
     return { code: p.after(on.code, `${FROM.queryAll}(${name})`), type: listOf(TEXT) }
   const found = p.after(on.code, `${FROM.query}(${name})`)
+  if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
+  return { code: found, type: maybe(TEXT, 'null') }
+}
+
+/** The same of a form. */
+export function posted(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
+  const name = textOf(p, key, 'a name that is no text')
+  if (way === 'getAll') return { code: `formTexts(${on.code}, ${name})`, type: listOf(TEXT) }
+  const found = `formText(${on.code}, ${name})`
   if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
   return { code: found, type: maybe(TEXT, 'null') }
 }
@@ -235,6 +249,71 @@ function statusCode(p: Printer, answer: Of<'answer'>): string {
 export function textOf(p: Printer, value: Value | undefined, what: string): string {
   const code = value && p.value(value)
   return code?.type.is === 'text' ? code.code : p.refuse(DUORYN.builtin(what))
+}
+
+/** What JSON does not bring back as it was, of what an action gives its page. */
+function changedByJson(type: Type, seen = new Set<Type>()): string | undefined {
+  if (seen.has(type)) return undefined
+  seen.add(type)
+  const inside = (types: Iterable<Type>): string | undefined => {
+    for (const one of types) {
+      const what = changedByJson(one, seen)
+      if (what) return what
+    }
+    return undefined
+  }
+  switch (type.is) {
+    case 'text':
+    case 'number':
+    case 'flag':
+    case 'json':
+    case 'mixed':
+    case 'nothing':
+      return undefined
+    case 'maybe':
+    case 'table':
+      return inside([type.of])
+    case 'list':
+      return missing(type.of) === 'undefined' ? 'a list with `undefined`' : inside([type.of])
+    case 'record':
+      return inside(type.fields.values())
+    default:
+      return typeText(type)
+  }
+}
+
+/**
+ * The action of a page ends with `value`: an answer, or data for its page. Data leaves as an error (`SHOWN`), as the
+ * main hands the request on with it.
+ */
+export function acted(p: Printer, value: Value | undefined): string[] {
+  const shown = (data: string): string[] => {
+    const all = data ? `${text(SHOWN)} + ${data}` : text(SHOWN)
+    return [`return Err(${p.sent ? `thrownFor(${all}, ${p.sent})` : all})`]
+  }
+  if (!value || value.op === 'undefined') return shown('')
+  if (value.op === 'choice') {
+    const test = p.test(value.test)
+    const [then, otherwise] = [value.then, value.otherwise].map((side) =>
+      braces(p.scoped(() => acted(p, side))),
+    )
+    return [`if ${test} ${then} else ${otherwise}`]
+  }
+  const code = p.shown(value)
+  const { type } = code
+  if (type.is === 'answer' || type.is === 'received') {
+    if (!own(code)) p.around.shares()
+    const answer = p.fit(code, ANSWER)
+    return [`return Ok(${p.sent ? `madeFor(${answer}, ${p.sent})` : answer})`]
+  }
+  if (type.is === 'nothing' && type.empty === 'undefined')
+    return [...unread(code.code), ...shown('')]
+  const what = changedByJson(type)
+  if (what) p.refuse(DUORYN.builtin(`${what} in what an action gives its page`))
+  if (missing(type) !== 'undefined') return shown(json(p, code).code)
+  const [all, one] = [p.fresh('all'), p.fresh('one')]
+  const some = json(p, { ...code, code: one, type: present(type) }).code
+  return [`let ${all} = match ${code.code} { Some(${one}) { ${some} } None { "" } }`, ...shown(all)]
 }
 
 export function answered(p: Printer, value: Of<'answer'>): Code {

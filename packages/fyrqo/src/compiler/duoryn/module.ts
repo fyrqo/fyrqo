@@ -17,7 +17,7 @@ import { mayChange } from './changes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
-import { type DuoFunction, endpointsOf } from './endpoint.ts'
+import { actionOf, type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
@@ -135,6 +135,7 @@ export class App {
         preferences: serving.asks.preferences,
         natives: serving.natives,
         inEnv: serving.inEnv,
+        actions: serving.asks.actions,
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],
@@ -394,8 +395,9 @@ export class App {
   }
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
-  once({ unit, name, layouts, hook, asked = [] }: Wanted): void {
-    const { told } = this.serving?.asks ?? {}
+  once({ unit, name, layouts, hook, action, asked = [] }: Wanted): void {
+    // Who draws the page behind an action gets its error too.
+    const told = !action && this.serving?.asks.told
     this.behind(unit, name, asked)
     if (isLast(hook)) this.last(unit, name, told)
     for (const of of isLast(hook) ? [] : [unit, ...(layouts ?? [])]) {
@@ -516,7 +518,10 @@ export class App {
       const unit = this.unitOf(page)
       const around = layouts.flatMap((layout) => this.unitOf(layout) ?? [])
       const asked = this.hooksOf(this.serving?.asked.get(page.file))
-      if (unit) all.push({ unit, method: 'GET', name: PAGE_PART_NAME, layouts: around, asked })
+      if (!unit) continue
+      all.push({ unit, method: 'GET', name: PAGE_PART_NAME, layouts: around, asked })
+      const action = this.serving?.asks.actions && actionOf(page.scan)
+      if (action) all.push({ unit, method: 'POST', name: action.name, action: true, asked })
     }
     const errorsOf = (wanted: readonly Wanted[]): PortableError[] => [
       ...new Set(
@@ -533,6 +538,7 @@ export class App {
     this.inTurn(hooks)
     for (const one of all) this.inTurn([...hooks, ...(one.asked ?? [])], one)
     let wanted = all
+    const actions = new Set(all.flatMap(({ unit, action }) => (action ? [unit] : [])))
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
       const [first] = wanted
@@ -548,9 +554,12 @@ export class App {
         // A file goes as a whole: its endpoints may share what it holds.
         const files = new Set(errors.map(({ file }) => file))
         wanted = wanted.filter(
-          ({ unit, layouts = [], asked = [] }) =>
-            ![unit, ...layouts].some(({ source }) => files.has(source.file)) &&
-            !asked.some((hook) => hook.unit.stays.has(hook.name)),
+          ({ unit, name, layouts = [], asked = [] }) =>
+            !asked.some((hook) => hook.unit.stays.has(hook.name)) &&
+            // The page of an action may be drawn elsewhere.
+            (actions.has(unit)
+              ? ![unit, ...layouts].some((of) => of.stays.has(name))
+              : ![unit, ...layouts].some(({ source }) => files.has(source.file))),
         )
         known = -1
       } else known = errors.length

@@ -3,6 +3,7 @@
 
 pub const ACCEPT_LOG_MS: u64 = 60_000;
 pub const ACCEPT_RETRY_MS: u64 = 100;
+pub const ACTED_HEADER: &str = "x-fyrqo-acted";
 pub const ALT_SVC_MAX_AGE: u64 = 86_400;
 pub const API_DOCS_CODE_SAMPLES: &[&str] = &["curl", "fetch", "client"];
 pub const API_DOCS_ENABLED: bool = false;

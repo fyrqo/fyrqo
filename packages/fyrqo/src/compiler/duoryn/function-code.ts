@@ -122,7 +122,7 @@ export function functionOnce(
     lines.push(...statements(p, does.steps))
     // The type of what a component shows does not tell that it may be nothing.
     const mayEnd =
-      missing(gives) === 'undefined' || /^(never|passed|leaving|markup)$/.test(gives.is)
+      missing(gives) === 'undefined' || /^(never|acted|passed|leaving|markup)$/.test(gives.is)
     if (!ends(does.steps))
       lines.push(
         mayEnd

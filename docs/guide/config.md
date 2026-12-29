@@ -985,6 +985,7 @@ These can't be changed, and this is why.
 | `DUORYN_LIMIT_WAYS` | `8` | How many places a count may take. It decides how evenly they fill up. |
 | `DUORYN_LIMIT_MOST` | `4194304` | How far a count goes: past any limit that an app would set. |
 | `COUNTED_HEADER` | `"x-fyrqo-counted"` | As `PEER_HEADER`. |
+| `ACTED_HEADER` | `"x-fyrqo-acted"` | As `PEER_HEADER`. |
 | `DUORYN_SHARES` | `512` | As `DUORYN_SHARED`: the fewest that Duoryn shares. |
 | `DUORYN_QUICK` | `1000` | Far more than a short answer takes, and so little that thousands of them fit into a second of each processor. |
 | `DUORYN_NAP` | `250` | How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter. |

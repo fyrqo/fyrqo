@@ -170,3 +170,5 @@ export const DUORYN_COUNTS_INTERVAL = 1000
 export const DUORYN_LOG = 'FYRQO_FRONT_LOG'
 /** What the server in front has counted for the rate limits of a request. No visitor can send it, as `PEER_HEADER`. */
 export const COUNTED_HEADER = 'x-fyrqo-counted'
+/** The body is what the action of the page came to, which the server in front has run. No visitor can send it, as `PEER_HEADER`. */
+export const ACTED_HEADER = 'x-fyrqo-acted'

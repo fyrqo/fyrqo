@@ -19,6 +19,8 @@ export interface Wanted {
   readonly unit: Unit
   readonly method: string
   readonly name: string
+  /** It is the action of a page. */
+  readonly action?: boolean
   /** Of a page: its layouts, the outermost first. */
   readonly layouts?: readonly Unit[]
   /** It is a hook, which runs before or after all endpoints and pages. */

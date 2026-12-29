@@ -69,11 +69,19 @@ import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
 import { type Notes, notesCode, notesShared } from './duo-notes.ts'
+import { callsOf, DRAWN, innerOf, runnersOf, whether, whetherOf } from './duo-own.ts'
 import { hasImages, ISLAND_SCRIPTS, PageTexts, pageCode, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
 import type { ServedIslands, ServedRoute, SessionConfig } from './duo-routes.ts'
 import { rulesCode } from './duo-rules.ts'
-import { REFUSED_SEARCH, responseCheck, runner, searchCode, searchRefused } from './duo-runner.ts'
+import {
+  actionCode,
+  REFUSED_SEARCH,
+  responseCheck,
+  runner,
+  searchCode,
+  searchRefused,
+} from './duo-runner.ts'
 import { filesCode, type Packs } from './duo-serving.ts'
 import { helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
@@ -162,135 +170,9 @@ export interface Behind {
   readonly start: string
 }
 
-/** For each route, the methods that this program answers and the function for each. */
-type OwnRoutes = readonly (readonly {
-  method: string
-  name: string
-  page?: boolean
-  /** Of a page: no other part of it has a loader that has its say before a redirect. */
-  alone?: boolean
-  /** Of an endpoint: it does more than answer. */
-  acts?: boolean | undefined
-  /** Hooks of its own `route()` stand around it. */
-  inner?: boolean
-}[])[]
-
-/** The functions of the hooks of an endpoint's own `route()`. */
-const innerOf = ({ own }: ServerText['endpoints'][number]): string[] =>
-  own ? [...own.before, ...own.after].map(({ name }) => name) : []
-
-const asks = (method: string): string => (method === 'GET' ? '"GET", "HEAD"' : text(method))
-
-/** A function that tells whether a method of a route is one of those with `is`. */
-function whetherOf(
-  name: string,
-  own: OwnRoutes,
-  is: (one: OwnRoutes[number][number]) => unknown,
-): string {
-  const known = own
-    .map((all, i) => ({ i, methods: all.filter(is).map((e) => asks(e.method)) }))
-    .filter(({ methods }) => methods.length)
-    .map(({ i, methods }) => `${i} { [${methods.join(', ')}].contains(method) }`)
-    .join(' ')
-  return `private fn ${name}(route: Int, method: Text) -> Bool { return match route { ${known} else { false } } }`
-}
-
-/** A function that tells whether a route is one of those with `is`. */
-function whether(
-  name: string,
-  own: OwnRoutes,
-  is: (one: OwnRoutes[number][number]) => unknown,
-): string {
-  const some = own.flatMap((all, i) => (all.some(is) ? [i] : []))
-  const known = some.map((i) => `${i} { true }`).join(' ')
-  return `private fn ${name}(route: Int) -> Bool { return match route { ${known} else { false } } }`
-}
-
-function callsOf(own: OwnRoutes, hooks: boolean): string {
-  const given = hooks ? `asked, ${STATE}, request` : 'asked, request'
-  return own
-    .flatMap((all, i) => {
-      const calls = all.map((e) => {
-        const answer = `${e.name}(${given})?`
-        // A page begins with the headers of the hooks, and those of a method put them on themselves.
-        const made = hooks && !e.inner && !e.page ? `madeFor(${answer}, ${STATE}.given)` : answer
-        return `${asks(e.method)} { return Ok(Some(${made})) }`
-      })
-      const other = 'else { return Ok(None<Answer>()) }'
-      return calls.length
-        ? [`        ${i} { match request.method { ${calls.join(' ')} ${other} } }`]
-        : []
-    })
-    .join('\n')
-}
-
 /** `server.fetch` for `calls.duo`. */
 const callsCode = ({ timeoutMs, responseBytes, redirects, allow }: FetchOptions = {}): string =>
   `private const ${CALLS}: Calls = Calls { timeout: ${timeoutMs ?? FETCH_TIMEOUT}, most: ${responseBytes ?? FETCH_RESPONSE_BYTES}, hops: ${redirects ?? FETCH_REDIRECTS}, any: ${!allow}, allow: ${listText((allow ?? []).map((host) => host.toLowerCase()))}, agent: ${text(FETCH_USER_AGENT)} }`
-
-/** The functions that answer the routes `sorted`, and which of them answers what. */
-function runnersOf(
-  sorted: readonly string[],
-  endpoints: ServerText['endpoints'],
-  parts: Pick<MainParts, 'routes' | 'timeout'> & {
-    uses: string
-    lasts: (name: string) => boolean
-    hooks: boolean
-    images: boolean
-  },
-  {
-    operations,
-    roots,
-    sure,
-  }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
-): { own: OwnRoutes; runners: string[] } {
-  const { routes, timeout, uses, lasts, hooks, images } = parts
-  const runners: string[] = []
-  const texts = new PageTexts()
-  const own = sorted.map((pattern, i) => {
-    const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
-    if (page) {
-      const made = endpoints.find((e) => e.file === file)
-      if (!made) return []
-      const name = `page_${i}`
-      const all = [...(made.layouts ?? []), made.name]
-      const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
-      runners.push(
-        pageCode(name, all, page.frame, {
-          cache: rules?.get('GET')?.cache ?? CACHE_PAGE,
-          uses,
-          limit,
-          search: searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, made.inputs),
-          islands: made.islands,
-          hooks,
-          texts,
-          images,
-        }),
-      )
-      const loaders = page.parts.filter(({ loader }) => loader)
-      return [{ method: 'GET', name, page: true, alone: loaders.length < 2 }]
-    }
-    return endpoints
-      .filter((e) => e.file === file)
-      .map((endpoint) => {
-        const { method } = endpoint
-        const schemas = operations[`${method} ${pattern}`]
-        const name = `run_${i}_${method}`
-        const made = `made_${i}_${method}`
-        const all = isRecord(schemas) ? schemas : {}
-        const cache = rules?.get(method)?.cache
-        const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
-        const search = searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, endpoint.inputs)
-        const more = { timeout, lasts: lasting, hooks, cache, search }
-        const operation = `${method} ${pattern}`
-        const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })
-        runners.push(runner(check ? made : name, endpoint, all, roots, sure, uses, more))
-        if (check) runners.push(check)
-        return { method, name, acts: endpoint.acts, inner: endpoint.own !== undefined }
-      })
-  })
-  return { own, runners: [...texts.code(), ...runners] }
-}
 
 /** What the program may do: its own effects and those of the app's `.duo` files. Calls to other servers and new ids need `random`. */
 const effectsOf = (needs: readonly string[], random: boolean): string => {
@@ -449,6 +331,55 @@ private const FOLDERS: List<Text> = ${listText(sorted.map(folderOf))}
 private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})`
 }
 
+/** The function that answers a request for a route of the program. */
+function routedCode(
+  parts: MainParts,
+  {
+    uses,
+    seen,
+    site,
+    handled,
+    searched,
+    acts,
+  }: {
+    uses: string
+    /** What the program has counted for the request, for the server behind it. */
+    seen: string
+    /** Some code asks for the host of the request. */
+    site: boolean
+    /** `handle` of the app is around all routes. */
+    handled: boolean
+    /** Some route refuses a query that does not fit its `search`. */
+    searched: boolean
+    /** Some page has an action. */
+    acts: boolean
+  },
+): string {
+  const { limits, i18n, notes, paged } = parts
+  /** What the route answers is in the language of the request, unless `handle` around it has seen to that. */
+  const spoken = (answer: string): string => (i18n && !handled ? inLanguage(answer) : answer)
+  const sent = (answer: string): string => {
+    const own = `own(route, request, ${answer})`
+    return limits ? `limited(${own}, counts)` : own
+  }
+  return `/// The answer of this program to a request for one of its routes.
+private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
+${notes ? '    takesRoute(route)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
+${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
+    if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
+    if !slow && !hasTurn(false) { return full() }
+    let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
+    let since = if TARGET > 0 { awakeBefore(route) } else { emptyList<Int>() }
+    beginsOnce()
+    let made = called(route, asked, request)
+    if TARGET > 0 { hasTaken(route, slow, begun, since) }
+    match made {
+        Ok(one) { match one { Some(response) { return ${sent(spoken('response'))} } None { return inTurn(request, ${seen}) } } }
+        Err(reason) { match failed(route, reason) { Some(answer) { return ${sent(i18n ? inLanguage('answer') : 'answer')} } None { return ${acts ? `drawnFor(request, ${seen}, reason)` : `beside(request, ${seen})`} } } }
+    }
+}`
+}
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
@@ -465,12 +396,6 @@ export function serverMain(
   const uses = effectsOf(duo.needs, random)
   const lasts = lastingIn(code)
   const images = hasImages(code)
-  /** What the route answers is in the language of the request, unless `handle` around it has seen to that. */
-  const spoken = (answer: string): string => (i18n && !hooks.handle ? inLanguage(answer) : answer)
-  const sent = (answer: string): string => {
-    const own = `own(route, request, ${answer})`
-    return limits ? `limited(${own}, counts)` : own
-  }
   const elements = routes.some(({ page }) => page?.frame.elements.length)
   const live = elements || endpoints.some(({ islands }) => islands)
   const scripts =
@@ -493,6 +418,7 @@ export function serverMain(
     { ...parts, uses, lasts, hooks: hooks.locals, images },
     checks,
   )
+  const acts = own.some((all) => all.some(({ action }) => action))
   return `// Generated by fyrqo. Do not edit.
 use http
 use web
@@ -517,6 +443,7 @@ ${REFUSED}
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
 ${whetherOf('isMine', own, () => true)}
+${whetherOf('takesForm', own, ({ forms }) => forms)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
 ${lastOf(hooks, around).some((hook) => hook.throws) || [...around.values()].some((one) => one.after.length) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
@@ -536,25 +463,13 @@ ${trust ? trustCode(trust) : ''}${limits ? limitsCode(limits, sorted) + LIMITED 
 
 ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ? `${searched}\n\n` : ''}${helpers(parts, uses)}
 
-/// The answer of this program to a request for one of its routes.
-private fn routed(route: Int, ${parts.session ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${notes ? '    takesRoute(route)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || isElsewhere(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method)${wants.site || (paged && (i18n ? !i18n.site : parts.slashes === 'ignore')) ? ' || !isSite(askedHost())' : ''} || request.body.len > mostOf(route, request.method) { return inTurn(request, ${seen}) }
-${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
-    if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
-    if !slow && !hasTurn(false) { return full() }
-    let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
-    let since = if TARGET > 0 { awakeBefore(route) } else { emptyList<Int>() }
-    beginsOnce()
-    let made = called(route, asked, request)
-    if TARGET > 0 { hasTaken(route, slow, begun, since) }
-    match made {
-        Ok(one) { match one { Some(response) { return ${sent(spoken('response'))} } None { return inTurn(request, ${seen}) } } }
-        Err(reason) { match failed(route, reason) { Some(answer) { return ${sent(i18n ? inLanguage('answer') : 'answer')} } None { return beside(request, ${seen}) } } }
-    }
-}
+${routedCode(parts, { uses, seen, site: wants.site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts })}
 
-/// Whether only the JavaScript may look at what was sent.
-private fn isElsewhere(request: Request) -> Bool uses net { return isForm(request.method) && (request.body.len > 0 || mayCross()) }
+${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
+private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }
+
+/// Whether it brings a form, or what may be one, to an endpoint that reads none itself.
+private fn isOtherForm(route: Int, request: Request) -> Bool uses net { return request.body.len > 0 && isForm(request.method) && !takesForm(route, request.method) }
 
 ${notes ? `${notesCode(notes, uses)}\n\nprivate fn answered` : 'fn answer'}(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
@@ -563,7 +478,7 @@ ${notes ? `${notesCode(notes, uses)}\n\nprivate fn answered` : 'fn answer'}(requ
 ${parts.profiled ? `    if ${TIMED} != "" && sameSecret(requestHeader("authorization").asBytes(), ("Bearer " + ${TIMED}).asBytes()) { return inTurn(request, "") }\n` : ''}${notes?.counts ? '    if COUNTED.tryGet(2).getOr("") == sent { tellCounts(COUNTS_FILE, BOUNDS, PATTERNS, 1) }\n' : ''}    // Health checks and their like never wait, and only the server beside knows their answers.
     if OPEN.contains(sent) { return beside(request, "") }
 ${files ? filesCode(parts.packs, i18n, parts.slashes) : ''}${parts.begins ? '    if !hasBegun(BEGINS) { return beside(request, "") }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
-    if ALL_BEHIND${limits ? '' : ' || isElsewhere(request)'} { return inTurn(request, "") }
+    if ALL_BEHIND${limits ? '' : ' || mayBeCross(request)'} { return inTurn(request, "") }
 ${routeCode(parts)}}
 
 ${start(workers, bodyLimit, behind, uses, sharedIn(parts, given, scripts), parts)}
@@ -680,6 +595,8 @@ async function readDuoServer(
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
         gives: parts.gives,
+        // Rust draws the pages of its app itself.
+        actions: parts.gives,
         session: parts.session !== undefined,
         env: parts.env,
         lang: parts.lang,
@@ -700,6 +617,8 @@ async function readDuoServer(
     : NO_SERVER
   const { stays, around, closed } = compiled
   const waits = waitingIn(compiled.code)
+  /** Why the rules of a page leave its forms to the JavaScript. */
+  const closedTo = (of: string) => tried.find(({ file }) => file === of)?.action
   /** The files whose time to answer can be over, by the route. */
   const timed = new Map(
     tried
@@ -713,7 +632,9 @@ async function readDuoServer(
       )
       .map(({ file, pattern }) => [file, pattern]),
   )
-  const endpoints = compiled.endpoints.filter(({ file }) => !timed.has(file))
+  const endpoints = compiled.endpoints.filter(
+    ({ file, action }) => !timed.has(file) && !(action && closedTo(file)),
+  )
   const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
   const [first] = around ?? []
   const says: DuoReading = {
@@ -740,9 +661,14 @@ async function readDuoServer(
         // The first reason of a file that has no other: one is enough to know where to look.
         const files = page ? page.parts.map((part) => part.file) : [of]
         const error = stays.find((e) => files.includes(e.file)) ?? closed?.get(of)
-        if (!error) return []
+        if (!error) {
+          const rule = closedTo(of)
+          return rule ? [{ pattern: `POST ${pattern}`, why: rule }] : []
+        }
         const where = error.file === of ? '' : `${relative(root, error.file)}, `
-        return [{ pattern, why: `${where}line ${error.line}: ${error.reason}` }]
+        // A page is drawn by the program also when its action is not.
+        const own = page && endpoints.some((e) => e.file === of && !e.action) ? 'POST ' : ''
+        return [{ pattern: own + pattern, why: `${where}line ${error.line}: ${error.reason}` }]
       }),
     ],
   }

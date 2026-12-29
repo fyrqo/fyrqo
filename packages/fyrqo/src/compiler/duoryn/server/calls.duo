@@ -231,6 +231,50 @@ fn askedBody(asked: Asked) -> Received {
     return Received { status: 200, headers: emptyList<Text>(), body: if asked.method == "GET" { bytes(0) } else { asked.body } }
 }
 
+/// `await request.formData()`: the names and values of a form without files. All others are for the JavaScript, as are those
+/// that no browser writes.
+fn formOf(sent: Received) -> Result<List<List<Text>>> uses net {
+    let kind = requestHeader("content-type")
+    let type = kind.split(";")[0].trim().asciiLower()
+    let body = match tryText(sent.body) { Ok(text) { text } Err(_wrong) { return Err(BY_JS) } }
+    // A mark of the order of bytes is read by some servers and left out by others.
+    if sent.body.len >= 3 && sent.body[0] == 239 && sent.body[1] == 187 && sent.body[2] == 191 { return Err(BY_JS) }
+    if type == "application/x-www-form-urlencoded" { return Ok(queryPairs(body)) }
+    if type != "multipart/form-data" { return Err(BY_JS) }
+    let at = kind.indexOf("boundary=")
+    let mark = if at < kind.len { kind.slice(at + 9) } else { "" }
+    if mark == "" { return Err(BY_JS) }
+    for c in mark.asBytes() { if !isWordMark(c) { return Err(BY_JS) } }
+    let parts = ("\r\n" + body).split("\r\n--" + mark)
+    let last = parts[parts.len - 1]
+    if parts[0] != "" || parts.len < 2 || (last != "--" && last != "--\r\n") { return Err(BY_JS) }
+    var out = emptyList<List<Text>>()
+    let head = "\r\ncontent-disposition: form-data; name=\""
+    for part in parts.slice(1, parts.len - 1) {
+        let end = part.indexOf("\r\n\r\n")
+        if end < head.len || end == part.len || part.slice(0, head.len).asciiLower() != head { return Err(BY_JS) }
+        let rest = part.slice(head.len, end)
+        let name = rest.slice(0, rest.indexOf("\""))
+        // Not a name alone: a file, or another header.
+        if rest != name + "\"" || name.contains("%") || name.contains("\\") || name.contains("\r") { return Err(BY_JS) }
+        let value = part.slice(end + 4)
+        if value.startsWith("\ufeff") { return Err(BY_JS) }
+        out.push([name, value])
+    }
+    return Ok(out)
+}
+
+/// A letter, a digit, or `-` and `_`: what browsers make the boundary of a form of.
+private fn isWordMark(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95 }
+
+/// `form.get(name)`
+fn formText(form: List<List<Text>>, name: Text) -> Option<Text> {
+    match form.find(pair => pair[0] == name) { Some(pair) { return Some(pair[1]) } None { return None } }
+}
+
+/// `form.getAll(name)`
+fn formTexts(form: List<List<Text>>, name: Text) -> List<Text> { return form.filter(pair => pair[0] == name).map(pair => pair[1]) }
+
 /// `await answer.text()`
 fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.body)) }
 

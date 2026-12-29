@@ -505,7 +505,7 @@ export interface Spoken {
 export interface Received {
   op: 'received'
   of: Value
-  part: 'ok' | 'status' | 'header' | 'text' | 'json'
+  part: 'ok' | 'status' | 'header' | 'text' | 'json' | 'form'
   name: string
   at: number
 }

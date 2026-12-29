@@ -79,11 +79,14 @@ private fn full() -> Response uses env, net {
 
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
-private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
+private fn beside(request: Request, counted: Text) -> Response uses ${uses} { return passedBeside(request, counted, false) }
+
+/// The same. With acted, the body is what the action of the page came to.
+private fn passedBeside(request: Request, counted: Text, acted: Bool) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
-${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
 ${notes?.counts ? '            if COUNTED[0] != "" { countRunning(1) }\n' : ''}            if isFull(reason) { return full() }

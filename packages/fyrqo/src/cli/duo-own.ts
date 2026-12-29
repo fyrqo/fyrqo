@@ -1,0 +1,167 @@
+/** The functions of a server in Duoryn that answer the routes themselves, and which of them answers what. */
+import { ENDPOINT_NEEDS, SEARCH_OF, type ServerText, text } from '#compiler/duoryn'
+import { CACHE_PAGE } from '#config/defaults'
+import { isRecord } from '#config/guards'
+import { STATE } from './duo-hooks.ts'
+import { PageTexts, pageCode } from './duo-pages.ts'
+import { actionCode, responseCheck, runner, searchCode } from './duo-runner.ts'
+import type { MainParts } from './duo-server.ts'
+import type { SureChecks } from './validator-duoryn-sure.ts'
+
+type Json = Record<string, unknown>
+
+/** For each route, the methods that this program answers and the function for each. */
+export type OwnRoutes = readonly (readonly {
+  method: string
+  name: string
+  page?: boolean
+  /** Of a page: no other part of it has a loader that has its say before a redirect. */
+  alone?: boolean
+  /** Of an endpoint: it does more than answer. */
+  acts?: boolean | undefined
+  /** It reads the form that was sent. */
+  forms?: boolean | undefined
+  /** It is the action of a page. */
+  action?: boolean | undefined
+  /** Hooks of its own `route()` stand around it. */
+  inner?: boolean
+}[])[]
+
+/** The functions of the hooks of an endpoint's own `route()`. */
+export const innerOf = ({ own }: ServerText['endpoints'][number]): string[] =>
+  own ? [...own.before, ...own.after].map(({ name }) => name) : []
+
+const asks = (method: string): string => (method === 'GET' ? '"GET", "HEAD"' : text(method))
+
+/** A function that tells whether a method of a route is one of those with `is`. */
+export function whetherOf(
+  name: string,
+  own: OwnRoutes,
+  is: (one: OwnRoutes[number][number]) => unknown,
+): string {
+  const known = own
+    .map((all, i) => ({ i, methods: all.filter(is).map((e) => asks(e.method)) }))
+    .filter(({ methods }) => methods.length)
+    .map(({ i, methods }) => `${i} { [${methods.join(', ')}].contains(method) }`)
+    .join(' ')
+  return `private fn ${name}(route: Int, method: Text) -> Bool { return match route { ${known} else { false } } }`
+}
+
+/** A function that tells whether a route is one of those with `is`. */
+export function whether(
+  name: string,
+  own: OwnRoutes,
+  is: (one: OwnRoutes[number][number]) => unknown,
+): string {
+  const some = own.flatMap((all, i) => (all.some(is) ? [i] : []))
+  const known = some.map((i) => `${i} { true }`).join(' ')
+  return `private fn ${name}(route: Int) -> Bool { return match route { ${known} else { false } } }`
+}
+
+export function callsOf(own: OwnRoutes, hooks: boolean): string {
+  const given = hooks ? `asked, ${STATE}, request` : 'asked, request'
+  return own
+    .flatMap((all, i) => {
+      const calls = all.map((e) => {
+        const answer = `${e.name}(${given})?`
+        // A page begins with the headers of the hooks, and those of a method put them on themselves.
+        const made = hooks && !e.inner && !e.page ? `madeFor(${answer}, ${STATE}.given)` : answer
+        return `${asks(e.method)} { return Ok(Some(${made})) }`
+      })
+      const other = 'else { return Ok(None<Answer>()) }'
+      return calls.length
+        ? [`        ${i} { match request.method { ${calls.join(' ')} ${other} } }`]
+        : []
+    })
+    .join('\n')
+}
+
+/** The functions that answer the routes `sorted`, and which of them answers what. */
+export function runnersOf(
+  sorted: readonly string[],
+  endpoints: ServerText['endpoints'],
+  parts: Pick<MainParts, 'routes' | 'timeout'> & {
+    uses: string
+    lasts: (name: string) => boolean
+    hooks: boolean
+    images: boolean
+  },
+  {
+    operations,
+    roots,
+    sure,
+  }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
+): { own: OwnRoutes; runners: string[] } {
+  const { routes, timeout, uses, lasts, hooks, images } = parts
+  const runners: string[] = []
+  const texts = new PageTexts()
+  const own = sorted.map((pattern, i) => {
+    const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
+    if (page) {
+      const made = endpoints.find((e) => e.file === file && !e.action)
+      if (!made) return []
+      const name = `page_${i}`
+      const all = [...(made.layouts ?? []), made.name]
+      const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
+      runners.push(
+        pageCode(name, all, page.frame, {
+          cache: rules?.get('GET')?.cache ?? CACHE_PAGE,
+          uses,
+          limit,
+          search: searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, made.inputs),
+          islands: made.islands,
+          hooks,
+          texts,
+          images,
+        }),
+      )
+      const loaders = page.parts.filter(({ loader }) => loader)
+      const drawn = { method: 'GET', name, page: true, alone: loaders.length < 2 }
+      const action = endpoints.find((e) => e.file === file && e.action)
+      if (!action) return [drawn]
+      const [own, inner] = [`run_${i}_POST`, `made_${i}_POST`]
+      const schemas = operations[`${SEARCH_OF} ${pattern}`]
+      runners.push(
+        runner(inner, action, {}, roots, sure, uses, {
+          timeout,
+          lasts: lasts(action.name),
+          hooks,
+          cache: undefined,
+          search: searchCode(schemas, roots, action.inputs),
+        }),
+        actionCode(own, inner, uses, hooks),
+      )
+      return [drawn, { method: 'POST', name: own, acts: true, forms: true, action: true }]
+    }
+    return endpoints
+      .filter((e) => e.file === file)
+      .map((endpoint) => {
+        const { method } = endpoint
+        const schemas = operations[`${method} ${pattern}`]
+        const name = `run_${i}_${method}`
+        const made = `made_${i}_${method}`
+        const all = isRecord(schemas) ? schemas : {}
+        const cache = rules?.get(method)?.cache
+        const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
+        const search = searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, endpoint.inputs)
+        const more = { timeout, lasts: lasting, hooks, cache, search }
+        const operation = `${method} ${pattern}`
+        const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })
+        runners.push(runner(check ? made : name, endpoint, all, roots, sure, uses, more))
+        if (check) runners.push(check)
+        const { acts, forms, own } = endpoint
+        return { method, name, acts, forms, inner: own !== undefined }
+      })
+  })
+  return { own, runners: [...texts.code(), ...runners] }
+}
+
+/** Lets the JavaScript draw the page behind an action that has done its work: that brings the outcome in place of the form. */
+export const DRAWN = `/// Lets the JavaScript answer, with what an action came to when that must not run again.
+private fn drawnFor(request: Request, counted: Text, reason: Text) -> Response uses ${ENDPOINT_NEEDS} {
+    let why = thrownWith(reason).reason
+    if !isOutcome(why) { return beside(request, counted) }
+    var drawn = request
+    drawn.body = why.slice(1).asBytes()
+    return passedBeside(drawn, counted, true)
+}`

@@ -111,6 +111,25 @@ export function responseCheck(
 }
 
 /**
+ * The function `name`, which runs the action of a page through `made`. What is no answer is for the JavaScript, which
+ * draws the page: it runs the action again, unless that has done what must not be done twice.
+ */
+export const actionCode = (
+  name: string,
+  made: string,
+  uses: string,
+  hooks: boolean,
+): string => `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {
+    match ${made}(asked, ${hooks ? `${STATE}, ` : ''}request) {
+        Ok(answer) { return Ok(answer) }
+        Err(reason) {
+            match ledAway(reason) { Some(answer) { return Ok(answer) } None { } }
+            return Err(if hasDone() { outcomeOf(reason) } else { ${text(HALF)} })
+        }
+    }
+}`
+
+/**
  * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `lasts`: whether the
  * endpoint can take long. A timer costs about as much as a third of a short request, so a short body of a simple schema
  * has none. Other schemas, such as those with a choice between several, keep it.

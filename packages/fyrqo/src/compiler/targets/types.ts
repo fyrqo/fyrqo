@@ -12,6 +12,8 @@ export type Type =
   | { readonly is: 'date' }
   /** The address of the request, a `URL`, and its `searchParams`. A program with types has no others. */
   | { readonly is: 'address' | 'search' }
+  /** The fields of a form that was sent, a `FormData`. One with files is the JavaScript's. */
+  | { readonly is: 'form' }
   /** Never anything but missing. */
   | { readonly is: 'nothing'; readonly empty: Empty }
   | ListType
@@ -22,6 +24,8 @@ export type Type =
   | KeyedType
   /** What an endpoint answers. */
   | { readonly is: 'answer' }
+  /** What the action of a page gives: an answer, or data for its page. */
+  | { readonly is: 'acted' }
   /** What a page or a layout adds to a page. */
   | { readonly is: 'part' }
   /** What a hook gives: an answer, or what those after it get. */
@@ -109,7 +113,9 @@ export const BIG: Type = { is: 'big' }
 export const DATE: Type = { is: 'date' }
 export const ADDRESS: Type = { is: 'address' }
 export const SEARCH: Type = { is: 'search' }
+export const FORM: Type = { is: 'form' }
 export const ANSWER: Type = { is: 'answer' }
+export const ACTED: Type = { is: 'acted' }
 export const PART: Type = { is: 'part' }
 export const PASSED: Type = { is: 'passed' }
 export const LEAVING: Type = { is: 'leaving' }
@@ -387,6 +393,8 @@ export function typeText(type: Type): string {
       return 'URL'
     case 'search':
       return 'URLSearchParams'
+    case 'form':
+      return 'FormData'
     case 'mixed':
       return type.kinds.map((is) => typeText({ is })).join(' | ')
     case 'nothing':
@@ -409,6 +417,7 @@ export function typeText(type: Type): string {
     case 'json':
       return '`any`'
     case 'answer':
+    case 'acted':
     case 'received':
       return 'Response'
     case 'function':

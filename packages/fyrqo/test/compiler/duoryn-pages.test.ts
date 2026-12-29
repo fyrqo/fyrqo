@@ -247,3 +247,59 @@ test('a page that is an island stands in one, with what every page is given', as
   expect(unnamed?.code).toContain('data-s=\\"load\\" data-u=\\"1\\"')
   expect(less?.code).toContain('\\"more\\":')
 })
+
+test('the action of a page ends with an answer, or with data for whoever draws the page', async () => {
+  const of = async (action: string, asks: Asks = { actions: true }) => {
+    const file = join(root, 'src/routes/login/+page.tsx')
+    const text = `${TYPES}import { error, redirect } from 'fyrqo/server'\nimport { route, s } from 'fyrqo/openapi'
+${action}\nexport default function Page() { return <b>in</b> }`
+    const all = {
+      files: new Map([[file, { kind: 'page' as const, loader: false, head: false, text }]]),
+      routes: [{ page: file, layouts: [] }],
+      urls: () => '',
+    }
+    const made = await duorynServer(root, new Map(), async () => [], all, {
+      speech: oneLanguage,
+      ...asks,
+    })
+    const one = made.endpoints.find((e) => e.action)
+    const code = made.code.split('\n\n').find((part) => part.includes(`fn ${one?.name}(`)) ?? ''
+    // The page is the program's in any case.
+    expect(made.endpoints.some((e) => !e.action)).toBe(true)
+    return { code, method: one?.method, why: made.stays[0]?.reason }
+  }
+  const action = (body: string): string =>
+    `export const action = async ({ request, params }: RequestContext) => {\n${body}\n}`
+  const form = "const form = await request.formData()\nconst name = form.get('name')"
+
+  const both = await of(
+    action(`${form}\nif (name === 'a') return redirect('/in')\nreturn { name: String(name) }`),
+  )
+  expect(both).toMatchObject({ method: 'POST', why: undefined })
+  expect(both.code).toContain('return Ok((redirected(')
+  expect(both.code).toContain(String.raw`return Err("\u0006" + `)
+  const sides = await of(
+    action(
+      `${form}\nreturn name === 'a' ? redirect('/in') : name === 'b' ? error(403, 'no') : undefined`,
+    ),
+  )
+  expect(sides.why).toBeUndefined()
+
+  // JSON would bring something else to the page.
+  const refused: Record<string, string> = {
+    Date: 'return { at: new Date(0) }',
+    'a list with `undefined`':
+      "return { all: [params.id, 'a'].map((one) => (one === 'a' ? undefined : one)) }",
+  }
+  for (const [what, body] of Object.entries(refused))
+    expect((await of(action(body))).why).toContain(`${what} in what an action gives its page`)
+  const checked =
+    'export const action = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) => ({ hello: body.name }))'
+  expect((await of(checked)).why).toContain('route(…)')
+  // A server that draws the pages itself runs their actions.
+  expect(await of(action('return { a: 1 }'), {})).toEqual({
+    code: '',
+    method: undefined,
+    why: undefined,
+  })
+}, 60_000)

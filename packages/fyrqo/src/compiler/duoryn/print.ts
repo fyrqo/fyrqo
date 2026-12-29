@@ -49,6 +49,7 @@ import {
   typeCode,
   widens,
 } from './record-types.ts'
+import { acted } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { LANGUAGE } from './speech.ts'
 import { asTable } from './tables.ts'
@@ -640,6 +641,7 @@ export class Printer {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
     if (gives.is === 'passed') return goesOn(this, value, isThrown).join('\n')
     if (gives.is === 'leaving') return leaving(this, value).join('\n')
+    if (gives.is === 'acted') return acted(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()

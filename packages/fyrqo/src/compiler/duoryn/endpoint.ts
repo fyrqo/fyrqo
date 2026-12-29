@@ -45,9 +45,15 @@ export function endpointsOf({ exports, functions, constants }: Scan): Map<string
   return found
 }
 
+/** The function that a page exports for the forms that are sent to it. */
+export function actionOf({ exports, functions, constants }: Scan): Item | undefined {
+  const name = exports.get('action')
+  return name === undefined ? undefined : (functions.get(name) ?? constants.get(name))
+}
+
 type Refuse = (refusal: Refusal, at: number) => never
 
-const isFunction = (node: Node | undefined): boolean =>
+export const isFunction = (node: Node | undefined): boolean =>
   /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node?.type ?? '')
 
 /** What takes the function of an endpoint as its second argument. */

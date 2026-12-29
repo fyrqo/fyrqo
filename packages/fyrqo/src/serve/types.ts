@@ -108,6 +108,8 @@ export interface Platform {
   clientAddress: string | undefined
   /** Between Fyrqo's own parts: what a server of ours in front has counted for each rate limit of the request. */
   counted?: readonly number[] | undefined
+  /** The same of what the action of the page came to, when it has run that. */
+  acted?: (() => Promise<unknown>) | undefined
   /** A mutual-TLS connection's verified client certificate: what `ctx.tls.peer` is. */
   tls?: { peer: Spec.TlsPeer } | undefined
   /** This request's id, when `requestId` is enabled. */

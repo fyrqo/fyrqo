@@ -25,6 +25,7 @@ import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import {
+  ACTED,
   ANSWER,
   holdsFunction,
   LEAVING,
@@ -36,7 +37,14 @@ import {
 } from '../targets/types.ts'
 import { isWritten } from './after.ts'
 import { CALLS, preferenceIn } from './deeds.ts'
-import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
+import {
+  actionOf,
+  endpointOf,
+  endpointsOf,
+  functionIn,
+  type Input,
+  isFunction,
+} from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
@@ -102,6 +110,8 @@ export interface Serving {
   readonly natives?: Natives | undefined
   /** The names of the app's reader preferences. */
   readonly preferences?: readonly string[] | undefined
+  /** The server runs the actions of pages (`Asks`). */
+  readonly actions?: boolean | undefined
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
@@ -272,6 +282,15 @@ export class Unit {
     for (const item of endpoints)
       this.attempt(item.name, () => this.known.set(item.name, this.endpoint(item)))
     const page = serving?.page
+    const action = page && serving?.actions && actionOf(source.scan)
+    if (action) {
+      endpoints.add(action)
+      this.attempt(action.name, () => {
+        if (!isFunction(unwrapTs(action.node)))
+          this.refuse(DUORYN.builtin('action = route(…)'), action.at)
+        this.known.set(action.name, { ...this.endpoint(action), gives: ACTED })
+      })
+    }
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
     for (const hook of serving?.hooks ?? []) {
       const name = hookName(hook)

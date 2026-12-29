@@ -23,6 +23,7 @@ import {
 import { dataOf, wrongStatus } from '#router/answers'
 import type { FolderParams } from '#router/match'
 import { type Access, admission, admitted } from './access.ts'
+import { outcomeBefore } from './acted.ts'
 import type { App, AppOptions } from './app-types.ts'
 import { platformOf } from './context-parts.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
@@ -338,6 +339,8 @@ async function runAction(
   }
   // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
   // with the values and field errors as `form`, and a 400 (RFC 0019).
+  const before = await outcomeBefore(ctx)
+  if (before) return { form: before.value, status: 200 }
   const submit = page.action['~submit']
   const outcome = submit ? await submit(ctx) : { value: await page.action(ctx) }
   if ('invalid' in outcome) return { form: outcome.invalid, status: 400 }

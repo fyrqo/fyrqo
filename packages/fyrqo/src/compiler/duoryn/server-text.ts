@@ -72,6 +72,8 @@ export interface Asks {
   readonly preferences?: readonly string[] | undefined
   /** The objects of packages that the app calls. */
   readonly natives?: NativeSource | undefined
+  /** What draws the pages beside the program can take over behind the action of one. */
+  readonly actions?: boolean | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */
@@ -99,6 +101,10 @@ export interface Endpoint {
   readonly inputs: readonly EndpointInput[]
   /** It changes something outside of the program. */
   readonly acts?: boolean
+  /** It reads the form that was sent. */
+  readonly forms?: boolean
+  /** It is the action of the page in the file. */
+  readonly action?: boolean
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
   /** What its layouts and its own file have around it. */

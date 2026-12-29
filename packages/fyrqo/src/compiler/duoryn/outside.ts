@@ -1,7 +1,16 @@
 /** Calls to other servers in Duoryn: `fetch` and what is read of its answer. The functions are those of `server/calls.duo`. */
 
 import type { Step, Value } from '../targets/form.ts'
-import { FLAG, JSON_TEXT, maybe, NUMBER, RECEIVED, TEXT, type Type } from '../targets/types.ts'
+import {
+  FLAG,
+  FORM,
+  JSON_TEXT,
+  maybe,
+  NUMBER,
+  RECEIVED,
+  TEXT,
+  type Type,
+} from '../targets/types.ts'
 import { isWritten } from './after.ts'
 import { boundTogether, keptBound } from './bound.ts'
 import type { Code, Outside } from './code.ts'
@@ -156,6 +165,8 @@ export function received(p: Printer, value: Of<'received'>, want: Type | undefin
       return { code: `receivedHeader(${answer}, ${text(value.name)})`, type: maybe(TEXT, 'null') }
     case 'text':
       return { code: `receivedText(${answer})`, type: TEXT }
+    case 'form':
+      return { code: p.cut(`formOf(${answer})`), type: FORM, made: true, own: true }
     case 'json':
       // The JavaScript, which says what is wrong with the body of a request, may do so only when nothing is done yet.
       if (value.of.op === 'request' && outsideOf(p, value.at).late(value.at))
@@ -233,12 +244,15 @@ export type Deed =
   | 'applies'
   /** It says something in the language of the request. */
   | 'speaks'
+  /** It reads the form that was sent. */
+  | 'forms'
 
 /** Whether it must be done once. */
 export const isOnce = (deed: Deed): boolean => deed === 'sends' || deed === 'changes'
 
 /** Whether other servers have to do with it. */
-export const isOutside = (deed: Deed): boolean => !/^(looks|env|given|applies|speaks)$/.test(deed)
+export const isOutside = (deed: Deed): boolean =>
+  !/^(looks|env|given|applies|speaks|forms)$/.test(deed)
 
 const CLOCKS: ReadonlySet<unknown> = new Set(['Date.now', 'performance.now'])
 
@@ -257,6 +271,7 @@ export function deedOf(form: object): Deed | undefined {
   const part: unknown = Reflect.get(form, 'part')
   if (op === 'request' && part === 'sessionAge') return 'looks'
   if (op === 'request' && part === 'env') return 'env'
+  if (op === 'received' && part === 'form') return 'forms'
   const reads = op === 'received' ? part === 'json' : op === 'request' && ONLY_SOME.has(part)
   return reads ? 'reads' : undefined
 }

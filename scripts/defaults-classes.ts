@@ -686,6 +686,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_LIMIT_WAYS: fixed('How many places a count may take. It decides how evenly they fill up.'),
   DUORYN_LIMIT_MOST: fixed('How far a count goes: past any limit that an app would set.'),
   COUNTED_HEADER: fixed('As `PEER_HEADER`.'),
+  ACTED_HEADER: fixed('As `PEER_HEADER`.'),
   DUORYN_SHARES: fixed('As `DUORYN_SHARED`: the fewest that Duoryn shares.'),
   DUORYN_QUICK: fixed(
     'Far more than a short answer takes, and so little that thousands of them fit into a second of each processor.',

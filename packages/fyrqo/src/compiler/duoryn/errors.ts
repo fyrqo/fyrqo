@@ -16,6 +16,9 @@ export const HALF = '\u0004'
 /** Before `redirect(to, status)` that a page or a function of the app throws. The status and a blank follow, and then the address. */
 export const AWAY = '\u0005'
 
+/** Before the JSON of what the action of a page gives its page, which goes to who draws it. Nothing follows for `undefined`. */
+export const SHOWN = '\u0006'
+
 export type Thrown =
   /** `new Error(message)` */
   | { readonly is: 'error'; readonly message: string }

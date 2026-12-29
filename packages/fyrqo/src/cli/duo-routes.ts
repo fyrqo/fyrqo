@@ -9,7 +9,7 @@ import { ETAG, INVALID_SEARCH, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
-import { ENDPOINT_METHODS } from '#router/rules'
+import { ACTION, ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
@@ -41,6 +41,8 @@ export interface ServedRoute {
   readonly asked?: readonly AppHooks[] | undefined
   /** What the rules say of its answers, by the method (`GET` for a page). */
   readonly rules?: ReadonlyMap<string, AnswerRules>
+  /** Of a page: why the rules leave its forms to the JavaScript. */
+  readonly action?: string | undefined
 }
 
 /** What a page has around it. */
@@ -329,16 +331,29 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
-    const rules = why
-      ? ''
-      : rulesOfRoute(route, app.options ?? {}, packs !== undefined, limits?.routes.has(pattern))
+    const rulesFor = (targets?: readonly string[]) =>
+      rulesOfRoute(
+        route,
+        app.options ?? {},
+        packs !== undefined,
+        limits?.routes.has(pattern),
+        targets,
+      )
+    const rules = why ? '' : rulesFor()
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
     else if (typeof rules === 'string') stays.push({ pattern, why: rules })
     else {
       const served = page ?? { pattern, file }
-      may.push({ ...served, id: route.id, rules, asked: askedBy(config, route, served.file) })
+      const posts = route.page?.action ? rulesFor([ACTION]) : undefined
+      may.push({
+        ...served,
+        id: route.id,
+        rules: typeof posts === 'object' ? new Map([...rules, ...posts]) : rules,
+        action: typeof posts === 'string' ? posts : undefined,
+        asked: askedBy(config, route, served.file),
+      })
     }
   }
   const report = app.options?.securityReport

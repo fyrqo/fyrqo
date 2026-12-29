@@ -125,6 +125,8 @@ export interface Connection {
   readonly gone?: boolean | undefined
   /** What a server of ours in front has counted for each rate limit of the request. */
   readonly counted?: readonly number[] | undefined
+  /** What the action of the page came to, as JSON, when such a server has run it. */
+  readonly acted?: (() => Promise<unknown>) | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
