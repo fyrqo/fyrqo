@@ -121,6 +121,8 @@ export class Printer {
   sent: string | undefined
   /** The record that the function gives, with that for its caller (`Told`). */
   tells: string | undefined
+  /** The JSON that is written now is read by our own server, which gets each number as it is. */
+  keeps = false
   /** Whether what may change in the HTML has marks for the browser. */
   marks: boolean
   /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */

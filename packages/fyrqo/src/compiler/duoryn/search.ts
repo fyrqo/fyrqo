@@ -32,11 +32,14 @@ function fieldsOf(pat: Node, refuse: Refuse): InputField[] {
   })
 }
 
-/** Where the function `fn` names the `search` of what it is given first. */
-function searchIn(fn: Node, refuse: Refuse): Searched | undefined {
+/** What the action of a page gave, in the form of the page behind it. */
+export const FORM = 'form'
+
+/** Where the function `fn` names the `part` of what it is given first. */
+function namedIn(fn: Node, part: string, refuse: Refuse): Searched | undefined {
   const [given]: Node[] = fn.params
   if (given?.type === 'ObjectPattern') {
-    const to: Node | undefined = given.properties.find((of: Node) => of.key?.name === SEARCH)?.value
+    const to: Node | undefined = given.properties.find((of: Node) => of.key?.name === part)?.value
     if (to?.type === 'ObjectPattern') return fieldsOf(to, refuse)
     return to?.type === 'Identifier' ? to.start : undefined
   }
@@ -44,7 +47,7 @@ function searchIn(fn: Node, refuse: Refuse): Searched | undefined {
   let at: number | undefined
   walk(fn, (of) => {
     const { type, object, property, computed }: Node = of
-    if (type === 'MemberExpression' && !computed && property.name === SEARCH)
+    if (type === 'MemberExpression' && !computed && property.name === part)
       if (object.name === given.name) at ??= property.start
     return at === undefined
   })
@@ -53,12 +56,22 @@ function searchIn(fn: Node, refuse: Refuse): Searched | undefined {
 
 /** The `search` that `functions` take together: the type of all of it says more than that of some fields. */
 export function searchOf(functions: readonly Node[], refuse: Refuse): Input | undefined {
-  const named = functions.map((fn) => searchIn(fn, refuse))
+  const named = functions.map((fn) => namedIn(fn, SEARCH, refuse))
   const whole = named.find((of) => typeof of === 'number')
   if (typeof whole === 'number') return { part: SEARCH, at: whole }
   const fields = named.flatMap((of) => (typeof of === 'object' ? of : []))
   const [first] = fields
   return first && { part: SEARCH, at: first.at, fields }
+}
+
+/** What a component takes of the `form` of its page. Its type has to be known, also where the page names none of it. */
+export function formOf(fn: Node, refuse: Refuse): Input | undefined {
+  const at = namedIn(fn, FORM, refuse)
+  if (typeof at === 'number') return { part: FORM, at }
+  const [given]: Node[] = fn.params
+  const all: Node[] = given?.type === 'ObjectPattern' ? given.properties : []
+  const other = all.find((of) => of.key?.name === FORM)
+  return other && refuse(DUORYN.builtin('this form of `form`'), other.start)
 }
 
 /** `node` with each `props.data` as a name of its own, which `props` alone does not have in a form. */
@@ -93,7 +106,11 @@ export function given(
       const name = fieldOf(pat.name, field)
       const place = { is: 'variable', name, kept: 'copied' } as const
       scope.set(name, { kind: 'value', at: place })
-      return { op: 'keep', name, value }
+      // Nothing has the type of what it might have been, and only where the code names it.
+      const at = value.op === 'undefined' ? namedIn(fn, field, refuse) : undefined
+      return typeof at === 'number'
+        ? { op: 'keep', name, value, says: at }
+        : { op: 'keep', name, value }
     })
     return { takes, fn: withFields(fn, pat.name, Object.keys(values)) }
   }

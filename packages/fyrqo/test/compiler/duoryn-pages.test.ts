@@ -249,10 +249,11 @@ test('a page that is an island stands in one, with what every page is given', as
 })
 
 test('the action of a page ends with an answer, or with data for whoever draws the page', async () => {
-  const of = async (action: string, asks: Asks = { actions: true }) => {
+  const plain = 'export default function Page() { return <b>in</b> }'
+  const of = async (action: string, asks: Asks = { actions: true }, page = plain) => {
     const file = join(root, 'src/routes/login/+page.tsx')
     const text = `${TYPES}import { error, redirect } from 'fyrqo/server'\nimport { route, s } from 'fyrqo/openapi'
-${action}\nexport default function Page() { return <b>in</b> }`
+${action}\n${page}`
     const all = {
       files: new Map([[file, { kind: 'page' as const, loader: false, head: false, text }]]),
       routes: [{ page: file, layouts: [] }],
@@ -265,8 +266,10 @@ ${action}\nexport default function Page() { return <b>in</b> }`
     const one = made.endpoints.find((e) => e.action)
     const code = made.code.split('\n\n').find((part) => part.includes(`fn ${one?.name}(`)) ?? ''
     // The page is the program's in any case.
-    expect(made.endpoints.some((e) => !e.action)).toBe(true)
-    return { code, method: one?.method, why: made.stays[0]?.reason }
+    expect(made.endpoints.some((e) => e.method === 'GET')).toBe(true)
+    const after = made.endpoints.find((e) => e.after)?.inputs.map(({ part }) => part)
+    const drawn = made.drawn?.[0]?.reason
+    return { code, method: one?.method, why: made.stays[0]?.reason, after, drawn }
   }
   const action = (body: string): string =>
     `export const action = async ({ request, params }: RequestContext) => {\n${body}\n}`
@@ -301,5 +304,27 @@ ${action}\nexport default function Page() { return <b>in</b> }`
     code: '',
     method: undefined,
     why: undefined,
+    after: undefined,
+    drawn: undefined,
   })
+
+  // The page behind it takes what the action gave, where it names that.
+  const gives = action('return { name: params.id }')
+  const shown = (props: string, body: string): Promise<Awaited<ReturnType<typeof of>>> =>
+    of(
+      gives,
+      { actions: true },
+      `export default (${props}: { form?: { name: string | undefined } }) => ${body}`,
+    )
+  expect((await of(gives)).after).toEqual([])
+  expect((await shown('{ form }', '<b>{form?.name}</b>')).after).toEqual(['form'])
+  expect((await shown('props', '<b>{props.form?.name}</b>')).after).toEqual(['form'])
+  // One that it can't take keeps nothing else to the JavaScript.
+  const other = await of(
+    gives,
+    { actions: true },
+    'export default ({ form }: { form?: Date }) => <b>{form?.getTime()}</b>',
+  )
+  expect(other).toMatchObject({ method: 'POST', why: undefined, after: undefined })
+  expect(other.drawn).toBeDefined()
 }, 60_000)

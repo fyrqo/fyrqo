@@ -11,7 +11,7 @@ import type { Refusal } from '../targets/rule.ts'
 import type { Input } from './endpoint.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
-import { given, SEARCH, searchOf } from './search.ts'
+import { FORM, formOf, given, SEARCH, searchOf } from './search.ts'
 
 /** What the build knows of a route file of a page from running it. */
 export interface PageFile {
@@ -26,6 +26,11 @@ export interface PageFile {
 
 /** The name in the form of what a page or a layout adds. No code can have it. */
 export const PAGE_PART_NAME = '+part'
+/** The same page behind its action, whose data it takes. */
+export const PAGE_AFTER_NAME = '+after'
+
+/** Whether the function at `path` is what a page or a layout adds. */
+export const isPagePart = (path: string): boolean => /^\d+ \+(?:part|after)$/.test(path)
 
 type PartValue = Extract<Value, { op: 'part' }>
 
@@ -62,7 +67,13 @@ export function partOf(
     kind,
     search,
     island,
-  }: Pick<PageFile, 'kind'> & Pick<PartValue, 'island'> & { search: boolean },
+    after,
+  }: Pick<PageFile, 'kind'> &
+    Pick<PartValue, 'island'> & {
+      search: boolean
+      /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
+      after?: ((at: number) => boolean) | undefined
+    },
   refuse: Refuse,
 ): { fn: Fn; inputs: Input[] } {
   const inner = scope.child()
@@ -77,6 +88,9 @@ export function partOf(
   const asked = search
     ? searchOf([...(loader ? [loader.node] : []), shown.node], refuse)
     : undefined
+  const named = after && formOf(shown.node, refuse)
+  const sent = named && after(named.at) ? named : undefined
+  const form = em.uid('__form')
   const searched = asked === undefined ? {} : { search: held(SEARCH) }
   const load = (of: Node): Taken => {
     if (asked) return body(of, searched)
@@ -89,7 +103,7 @@ export function partOf(
   const loaded: Value = loader ? held(data) : { op: 'undefined' }
   const props: Readonly<Record<string, Value>> =
     kind === 'page'
-      ? { data: loaded, form: { op: 'undefined' }, ...searched }
+      ? { data: loaded, [FORM]: sent ? held(form) : { op: 'undefined' }, ...searched }
       : { data: loaded, children: { op: 'helper', name: 'children', last: true } }
   const gives: Value = {
     op: 'part',
@@ -101,13 +115,14 @@ export function partOf(
     at: shown.at,
   }
   const fn: Fn = {
-    name: PAGE_PART_NAME,
-    params: kind === 'layout' ? ['children'] : asked ? [SEARCH] : [],
+    name: after ? PAGE_AFTER_NAME : PAGE_PART_NAME,
+    params:
+      kind === 'layout' ? ['children'] : [...(asked ? [SEARCH] : []), ...(sent ? [form] : [])],
     body: { takes: [], does: { gives, ending: { from: 'function' } }, calls: true },
     waits: false,
     at: shown.at,
   }
-  return { fn, inputs: asked ? [asked] : [] }
+  return { fn, inputs: [asked, sent].filter((of) => of !== undefined) }
 }
 
 /** What of a page or a layout runs before any of it is drawn: its `loader` and its `head`. */

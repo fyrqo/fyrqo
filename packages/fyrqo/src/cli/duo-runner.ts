@@ -112,19 +112,28 @@ export function responseCheck(
 
 /**
  * The function `name`, which runs the action of a page through `made`. What is no answer is for the JavaScript, which
- * draws the page: it runs the action again, unless that has done what must not be done twice.
+ * draws the page: it runs the action again, unless that has done what must not be done twice. `page`: the function that
+ * draws the page here. What goes wrong in it is for the JavaScript too.
  */
 export const actionCode = (
   name: string,
   made: string,
   uses: string,
   hooks: boolean,
+  page: string | undefined,
 ): string => `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {
     match ${made}(asked, ${hooks ? `${STATE}, ` : ''}request) {
         Ok(answer) { return Ok(answer) }
         Err(reason) {
             match ledAway(reason) { Some(answer) { return Ok(answer) } None { } }
-            return Err(if hasDone() { outcomeOf(reason) } else { ${text(HALF)} })
+            let outcome = if hasDone() { outcomeOf(reason) } else { ${text(HALF)} }${
+              page
+                ? `
+            let gave = thrownWith(reason)
+            if isOutcome(gave.reason) { match ${page}(asked, ${hooks ? `${STATE}, ` : ''}request, gave) { Ok(answer) { return Ok(answer) } Err(_why) { } } }`
+                : ''
+            }
+            return Err(outcome)
         }
     }
 }`

@@ -1,5 +1,5 @@
 /** The functions of a server in Duoryn that answer the routes themselves, and which of them answers what. */
-import { ENDPOINT_NEEDS, SEARCH_OF, type ServerText, text } from '#compiler/duoryn'
+import { ENDPOINT_NEEDS, FORM, SEARCH_OF, type ServerText, text } from '#compiler/duoryn'
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { STATE } from './duo-hooks.ts'
@@ -98,29 +98,34 @@ export function runnersOf(
   const own = sorted.map((pattern, i) => {
     const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
     if (page) {
-      const made = endpoints.find((e) => e.file === file && !e.action)
+      const made = endpoints.find((e) => e.file === file && e.method === 'GET')
       if (!made) return []
       const name = `page_${i}`
-      const all = [...(made.layouts ?? []), made.name]
-      const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
-      runners.push(
-        pageCode(name, all, page.frame, {
-          cache: rules?.get('GET')?.cache ?? CACHE_PAGE,
+      const schemas = operations[`${SEARCH_OF} ${pattern}`]
+      const drawn = (name: string, of: typeof made, method: 'GET' | 'POST'): string => {
+        const all = [...(of.layouts ?? []), of.name]
+        const form = of.inputs.find(({ part }) => part === FORM)
+        return pageCode(name, all, page.frame, {
+          cache: rules?.get(method)?.cache ?? CACHE_PAGE,
           uses,
-          limit,
-          search: searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, made.inputs),
-          islands: made.islands,
+          limit: timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : '',
+          search: searchCode(schemas, roots, of.inputs),
+          islands: of.islands,
           hooks,
           texts,
           images,
-        }),
-      )
+          ...(of.after && { after: { form } }),
+        })
+      }
+      runners.push(drawn(name, made, 'GET'))
       const loaders = page.parts.filter(({ loader }) => loader)
-      const drawn = { method: 'GET', name, page: true, alone: loaders.length < 2 }
+      const shown = { method: 'GET', name, page: true, alone: loaders.length < 2 }
       const action = endpoints.find((e) => e.file === file && e.action)
-      if (!action) return [drawn]
+      if (!action) return [shown]
       const [own, inner] = [`run_${i}_POST`, `made_${i}_POST`]
-      const schemas = operations[`${SEARCH_OF} ${pattern}`]
+      const after = endpoints.find((e) => e.file === file && e.after)
+      const behind = after && `after_${i}`
+      if (after && behind) runners.push(drawn(behind, after, 'POST'))
       runners.push(
         runner(inner, action, {}, roots, sure, uses, {
           timeout,
@@ -129,9 +134,9 @@ export function runnersOf(
           cache: undefined,
           search: searchCode(schemas, roots, action.inputs),
         }),
-        actionCode(own, inner, uses, hooks),
+        actionCode(own, inner, uses, hooks, behind),
       )
-      return [drawn, { method: 'POST', name: own, acts: true, forms: true, action: true }]
+      return [shown, { method: 'POST', name: own, acts: true, forms: true, action: true }]
     }
     return endpoints
       .filter((e) => e.file === file)

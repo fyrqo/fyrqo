@@ -11,6 +11,7 @@ import {
   CHANGES,
   DOES,
   FORMS,
+  NOTES,
   POST_FILES,
 } from './fixtures/duoryn-posts.ts'
 
@@ -74,7 +75,11 @@ describe.skipIf(!hasDuoryn)('forms and actions, in a server in Duoryn', () => {
     expect(both.log).toContain('POST /press')
     const stays = both.log.slice(both.log.indexOf('JavaScript answers'))
     expect(stays).toContain('POST /checked: ')
-    expect(stays).not.toContain('/login')
+    // The loader reads a cookie that the action may have set.
+    expect(stays).toContain('POST /login: the page behind it, line 34: The cookie `who`')
+    expect(stays).toContain('/raw: ')
+    expect(stays).not.toContain('/press')
+    expect(stays).not.toContain('/note')
     expect(stays).not.toContain('/api')
   })
 
@@ -108,6 +113,35 @@ describe.skipIf(!hasDuoryn)('forms and actions, in a server in Duoryn', () => {
         const once = CHANGES.has(does) && who !== 'another site'
         expect(duo.kept).toEqual(once ? ['ada'] : [])
       })
+
+  for (const does of NOTES)
+    for (const query of ['', '?lost', '?away'])
+      for (const accept of ['text/html', 'application/json'])
+        test(`/note${query} does "${does}" for ${accept}`, async () => {
+          const { duo, alone } = await asked(`/note${query}`, post({ does }, { accept }))
+          expect(duo).toEqual(alone)
+          expect(duo.kept).toEqual(does === 'wrong' || does === 'uncounted' ? [] : [does])
+        })
+
+  test('the program itself draws the page behind an action', async () => {
+    const init = (does: string) => post({ does }, { accept: 'text/html' })
+    const usual = async (path: string, does: string) => {
+      const { kept: _kept, ...answer } = (await asked(path, init(does))).alone
+      return answer
+    }
+    const wrong = await usual('/note', 'wrong')
+    const made = await usual('/note', 'kept')
+    const press = await usual('/press', '')
+    await both.withoutJavaScript(async () => {
+      const ask = async (path: string, does: string) => {
+        const signal = AbortSignal.timeout(2000)
+        return got(both.duo, path, { method: 'POST', signal, ...init(does) })
+      }
+      expect(await ask('/note', 'wrong')).toEqual(wrong)
+      expect(await ask('/note', 'kept')).toEqual(made)
+      expect(await ask('/press', '')).toEqual(press)
+    })
+  })
 
   test('a page that is drawn elsewhere, and actions that read or give nothing', async () => {
     for (const path of ['/raw', '/press', '/checked']) {

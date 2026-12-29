@@ -1,6 +1,6 @@
 /** The text of a module or of a server in Duoryn, which is written until all is known that it needs. */
 import type { PortableError } from '../targets/errors.ts'
-import { NEVER, type RecordType, same, type Type } from '../targets/types.ts'
+import { missing, NEVER, present, type RecordType, same, type Type } from '../targets/types.ts'
 import { recordsIn } from './carried.ts'
 import type { Around, Called, Code, RecordName } from './code.ts'
 import { saysSome } from './contexts.ts'
@@ -12,10 +12,11 @@ import { HOOK, isLast, localsCode, OF_METHOD } from './hooks.ts'
 import { type Instance, Instances, instanceOf, pathIn, typesFor } from './instances.ts'
 import type { App, DuorynModule } from './module.ts'
 import { ENDPOINT_NEEDS, named } from './names.ts'
-import { PAGE_PART_NAME } from './page-part.ts'
+import { isPagePart } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
+import { FORM } from './search.ts'
 import type {
   AfterHook,
   Endpoint,
@@ -28,7 +29,7 @@ import type {
 import { LANGUAGE } from './speech.ts'
 import { Takers } from './take.ts'
 import { LIVE, type Unit } from './unit.ts'
-import type { Wanted } from './wanted.ts'
+import { filesOf, type Wanted } from './wanted.ts'
 
 /** One try at the text of a module. */
 export class ModuleText {
@@ -271,32 +272,38 @@ export class ModuleText {
     const known = unit.known.get(name)
     return (known?.inputs ?? []).map(({ part, at }, i) => {
       const type = known?.params[i] ?? NEVER
+      const named = (of: Type): string => typeCode(this.around(unit), of)
+      // It comes as the JSON of what the action gave, which no schema has checked.
+      if (part === FORM) {
+        if (missing(type) !== 'undefined') unit.refuse(DUORYN.type('this `form`'), at)
+        return { part, taker: takers.picker(present(type), at), type, named }
+      }
       const taker = takers.taker(type, at)
       const shown = this.app.exact.has(unit.path(name))
       if (shown && !ordered) unit.refuse(DUORYN.builtin('all of an input, in another file'), at)
       const exact = shown ? takers.exact(type) : undefined
-      const named = (of: Type): string => typeCode(this.around(unit), of)
       return { part, taker, exact, type, named }
     })
   }
 
   /** An endpoint or a page with what takes its checked input. */
   private endpoint(route: Wanted, open: Set<string>): Endpoint {
-    const { unit, method, name, layouts } = route
+    const { unit, method, name, layouts, after } = route
     const known = unit.known.get(name)
     const inputs = this.inputs(route)
-    const files = [unit, ...(layouts ?? [])]
+    const files = filesOf(route)
     const [own = '', ...around] = files.map((of) => {
-      open.add(of.path(name))
-      return this.around(of).called(of.path(name), known?.fn.at ?? 0).name
+      const path = of.unit.path(of.name)
+      open.add(path)
+      return this.around(of.unit).called(path, known?.fn.at ?? 0).name
     })
     const acts = this.app.acts(unit.path(name))
     const forms = this.app.does(unit.path(name), (deed) => deed === 'forms')
     const made = { file: unit.source.file, method, name: own, inputs, acts, forms }
     if (!layouts) return route.action ? { ...made, action: true } : made
-    const drawn = files.flatMap((from) => this.app.islands(from.path(name)))
+    const drawn = files.flatMap((of) => this.app.islands(of.unit.path(of.name)))
     const islands = drawn.length ? (drawn.includes('load') ? 'load' : 'later') : undefined
-    return { ...made, layouts: around, islands }
+    return { ...made, layouts: around, islands, ...(after && { after }) }
   }
 
   /**
@@ -360,7 +367,7 @@ export class ModuleText {
       live: isLive,
       islands: this.app.hasIslands,
       images: this.app.hasImages,
-      page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
+      page: self !== undefined && isPagePart(self),
       handle: self?.endsWith(HOOK.handle) === true,
       guard: self?.endsWith(HOOK.guard) === true,
       ofMethod: self?.endsWith(OF_METHOD) === true,

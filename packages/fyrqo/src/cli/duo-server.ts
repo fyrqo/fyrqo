@@ -615,7 +615,7 @@ async function readDuoServer(
         ),
       })
     : NO_SERVER
-  const { stays, around, closed } = compiled
+  const { stays, drawn = [], around, closed } = compiled
   const waits = waitingIn(compiled.code)
   /** Why the rules of a page leave its forms to the JavaScript. */
   const closedTo = (of: string) => tried.find(({ file }) => file === of)?.action
@@ -633,7 +633,7 @@ async function readDuoServer(
       .map(({ file, pattern }) => [file, pattern]),
   )
   const endpoints = compiled.endpoints.filter(
-    ({ file, action }) => !timed.has(file) && !(action && closedTo(file)),
+    ({ file, action, after }) => !timed.has(file) && !((action || after) && closedTo(file)),
   )
   const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
   const [first] = around ?? []
@@ -649,7 +649,7 @@ async function readDuoServer(
     around:
       first &&
       `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
-    answers: endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
+    answers: endpoints.flatMap((e) => (e.after ? [] : `${e.method} ${patternOf(e.file)}`)),
     stays: [
       ...[...timed.values()].map((pattern) => ({
         pattern,
@@ -660,15 +660,23 @@ async function readDuoServer(
         if (why) return [{ pattern, why }]
         // The first reason of a file that has no other: one is enough to know where to look.
         const files = page ? page.parts.map((part) => part.file) : [of]
+        const at = (error: ServerText['stays'][number]): string => {
+          const where = error.file === of ? '' : `${relative(root, error.file)}, `
+          return `${where}line ${error.line}: ${error.reason}`
+        }
         const error = stays.find((e) => files.includes(e.file)) ?? closed?.get(of)
         if (!error) {
           const rule = closedTo(of)
-          return rule ? [{ pattern: `POST ${pattern}`, why: rule }] : []
+          if (rule) return [{ pattern: `POST ${pattern}`, why: rule }]
+          const acts = endpoints.some((e) => e.file === of && e.action)
+          const behind = acts ? drawn.find((e) => files.includes(e.file)) : undefined
+          return behind
+            ? [{ pattern: `POST ${pattern}`, why: `the page behind it, ${at(behind)}` }]
+            : []
         }
-        const where = error.file === of ? '' : `${relative(root, error.file)}, `
         // A page is drawn by the program also when its action is not.
         const own = page && endpoints.some((e) => e.file === of && !e.action) ? 'POST ' : ''
-        return [{ pattern: own + pattern, why: `${where}line ${error.line}: ${error.reason}` }]
+        return [{ pattern: own + pattern, why: at(error) }]
       }),
     ],
   }

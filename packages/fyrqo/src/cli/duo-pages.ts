@@ -3,7 +3,15 @@
  * at build time, with marks for what depends on the request, so a page is the same whichever server answers.
  */
 
-import { type Endpoint, LANGUAGES, listText, PREFERENCES, tableOf, text } from '#compiler/duoryn'
+import {
+  type Endpoint,
+  type EndpointInput,
+  LANGUAGES,
+  listText,
+  PREFERENCES,
+  tableOf,
+  text,
+} from '#compiler/duoryn'
 import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES, LANG, TRAILING_SLASH } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
 import type { HeadData, RouteDef } from '#router'
@@ -327,6 +335,7 @@ export function pageCode(
     hooks,
     texts,
     images,
+    after,
   }: {
     cache: string
     uses: string
@@ -338,6 +347,8 @@ export function pageCode(
     images: boolean
     hooks: boolean
     texts: PageTexts
+    /** Of the page behind an action: what takes the data of that, where the page names it. */
+    after?: { readonly form: Pick<EndpointInput, 'taker' | 'type' | 'named'> | undefined }
   },
 ): string {
   const last = parts.length - 1
@@ -347,9 +358,7 @@ export function pageCode(
     const i = last - n
     const given =
       i === last
-        ? search
-          ? `, ${search.given}`
-          : ''
+        ? `${search ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}`
         : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
     const drawn = `${parts[i]}(${givenTo(hooks)}${given})?`
     if (!images) return `let p${i} = ${drawn}`
@@ -399,9 +408,16 @@ export function pageCode(
     : islands
       ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
       : added(frame.pieces, '    ')
-  const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
-  return `private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
-    ${[...(limit ? [limit] : []), ...(search?.lines ?? []), ...lines].join('\n    ')}
+  // What the hooks gave is put on all that an action answers (`callsOf`).
+  const first = after ? ['outcome.given'] : hooks ? [`${STATE}.given`] : []
+  const given = [...first, ...parts.map((_, i) => `p${i}.given`)]
+  const asForm = after?.form
+    ? [
+        `let form: ${after.form.named(after.form.type)} = if outcome.reason.len == 1 { None } else { Some(${after.form.taker}(readJson(outcome.reason.slice(1).asBytes())?)?) }`,
+      ]
+    : []
+  return `private fn ${name}(${takenBy(hooks, '_request')}${after ? ', outcome: Thrown' : ''}) -> Result<Answer> uses ${uses} {
+    ${[...(limit ? [limit] : []), ...(search?.lines ?? []), ...asForm, ...lines].join('\n    ')}
     var html = ""
 ${written}    return Ok(pageAnswer(html, [${given.join(', ')}], ${text(cache)}))
 }`

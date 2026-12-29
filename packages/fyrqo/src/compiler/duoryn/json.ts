@@ -117,7 +117,7 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
     case 'text':
       return `toJson(${code.code})`
     case 'number':
-      return code.whole ? wholeText(code.whole) : p.js('js_json', code.code)
+      return code.whole ? wholeText(code.whole) : p.js(p.keeps ? 'js_kept' : 'js_json', code.code)
     case 'flag':
       return p.js('js_flag', code.code)
     case 'address':

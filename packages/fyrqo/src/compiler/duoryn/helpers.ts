@@ -360,6 +360,18 @@ const HELPERS = apart(
     return _all.slice(_from, _to).join("")
 }`,
     },
+    /**
+     * A number for the page behind an action, which gets the value itself: JSON has none that is not finite, and
+     * `JSON.stringify` writes a `null`. `server/acted.ts` reads them.
+     */
+    js_kept: {
+      code: `private fn js_kept(_x: Float) -> Text {
+    if _x != _x { return ${JSON.stringify('"\\u0006NaN"')} }
+    if abs(_x) == 1.0 / 0.0 { return if _x > 0.0 { "1e999" } else { "-1e999" } }
+    return if _x == 0.0 && 1.0 / _x < 0.0 { "-0" } else { js_number(_x) }
+}`,
+      needs: ['js_number'],
+    },
     /** `toFixed(n)` */
     js_fixed: {
       code: `private fn js_fixed(_x: Float, _n: Int) -> Text {

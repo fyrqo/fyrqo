@@ -50,7 +50,14 @@ import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
 import { partIn } from './natives.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
-import { earlierIn, PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
+import {
+  earlierIn,
+  PAGE_AFTER_NAME,
+  PAGE_PART_NAME,
+  type PageFile,
+  partOf,
+  partsIn,
+} from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
@@ -292,6 +299,8 @@ export class Unit {
       })
     }
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
+    if (page && action)
+      this.attempt(PAGE_AFTER_NAME, () => this.known.set(PAGE_AFTER_NAME, this.part(page, true)))
     for (const hook of serving?.hooks ?? []) {
       const name = hookName(hook)
       this.attempt(name, () => this.known.set(name, this.hook(hook)))
@@ -701,8 +710,8 @@ export class Unit {
     return withElements(node, named, (refusal, at) => this.refuse(refusal, at))
   }
 
-  /** What this file adds to a page. */
-  private part(file: PageFile): Known {
+  /** What this file adds to a page. `after`: to the one behind its action. */
+  private part(file: PageFile, after = false): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const parts = partsIn(this.source.scan, file, refuse)
     const own = this.source.scan.islands.get(parts.shown.name)
@@ -717,19 +726,26 @@ export class Unit {
     const drawn = head && { ...head, node: this.headed(head.node, scope) }
     const island = own === undefined ? undefined : { name: own, file: this.source.file }
     const search = this.searched()
+    if (live && after)
+      this.refuse(DUORYN.pagePart('A page that is an island, behind its action,'), parts.shown.at)
     if (live && search !== undefined)
       this.refuse(DUORYN.pagePart('A page that is an island and has a `search`'), parts.shown.at)
+    const gives = after ? (at: number) => this.types.at(at)?.is !== 'nothing' : undefined
     const { fn, inputs } = this.walkedIn(ctx, () =>
       partOf(
         ctx,
         scope,
         { ...parts, head: drawn },
-        { kind: file.kind, island, search: search !== undefined },
+        { kind: file.kind, island, search: search !== undefined, after: gives },
         refuse,
       ),
     )
     const params = inputs.length
-      ? inputs.map((input) => inSchemaOrder(this.inputType(input), search))
+      ? inputs.map((input) =>
+          input.part === SEARCH
+            ? inSchemaOrder(this.inputType(input), search)
+            : this.inputType(input),
+        )
       : fn.params.map(() => MARKUP)
     this.notChosen(earlierIn(fn))
     const known = { fn, inputs, params, gives: PART, uses: ctx.uses, live }

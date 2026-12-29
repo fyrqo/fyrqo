@@ -25,14 +25,14 @@ import { ModuleText } from './module-text.ts'
 import { holdsAddress } from './origin.ts'
 import { type Deed, isOnce, isOutside } from './outside.ts'
 import { HEAD } from './page-head.ts'
-import { PAGE_PART_NAME, type PageFile } from './page-part.ts'
+import { PAGE_AFTER_NAME, PAGE_PART_NAME, type PageFile } from './page-part.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { type Asks, type Natives, NO_SERVER, type ServerText } from './server-text.ts'
 import { isMany } from './speech.ts'
 import { isFixed, saysIn } from './speech-constants.ts'
 import { type Known, LIVE, type Serving, Unit } from './unit.ts'
-import { type PageSources, strategiesIn, type Wanted } from './wanted.ts'
+import { filesOf, type PageSources, strategiesIn, type Wanted } from './wanted.ts'
 
 /** The functions of a file in Duoryn. */
 export interface DuorynModule {
@@ -330,14 +330,16 @@ export class App {
   }
 
   /** Refuses a page whose HTML goes out in parts: a component waits where visitors see something else meanwhile. */
-  private whole({ unit, name, layouts = [] }: Wanted): void {
+  private whole(wanted: Wanted): void {
+    const { unit, name } = wanted
     const waits = (to: string): boolean => {
       const known = this.knownOf(to)
       return known?.fn.waits === true && present(known.gives).is === 'markup'
     }
     const path = unit.path(name)
     const loading = this.serving?.pages.get(unit.source.file)?.loading === true
-    const inside = [path, ...layouts.map((of) => of.path(name))].flatMap((one) =>
+    const paths = filesOf(wanted).map((of) => of.unit.path(of.name))
+    const inside = paths.flatMap((one) =>
       [one, ...this.called(one)].flatMap((to) => regionsIn(this.formOf(to))),
     )
     const drawn = [
@@ -349,11 +351,12 @@ export class App {
   }
 
   /** Refuses calls of other servers that JavaScript may have to do once more after something that must be done once. */
-  private outside({ unit, name, layouts }: Wanted): void {
+  private outside(wanted: Wanted): void {
+    const { unit, name, layouts } = wanted
     const path = unit.path(name)
     if (
       this.serving?.asks.perHost &&
-      [unit, ...(layouts ?? [])].some((of) => this.asks(of.path(name)))
+      filesOf(wanted).some((of) => this.asks(of.unit.path(of.name)))
     )
       unit.attempt(name, () => unit.refuse(DUORYN.callsPerHost(), unit.known.get(name)?.fn.at ?? 0))
     // A page that does something has no form at all (`once`).
@@ -395,13 +398,14 @@ export class App {
   }
 
   /** Refuses what JavaScript may have to run once more, after it did something: a page that fails, or a cut. */
-  once({ unit, name, layouts, hook, action, asked = [] }: Wanted): void {
+  once(wanted: Wanted): void {
+    const { unit, name, layouts, hook, action, asked = [] } = wanted
     // Who draws the page behind an action gets its error too.
     const told = !action && this.serving?.asks.told
     this.behind(unit, name, asked)
     if (isLast(hook)) this.last(unit, name, told)
-    for (const of of isLast(hook) ? [] : [unit, ...(layouts ?? [])]) {
-      const path = of.path(name)
+    for (const of of isLast(hook) ? [] : filesOf(wanted)) {
+      const path = of.unit.path(of.name)
       const all = [path, ...this.called(path)]
       const isLate = all.some((one) => this.tooLate.has(one))
       if (!(layouts || hook || told || isLate) || !this.acts(path)) continue
@@ -416,9 +420,9 @@ export class App {
         layouts || hook
           ? []
           : all.flatMap((one) => (this.tooLate.has(one) && this.losses.get(one)) || [])
-      of.attempt(name, () => {
+      of.unit.attempt(of.name, () => {
         if (lost) throw lost
-        of.refuse(why, of.known.get(name)?.fn.at ?? 0)
+        of.unit.refuse(why, of.unit.known.get(of.name)?.fn.at ?? 0)
       })
     }
   }
@@ -521,13 +525,15 @@ export class App {
       if (!unit) continue
       all.push({ unit, method: 'GET', name: PAGE_PART_NAME, layouts: around, asked })
       const action = this.serving?.asks.actions && actionOf(page.scan)
-      if (action) all.push({ unit, method: 'POST', name: action.name, action: true, asked })
+      if (!action) continue
+      all.push({ unit, method: 'POST', name: action.name, action: true, asked })
+      all.push({ unit, method: 'POST', name: PAGE_AFTER_NAME, layouts: around, after: true })
     }
     const errorsOf = (wanted: readonly Wanted[]): PortableError[] => [
       ...new Set(
-        wanted.flatMap(({ unit, name, layouts = [], asked = [] }) => [
-          ...asked.flatMap((hook) => hook.unit.stays.get(hook.name) ?? []),
-          ...[unit, ...layouts].flatMap((of) => of.stays.get(name) ?? []),
+        wanted.flatMap((one) => [
+          ...(one.asked ?? []).flatMap((hook) => hook.unit.stays.get(hook.name) ?? []),
+          ...filesOf(one).flatMap((of) => of.unit.stays.get(of.name) ?? []),
         ]),
       ),
     ]
@@ -536,7 +542,11 @@ export class App {
     for (const one of [...hooks, ...own, ...all]) this.outside(one)
     for (const one of all) this.whole(one)
     this.inTurn(hooks)
-    for (const one of all) this.inTurn([...hooks, ...(one.asked ?? [])], one)
+    for (const one of all) {
+      const { unit, asked = [], after } = one
+      const before = after ? all.filter((of) => of.action && of.unit === unit) : []
+      this.inTurn([...hooks, ...asked, ...before], one)
+    }
     let wanted = all
     const actions = new Set(all.flatMap(({ unit, action }) => (action ? [unit] : [])))
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
@@ -549,18 +559,27 @@ export class App {
       if (around.length) return { ...NO_SERVER, around }
       const errors = errorsOf(wanted)
       if (!errors.length && (text || !first))
-        return { ...(text ?? NO_SERVER), stays: errorsOf(all), closed: this.closed(all) }
+        return {
+          ...(text ?? NO_SERVER),
+          stays: errorsOf(all.filter(({ after }) => !after)),
+          drawn: errorsOf(all.filter(({ after }) => after)),
+          closed: this.closed(all),
+        }
       if (errors.length && errors.length === known) {
         // A file goes as a whole: its endpoints may share what it holds.
         const files = new Set(errors.map(({ file }) => file))
         wanted = wanted.filter(
-          ({ unit, name, layouts = [], asked = [] }) =>
-            !asked.some((hook) => hook.unit.stays.has(hook.name)) &&
+          (one) =>
+            !one.asked?.some((hook) => hook.unit.stays.has(hook.name)) &&
             // The page of an action may be drawn elsewhere.
-            (actions.has(unit)
-              ? ![unit, ...layouts].some((of) => of.stays.has(name))
-              : ![unit, ...layouts].some(({ source }) => files.has(source.file))),
+            (actions.has(one.unit)
+              ? !filesOf(one).some((of) => of.unit.stays.has(of.name))
+              : !filesOf(one).some((of) => files.has(of.unit.source.file))),
         )
+        // The page behind an action is one for its two sides.
+        const both = ({ unit }: Wanted): boolean =>
+          wanted.filter((one) => one.unit === unit && !one.after).length === 2
+        wanted = wanted.filter((one) => !one.after || both(one))
         known = -1
       } else known = errors.length
     }

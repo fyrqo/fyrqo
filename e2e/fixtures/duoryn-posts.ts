@@ -93,6 +93,46 @@ export default function Login({ data, form }: PageProps<'/login'>) {
   )
 }
 `,
+  // The program draws the page behind the action too.
+  'src/routes/note/+page.tsx': `import { error, redirect } from 'fyrqo/server'
+import type { PageProps, RequestContext } from 'fyrqo'
+import { field, kept } from '../../lib/store.ts'
+
+export const loader = ({ url, setHeader }: RequestContext<'/note'>) => {
+  setHeader('x-loader', 'yes')
+  if (url.searchParams.has('lost')) throw error(404, 'No such note')
+  if (url.searchParams.has('away')) throw redirect('/home', 307)
+  return { path: url.pathname }
+}
+export const head = ({ data }: Pick<PageProps<'/note'>, 'data'>) => ({ title: 'Note ' + data.path })
+
+interface Said { ok: boolean; text: string; count: number; all: string[]; more?: { at: string | null; is: string } }
+
+export const action = async ({ request, cookies, setHeader }: RequestContext<'/note'>): Promise<Said | undefined> => {
+  const form = await request.formData()
+  const does = field(form, 'does')
+  setHeader('x-action', does)
+  setHeader('x-loader', 'no')
+  const wrong = { ok: false, text: does, count: does === 'uncounted' ? Number('x') : 1.5, all: ['a', '<b>'] }
+  if (does === 'wrong' || does === 'uncounted') return wrong
+  await kept(does)
+  cookies.set('note', 'made', { path: '/' })
+  if (does === 'nothing') return undefined
+  return { ok: true, text: does + ' é \\u2028 <i>', count: does === 'late' ? Number('x') : does === 'much' ? Number('Infinity') : -2, all: [], more: { at: null, is: 'x' } }
+}
+
+export default function Note({ data, form }: PageProps<'/note'>) {
+  if (form?.text.startsWith('dark')) throw new Error('a secret in the dark')
+  return (
+    <main>
+      <p title={form?.text ?? 'none'}>{data.path} {form ? (form.ok ? 'kept' : 'not kept') : 'new'}</p>
+      {form && <ul>{form.all.map((one) => <li>{one}</li>)}</ul>}
+      {form?.more && <b>{form.more.is} {String(form.more.at)}</b>}
+      <i>{form?.count}</i>
+    </main>
+  )
+}
+`,
   // The page itself stays JavaScript, its action does not.
   'src/routes/raw/+page.tsx': `import type { PageProps, RequestContext } from 'fyrqo'
 import { kept } from '../../lib/store.ts'
@@ -164,8 +204,8 @@ export default function Inside({ data, form, search }: PageProps<'/inside/[id]'>
   'src/routes/some/+page.tsx': `import type { PageProps } from 'fyrqo'
 import { kept } from '../../lib/store.ts'
 export const action = async () => { await kept('some'); return { done: true } }
-export default function Some({ form }: PageProps<'/some'>) {
-  return <p>{String(form?.done)}</p>
+export default function Some(props: PageProps<'/some'>) {
+  return <p>{String(props.form?.done)}</p>
 }
 `,
 }
@@ -240,6 +280,9 @@ export const DOES = [
   ...['away', 'refuse', 'crash', 'gone', 'throw', 'missing', 'late', 'nothing', 'answer', 'choice'],
   '',
 ] as const
+
+/** What the action of `/note` does by its field `does`. */
+export const NOTES = ['wrong', 'uncounted', 'nothing', 'late', 'much', 'dark', 'kept'] as const
 
 /** Those that change something in the store. */
 export const CHANGES: ReadonlySet<string> = new Set(

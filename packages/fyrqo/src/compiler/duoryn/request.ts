@@ -310,9 +310,15 @@ export function acted(p: Printer, value: Value | undefined): string[] {
     return [...unread(code.code), ...shown('')]
   const what = changedByJson(type)
   if (what) p.refuse(DUORYN.builtin(`${what} in what an action gives its page`))
-  if (missing(type) !== 'undefined') return shown(json(p, code).code)
+  const kept = (of: Code): string => {
+    p.keeps = true
+    const said = json(p, of).code
+    p.keeps = false
+    return said
+  }
+  if (missing(type) !== 'undefined') return shown(kept(code))
   const [all, one] = [p.fresh('all'), p.fresh('one')]
-  const some = json(p, { ...code, code: one, type: present(type) }).code
+  const some = kept({ ...code, code: one, type: present(type) })
   return [`let ${all} = match ${code.code} { Some(${one}) { ${some} } None { "" } }`, ...shown(all)]
 }
 

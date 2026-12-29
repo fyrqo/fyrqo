@@ -106,7 +106,9 @@ function statement(p: Printer, step: Step): string[] {
       const each = eachTogether(p, step)
       if (each) return each
       const says = step.says === undefined ? undefined : p.around.types.at(step.says)
-      const value = p.value(step.value, says)
+      const gives = p.value(step.value, says)
+      const isNone = says?.is === 'maybe' && gives.type.is === 'nothing'
+      const value: Code = isNone ? { code: p.fit(gives, says), type: says, made: true } : gives
       const name = p.fresh('part')
       p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
       return [`let ${name} = ${value.whole ?? value.code}`]

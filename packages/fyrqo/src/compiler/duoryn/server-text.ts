@@ -105,6 +105,8 @@ export interface Endpoint {
   readonly forms?: boolean
   /** It is the action of the page in the file. */
   readonly action?: boolean
+  /** It is the page behind its action, which takes what that gave. */
+  readonly after?: boolean
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
   /** What its layouts and its own file have around it. */
@@ -141,6 +143,8 @@ export interface ServerText {
   readonly losses: readonly PortableError[]
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
+  /** Why the page behind an action has no form where the page itself may have one. */
+  readonly drawn?: readonly PortableError[]
   /** Why a hook on the way to a route has no form, and with it the route, by the route's file. */
   readonly closed?: ReadonlyMap<string, PortableError>
   /** Why a hook has no form, and with it no endpoint. */
