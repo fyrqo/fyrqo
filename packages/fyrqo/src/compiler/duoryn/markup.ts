@@ -275,8 +275,12 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
     }
     case 'shown':
       return shown(p, value, side)
-    case 'region':
-      return region(p, value, () => child(p, value.value, is, to))
+    case 'region': {
+      if (!isLater(p, value)) return region(p, value, () => child(p, value.value, is, to))
+      const own = p.fresh('html')
+      const lines = region(p, value, () => child(p, value.value, is, own))
+      return lines.length ? [`var ${own} = ""`, ...lines, ...add(to, later(p, own))] : lines
+    }
     case 'body': {
       const written = bodyWritten(p, value, part)
       if (!written) break
@@ -426,6 +430,7 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
     `var ${to} = ${open}`,
     ...p.scoped(() => [...statements(p, shown.takes), ...child(p, shown.gives, 'inside', to)]),
     ...close.map((html) => `${to} += ${html}`),
+    ...(island && p.around.images ? [`${to} = ${later(p, to)}`] : []),
   )
   const given = p.sent ?? 'nothingGiven()'
   return {
@@ -480,6 +485,20 @@ function headField(p: Printer, code: Code, text: boolean): string {
 }
 
 /** Any of the values whose HTML has another form than a text. */
+/** Whether the images in a region wait for others, as it may come after the rest of the page. */
+const isLater = (p: Printer, { kind }: Of<'region'>): boolean =>
+  p.around.images && kind === 'Suspense'
+
+/** A region as a value. */
+export function regionValue(p: Printer, value: Of<'region'>, want: Type | undefined): Code {
+  const code = region(p, value, () => p.value(value.value, want))
+  return isLater(p, value) ? { code: later(p, asMarkup(p, code)), type: MARKUP } : code
+}
+
+/** HTML whose images do not lead the page: those of islands and of a `<Suspense>`. */
+const later = (p: Printer, html: string): string =>
+  p.around.images ? `laterImages(${html})` : html
+
 /** What stands in a region. The browser finds one of an island by marks around it, which nothing writes here yet. */
 export const region = <T>(p: Printer, { kind, at }: Of<'region'>, write: () => T): T =>
   p.around.live ? p.refuse(DUORYN.pagePart(`\`<${kind}>\` in an island`), at) : write()
@@ -517,6 +536,30 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
   const code = `${name}(${passed(speaks, given ? [given] : [])})`
   return { code: throws ? p.risky(code) : code, type: gives }
+}
+
+/** `<Image>`: its function takes a path and what the build knows of an image, as one type for both is none here. */
+export function image(p: Printer, { to, src, props, at }: Of<'image'>): Code {
+  const code = p.value(src)
+  const known = code.type.is === 'record'
+  if (!known && code.type.is !== 'text')
+    return p.refuse(DUORYN.imageSource(typeText(code.type)), at)
+  return p.scoped(() => {
+    const own = p.fresh('src')
+    p.hold(own, { ...code, code: own, whole: undefined })
+    const fields: Field[] = [
+      ...props,
+      { name: 'path', value: known ? { op: 'text', value: '' } : held(own) },
+      { name: 'source', value: known ? held(own) : { op: 'undefined' } },
+    ]
+    const drawn = component(p, {
+      op: 'component',
+      to,
+      props: { op: 'record', parts: [{ fields }], at },
+      at,
+    })
+    return { ...drawn, code: p.block([p.bound(own, code)], drawn.code) }
+  })
 }
 
 /** The children of an island between the marks that the browser, which has no code of them, finds them by. */
@@ -562,7 +605,7 @@ export function island(p: Printer, value: Of<'island'>): Code {
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
     const drawn = asMarkup(p, component(p, { op: 'component', to, props, at }))
     const [html, kids] = [p.fresh('drawn'), p.fresh('kids')]
-    before.push(`let ${html} = ${drawn}`)
+    before.push(`let ${html} = ${later(p, drawn)}`)
     if (children) before.push(`let ${kids} = islandChildren(${html})`)
     const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)

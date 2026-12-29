@@ -6,6 +6,7 @@ import type { Type } from '../targets/types.ts'
 import type { DuoFunction, InputPart } from './endpoint.ts'
 import type { GivenConstant } from './given.ts'
 import type { HookList } from './hooks.ts'
+import type { Images } from './links.ts'
 import type { PageFile } from './page-part.ts'
 import type { Speech } from './speech.ts'
 import type { SchemasOf } from './unit.ts'
@@ -46,6 +47,8 @@ export interface Asks {
   readonly lang?: string | undefined
   /** The languages of the app and all that it says in them. */
   readonly speech?: Speech | undefined
+  /** The images that the build knows. */
+  readonly images?: Images | undefined
   /** The names of the reader preferences that the app declares. */
   readonly preferences?: readonly string[] | undefined
   /** The app has sessions, which the program can read. */

@@ -7548,7 +7548,7 @@ function imgTag(img: ImageMarkup['img']): string
 The URL a runtime loader serves `src` at, `w` pixels wide.
 
 ```ts
-function loaderUrl(loader: ImageLoader, src: string, w: number, q: number): string
+const loaderUrl: (loader: ImageLoader, src: string, w: number, q: number) => string
 ```
 
 #### `pictureInner`
@@ -7599,16 +7599,6 @@ What `<Image>` renders: `<picture>` with `sources` when there are any, else the 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `src` | `ImageSource \| string` | An imported image, a path listed in `images.public`, or any URL (through `loader`). |
-| `alt` | `string` | Required: describe the image, or `''` when it is decorative. |
-| `width?` | `number` | Display width in CSS px. Without `sizes`, the srcset uses densities (`1x`, `2x`). |
-| `height?` | `number` | Derived from the aspect ratio when only `width` is given. |
-| `sizes?` | `string` | Layout widths (`(min-width: 60rem) 50vw, 100vw`); enables width descriptors. |
-| `priority?` | `boolean` | The LCP image: `fetchpriority="high"`, loaded eagerly. Turns the automatic choice off. |
-| `loading?` | `'lazy' \| 'eager'` |  |
-| `fetchpriority?` | `'high' \| 'low'` | `low` for images hidden at first (carousels, menus); `high` is the same as `priority`. |
-| `class?` | `string` |  |
-| `style?` | `string` |  |
-| `id?` | `string` |  |
 | `loader?` | `ImageLoader` | Overrides `images.loader` for this image (string sources only). |
 
 #### `ImageSourceTag`
@@ -7619,7 +7609,7 @@ A `<source>` of a `<picture>`.
 | --- | --- | --- |
 | `type` | `string` |  |
 | `srcset` | `string` |  |
-| `sizes?` | `string` |  |
+| `sizes?` | `string \| undefined` |  |
 
 #### `PriorityState`
 

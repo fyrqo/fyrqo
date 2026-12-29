@@ -32,7 +32,7 @@ export async function duorynServer(
   asks: Asks = {},
 ): Promise<ServerText> {
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
-  const all = new Files(root, new Map([...files, ...texts]), asks.speech?.localized)
+  const all = new Files(root, new Map([...files, ...texts]), asks.speech?.localized, asks.images)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
   const hooks = asks.hooks ? hooksOf(all, asks.hooks) : []
   if (hooks instanceof PortableError) return { ...NO_SERVER, around: [hooks] }

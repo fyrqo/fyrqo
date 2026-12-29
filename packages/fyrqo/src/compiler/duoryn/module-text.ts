@@ -344,6 +344,7 @@ export class ModuleText {
       },
       live: isLive,
       islands: this.app.hasIslands,
+      images: this.app.hasImages,
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
       handle: self?.endsWith(HOOK.handle) === true,
       guard: self?.endsWith(HOOK.guard) === true,
@@ -368,36 +369,7 @@ export class ModuleText {
         const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
         if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
       },
-      called: (path, at) => {
-        const duo = this.app.duo.get(path)
-        if (duo) return { ...duo, throws: true, own: true }
-        const [to, known] = [this.app.at(path), this.app.knownOf(path)]
-        if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
-        const { generic, throws } = known
-        const key = generic
-          ? this.instances.key(path, generic, types.given(at) ?? [], instance)
-          : path
-        if (key === undefined) return unit.refuse(DUORYN.generic(), at)
-        let called = functions.get(key)
-        if (!called) {
-          const one = this.instances.at(key)
-          const { params, gives } = one ? instanceOf(known, one) : known
-          const own = !this.app.shared.has(path)
-          const endpoint = known.inputs !== undefined
-          const { context } = known
-          const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
-          const tells =
-            context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
-          const name = named('f_', to.name, taken)
-          const exact = this.app.exact.has(path)
-          const loose = this.app.loosens(path)
-          const speaks = !endpoint && this.app.speaks(path)
-          const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
-          called = { ...is, context, tells }
-          functions.set(key, called)
-        }
-        return called
-      },
+      called: (path, at) => this.calledAt(unit, path, at, types.given(at) ?? [], instance),
       given: (path, fields, at) => {
         const to = this.app.given(path, fields, fields.length ? types.at(at) : undefined)
         if (!to) return undefined
@@ -417,6 +389,41 @@ export class ModuleText {
       },
       constant: (path, at) => this.constantOf(unit, path, at, isLive),
     }
+  }
+
+  /** The function at `path` as a call in `unit` has it. `given`: the types that the call gives a generic one. */
+  private calledAt(
+    unit: Unit,
+    path: string,
+    at: number,
+    given: readonly Type[],
+    instance: Instance | undefined,
+  ): Called {
+    const duo = this.app.duo.get(path)
+    if (duo) return { ...duo, throws: true, own: true }
+    const [to, known] = [this.app.at(path), this.app.knownOf(path)]
+    if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
+    const { generic, throws } = known
+    const key = generic ? this.instances.key(path, generic, given, instance) : path
+    if (key === undefined) return unit.refuse(DUORYN.generic(), at)
+    let called = this.functions.get(key)
+    if (!called) {
+      const one = this.instances.at(key)
+      const { params, gives } = one ? instanceOf(known, one) : known
+      const own = !this.app.shared.has(path)
+      const endpoint = known.inputs !== undefined
+      const { context } = known
+      const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
+      const tells = context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
+      const name = named('f_', to.name, this.taken)
+      const exact = this.app.exact.has(path)
+      const loose = this.app.loosens(path)
+      const speaks = !endpoint && this.app.speaks(path)
+      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+      called = { ...is, context, tells }
+      this.functions.set(key, called)
+    }
+    return called
   }
 
   /** The record of a value that a function gives with what it says of the answer. */

@@ -103,6 +103,8 @@ export interface Around {
   draws(value: Value): boolean
   /** Pages of the app may have islands. */
   readonly islands: boolean
+  /** The app has an `<Image>`. */
+  readonly images: boolean
   /** The function is a page or a layout. */
   readonly page: boolean
   /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */

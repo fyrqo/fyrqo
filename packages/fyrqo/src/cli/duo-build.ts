@@ -1,8 +1,9 @@
 /** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
-import { copyFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
+import type { Images } from '#compiler/duoryn'
 import { BODY_LIMIT, LANG, REQUEST_TIMEOUT, TRAILING_SLASH } from '#config/defaults'
 import {
   DUORYN_BODY_LIMIT,
@@ -17,12 +18,14 @@ import { besideSource, pageAt } from '#i18n/resolve'
 import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
+import type { ImageOptions } from '#spec'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { sayingGiven } from './duo-given.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
 import { speechOf } from './duo-speech.ts'
 import { publicEnv } from './env.ts'
+import { describeImage, IMAGE_FILE } from './images/index.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
@@ -83,6 +86,16 @@ export async function writeFileTable({
 /** What the dev server gives to its bundle, and a built one has in itself. */
 type DevParts = Pick<BuiltRoutes, 'manifest' | 'options' | 'serveOptions'>
 
+/** The images of the app: what an import of one gives is what it gave to the JavaScript. */
+const imagesOf = (config: ResolvedConfig, options: ImageOptions | undefined): Images | undefined =>
+  options && {
+    options,
+    source: (file) =>
+      IMAGE_FILE.test(file)
+        ? describeImage(file, readFileSync(file), config.images).source
+        : undefined,
+  }
+
 /** The server bundle of a build for development, with what it starts with. */
 export interface DevBundle extends Pick<BuiltRoutes, 'manifest' | 'options'> {
   readonly serverEntry: string
@@ -114,6 +127,7 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     speech: speechOf(config, app.options?.i18n, app.manifest),
     i18n: app.options?.i18n,
     slashes: app.options?.trailingSlash ?? TRAILING_SLASH,
+    images: imagesOf(config, app.options?.images),
     preferences: app.options?.preferences?.declared?.length ? app.options.preferences : undefined,
     env: {
       ...publicEnv(config.env, process.env),

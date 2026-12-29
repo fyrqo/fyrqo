@@ -39,7 +39,7 @@ export default function Home() {
 
 /** Temp projects for build tests: `create` writes one, `remove` deletes them all. */
 export function projects(): {
-  create: (files: Record<string, string>) => string
+  create: (files: Record<string, string | Uint8Array>) => string
   remove: () => void
 } {
   const roots: string[] = []

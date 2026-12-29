@@ -302,6 +302,9 @@ export class PageTexts {
   }
 }
 
+/** Whether a page may have an `<Image>` that leads. */
+export const hasImages = (code: string): boolean => code.includes('"<fyrqo-image>')
+
 /** Whether a part of the page has a link of its own to say which address counts. */
 const canonical = (heads: Heads): string =>
   heads.some((head) => head?.links?.some(({ rel }) => rel === 'canonical'))
@@ -323,6 +326,7 @@ export function pageCode(
     islands,
     hooks,
     texts,
+    images,
   }: {
     cache: string
     uses: string
@@ -330,6 +334,8 @@ export function pageCode(
     /** `searchCode` of a page with a `search`. */
     search: { lines: readonly string[]; given: string } | undefined
     islands?: Endpoint['islands']
+    /** The app has an `<Image>`, and the first one that may leads the page. The page is drawn before its layouts. */
+    images: boolean
     hooks: boolean
     texts: PageTexts
   },
@@ -345,7 +351,10 @@ export function pageCode(
           ? `, ${search.given}`
           : ''
         : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
-    return `let p${i} = ${parts[i]}(${givenTo(hooks)}${given})?`
+    const drawn = `${parts[i]}(${givenTo(hooks)}${given})?`
+    if (!images) return `let p${i} = ${drawn}`
+    const first = i === last ? 'true' : `led${i + 1}.first`
+    return `var p${i} = ${drawn}\n    let led${i} = firstImage(p${i}.html, ${first})\n    p${i}.html = led${i}.html`
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)

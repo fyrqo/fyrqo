@@ -292,6 +292,8 @@ export type Value =
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
   | { op: 'component'; to: string; props: Value; at: number }
+  /** `<Image>` for a target with types. `src`: a text or what the build knows of the image. */
+  | { op: 'image'; to: string; src: Value; props: readonly Field[]; at: number }
   /** The same for one that the browser brings to life. `name`: as its file exports it. `file`: the path of that file. */
   | {
       op: 'island'

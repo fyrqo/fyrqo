@@ -23,7 +23,13 @@ export interface Order {
 }
 
 /** The operations that call a function of the form. */
-export const CALLS: ReadonlySet<unknown> = new Set(['call', 'component', 'island', 'stored'])
+export const CALLS: ReadonlySet<unknown> = new Set([
+  'call',
+  'component',
+  'image',
+  'island',
+  'stored',
+])
 
 const REPEATS: ReadonlySet<unknown> = new Set(['loop', 'while', 'each'])
 

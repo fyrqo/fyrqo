@@ -19,7 +19,7 @@ import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } fro
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
-import { Files, type Found, type Source } from './links.ts'
+import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
 import { holdsAddress } from './origin.ts'
 import { type Deed, isOutside } from './outside.ts'
@@ -60,6 +60,8 @@ interface Given {
 export class App {
   /** Some file of a server has a component that a browser brings to life. */
   readonly hasIslands: boolean
+  /** The app draws an `<Image>`. */
+  readonly hasImages: boolean
   private readonly units: Unit[] = []
   private readonly bySource = new Map<Source, number>()
   private readonly recursive = new Map<string, boolean>()
@@ -113,6 +115,7 @@ export class App {
     const hooks = serving ? [...serving.hooks, ...[...serving.asked.values()].flat()] : []
     this.locals = hooks.length ? new Locals() : undefined
     this.hasIslands = !!serving && sources.some(([{ scan }]) => scan.islands.size > 0)
+    this.hasImages = sources.some(([{ file }]) => file === IMAGE_FILE)
     for (const [source, types] of sources) {
       const own = serving && {
         islands: this.hasIslands,

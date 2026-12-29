@@ -59,7 +59,7 @@ const isJavaScript = (pid: number): boolean =>
   !readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app')
 
 /** An app with these files. `name`: of the folder that its builds run in. */
-export function bothServers(name: string, files: Readonly<Record<string, string>>) {
+export function bothServers(name: string, files: Readonly<Record<string, string | Uint8Array>>) {
   const { create, remove } = projects()
   const work = mkdtempSync(join(tmpdir(), `${name}-`))
   const children: ChildProcess[] = []

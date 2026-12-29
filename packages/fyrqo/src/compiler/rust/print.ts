@@ -89,6 +89,49 @@ export class NotInRust extends Error {
   }
 }
 
+/** What only a target with types has. */
+type TypedOnly =
+  | 'component'
+  | 'image'
+  | 'island'
+  | 'part'
+  | 'shown'
+  | 'rows'
+  | 'region'
+  | 'isError'
+  | 'sort'
+  | 'request'
+  | 'stored'
+  | 'preference'
+  | 'refused'
+  | 'function'
+  | 'apply'
+  | 'bigint'
+  | 'date'
+  | 'dateMethod'
+  | 'localText'
+  | 'formatted'
+  | 'keyed'
+  | 'places'
+  | 'browser'
+  | 'lost'
+  | 'in'
+  | 'randomId'
+  | 'entry'
+  | 'mostOf'
+  | 'sure'
+  | 'claimed'
+  | 'holds'
+  | 'matching'
+  | 'answer'
+  | 'setCookie'
+  | 'setHeader'
+  | 'sentHeader'
+  | 'together'
+  | 'fetch'
+  | 'received'
+  | 'spoken'
+
 /** An expression that gives a `fyrqo::Value`. */
 export function rust(value: Value): string {
   switch (value.op) {
@@ -168,46 +211,10 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${value.name})`
     case 'markup':
       return markup(value.pieces)
-    case 'component':
-    case 'island':
-    case 'part':
-    case 'shown':
-    case 'rows':
-    case 'region':
-    case 'isError':
-    case 'sort':
-    case 'request':
-    case 'stored':
-    case 'preference':
-    case 'refused':
-    case 'function':
-    case 'apply':
-    case 'bigint':
-    case 'date':
-    case 'dateMethod':
-    case 'localText':
-    case 'formatted':
-    case 'keyed':
-    case 'places':
-    case 'browser':
-    case 'lost':
-    case 'in':
-    case 'randomId':
-    case 'entry':
-    case 'mostOf':
-    case 'sure':
-    case 'claimed':
-    case 'holds':
-    case 'matching':
-    case 'answer':
-    case 'setCookie':
-    case 'setHeader':
-    case 'sentHeader':
-    case 'together':
-    case 'fetch':
-    case 'received':
-    case 'spoken':
-      throw new NotInRust(value.op, 'at' in value ? value.at : undefined)
+    default: {
+      const op: TypedOnly = value.op
+      throw new NotInRust(op, 'at' in value ? value.at : undefined)
+    }
   }
 }
 

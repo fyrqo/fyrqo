@@ -280,7 +280,8 @@ export const BUDGETS = {
   'router-split': 9.62 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
-  image: 1.5 * 1024,
+  // 1.5 KB until the rules became one source with the program in Duoryn, in plain records: +60 B, 1,534 → 1,594 B.
+  image: 1.56 * 1024,
   // Only translated apps load it (RFC 0007), the app's locale list included.
   // Match loading placeholders against locale-neutral routes. Translated path tables are opt-in.
   i18n: 1.78 * 1024,

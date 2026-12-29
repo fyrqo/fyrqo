@@ -204,6 +204,8 @@ export type Binding =
   | { kind: 'accessor'; variable: string }
   /** `boxed`: it can come to call itself, so this function, which boxes its future, is called (`recursion.ts`). */
   | { kind: 'component'; path: string; boxed?: string }
+  /** `<Image>` for a target with types, and the function that draws it. */
+  | { kind: 'image'; path: string }
   /** For a target with types: a component that the browser brings to life, and the path of its file. */
   | { kind: 'island'; path: string; name: string; file: string }
   /** `stays`: it runs in the JavaScript beside the program, so a call of it always waits. */

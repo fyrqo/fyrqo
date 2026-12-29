@@ -510,6 +510,11 @@ export const DUORYN = {
     (name: string) =>
       `\`${name}\` is no function that this file has itself, and a server in Duoryn compiles only those of a page.`,
   ),
+  imageSource: refusedElsewhere(
+    'an `<Image>` whose `src` may be a text or an imported image',
+    (type: string) =>
+      `The \`src\` of an \`<Image>\` is a text or an imported image here, and not \`${type}\`.`,
+  ),
   preferenceEarly: refusedElsewhere(
     'a reader preference outside of a component',
     () =>

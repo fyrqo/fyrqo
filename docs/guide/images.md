@@ -52,7 +52,7 @@ the page gets:
 - No JavaScript: it is all HTML attributes. The files have hashed names under `/_fyrqo/img/`, so
   every host serves them as immutable ([Caching](/docs/caching)).
 
-The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backend).
+The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backend) and in a server in [Duoryn](/docs/duoryn).
 
 In an island, `<Image>` follows its props as a native `<img>` does: when `src`, `alt` or the size change (another record), the same element is updated, and it becomes a `<picture>` (or back) when the source changes between a plain and a responsive image.
 

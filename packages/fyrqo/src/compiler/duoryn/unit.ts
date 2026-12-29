@@ -38,7 +38,7 @@ import { CALLS, preferenceIn } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
-import { type Found, isFound, linkOf, type Source } from './links.ts'
+import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import { earlierIn, PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
 import { bodyReads } from './request.ts'
@@ -434,7 +434,9 @@ export class Unit {
         continue
       }
       const link = linkOf(this.source, name)
-      scope.set(name, link && isFound(link) ? this.binding(link, live) : this.outside(name, link))
+      const is = link && isFound(link) ? this.binding(link, live) : this.outside(name, link)
+      const draws = is.kind === 'fn' && link && isFound(link) && link.in.file === IMAGE_FILE
+      scope.set(name, draws ? { kind: 'image', path: is.path } : is)
     }
     return scope
   }
@@ -453,7 +455,8 @@ export class Unit {
     const { functions, constants, lets } = found.in.scan
     const path = this.pathOf(found)
     const fn = functions.get(name)
-    const drawn = live && fn && drawsHtml(found.in)
+    // An `<Image>` is one place of an island: nothing in it has marks of its own.
+    const drawn = live && fn && found.in.file !== IMAGE_FILE && drawsHtml(found.in)
     const island = found.in.scan.islands.get(name)
     if (island && !drawn)
       return fn
