@@ -37,6 +37,54 @@ export const first = (all: readonly Box[]): Box | undefined => all.find(({ width
   const named: Named = { ...box(n), id: 'a', tags: [] }
   return json({ most: most({ ...named, cap: 5 }), other: most({ cap: n, ...box(4) }), none: none({ ...{ width: n }, cap: 1 }), label: none({ ...named, cap: 2 }) })`,
   ),
+  'src/groups.ts': `const part = (label: string, pct: number) => ({ label, pct, parts: ['p' + pct] })
+const sum = (title: string, all: readonly { pct: number }[]) => ({ parts: all.map(({ pct }) => 'of ' + pct), pct: all.reduce((a, b) => a + b.pct, 0), label: title })
+const others = [part('c', 3), part('d', 4)] as const
+/** The same fields in two orders, and a list that is shorter for some. */
+export const GROUPS = [sum('a', others), sum('b', [part('x', 9)]), ...others.map((one) => ({ ...one, parts: [] as const }))] as const
+export const pick = (n: number) => (n > 2 ? part('one', n) : sum('two', [part('y', n)]))
+`,
+  'src/routes/groups/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { GROUPS, pick } from '../../groups'
+export const GET: EndpointHandler = ({ url }) => {
+  const one = pick(Number(url.searchParams.get('n') ?? 3))
+  const rows = GROUPS.map(({ label, pct, parts }) => ({ label, pct, parts: parts.map((part) => part + '!') }))
+  return json({ rows, sum: GROUPS.reduce((sum, item) => sum + item.pct, 0), one: one.label, of: one.parts.join(), first: GROUPS[0].label, last: GROUPS.at(-1)?.label ?? null })
+}
+`,
+  'src/routes/groups/all/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { GROUPS } from '../../../groups'
+export const GET: EndpointHandler = () => json(GROUPS)
+`,
+  'src/given.ts': `const part = (label: string, pct: number) => ({ label, pct })
+const same = (all: readonly { pct: number }[]) => all
+/** What it gives still has a field that its type says nothing of. */
+export const given = (n: number) => same([part('y', n)])
+export const inside = (n: number) => ({ all: given(n) })
+/** Its type has the fields the other way round. */
+export const turned = (of: { label: string; pct: number }): { pct: number; label: string } => of
+/** Only a number of it goes on. */
+export const count = (n: number) => ({ parts: same([part('y', n)]).length })
+`,
+  'src/routes/given/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { count, given, inside, turned } from '../../given'
+export const GET: EndpointHandler = ({ url }) => {
+  const n = Number(url.searchParams.get('n') ?? 3)
+  switch (url.searchParams.get('of')) {
+    case 'inside':
+      return json(inside(n))
+    case 'turned':
+      return json(turned({ label: 'a', pct: n }))
+    case 'count':
+      return json(count(n))
+  }
+  return json(given(n))
+}
+`,
+  'src/routes/groups/one/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { pick } from '../../../groups'
+export const GET: EndpointHandler = ({ url }) => json(pick(Number(url.searchParams.get('n') ?? 3)))
+`,
   'src/routes/fails/+server.ts': page('return json({ area: area(box(n)) })'),
   'src/routes/shows/+server.ts': page('return json(box(n))'),
   'src/routes/names/+server.ts': page('return json({ names: Object.keys(box(n)), all: [box(n)] })'),
@@ -55,6 +103,21 @@ export const LOOSE_PATHS = [
   '/spread',
   '/spread?n=1',
   '/fails',
+  '/groups',
+  '/groups?n=1',
 ]
 /** What shows the fields: the JavaScript has them all, in their order. */
-export const LOOSE_OTHERS = ['/shows', '/names', '/table', '/fails?n=50', '/fails?n=99']
+export const LOOSE_OTHERS = [
+  '/given',
+  '/given?of=inside',
+  '/given?of=turned',
+  '/given?of=count',
+  '/shows',
+  '/names',
+  '/table',
+  '/groups/all',
+  '/groups/one',
+  '/groups/one?n=1',
+  '/fails?n=50',
+  '/fails?n=99',
+]

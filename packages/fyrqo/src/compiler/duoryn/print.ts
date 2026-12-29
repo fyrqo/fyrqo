@@ -501,8 +501,12 @@ export class Printer {
     if (type.is === 'record' && to.is === 'record') {
       if (widens(type, to)) return this.reordered(from, type, to, parts)
       // Nobody sees the order of one from outside: it has no JSON.
-      if (parts ? hasNames(type, to) : !made(from) && sameNames(type, to))
+      if (parts && hasNames(type, to)) return this.reordered(from, type, to, parts)
+      if (!made(from) && sameNames(type, to)) {
+        // Whoever gets it from this function would take it for one that was made there.
+        this.loosens()
         return this.reordered(from, type, to, parts)
+      }
       if (hasNeeded(type, to) && this.loosens()) return this.reordered(from, type, to, true)
       this.refuse(
         sameNames(type, to)

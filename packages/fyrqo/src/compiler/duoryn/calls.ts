@@ -3,7 +3,7 @@ import type { PortableError } from '../targets/errors.ts'
 import { missing, nothing, present, same, type Type, typeText } from '../targets/types.ts'
 import { type Code, NOTHING } from './code.ts'
 import { contextGiven, told } from './contexts.ts'
-import { made } from './origin.ts'
+import { holdsRecord, made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
 import { passed } from './speech.ts'
@@ -66,8 +66,12 @@ export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
     const arg = args[i]
     if (arg) {
       const value = p.value(arg, type)
-      // One that loses fields on the way is no longer all that JavaScript has.
-      isMade &&= made(value) && same(value.type, type)
+      isMade &&= made(value)
+      if (!same(value.type, type)) {
+        // One that loses fields on the way is no longer all that JavaScript has, also for who calls this function.
+        isMade = false
+        if (holdsRecord(gives)) p.loosens()
+      }
       return p.fit(value, type, true)
     }
     return missing(type) ? p.none(type) : p.refuse(DUORYN.mayBeMissing(typeText(type)), at)

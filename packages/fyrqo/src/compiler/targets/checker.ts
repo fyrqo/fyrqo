@@ -257,11 +257,12 @@ class Reader {
     for (const item of await this.checker.getTypeArguments(type))
       items.push(await this.read(item, way))
     const all = tupleOf(items)
-    if (all.is === 'list') {
-      const list = listOf(all.of, places)
-      return all.of.is === 'unclear' ? unclear('a tuple') : readonly ? fixed(list) : list
-    }
-    return places === items.length ? all : unclear('a tuple')
+    if (all.is === 'record' && places === items.length) return all
+    // Of any length: a list, where objects have the fields of all.
+    const of =
+      all.is === 'list' ? all.of : items.reduce((a: Type | undefined, b) => a && mix(a, b), NEVER)
+    if (!of || of.is === 'unclear') return unclear('a tuple')
+    return readonly ? fixed(listOf(of, places)) : listOf(of, places)
   }
 
   /** A union of texts is a text. One of different kinds is no type of a target. */
