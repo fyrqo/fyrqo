@@ -224,6 +224,8 @@ export type Value =
       loader: { value: Taken; at: number } | undefined
       head: Taken | undefined
       shown: Taken
+      /** The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. */
+      island: { name: string; file: string } | undefined
       at: number
     }
   /**
@@ -266,6 +268,12 @@ export type RequestPart =
   | 'env'
   | 'path'
   | 'search'
+  | 'href'
+  | 'origin'
+  | 'protocol'
+  | 'host'
+  | 'hostname'
+  | 'port'
   | 'method'
   /** What a hook added: `ctx.locals.NAME`. */
   | 'local'

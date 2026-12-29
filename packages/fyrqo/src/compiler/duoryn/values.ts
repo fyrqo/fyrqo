@@ -13,6 +13,7 @@ import {
   NUMBER,
   nothing,
   present,
+  same,
   TEXT,
   type Type,
   typeText,
@@ -665,8 +666,9 @@ function call(p: Printer, { to, args, at }: Of<'call'>): Code {
     const arg = args[i]
     if (arg) {
       const value = p.value(arg, type)
-      isMade &&= made(value)
-      return p.fit(value, type)
+      // One that loses fields on the way is no longer all that JavaScript has.
+      isMade &&= made(value) && same(value.type, type)
+      return p.fit(value, type, true)
     }
     return missing(type) ? p.none(type) : p.refuse(DUORYN.mayBeMissing(typeText(type)), at)
   })

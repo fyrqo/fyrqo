@@ -87,6 +87,12 @@ export function bindBehind(
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.pathname', 'path'],
   ['url.search', 'search'],
+  ['url.href', 'href'],
+  ['url.origin', 'origin'],
+  ['url.protocol', 'protocol'],
+  ['url.host', 'host'],
+  ['url.hostname', 'hostname'],
+  ['url.port', 'port'],
   ['request.method', 'method'],
   ['requestId', 'id'],
   ['route.id', 'route'],

@@ -6,12 +6,22 @@
 import { booleanText, cssProperty, escapeHtml } from '#config/text'
 import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
-import { JSON_TEXT, MARKUP, missing, PART, present, type Type, typeText } from '../targets/types.ts'
+import {
+  JSON_TEXT,
+  MARKUP,
+  missing,
+  PART,
+  present,
+  TEXT,
+  type Type,
+  typeText,
+} from '../targets/types.ts'
 import { rowsWritten } from './each.ts'
 import { jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
 import { type Code, fieldName, type Printer, unread } from './print.ts'
 import { record } from './records.ts'
+import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { braces, returns, statements } from './steps.ts'
 import { asText, literal, type Of, truth } from './values.ts'
@@ -165,13 +175,12 @@ function logical(
   }
   const kept = p.fresh('left')
   const code: Code = { ...first, code: kept, whole: undefined }
-  const itself = added(p, code, to)
   const test = truth(p, code)
   const before = `let ${kept} = ${first.code}`
-  if (operator === '||') return [before, ...either(test, itself, part(right))]
-  // Of what counts as false only a number shows.
+  if (operator === '||') return [before, ...either(test, added(p, code, to), part(right))]
+  // Of what counts as false only a number shows. An object, which has no text, never does.
   const shows = present(first.type).is === 'number'
-  return [before, ...either(test, part(right), shows ? itself : [])]
+  return [before, ...either(test, part(right), shows ? added(p, code, to) : [])]
 }
 
 /** `<Show>` whose child takes the value. */
@@ -230,7 +239,7 @@ export function asMarkup(p: Printer, code: Code): string {
 }
 
 /** What a page or a layout adds to the page. Its request may set headers in the loader, which the answer has to know. */
-export function part(p: Printer, { data, loader, head, shown }: Of<'part'>): Code {
+export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'part'>): Code {
   const lines: string[] = []
   if (loader) {
     const gives = p.around.types.signature(loader.at)?.gives
@@ -262,9 +271,11 @@ export function part(p: Printer, { data, loader, head, shown }: Of<'part'>): Cod
     })
   }
   const to = p.fresh('html')
+  const [open, close] = island ? pageIsland(p, island, loader && p.held(data), at) : ['""', []]
   lines.push(
-    `var ${to} = ""`,
+    `var ${to} = ${open}`,
     ...p.scoped(() => [...statements(p, shown.takes), ...child(p, shown.gives, 'inside', to)]),
+    ...close.map((html) => `${to} += ${html}`),
   )
   const given = p.sent ?? 'nothingGiven()'
   return {
@@ -274,6 +285,29 @@ export function part(p: Printer, { data, loader, head, shown }: Of<'part'>): Cod
     own: true,
   }
 }
+
+/** What stands around a page that is an island itself: it has what every page is given. */
+function pageIsland(
+  p: Printer,
+  { name, file }: NonNullable<Of<'part'>['island']>,
+  data: Code | undefined,
+  at: number,
+): [string, string[]] {
+  const url = p.around.urlOf(file) ?? p.refuse(DUORYN.pagePart('A page that is an island'), at)
+  const props = jsonOfFields(p, [
+    ['params', { code: `paramsJson(${REQUEST})`, type: JSON_TEXT }],
+    ['url', { code: `askedHref(${REQUEST})`, type: TEXT }],
+    ...(data ? [['data', data] as const] : []),
+  ])
+  const open = literal(p, opening(url, name))
+  return [
+    `${open} + ${p.js('js_html', props)} + ${literal(p, '" data-s="load" data-u="1">')}`,
+    ['"</fyrqo-island>"'],
+  ]
+}
+
+const opening = (url: string, name: string): string =>
+  `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
 
 /** A field of what `head` gives. `text`: a text that may be missing, and not elements. */
 function headField(p: Printer, code: Code, text: boolean): string {
@@ -312,8 +346,10 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   const [type, more] = params
   if (more) p.refuse(DUORYN.unfinished(), at)
   const own = (): Code =>
-    props.op === 'record' ? record(p, props, type, isMixed(props, type)) : p.value(props, type)
-  const given = type ? p.fit(own(), type) : ''
+    props.op === 'record'
+      ? record(p, props, type, { unseen: isMixed(props, type), given: true })
+      : p.value(props, type)
+  const given = type ? p.fit(own(), type, true) : ''
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
   const code = `${name}(${given})`
@@ -366,9 +402,8 @@ export function island(p: Printer, value: Of<'island'>): Code {
     if (children) before.push(`let ${kids} = islandChildren(${html})`)
     const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
-    const open = `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
     const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}`
-    const parts = [literal(p, open), p.js('js_html', data)]
+    const parts = [literal(p, opening(url, name)), p.js('js_html', data)]
     if (children) parts.push(literal(p, close), `${kids}.tag`, '">"', html)
     else parts.push(literal(p, `${close}>`), html)
     return {

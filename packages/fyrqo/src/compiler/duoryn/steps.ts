@@ -19,11 +19,11 @@ import { originOf } from './origin.ts'
 import { keptOutside } from './outside.ts'
 import {
   type Code,
+  hasNames,
   type Loop,
   NOTHING,
   type Out,
   type Printer,
-  sameNames,
   type Tried,
   unread,
 } from './print.ts'
@@ -336,10 +336,17 @@ function declared(
   return [line, ...p.units(place.name)]
 }
 
-/** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */
+/**
+ * Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own, or it leaves out some of
+ * the fields. A constant is the whole object either way.
+ */
 function inferred(says: Type, has: Type): boolean {
   if (says.is === 'record')
-    return says.name === undefined && has.is === 'record' && sameNames(says, has)
+    return (
+      has.is === 'record' &&
+      hasNames(has, says) &&
+      (says.name === undefined || has.fields.size > says.fields.size)
+    )
   if (says.is === 'list') return has.is === 'list' && inferred(says.of, has.of)
   return (
     says.is === 'maybe' &&

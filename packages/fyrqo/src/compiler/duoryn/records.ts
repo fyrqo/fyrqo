@@ -18,12 +18,15 @@ const fieldKey = (p: Printer, key: string | Value): string => {
 /** JavaScript puts names like `1` before all others, in the order of the numbers. */
 export const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
 
-/** `unseen`: nobody can tell the order of its fields. */
+/**
+ * `unseen`: nobody can tell the order of its fields. `given`: it is made for a parameter, so its values may have more
+ * fields than `want` has.
+ */
 export function record(
   p: Printer,
   { parts, at }: Of<'record'>,
   want: Type | undefined,
-  unseen = false,
+  { unseen = false, given = false } = {},
 ): Code {
   const wanted = want && present(want)
   const type = wanted?.is === 'record' ? wanted : undefined
@@ -48,7 +51,8 @@ export function record(
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
   p.here = at
-  const record = finished(p, unseen && type ? inOrder(fields, type) : fields, before, type)
+  const all = unseen && type ? inOrder(fields, type) : fields
+  const record = finished(p, all, before, type, given)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   return { ...record, ...origin, made: origin.made && sources.every(made) }
@@ -109,6 +113,7 @@ function finished(
   fields: Fields,
   before: readonly string[],
   type: RecordType | undefined,
+  given: boolean,
 ): Code {
   const own: RecordType = {
     is: 'record',
@@ -119,7 +124,7 @@ function finished(
   const code = [...all.fields].map(([key, of]) => {
     const value = fields.get(key)
     const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
-    return `${fieldName(key)}: ${value ? p.fit(value, of) : none}`
+    return `${fieldName(key)}: ${value ? p.fit(value, of, given) : none}`
   })
   return {
     code: p.block(before, `${p.typed(all)} { ${code.join(', ')} }`),

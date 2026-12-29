@@ -24,6 +24,8 @@ export interface PageFile {
 /** The name in the form of what a page or a layout adds. No code can have it. */
 export const PAGE_PART_NAME = '+part'
 
+type PartValue = Extract<Value, { op: 'part' }>
+
 type Refuse = (refusal: Refusal, at: number) => never
 
 /** The exports that a part is made of, which have to be functions of the file itself. */
@@ -158,12 +160,12 @@ export function partOf(
   ctx: EmitContext,
   scope: Scope,
   { shown, loader, head }: Parts,
-  kind: PageFile['kind'],
+  { kind, island }: Pick<PageFile, 'kind'> & Pick<PartValue, 'island'>,
   refuse: Refuse,
 ): Fn {
   const inner = scope.child()
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
-  const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: false })
+  const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: !!island })
   const data = em.uid('__data')
   const body = (fn: Node, values: Readonly<Record<string, Value>>): Taken => {
     const own = inner.child()
@@ -188,6 +190,7 @@ export function partOf(
     loader: loader && { value: load(loader.node), at: loader.at },
     head: head && body(withElements(head.node, refuse), { data: loaded }),
     shown: body(shown.node, props),
+    island,
     at: shown.at,
   }
   return {

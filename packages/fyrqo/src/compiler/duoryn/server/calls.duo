@@ -2,6 +2,7 @@
 // What this program can't do as the others do it, such as an address in another form or a server without TLS 1.3, the
 // JavaScript does: `BY_JS` in the place of an answer, as long as nothing was done that may not be done twice.
 use client
+use server
 use web
 
 /// `HALF`, `PLAIN` in `errors.ts`.
@@ -16,28 +17,6 @@ record Received { status: Int, headers: List<Text>, body: Bytes }
 
 /// An address, taken apart. `host` has the port when it is not the usual one, and `name` never has.
 private record Address { secure: Bool, host: Text, name: Text, target: Text }
-
-/// A name as it stands in an address, or an IPv4 address of four plain numbers.
-private fn isHost(name: Text) -> Bool {
-    if name == "" || name.len > 253 || name.contains("xn--") { return false }
-    for c in name.asBytes() {
-        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95) { return false }
-    }
-    let parts = name.split(".")
-    if parts.any(part => part == "") { return false }
-    let last = parts[parts.len - 1].asBytes()
-    // Whatever ends with a number is an address of numbers, of which there are many forms.
-    if last[0] < 48 || last[0] > 57 { return true }
-    return parts.len == 4 && parts.all(part => isNumber(part, 255))
-}
-
-/// A number without zeros before it.
-private fn isNumber(text: Text, most: Int) -> Bool {
-    let data = text.asBytes()
-    if data.len == 0 || data.len > 5 || (data.len > 1 && data[0] == 48) { return false }
-    for c in data { if c < 48 || c > 57 { return false } }
-    return parseInt(text).getOr(most + 1) <= most
-}
 
 /// `href` as `new URL` has it, or none when that would write it in another way.
 private fn address(href: Text) -> Option<Address> {

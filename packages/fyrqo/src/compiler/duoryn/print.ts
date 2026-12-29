@@ -390,22 +390,26 @@ export class Printer {
     return condition(this, value)
   }
 
-  /** `from` as one of the type `to`, where Duoryn has another value for it or another name of its type. */
-  fit(from: Code, to: Type): string {
+  /**
+   * `from` as one of the type `to`, where Duoryn has another value for it or another name of its type. `parts`: an object
+   * may have more fields than `to`, which is for a parameter: nobody takes one for all that there is.
+   */
+  fit(from: Code, to: Type, parts = false): string {
     const { code, type } = from
     if (same(type, to)) return code
     if (type.is === 'never' && to.is !== 'list') return this.after(code, this.never(to))
     if (to.is === 'markup') return asMarkup(this, from)
-    if (to.is === 'maybe') return this.fitMaybe(from, to, to.of)
+    if (to.is === 'maybe') return this.fitMaybe(from, to, to.of, parts)
     if (missing(type)) this.refuse(DUORYN.mayBeMissing(typeText(type)))
     if (type.is === 'list' && to.is === 'list') {
       if (type.of.is === 'never') return this.after(code, this.empty(to.of))
       const item = this.fresh('item')
-      return `${code}.map(${item} => ${this.fit({ ...from, code: item, type: type.of }, to.of)})`
+      return `${code}.map(${item} => ${this.fit({ ...from, code: item, type: type.of }, to.of, parts)})`
     }
     if (type.is === 'record' && to.is === 'record') {
       // Nobody sees the order of one from outside: it has no JSON.
-      if (!made(from) && sameNames(type, to)) return this.reordered(from, type, to)
+      if (parts ? hasNames(type, to) : !made(from) && sameNames(type, to))
+        return this.reordered(from, type, to, parts)
       this.refuse(
         sameNames(type, to)
           ? DUORYN.fieldOrder(fieldsOf(to))
@@ -416,24 +420,24 @@ export class Printer {
     return this.refuse(DUORYN.mixedValue(typeText(type), typeText(to)))
   }
 
-  /** A record with the same fields in the order of `to`. */
-  private reordered(from: Code, type: RecordType, to: RecordType): string {
+  /** A record with the fields of `to` in their order. */
+  private reordered(from: Code, type: RecordType, to: RecordType, parts: boolean): string {
     const all = this.fresh('all')
     const fields = [...to.fields].map(([name, wants]) => {
       const code = `${all}.${fieldName(name)}`
-      return `${fieldName(name)}: ${this.fit({ ...from, code, type: type.fields.get(name) ?? NEVER }, wants)}`
+      return `${fieldName(name)}: ${this.fit({ ...from, code, type: type.fields.get(name) ?? NEVER }, wants, parts)}`
     })
     return this.block([`let ${all} = ${from.code}`], `${this.typed(to)} { ${fields.join(', ')} }`)
   }
 
-  private fitMaybe(from: Code, to: Type, of: Type): string {
+  private fitMaybe(from: Code, to: Type, of: Type, parts: boolean): string {
     const { code, type } = from
     const [has, wants] = [missing(type), missing(to)]
     if (has && has !== wants && wants !== 'either') this.refuse(DUORYN.whichMissing())
     if (type.is === 'nothing') return this.after(code, this.none(to))
-    if (type.is !== 'maybe') return `Some(${this.fit(from, of)})`
+    if (type.is !== 'maybe') return `Some(${this.fit(from, of, parts)})`
     if (same(type.of, of)) return code
-    return this.match(from, (value) => `Some(${this.fit(value, of)})`, this.none(to))
+    return this.match(from, (value) => `Some(${this.fit(value, of, parts)})`, this.none(to))
   }
 
   /** `some` of the value in a `maybe`, or `none`. */
@@ -547,7 +551,11 @@ export const fieldsOf = (type: RecordType): string =>
 
 /** Whether both have the same fields, in any order. */
 export const sameNames = (a: RecordType, b: RecordType): boolean =>
-  a.fields.size === b.fields.size && [...a.fields.keys()].every((name) => b.fields.has(name))
+  a.fields.size === b.fields.size && hasNames(a, b)
+
+/** Whether `a` has all fields of `b`. */
+export const hasNames = (a: RecordType, b: RecordType): boolean =>
+  [...b.fields.keys()].every((name) => a.fields.has(name))
 
 /** The Duoryn of a type that has one. */
 export function typeCode(around: Around, type: Type): string {

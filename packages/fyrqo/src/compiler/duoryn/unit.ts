@@ -45,6 +45,8 @@ export interface Known {
   /** All functions that it calls. */
   readonly uses: ReadonlySet<string>
   throws: boolean
+  /** A page that the browser brings to life as a whole. */
+  readonly live?: boolean
   /** Of an endpoint: the checked inputs that it takes. */
   readonly inputs?: readonly Input[]
 }
@@ -248,9 +250,10 @@ export class Unit {
     const path = this.pathOf(found)
     const fn = functions.get(name)
     const drawn = live && fn && drawsHtml(found.in)
-    if (found.in.scan.islands.has(name) && !drawn)
+    const island = found.in.scan.islands.get(name)
+    if (island && !drawn)
       return fn
-        ? { kind: 'island', path: path + LIVE, name, file: found.in.file }
+        ? { kind: 'island', path: path + LIVE, name: island, file: found.in.file }
         : { kind: 'stays', name, shared: DUORYN.pagePart(`The island \`<${name}>\``) }
     if (drawn) {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
@@ -283,7 +286,6 @@ export class Unit {
 
   private walk({ name, at, node }: Item, live = false): Known {
     if (node.generator === true) this.refuse(DUORYN.generator(), node.start)
-    if (at === node.start) this.refuse(DUORYN.unnamed(), at)
     const signature = this.types.signature(at)
     if (node.typeParameters || signature?.generic) this.refuse(DUORYN.generic(), at)
     this.check(node)
@@ -327,13 +329,19 @@ export class Unit {
   private part(file: PageFile): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const parts = partsIn(this.source.scan, file, refuse)
-    if (this.source.scan.islands.has(parts.shown.name))
+    const own = this.source.scan.islands.get(parts.shown.name)
+    const live = own !== undefined
+    if (live && file.kind === 'layout')
       this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
     for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
     const ctx = this.context()
-    const fn = this.walked(() => partOf(ctx, this.scope(), parts, file.kind, refuse))
+    const island = own === undefined ? undefined : { name: own, file: this.source.file }
+    const fn = this.walked(() =>
+      partOf(ctx, this.scope(live), parts, { kind: file.kind, island }, refuse),
+    )
     const params = fn.params.map(() => MARKUP)
-    return { fn, inputs: [], params, gives: PART, uses: ctx.uses, ...risksOf(fn), throws: true }
+    const known = { fn, inputs: [], params, gives: PART, uses: ctx.uses, live }
+    return { ...known, ...risksOf(fn), throws: true }
   }
 
   private constant({ at, node }: Item): { value: Value; type: Type } {

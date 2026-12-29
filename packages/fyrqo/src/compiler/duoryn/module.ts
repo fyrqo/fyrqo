@@ -368,7 +368,10 @@ class App {
 /** The strategies of the islands in `form`. */
 function strategiesIn(form: unknown): string[] {
   if (typeof form !== 'object' || form === null) return []
-  const own = Reflect.get(form, 'op') === 'island' ? [String(Reflect.get(form, 'strategy'))] : []
+  const op = Reflect.get(form, 'op')
+  const own = op === 'island' ? [String(Reflect.get(form, 'strategy'))] : []
+  // A page that is one is on screen from the start.
+  if (op === 'part' && Reflect.get(form, 'island')) own.push('load')
   return [...own, ...Object.values(form).flatMap(strategiesIn)]
 }
 
@@ -596,7 +599,7 @@ class ModuleText {
         this.app.exact.add(self)
         return true
       },
-      live: self?.endsWith(LIVE) === true,
+      live: self !== undefined && (self.endsWith(LIVE) || this.app.knownOf(self)?.live === true),
       islands: this.app.hasIslands,
       page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
       compared: this.app.serving?.asks.compared,

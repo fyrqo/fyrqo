@@ -653,6 +653,61 @@ fn askedSearch() -> Text uses net {
     return out
 }
 
+/// A name as it stands in an address, or an IPv4 address of four plain numbers.
+fn isHost(name: Text) -> Bool {
+    if name == "" || name.len > 253 || name.contains("xn--") { return false }
+    for c in name.asBytes() {
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95) { return false }
+    }
+    let parts = name.split(".")
+    if parts.any(part => part == "") { return false }
+    let last = parts[parts.len - 1].asBytes()
+    // Whatever ends with a number is an address of numbers, of which there are many forms.
+    if last[0] < 48 || last[0] > 57 { return true }
+    return parts.len == 4 && parts.all(part => isNumber(part, 255))
+}
+
+/// A number without zeros before it.
+fn isNumber(text: Text, most: Int) -> Bool {
+    let data = text.asBytes()
+    if data.len == 0 || data.len > 5 || (data.len > 1 && data[0] == 48) { return false }
+    for c in data { if c < 48 || c > 57 { return false } }
+    return parseInt(text).getOr(most + 1) <= most
+}
+
+/// Whether an address has this host as it was sent. The JavaScript answers for the others, such as one in capitals.
+fn isSite(host: Text) -> Bool {
+    let colon = host.indexOf(":")
+    if colon == host.len { return isHost(host) }
+    let port = host.slice(colon + 1)
+    return isHost(host.slice(0, colon)) && isNumber(port, 65535) && port != "80"
+}
+
+/// `ctx.url.host`
+fn askedHost() -> Text uses net { return requestHeader("host") }
+
+/// `ctx.url.port`
+fn askedPort() -> Text uses net {
+    let host = askedHost()
+    let colon = host.indexOf(":")
+    return if colon == host.len { "" } else { host.slice(colon + 1) }
+}
+
+/// `ctx.url.href`
+fn askedHref(asked: Asked) -> Text uses net {
+    let search = askedSearch()
+    return "http://" + askedHost() + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
+}
+
+/// `ctx.params` as JSON.
+fn paramsJson(asked: Asked) -> Text {
+    var parts = emptyList<Text>()
+    for i in 0..asked.names.len {
+        match asked.params[i] { Some(value) { parts.push(toJson(asked.names[i]) + ":" + toJson(value)) } None { } }
+    }
+    return "{" + parts.join(",") + "}"
+}
+
 fn askedHeader(name: Text) -> Option<Text> uses net {
     let all = requestHeaders(name)
     if all.len == 0 { return None }

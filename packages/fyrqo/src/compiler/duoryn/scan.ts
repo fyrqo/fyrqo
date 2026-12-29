@@ -2,7 +2,7 @@
 
 import { type Program, parseSync } from 'oxc-parser'
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
-import { findIslands } from '../islands.ts'
+import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
@@ -41,8 +41,11 @@ export interface Scan {
   readonly lets: Set<string>
   /** Classes and enums, constants made by a pattern, and a default export that is no function. */
   readonly others: Set<string>
-  /** The components that a browser brings to life. An imported hook of the app that does so has no form anyway. */
-  readonly islands: ReadonlySet<string>
+  /**
+   * The components that a browser brings to life, each with the name that its code there has. An imported hook of the app
+   * that does so has no form anyway.
+   */
+  readonly islands: ReadonlyMap<string, string>
 }
 
 const FUNCTIONS = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
@@ -56,7 +59,7 @@ class Scanner implements Scan {
   readonly functions = new Map<string, Item>()
   constructor(
     readonly program: Program,
-    readonly islands: ReadonlySet<string>,
+    readonly islands: ReadonlyMap<string, string>,
   ) {
     for (const node of program.body) if (isNode(node)) this.statement(node)
   }
@@ -191,9 +194,25 @@ export function scan(file: string, source: string): Scan {
   const wrong = errors.find(({ severity }) => severity === 'Error')
   if (wrong)
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
-  const islands = lang === 'ts' ? [] : findIslands(program, source, { file }).sites
-  return new Scanner(program, new Set(islands.map(({ name }) => name)))
+  return new Scanner(program, new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang)))
 }
+
+/** The islands of a file by their names here, where one without a name is `default`. */
+function islandsIn(
+  program: Program,
+  file: string,
+  source: string,
+  lang: 'tsx' | 'jsx',
+): (readonly [string, string])[] {
+  // The builds of the pages give it a name first.
+  const named = nameDefault(program, source)
+  const of = named === source ? program : parseSync(file, named, { lang }).program
+  return findIslands(of, named, { file }).sites.map(({ name }) => [ownName(name), name] as const)
+}
+
+/** `export default () => …` and `export default function () {}`: only a default may go without a name. */
+export const isUnnamed = ({ name, at, node }: Item): boolean =>
+  name === 'default' && at === node.start
 
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
@@ -208,5 +227,11 @@ export function questionsOf(
       if (part.type === 'Identifier') names.add(part.start)
     })
   }
-  return { source, names: [...names], functions: [...functions.values()].map(({ at }) => at) }
+  const all = [...functions.values()]
+  return {
+    source,
+    names: [...names],
+    functions: all.filter((item) => !isUnnamed(item)).map(({ at }) => at),
+    unnamed: all.find(isUnnamed)?.at,
+  }
 }

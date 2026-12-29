@@ -28,6 +28,8 @@ export interface Questions {
   readonly source: string
   readonly names: readonly number[]
   readonly functions: readonly number[]
+  /** Where the file's default export begins when that is a function without a name. */
+  readonly unnamed?: number | undefined
 }
 
 /** What a function takes and gives. */
@@ -42,7 +44,7 @@ export interface Signature {
 export interface Types {
   /** The type of what the name at an offset holds there, or of the field with that name: narrowed by the code before. */
   at(offset: number): Type | undefined
-  /** The function whose name is at an offset. */
+  /** The function whose name is at an offset, or that begins there when it has none. */
   signature(offset: number): Signature | undefined
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
@@ -196,18 +198,27 @@ class Reader {
 
 const isPeek = ({ name }: { readonly name: string }): boolean => name === 'peek'
 
+/** The type of what a file exports as its default. */
+async function defaultOf(checker: Checker, file: string): Promise<TsType | undefined> {
+  const module = await checker.getSymbolOfSourceFile(file)
+  const symbol = [...((await module?.getExports()) ?? [])].find(([name]) => name === 'default')?.[1]
+  const [type] = symbol ? await checker.getTypeOfSymbol([symbol]) : []
+  return type
+}
+
 /** What the checker says of one file. */
 async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions }: Questions,
+  { names, functions, unnamed }: Questions,
 ): Promise<Types> {
   const { checker } = program.getProject()
-  const [ofNames, ofFunctions, wrong] = await Promise.all([
+  const [ofNames, ofFunctions, wrong, ofDefault] = await Promise.all([
     checker.getTypeAtPosition(file, names),
     checker.getTypeAtPosition(file, functions),
     program.getSemanticDiagnostics(file),
+    unnamed === undefined ? undefined : defaultOf(checker, file),
   ])
   const types = new Map<number, Type>()
   for (const [i, type] of ofNames.entries()) {
@@ -215,8 +226,11 @@ async function answers(
     if (type && at !== undefined) types.set(at, await reader.read(type))
   }
   const signatures = new Map<number, Signature>()
-  for (const [i, type] of ofFunctions.entries()) {
-    const at = functions[i]
+  const all = [
+    ...ofFunctions.map((type, i) => [functions[i], type] as const),
+    [unnamed, ofDefault] as const,
+  ]
+  for (const [at, type] of all) {
     const [signature, other] = type ? await type.getCallSignatures() : []
     if (signature && !other && at !== undefined)
       signatures.set(at, await reader.signature(signature))

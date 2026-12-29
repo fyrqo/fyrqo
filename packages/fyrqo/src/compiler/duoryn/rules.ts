@@ -40,11 +40,6 @@ export const DUORYN = {
     () =>
       'Each `await` frees the stack in JavaScript, so such calls can go deeper there than in Duoryn.',
   ),
-  unnamed: refused(
-    'a default export without a name',
-    inModule('export default function (n: number) { return n }'),
-    () => 'Give the function a name: its types are asked for by it.',
-  ),
   generic: refused(
     'functions with type parameters',
     inModule('export function f<T>(xs: T[]): number { return xs.length }'),
@@ -81,7 +76,7 @@ export const DUORYN = {
   ),
   otherType: refused(
     'an object where one with other fields is wanted',
-    fn('a: { x: number; y: number }', 'const b: { x: number } = a; return b.x'),
+    fn('a: { x: number; y: number }', 'let b: { x: number } = a; b = { x: 1 }; return b.x'),
     (has: string, wants: string) =>
       `This is ${has}, and ${wants} is wanted: an object in Duoryn has exactly the fields of its type, in their order. Make one with these fields.`,
   ),

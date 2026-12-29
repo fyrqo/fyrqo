@@ -22,10 +22,11 @@ export const givenTo = (hooks: boolean): string => (hooks ? `asked, ${STATE}.loc
 export const takenBy = (hooks: boolean, request = 'request'): string =>
   `asked: Asked, ${hooks ? `${STATE}: Passed, ` : ''}${request}: Request`
 
-/** Whether the code asks for the id of its request, or for that of its route. */
-export const asksFor = (code: string): { id: boolean; route: boolean } => ({
+/** Whether the code asks for the id of its request, for that of its route, or for the host that it was sent to. */
+export const asksFor = (code: string): { id: boolean; route: boolean; site: boolean } => ({
   id: /\b_ctx\.id\b/.test(code),
   route: /\b_ctx\.route\b/.test(code),
+  site: /\basked(Host|Href|Port)\(/.test(code),
 })
 
 const NONE = 'None<Answer>()'

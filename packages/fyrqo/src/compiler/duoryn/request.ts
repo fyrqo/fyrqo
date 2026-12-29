@@ -2,7 +2,7 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
-import type { Value } from '../targets/form.ts'
+import type { RequestPart, Value } from '../targets/form.ts'
 import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
 import { sentPart } from './after.ts'
 import { localRead } from './hooks.ts'
@@ -23,6 +23,19 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
+/** What the address of a request is made of besides its path. The server takes no HTTPS itself. */
+const ADDRESS = {
+  search: 'askedSearch()',
+  href: `askedHref(${REQUEST})`,
+  origin: '("http://" + askedHost())',
+  protocol: '"http:"',
+  host: 'askedHost()',
+  hostname: 'askedHost().split(":")[0]',
+  port: 'askedPort()',
+} as const
+
+const isAddress = (part: RequestPart): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
+
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
   if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
@@ -30,7 +43,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'local') return localRead(p, name, at)
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
-  if (part === 'search') return { code: 'askedSearch()', type: TEXT }
+  if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
