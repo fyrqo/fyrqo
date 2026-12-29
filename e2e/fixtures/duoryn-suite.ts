@@ -538,7 +538,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ['/api/text', { ...post(''), method: 'PUT' }],
       ['/api/text', { ...post(''), method: 'DELETE' }],
       ['/api/text', { ...post(''), method: 'PATCH' }],
-      // Nothing is sent, but a page of another site may have asked for it.
+      // Without a body, from several places.
       ...[
         { origin: 'https://other.example' },
         { origin: 'null' },
