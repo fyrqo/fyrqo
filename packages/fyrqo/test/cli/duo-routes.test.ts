@@ -235,7 +235,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       page('f', { page: { ...shown, ssr: false } }),
       page('g', { page: { ...shown, search: {} } }),
       page('h', { layouts: [timed] }),
-      page('i', { loading: shown }),
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
@@ -246,7 +245,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
       { pattern: '/g', why: 'it exports `search`' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/i', why: 'a page with a `+loading` page' },
     ])
   })
 

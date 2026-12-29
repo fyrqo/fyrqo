@@ -187,12 +187,11 @@ const OF_PAGE = new Set([
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
 
 /** Why the page of `route` needs more than its own code and that of its layouts. */
-function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
+function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
   if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
   const exported = others(page, OF_PAGE)
   if (exported.length) return `it exports ${exported.map(code).join(', ')}`
   if (endpoint) return 'a page and an endpoint at one address'
-  if (loading) return 'a page with a `+loading` page'
   for (const layout of layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   return undefined
@@ -250,6 +249,7 @@ function servedPage(
     file: join(config.routesDir, `${layoutIds[i] ?? join(route.id, '+page')}.tsx`),
     loader: of.loader !== undefined,
     head: typeof of.head === 'function',
+    ...(of === page && route.loading ? { loading: true } : {}),
   }))
   const file = parts.at(-1)?.file ?? ''
   if (parts.some((part) => !existsSync(part.file))) return 'it is no `.tsx` file'

@@ -19,6 +19,8 @@ export interface PageFile {
   readonly loader: boolean
   /** Its `head` is a function. Any other is the same for all requests, so the build has it. */
   readonly head: boolean
+  /** It has a `+loading` page, which visitors see while a component of the page waits. */
+  readonly loading?: boolean
 }
 
 /** The name in the form of what a page or a layout adds. No code can have it. */

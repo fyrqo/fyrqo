@@ -9,7 +9,7 @@ import { SEVERAL } from '../rust/request.ts'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
-import type { Type } from '../targets/types.ts'
+import { present, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
 import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
@@ -301,6 +301,18 @@ export class App {
     return [path, ...this.called(path)].flatMap((to) => strategiesIn(this.knownOf(to)?.fn))
   }
 
+  /** Refuses a page with a loading page that has a component which waits: its HTML goes out in two parts. */
+  private whole({ unit, name }: Wanted): void {
+    const path = unit.path(name)
+    if (!this.serving?.pages.get(unit.source.file)?.loading) return
+    const waits = [...this.called(path)].some((to) => {
+      const known = this.knownOf(to)
+      return known?.fn.waits && present(known.gives).is === 'markup'
+    })
+    if (waits)
+      unit.attempt(name, () => unit.refuse(DUORYN.pageWaits(), unit.known.get(name)?.fn.at ?? 0))
+  }
+
   /** Refuses calls of other servers that JavaScript may have to do once more after something that must be done once. */
   private outside({ unit, name, layouts }: Wanted): void {
     const path = unit.path(name)
@@ -480,6 +492,7 @@ export class App {
     const hooks = this.hooksOf(this.serving?.hooks)
     const own = all.flatMap(({ asked = [] }) => asked)
     for (const one of [...hooks, ...own, ...all]) this.outside(one)
+    for (const one of all) this.whole(one)
     this.inTurn(hooks)
     for (const one of all) this.inTurn([...hooks, ...(one.asked ?? [])], one)
     let wanted = all

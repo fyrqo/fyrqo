@@ -430,6 +430,11 @@ export const DUORYN = {
       'An element is a text in Duoryn, which does not say whether it was `null`. Ask for the value that it was made from.',
   ),
   pagePart: PAGE_PART,
+  pageWaits: refusedElsewhere(
+    'a component that waits, in a page with a `+loading` page',
+    () =>
+      'Visitors see the `+loading` page while a component of this page waits, and the program sends a page as a whole. Load the data in the `loader`.',
+  ),
   pageActs: refusedElsewhere(
     'a page that changes something, on another server or with a `.duo` function',
     () =>

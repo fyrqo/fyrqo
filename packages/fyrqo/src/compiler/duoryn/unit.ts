@@ -641,6 +641,7 @@ export class Unit {
     const live = own !== undefined
     if (live && file.kind === 'layout')
       this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
+    if (file.loading && parts.shown.node.async) this.refuse(DUORYN.pageWaits(), parts.shown.at)
     for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
     const ctx = this.context()
     const scope = this.scope(live)
