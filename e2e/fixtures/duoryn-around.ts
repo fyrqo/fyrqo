@@ -56,6 +56,13 @@ export const RULE_FILES = {
 const mark: Before = (ctx) => { if (ctx.url.searchParams.has('mark')) ctx.setHeader('cache-control', 'private, max-age=1') }
 export const before = [mark]\n`,
   'src/routes/api/+layout.ts': `export const rules = { headers: { 'x-layout': 'api', 'x-all': 'layout' } }\n`,
+  'src/routes/kept/+page.tsx': `import type { RequestContext } from 'fyrqo/server'
+export const cache = { public: true, maxAge: 60 }
+export const loader = (ctx: RequestContext) => {
+  if (ctx.url.searchParams.get('own') === '1') ctx.setHeader('cache-control', 'no-store')
+  return { name: ctx.url.searchParams.get('cookie') === '1' ? (ctx.cookies.get('who') ?? 'nobody') : 'all' }
+}
+export default (props: { data: { name: string } }) => <p>{props.data.name}</p>\n`,
   // The last one has a pattern that no Duoryn program has.
   'src/routes/members/+server.ts': `import { json } from 'fyrqo/server'
 import { route, s } from 'fyrqo/openapi'
@@ -117,6 +124,10 @@ export const RULE_ASKS: readonly (readonly [string, RequestInit?])[] = [
   ].map((query) => [`/api/things${query}`] as const),
   ['/api/things?how=cookie', { headers: { cookie: 'who=me' } }],
   ['/api/things', { method: 'HEAD' }],
+  ['/kept'],
+  ['/kept?own=1'],
+  ['/kept?mark=1'],
+  ['/kept?cookie=1', { headers: { cookie: 'who=me' } }],
   ...[
     '{"email":"a@b.co","slug":"a-1"}',
     '{"email":"a@b","slug":"A 1","since":"2023-02-29"}',

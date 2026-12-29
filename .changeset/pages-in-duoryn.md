@@ -12,7 +12,7 @@ Changes (Languages): `fyrqo build --runtime duoryn` compiles pages to Duoryn too
 
 Changes (Requests): `before` and `after` in `src/hooks.ts` compile to Duoryn as well, with `ctx.locals`, `ctx.requestId`, `ctx.route.id` and the headers of the answer. An app with such hooks had all of its routes answered by the JavaScript, and so had one with `init`: that still runs in the JavaScript, and the program waits for it. `codecs` keeps all routes there.
 
-Changes (Servers): route rules with `headers`, `cors`, `bodyLimit` or the `cache` of an endpoint hold in a server in Duoryn too, at every level. A header rule for some paths, or `cors()`, had all routes of the app answered by the JavaScript.
+Changes (Servers): route rules with `headers`, `cors`, `bodyLimit` or `cache` hold in a server in Duoryn too, at every level. A header rule for some paths, or `cors()`, had all routes of the app answered by the JavaScript.
 
 Changes (API): an endpoint in Duoryn may be the implementation of a contract (`implement()`), and may send back its whole checked body, parameters or query, as in `json(body)`. Where a visitor sends fields that the schema does not name, the JavaScript answers, so that they are shown as on the other runtimes.
 

@@ -179,7 +179,7 @@ const aroundServer = (app: BuiltRoutes): string[] =>
 const ASKS = ['guard', 'before', 'after'] as const
 
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
-const OF_PAGE = new Set([...ASKS, 'action', 'default', 'head', 'loader', 'rules'])
+const OF_PAGE = new Set([...ASKS, 'action', 'cache', 'default', 'head', 'loader', 'rules'])
 
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])

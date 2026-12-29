@@ -229,7 +229,7 @@ An answer is `json()`, `new Response()` with a text or without a body, `redirect
 
 **Guards.** The `guard`, `before` and `after` of a [layout](/docs/sessions#guards), a page or an endpoint run in the program as well, in the order that they have in JavaScript. One without a form keeps only the routes below it in the JavaScript. Where a guard lets a visitor in, the program answers by itself. A visitor who is refused gets the answer from the JavaScript, which writes the refusal to the [audit log](/docs/sessions#audit-events) and has the error pages.
 
-**Rules.** [Route rules](/docs/routing#route-rules) of the config, a layout, a route or a method have a form when they set `headers`, `cors`, `bodyLimit`, or the `cache` of an endpoint. The JavaScript answers a preflight request and refuses a body that is too long. A route stays JavaScript when a rule of the config holds for some of its addresses only, such as `/users/me` for `/users/[id]`, and when a header rule names one that the answer has itself, such as `Cache-Control`.
+**Rules.** [Route rules](/docs/routing#route-rules) of the config, a layout, a route or a method have a form when they set `headers`, `cors`, `bodyLimit` or `cache`. The JavaScript answers a preflight request and refuses a body that is too long. A route stays JavaScript when a rule of the config holds for some of its addresses only, such as `/users/me` for `/users/[id]`, and when a header rule names one that the answer has itself, such as `Cache-Control`.
 
 **The start.** `init` in `src/hooks.ts` runs in the JavaScript, and the program answers nothing of the app before it has ended. What `init` changes in `env` is not seen by the program, which reads the variables that the server was started with.
 

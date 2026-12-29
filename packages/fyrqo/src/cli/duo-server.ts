@@ -429,7 +429,7 @@ function runnersOf(
       const limit = timeout > 0 && all.some(lasts) ? `timeLimit(${timeout})` : ''
       runners.push(
         pageCode(name, all, page.frame, {
-          cache: CACHE_PAGE,
+          cache: rules?.get('GET')?.cache ?? CACHE_PAGE,
           uses,
           limit,
           islands: made.islands,

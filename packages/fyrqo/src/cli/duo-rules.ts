@@ -17,7 +17,7 @@ export type SetHeaders = readonly (readonly [string, string | null])[]
 export interface AnswerRules {
   readonly set: SetHeaders
   readonly cors?: CorsOptions | undefined
-  /** `Cache-Control`, where the code of the endpoint gives none. */
+  /** `Cache-Control`, where the code of the route gives none. */
   readonly cache?: string | undefined
   /** Bytes of a body. The JavaScript refuses a longer one. */
   readonly bodyLimit?: number | undefined
@@ -94,7 +94,6 @@ export function rulesOfRoute(
     const all = buildRules(route, target, everywhere)
     const other = ELSEWHERE.find((key) => all[key] !== undefined && all[key] !== false)
     if (other) return `a rule for ${code(other)}`
-    if (route.page && all.cache !== undefined) return `a rule for ${code('cache')}`
     const set = headersBy(named, all)
     if (typeof set === 'string') return set
     const { cache, bodyLimit } = all
