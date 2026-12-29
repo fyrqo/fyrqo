@@ -161,6 +161,10 @@ describe.skipIf(!runs)('calls to other servers from a server in Duoryn', () => {
         const answer = await fetch(`${url}/out/json?path=${path}`, { signal })
         expect([path, answer.status]).toEqual([path, 200])
       }
+      // Two of its calls wait 400 ms, both at the same time.
+      const started = performance.now()
+      expect((await fetch(`${url}/out/both?path=/slow`)).status).toBe(200)
+      expect(performance.now() - started).toBeLessThan(750)
       const page = await fetch(`${url}/out/page`, { headers: { accept: 'text/html' } })
       expect(await page.text()).toMatch(/<h1>Zoë [^<]*b/)
       // Far more than there are processors, or workers: each waits 400 ms for the other server.

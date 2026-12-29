@@ -62,7 +62,7 @@ export function lastingIn(code: string): (name: string) => boolean {
 }
 
 /** What waits while a program goes on: a call to another server, and a function of a `.duo` file (`callables()`). */
-const WAITS = /\b(?:callOut|d\d+_\w+)\(/
+const WAITS = /\b(?:callOut(?:All)?|d\d+_\w+)\(/
 
 /** Tells whether the function `name` of `code` can come to a place that waits, itself or through others. */
 export function waitingIn(code: string): (name: string) => boolean {

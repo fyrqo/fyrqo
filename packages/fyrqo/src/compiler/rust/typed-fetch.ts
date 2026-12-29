@@ -158,3 +158,34 @@ export function fetchCallOn(em: CallEmitter, e: Node, scope: Scope): Value | und
     name: name.toLowerCase(),
   }
 }
+
+/** `node` as code that waits for it has it. */
+const awaited = (node: Node): Node => ({
+  type: 'AwaitExpression',
+  argument: node,
+  start: node.start,
+  end: node.end,
+})
+
+/** `Promise.all([load(1), fetch(url)])` and `Promise.all(ids.map((id) => load(id)))` behind an `await`. */
+export function together(em: CallEmitter, call: Node, scope: Scope): Value {
+  const [given, more] = call.arguments
+  const of: Node | undefined = given && unwrapTs(given)
+  const wrap = (): Node => {
+    if (more || !of) return em.fail(call, FETCH.allList())
+    if (of.type === 'ArrayExpression') {
+      const elements: (Node | null)[] = of.elements
+      const all = elements.map((el) =>
+        el && el.type !== 'SpreadElement' ? awaited(el) : em.fail(el ?? of, FETCH.allHoles()),
+      )
+      return { ...of, elements: all }
+    }
+    const isMap = of.type === 'CallExpression' && unwrapTs(of.callee).property?.name === 'map'
+    const back: Node | undefined = isMap && of.arguments[0] ? unwrapTs(of.arguments[0]) : undefined
+    if (!back) return em.fail(call, FETCH.allList())
+    if (!/^(Arrow)?FunctionExpression$/.test(back.type)) return of
+    const body = back.body.type === 'BlockStatement' ? back.body : awaited(back.body)
+    return { ...of, arguments: [{ ...back, async: false, body }] }
+  }
+  return { op: 'together', of: em.value(wrap(), scope), at: call.start }
+}

@@ -1,5 +1,6 @@
 /** Calls to other servers in Duoryn: `fetch` and what is read of its answer. The functions are those of `server/calls.duo`. */
 
+import type { Value } from '../targets/form.ts'
 import { FLAG, JSON_TEXT, maybe, NUMBER, RECEIVED, TEXT, type Type } from '../targets/types.ts'
 import { isWritten } from './after.ts'
 import type { Code, Outside } from './code.ts'
@@ -15,8 +16,8 @@ export const CALLS = 'CALLS'
 /** The methods that ask and change nothing, so that a call may be made once more. */
 const ASKS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-/** `await fetch(url, { method, headers, body })` */
-export function fetched(p: Printer, { method, url, headers, body, at }: Of<'fetch'>): Code {
+/** The record of a call, and the lines before it for headers that are worked out and not sent. */
+function asking(p: Printer, { method, url, headers, body, at }: Of<'fetch'>): [string, string[]] {
   p.here = at
   const href = textOf(p, url, 'fetch() of something other than a text')
   const kept: string[] = []
@@ -32,8 +33,50 @@ export function fetched(p: Printer, { method, url, headers, body, at }: Of<'fetc
   const values = sent.length ? `[${sent.map(([, code]) => code).join(', ')}]` : p.empty(TEXT)
   const data = body ? `Some(${textOf(p, body, 'a body that is not a text')})` : p.none(TEXT)
   const again = ASKS.has(method) && !outsideOf(p, at).late(at)
-  const call = `callOut(${CALLS}, ${text(method)}, ${href}, ${names}, ${values}, ${data}, ${again})`
-  return { code: p.block(kept, p.risky(call)), type: RECEIVED, made: true, own: true }
+  const fields = { method: text(method), href, names, values, body: data, again: String(again) }
+  const all = Object.entries(fields).map(([name, code]) => `${name}: ${code}`)
+  return [`Asking { ${all.join(', ')} }`, kept]
+}
+
+/** `await fetch(url, { method, headers, body })` */
+export function fetched(p: Printer, value: Of<'fetch'>): Code {
+  const [one, kept] = asking(p, value)
+  const code = p.block(kept, p.risky(`callOut(${CALLS}, ${one})`))
+  return { code, type: RECEIVED, made: true, own: true }
+}
+
+/** TypeScript has one type for the answers of an endpoint and for those of other servers. */
+function heard(type: Type): Type {
+  if (type.is === 'answer') return RECEIVED
+  if (type.is === 'list') return { ...type, of: heard(type.of) }
+  if (type.is !== 'record' || !type.tuple) return type
+  return { ...type, fields: new Map([...type.fields].map(([name, of]) => [name, heard(of)])) }
+}
+
+/**
+ * `await Promise.all([…])`: what asks other servers goes out at once. All else is worked out in its order, as nothing in
+ * the program waits meanwhile.
+ */
+export function together(p: Printer, { of, at }: Of<'together'>, want: Type | undefined): Code {
+  const isOut = (value: Value): boolean => p.around.outside?.actsIn(value) === true
+  const items = of.op === 'list' ? of.items : []
+  const calls = items.flatMap(({ value }) => (value.op === 'fetch' ? [value] : []))
+  if (items.filter(({ value }) => isOut(value)).length < 2 && (items.length > 0 || !isOut(of)))
+    return p.value(of, want)
+  if (of.op !== 'list' || items.some(({ value }) => value.op !== 'fetch' && isOut(value)))
+    return p.refuse(DUORYN.together(), at)
+  const askings = calls.map((value) => asking(p, value))
+  const all = p.fresh('all')
+  const line = `let ${all} = ${p.risky(`callOutAll(${CALLS}, [${askings.map(([one]) => one).join(', ')}])`)}`
+  const answered = items.map((item) => {
+    if (item.value.op !== 'fetch') return item
+    const name = p.fresh('answer')
+    const code = `${all}[${calls.indexOf(item.value)}]`
+    p.hold(name, { code, type: RECEIVED, made: true, own: true })
+    return { ...item, value: { op: 'helper', name, last: false } as const }
+  })
+  const { code, ...is } = p.value({ ...of, items: answered }, want && heard(want))
+  return { ...is, code: p.block([...askings.flatMap(([, kept]) => kept), line], code) }
 }
 
 /** What is read of an answer. `want`: the type that the code says its JSON has. */

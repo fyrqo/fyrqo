@@ -391,6 +391,12 @@ function declared(
     p.hold(place.name, code)
     return []
   }
+  if (code.type.is === 'received' && !changes) {
+    // One of several answers, whose type TypeScript has as that of any.
+    const own = p.fresh(place.name)
+    p.hold(place.name, { ...code, code: own })
+    return [`let ${own} = ${code.code}`]
+  }
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {
     p.hold(place.name, code)

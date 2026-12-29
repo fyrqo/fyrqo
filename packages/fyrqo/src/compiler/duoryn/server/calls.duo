@@ -109,42 +109,93 @@ private fn late(calls: Calls) -> Text { return PLAIN + "fetch: no answer within 
 
 private fn large(calls: Calls) -> Text { return PLAIN + "fetch: the response is over " + intText(calls.most) + " bytes (server.fetch.responseBytes)" }
 
-/// `await fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other
-/// server has seen it.
-fn callOut(calls: Calls, method: Text, href: Text, names: List<Text>, values: List<Text>, body: Option<Text>, again: Bool) -> Result<Received> uses clock, connect, files, random {
-    var to = match address(href) { Some(one) { one } None { return Err(BY_JS) } }
-    var lines = usual(names, calls, body.isSome())
-    for i in 0..names.len {
-        match headerValue(values[i]) { Some(value) { lines.push(names[i] + ": " + value) } None { return Err(BY_JS) } }
+/// `fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other server has
+/// seen it.
+record Asking { method: Text, href: Text, names: List<Text>, values: List<Text>, body: Option<Text>, again: Bool }
+
+/// One that is under way: what goes out next, and how many redirects it has followed.
+private record Way { to: Address, method: Text, lines: List<Text>, sends: Bytes, hops: Int }
+
+private fn wayOf(calls: Calls, one: Asking) -> Result<Way> {
+    let to = match address(one.href) { Some(place) { place } None { return Err(BY_JS) } }
+    var lines = usual(one.names, calls, one.body.isSome())
+    for i in 0..one.names.len {
+        match headerValue(one.values[i]) { Some(value) { lines.push(one.names[i] + ": " + value) } None { return Err(BY_JS) } }
     }
-    let until = monotonicNanos() + calls.timeout * 1000000
-    var way = method
-    var sends = match body { Some(text) { text.asBytes() } None { bytes(0) } }
-    var hops = 0
+    return Ok(Way { to: to, method: one.method, lines: lines, sends: match one.body { Some(text) { text.asBytes() } None { bytes(0) } }, hops: 0 })
+}
+
+/// What `way` sends next, before `until`.
+private fn sending(calls: Calls, way: Way, until: Int) -> Result<FetchRequest> uses clock {
+    if !isAllowed(calls, way.to) { return Err(PLAIN + "fetch: " + way.to.host + " is not in server.fetch.allow") }
+    let left = (until - monotonicNanos()) / 1000000
+    if left < 1 { return Err(late(calls)) }
+    return Ok(FetchRequest { method: way.method, url: origin(way.to) + way.to.target, headers: way.lines, body: way.sends, timeoutMillis: left, maxBytes: calls.most })
+}
+
+/// Where a redirect takes it, or none for an answer that is the last.
+private fn onwards(calls: Calls, one: Asking, way: Way, answer: FetchResponse) -> Result<Option<Way>> {
+    let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
+    if location == "" { return Ok(None) }
+    if way.hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
+    var next = way
+    next.to = match led(way.to, location) { Some(place) { place } None { return Err(if one.again { BY_JS } else { PLAIN + "fetch failed" }) } }
+    if (way.method == "POST" && answer.status < 303) || (answer.status == 303 && way.method != "GET" && way.method != "HEAD") {
+        next.method = "GET"
+        next.sends = bytes(0)
+        next.lines = without(next.lines, OF_BODY)
+    }
+    if origin(next.to) != origin(way.to) { next.lines = without(next.lines, OF_ORIGIN) }
+    next.hops = way.hops + 1
+    return Ok(Some(next))
+}
+
+private fn taken(calls: Calls, one: Asking, answer: FetchResponse) -> Result<Received> {
+    return match decoded(calls, answer) {
+        Ok(data) { Ok(Received { status: answer.status, headers: answer.headers, body: data }) }
+        Err(reason) { Err(if one.again { BY_JS } else { reason }) }
+    }
+}
+
+private fn untilOf(calls: Calls) -> Int uses clock { return monotonicNanos() + calls.timeout * 1000000 }
+
+/// `await fetch(…)`
+fn callOut(calls: Calls, one: Asking) -> Result<Received> uses clock, connect, files, random {
+    var way = wayOf(calls, one)?
+    let until = untilOf(calls)
     while true {
-        if !isAllowed(calls, to) { return Err(PLAIN + "fetch: " + to.host + " is not in server.fetch.allow") }
-        let left = (until - monotonicNanos()) / 1000000
-        if left < 1 { return Err(late(calls)) }
-        let request = FetchRequest { method: way, url: origin(to) + to.target, headers: lines, body: sends, timeoutMillis: left, maxBytes: calls.most }
-        let answer = match fetch(request) { Ok(one) { one } Err(reason) { return Err(lost(calls, reason, again, hops == 0)) } }
-        let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
-        if location == "" {
-            match decoded(calls, answer) {
-                Ok(data) { return Ok(Received { status: answer.status, headers: answer.headers, body: data }) }
-                Err(reason) { return Err(if again { BY_JS } else { reason }) }
+        let answer = match fetch(sending(calls, way, until)?) { Ok(got) { got } Err(reason) { return Err(lost(calls, reason, one.again, way.hops == 0)) } }
+        match onwards(calls, one, way, answer)? { Some(next) { way = next } None { return taken(calls, one, answer) } }
+    }
+}
+
+/// `await Promise.all([fetch(…), fetch(…)])`: all are under way at once.
+fn callOutAll(calls: Calls, all: List<Asking>) -> Result<List<Received>> uses clock, connect, files, random {
+    var ways = emptyList<Way>()
+    var open = emptyList<Int>()
+    var done = emptyList<Received>()
+    for one in all {
+        open.push(ways.len)
+        ways.push(wayOf(calls, one)?)
+        done.push(Received { status: 0, headers: emptyList<Text>(), body: bytes(0) })
+    }
+    let until = untilOf(calls)
+    while open.len > 0 {
+        var requests = emptyList<FetchRequest>()
+        for i in open { requests.push(sending(calls, ways[i], until)?) }
+        let answers = fetchAllWith(requests, requests.len)
+        var more = emptyList<Int>()
+        for n in 0..open.len {
+            let i = open[n]
+            let answer = match answers[n] { Ok(got) { got } Err(reason) { return Err(lost(calls, reason, all[i].again, ways[i].hops == 0)) } }
+            match onwards(calls, all[i], ways[i], answer)? {
+                Some(next) { ways[i] = next more.push(i) }
+                None { done[i] = taken(calls, all[i], answer)? }
             }
         }
-        if hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
-        let next = match led(to, location) { Some(one) { one } None { return Err(if again { BY_JS } else { PLAIN + "fetch failed" }) } }
-        if (way == "POST" && answer.status < 303) || (answer.status == 303 && way != "GET" && way != "HEAD") {
-            way = "GET"
-            sends = bytes(0)
-            lines = without(lines, OF_BODY)
-        }
-        if origin(next) != origin(to) { lines = without(lines, OF_ORIGIN) }
-        to = next
-        hops += 1
+        open = more
     }
+    return Ok(done)
 }
 
 /// The body without its coding.

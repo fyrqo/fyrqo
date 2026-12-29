@@ -55,7 +55,7 @@ import { logged } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
 import { counting } from './counting.ts'
 import { readIsoDate } from './date.ts'
-import { responseMember, responseNames } from './fetch.ts'
+import { isPromiseAll, responseMember, responseNames } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
 import { formatConst, localText } from './formats.ts'
 import { formField, formGet, formRead, isForm, notAsObject } from './forms.ts'
@@ -148,7 +148,7 @@ import {
 } from './store.ts'
 import { tableOf } from './tables.ts'
 import { neverOnServer, notOnServers } from './top-level.ts'
-import { fetchCallOn, fetchMember, fetchWait } from './typed-fetch.ts'
+import { fetchCallOn, fetchMember, fetchWait, together } from './typed-fetch.ts'
 import {
   Body,
   failureIn,
@@ -1623,6 +1623,7 @@ export class Emitter {
     this.waits(arg)
     const typed = this.ctx.typed && fetchWait(this, arg, scope)
     if (typed) return typed
+    if (this.ctx.typed && isPromiseAll(arg, scope)) return together(this, arg, scope)
     const given = givenWait(this, e, arg, scope)
     if (given) return { op: 'rust', code: given, waits: e.start }
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined

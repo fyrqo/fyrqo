@@ -378,7 +378,7 @@ export function serverMain(
   const { limits, i18n } = parts
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
-  const asks = code.includes(`callOut(${CALLS}, `)
+  const asks = new RegExp(`\\bcallOut(?:All)?\\(${CALLS}, `).test(code)
   const wants = asksFor(code)
   const uses = effectsOf(duo.needs, asks || wants.id || code.includes('js_uuid()'))
   const lasts = lastingIn(code)

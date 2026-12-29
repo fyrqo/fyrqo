@@ -439,10 +439,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'a call of an async function that nothing waits',
       ],
       ['return await load(n).then((x) => x + 1)', '`.then()`'],
-      [
-        'return (await Promise.all([load(1), load(2)]))[0]',
-        '`await` has a Duoryn form before a call',
-      ],
+      ['return await Promise.race([load(1), load(2)])', 'other globals of a JavaScript engine'],
       [
         'return (await fetch("https://a.example/")).status',
         '`await` has a Duoryn form before a call',

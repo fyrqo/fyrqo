@@ -40,7 +40,7 @@ import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
 import { number, text } from './names.ts'
 import { itemsOf, made, originOf } from './origin.ts'
-import { fetched, received } from './outside.ts'
+import { fetched, received, together } from './outside.ts'
 import { matching } from './patterns.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import type { Printer } from './print.ts'
@@ -197,6 +197,7 @@ function worked(
     | 'stored'
     | 'answer'
     | 'fetch'
+    | 'together'
     | 'received'
     | 'spoken'
     | 'setCookie'
@@ -262,6 +263,8 @@ function worked(
     }
     case 'answer':
       return answered(p, value)
+    case 'together':
+      return together(p, value, want)
     case 'fetch':
       return fetched(p, value)
     case 'received':

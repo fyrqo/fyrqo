@@ -292,6 +292,7 @@ export const GET: EndpointHandler = async () => {
 ```
 
 - The method and the names of the headers stand in the code. The address, the values and the `body`, a text, may be worked out. Of the answer there are `status`, `ok`, `headers.get('etag')`, `text()` and `json()`.
+- `const [user, orders] = await Promise.all([fetch(a), fetch(b)])` sends both at the same time. In the list may also stand functions of the app that ask no other server, and `Promise.all(rows.map((row) => priced(row)))` runs one for each row. An endpoint with two functions in the list that each call `fetch()` stays JavaScript.
 - Give the JSON its type to read a part of it, as above or with `as User`. The program checks that the JSON has this type. Where it has not, the JavaScript answers the request, so that the result is the one of the other runtimes. JSON without a type can be passed on: `json(await answer.json())`.
 - Some servers and answers are for the JavaScript, which then runs the endpoint once more: a server without TLS 1.3, an answer that is compressed with Brotli only, a name that is not found, an address in an unusual form. That is only possible as long as nothing was done that must be done once. So after a `POST`, `PUT`, `PATCH` or `DELETE` a second call leaves the endpoint to the JavaScript from the start, and so does reading a part of the JSON of such an answer.
 - A `signal`, `fetchPublic()` and an app with `server.fetch.connectionsPerHost` stay JavaScript.

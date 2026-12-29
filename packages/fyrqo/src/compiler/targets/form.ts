@@ -283,6 +283,7 @@ export type Value =
       at: number
     }
   | Fetch
+  | Together
   | Received
   | Spoken
   /** HTML: an element with all that is in it, or a fragment. */
@@ -411,6 +412,13 @@ export type RequestPart =
   | 'status'
   | 'ok'
   | 'sent'
+
+/** `await Promise.all(of)`, for a target with types. `of`: a list or a call of `map`, with what each of its promises gives. */
+export interface Together {
+  op: 'together'
+  of: Value
+  at: number
+}
 
 /** `await fetch(url, { method, headers, body })`, for a target with types. */
 export interface Fetch {

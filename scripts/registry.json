@@ -65,7 +65,7 @@
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":155},
     "benchmarks": {"about":"what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`","modules":13,"files":26},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":126},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":14},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":15},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":5,"files":23}
   },
@@ -881,6 +881,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/assignments-and-inner-functions.md": {"module":".changeset"},
+    ".changeset/calls-at-once.md": {"module":".changeset"},
     ".changeset/config.json": {"module":".changeset"},
     ".changeset/functions-with-the-context.md": {"module":".changeset"},
     ".changeset/math-hypot.md": {"module":".changeset"},
@@ -2293,7 +2294,7 @@
     "packages/fyrqo/src/compiler/duoryn/module.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/duoryn/asked.ts","packages/fyrqo/src/compiler/duoryn/changes.ts","packages/fyrqo/src/compiler/duoryn/contexts.ts","packages/fyrqo/src/compiler/duoryn/deeds.ts","packages/fyrqo/src/compiler/duoryn/endpoint.ts","packages/fyrqo/src/compiler/duoryn/given.ts","packages/fyrqo/src/compiler/duoryn/hooks.ts","packages/fyrqo/src/compiler/duoryn/links.ts","packages/fyrqo/src/compiler/duoryn/module-text.ts","packages/fyrqo/src/compiler/duoryn/origin.ts","packages/fyrqo/src/compiler/duoryn/outside.ts","packages/fyrqo/src/compiler/duoryn/page-head.ts","packages/fyrqo/src/compiler/duoryn/page-part.ts","packages/fyrqo/src/compiler/duoryn/rules.ts","packages/fyrqo/src/compiler/duoryn/scan.ts","packages/fyrqo/src/compiler/duoryn/server-text.ts","packages/fyrqo/src/compiler/duoryn/speech-constants.ts","packages/fyrqo/src/compiler/duoryn/speech.ts","packages/fyrqo/src/compiler/duoryn/unit.ts","packages/fyrqo/src/compiler/duoryn/wanted.ts","packages/fyrqo/src/compiler/rust/request.ts","packages/fyrqo/src/compiler/targets/checker.ts"],"types":["packages/fyrqo/src/compiler/duoryn/code.ts","packages/fyrqo/src/compiler/targets/errors.ts","packages/fyrqo/src/compiler/targets/form.ts","packages/fyrqo/src/compiler/targets/types.ts"]},
     "packages/fyrqo/src/compiler/duoryn/names.ts": {"module":"packages/fyrqo/src/compiler/duoryn"},
     "packages/fyrqo/src/compiler/duoryn/origin.ts": {"module":"packages/fyrqo/src/compiler/duoryn","types":["packages/fyrqo/src/compiler/duoryn/code.ts","packages/fyrqo/src/compiler/targets/types.ts"]},
-    "packages/fyrqo/src/compiler/duoryn/outside.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/duoryn/after.ts","packages/fyrqo/src/compiler/duoryn/names.ts","packages/fyrqo/src/compiler/duoryn/request.ts","packages/fyrqo/src/compiler/duoryn/rules.ts","packages/fyrqo/src/compiler/targets/types.ts"],"types":["packages/fyrqo/src/compiler/duoryn/code.ts","packages/fyrqo/src/compiler/duoryn/print.ts","packages/fyrqo/src/compiler/duoryn/values.ts"]},
+    "packages/fyrqo/src/compiler/duoryn/outside.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/duoryn/after.ts","packages/fyrqo/src/compiler/duoryn/names.ts","packages/fyrqo/src/compiler/duoryn/request.ts","packages/fyrqo/src/compiler/duoryn/rules.ts","packages/fyrqo/src/compiler/targets/types.ts"],"types":["packages/fyrqo/src/compiler/duoryn/code.ts","packages/fyrqo/src/compiler/duoryn/print.ts","packages/fyrqo/src/compiler/duoryn/values.ts","packages/fyrqo/src/compiler/targets/form.ts"]},
     "packages/fyrqo/src/compiler/duoryn/page-head.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/ast.ts","packages/fyrqo/src/compiler/duoryn/rules.ts","packages/fyrqo/src/compiler/targets/types.ts"],"types":["packages/fyrqo/src/compiler/rust/emit.ts","packages/fyrqo/src/compiler/targets/rule.ts"]},
     "packages/fyrqo/src/compiler/duoryn/page-part.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/duoryn/page-head.ts","packages/fyrqo/src/compiler/duoryn/rules.ts","packages/fyrqo/src/compiler/rust/emit.ts","packages/fyrqo/src/compiler/rust/request.ts","packages/fyrqo/src/compiler/targets/form.ts"],"types":["packages/fyrqo/src/compiler/duoryn/scan.ts","packages/fyrqo/src/compiler/targets/rule.ts"]},
     "packages/fyrqo/src/compiler/duoryn/pattern-helpers.ts": {"module":"packages/fyrqo/src/compiler/duoryn","imports":["packages/fyrqo/src/compiler/duoryn/errors.ts","packages/fyrqo/src/compiler/duoryn/names.ts"]},

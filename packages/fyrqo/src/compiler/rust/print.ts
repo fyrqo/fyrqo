@@ -201,6 +201,7 @@ export function rust(value: Value): string {
     case 'setCookie':
     case 'setHeader':
     case 'sentHeader':
+    case 'together':
     case 'fetch':
     case 'received':
     case 'spoken':

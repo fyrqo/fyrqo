@@ -38,11 +38,14 @@ export const DUORYN = {
   ),
   waits: refused(
     '`await` of something else than a function',
-    inModule(
-      'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
-    ),
+    inModule("export const f = async () => (await fetch('https://a.example/')).status"),
     () =>
-      '`await` has a Duoryn form before a call of a function of the app and, in an endpoint or a page, before `fetch()`. It has none before `Promise.all()` or what the server gives.',
+      '`await` has a Duoryn form before a call of a function of the app, before `Promise.all()` and, in an endpoint or a page, before `fetch()`. It has none before what the server gives.',
+  ),
+  together: refusedElsewhere(
+    'functions in `Promise.all()` that ask other servers',
+    () =>
+      'JavaScript asks the other servers at once here. Duoryn does that for calls of `fetch()` that stand in the list themselves: `Promise.all([fetch(a), fetch(b)])`.',
   ),
   asyncCircle: refused(
     'async functions that call themselves',
