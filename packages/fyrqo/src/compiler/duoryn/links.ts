@@ -126,7 +126,7 @@ export class Files {
       !file ||
       (!own && (!this.roots.some((root) => file.startsWith(root)) || PACKAGE.test(file)))
     )
-      return DUORYN.fromPackage(spec)
+      return spec.startsWith('duo:') ? DUORYN.fromDuoryn(spec) : DUORYN.fromPackage(spec)
     const isJson = file.endsWith('.json')
     const image = this.images?.source(file)
     const known = this.known.get(isJson || image ? `${file}.ts` : file)

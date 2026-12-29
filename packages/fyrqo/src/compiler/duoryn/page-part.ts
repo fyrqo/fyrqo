@@ -93,6 +93,8 @@ export function partOf(
   const form = em.uid('__form')
   const searched = asked === undefined ? {} : { search: held(SEARCH) }
   const load = (of: Node): Taken => {
+    // The page waits for what a loader gives, also for the promise of another function.
+    em.waited.add(of)
     if (asked) return body(of, searched)
     const own = inner.child()
     const [context, more] = of.params

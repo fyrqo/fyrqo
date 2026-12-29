@@ -30,6 +30,9 @@ export const isPlainly = (p: Printer, code: Code): boolean =>
 
 const written = (code: string): string => `${CARRIED}: ${code}`
 
+/** What a record carries that the program made. */
+export const NO_MORE = written('""')
+
 /** What a record of the type `to` carries that is made of the variable `from`, a record of another type. */
 export function handedOver(p: Printer, from: Code, type: RecordType, to: RecordType): string[] {
   if (!p.around.carried(to)) return []
@@ -49,7 +52,7 @@ export function ofLiteral(
   whole: boolean,
 ): string[] {
   if (!p.around.carried(type)) return []
-  if (whole) return [written('""')]
+  if (whole) return [NO_MORE]
   const texts = parts.map((part) => {
     if ('code' in part) return jsonOfItem(p, part)
     // One that is `undefined` hides the field that was spread, and JSON does not tell.

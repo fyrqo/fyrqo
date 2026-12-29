@@ -5,7 +5,7 @@ import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.t
 import { bodyOf, param } from '../rust/functions.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import type { Type } from '../targets/types.ts'
+import type { RecordType, Type } from '../targets/types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 import { given, SEARCH, searchOf } from './search.ts'
@@ -142,4 +142,14 @@ export interface DuoFunction {
   readonly gives: Type
   /** It does something besides its result, such as a request, so nothing may call it twice. */
   readonly effects?: boolean
+  /** The function itself, with what it needs. */
+  readonly code?: (records: RecordNames) => readonly string[]
+}
+
+/** How the program writes the types of values. */
+export interface RecordNames {
+  /** What it calls a type. */
+  readonly named: (type: Type) => string
+  /** What a record that it makes has beside its fields. */
+  readonly more: (type: RecordType) => readonly string[]
 }

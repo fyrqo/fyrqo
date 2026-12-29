@@ -1,6 +1,7 @@
 /** Duoryn for the parts of the build: a server of compiled endpoints. */
 
-export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
+export { FLAG, listOf, NUMBER, type RecordType, TEXT, type Type } from '../targets/types.ts'
+export type { RecordNames } from './endpoint.ts'
 export { ANSWER, HALF, PLAIN } from './errors.ts'
 export { GIVEN, type GivenConstant, givenCode } from './given.ts'
 export type { HookList } from './hooks.ts'

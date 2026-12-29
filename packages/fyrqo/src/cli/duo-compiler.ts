@@ -37,6 +37,24 @@ export interface DuoNeeds {
   needs: string[]
 }
 
+/** A field of a record, by its name in Duoryn and in JSON. */
+export interface DuoField {
+  name: string
+  json: string
+  type: string
+  /** It may be missing in JSON: it has a default, or it is an `Option`. */
+  optional: boolean
+}
+
+/** A record or an enum that the functions of a `.duo` file take or give. */
+export interface DuoShape {
+  name: string
+  /** Of a record. */
+  fields?: DuoField[]
+  /** Of an enum whose variants hold nothing: their names in Duoryn and in JSON. */
+  names?: { name: string; json: string }[]
+}
+
 /** What the compiler made of one `.duo` file. */
 export interface DuoOutput {
   /** The file's path from `srcDir`, without `.duo`: `lib/prices`. */
@@ -48,6 +66,8 @@ export interface DuoOutput {
   types: string
   /** What the functions of the file are, and what they need. */
   functions: DuoNeeds[]
+  /** The records and enums that are declared in the file itself. */
+  shapes: DuoShape[]
   /** All files it is made of: the `.duo` files, and the settings of packages. Absolute. */
   sources: string[]
 }
@@ -300,12 +320,14 @@ export async function compileDuo(config: DuoConfig, file: string): Promise<DuoOu
     [name, textsOf(root, sources)],
     (compiler, made) => build(config, compiler, file, made),
   )
+  const doc: unknown = JSON.parse(readFileSync(join(dir, 'library.json'), 'utf8'))
   return {
     name,
     js: readFileSync(join(dir, 'library.js'), 'utf8'),
     wasm: join(dir, 'library.wasm'),
     types: readFileSync(join(dir, 'library.d.ts'), 'utf8'),
-    functions: functionsOf(JSON.parse(readFileSync(join(dir, 'library.json'), 'utf8'))),
+    functions: functionsOf(doc),
+    shapes: shapesOf(doc, sources.get(file) ?? ''),
     sources: [...sources.keys()],
   }
 }
@@ -315,6 +337,38 @@ export const duoSlug = (name: string): string => name.replace(/[^\w.-]+/g, '-')
 
 const texts = (list: unknown): string[] =>
   Array.isArray(list) ? list.filter((item) => typeof item === 'string') : []
+
+const records = (of: unknown): Record<string, unknown>[] =>
+  Array.isArray(of) ? of.filter(isRecord) : []
+
+/** An `Option` with a default that is a value: only the compiler knows which. */
+const PRESET = /:\s*Option<[^=}:]*=(?!\s*None\b)/
+
+/** What `duoryn doc --json` says of the types that `source` declares. */
+function shapesOf(doc: unknown, source: string): DuoShape[] {
+  return records(isRecord(doc) && doc.types).flatMap((of): DuoShape[] => {
+    const name = String(of.name)
+    const body = new RegExp(`^\\s*(?:record|enum)\\s+${name}\\s*\\{([^}]*)`, 'm').exec(source)?.[1]
+    if (body === undefined) return []
+    const named = (one: Record<string, unknown>) => ({
+      name: String(one.name),
+      json: String(one.json),
+    })
+    if (of.kind === 'enum') {
+      const variants = records(of.variants)
+      return variants.some(({ fields }) => records(fields).length)
+        ? []
+        : [{ name, names: variants.map(named) }]
+    }
+    if (PRESET.test(body)) return []
+    const fields = records(of.fields).map((one) => ({
+      ...named(one),
+      type: String(one.type),
+      optional: one.optional === true,
+    }))
+    return fields.length ? [{ name, fields }] : []
+  })
+}
 
 /** Reads what `duoryn doc --json` says. */
 function functionsOf(doc: unknown): DuoNeeds[] {

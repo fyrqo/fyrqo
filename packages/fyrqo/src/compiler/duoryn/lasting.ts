@@ -36,7 +36,8 @@ function partsOf(code: string): Map<string, string> {
  * function that repeats nothing, does not call itself, and calls only what is short, also through others.
  */
 export function lastingIn(code: string): (name: string) => boolean {
-  const parts = partsOf(code.replace(TEXTS, '""'))
+  // A function of a `.duo` file is none of these, whatever its name is.
+  const parts = partsOf(code.replace(TEXTS, '""').replace(/\bm\d+\./g, 'other_'))
   const known = new Map<string, number>()
   /** How much code runs at most. */
   const size = (name: string): number => {

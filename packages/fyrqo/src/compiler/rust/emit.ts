@@ -489,8 +489,8 @@ export class Emitter {
   selecting: 'value' | 'plain' | undefined
   /** The calls that note where they found something, with the variable for it. */
   readonly indexed = new Map<AnyNode, string>()
-  /** The calls of async functions whose promise something waits for: see `waits`. */
-  private waited = new Set<AnyNode>()
+  /** The calls of async functions whose promise something waits for, and the functions whose caller does: see `waits`. */
+  readonly waited = new Set<AnyNode>()
   /** How many `try` of a target with types are around what is walked. */
   private tries = 0
   /** The declarators whose text a loop adds to: see `growing.ts`. */

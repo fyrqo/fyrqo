@@ -75,6 +75,7 @@ const output = (functions: DuoOutput['functions']): DuoOutput => ({
   wasm: '',
   types: '',
   functions,
+  shapes: [],
   sources: [],
 })
 const CALL: DuoOutput['functions'][number] = {

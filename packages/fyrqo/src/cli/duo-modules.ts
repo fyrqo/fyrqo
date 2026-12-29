@@ -7,23 +7,19 @@ import { boundCalls, type NativeFile } from './duo-natives.ts'
 /** What the program has of them. */
 export interface DuoModules {
   readonly modules: number
-  /** The functions that call theirs. */
+  /** The functions that call those of packages. */
   readonly code: readonly string[]
   /** The permissions that they need. */
   readonly needs: readonly string[]
 }
 
-/** The files as modules `m0`, `m1` … of the program. `code`: the functions that call those of the app. */
-export function duoModules(
-  app: readonly NativeFile[],
-  packages: readonly NativeFile[],
-  code: readonly string[],
-) {
+/** The files as modules `m0`, `m1` … of the program. */
+export function duoModules(app: readonly NativeFile[], packages: readonly NativeFile[]) {
   const files = [...app, ...packages]
   const needsOf = ({ output }: NativeFile): string[] => output.functions.flatMap((fn) => fn.needs)
   const duo: DuoModules = {
     modules: files.length,
-    code: [...code, ...boundCalls(packages, app.length)],
+    code: boundCalls(packages, app.length),
     needs: files.flatMap(needsOf),
   }
   return {

@@ -1,7 +1,7 @@
 /** The text of a module or of a server in Duoryn, which is written until all is known that it needs. */
 import type { PortableError } from '../targets/errors.ts'
 import { missing, NEVER, present, type RecordType, same, type Type } from '../targets/types.ts'
-import { recordsIn } from './carried.ts'
+import { NO_MORE, recordsIn } from './carried.ts'
 import type { Around, Called, Code, RecordName } from './code.ts'
 import { saysSome } from './contexts.ts'
 import { draws } from './draws.ts'
@@ -425,7 +425,20 @@ export class ModuleText {
     instance: Instance | undefined,
   ): Called {
     const duo = this.app.duo.get(path)
-    if (duo) return { ...duo, throws: true, own: true, once: duo.effects === true }
+    if (duo) {
+      const around = this.around(unit)
+      const records = {
+        named: (type: Type) => typeCode(around, type),
+        more: (type: RecordType) => (around.carried(type) ? [NO_MORE] : []),
+      }
+      for (const code of duo.code?.(records) ?? [])
+        if (!this.written.has(code)) {
+          this.written.add(code)
+          this.code.push(code)
+        }
+      const { name, params, gives } = duo
+      return { name, params, gives, throws: true, own: true, once: duo.effects === true }
+    }
     const [to, known] = [this.app.at(path), this.app.knownOf(path)]
     if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
     const { generic, throws } = known

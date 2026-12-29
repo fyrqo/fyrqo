@@ -370,6 +370,14 @@ export const DUORYN = {
     (source: string) =>
       `This comes from \`${source}\`, which is no TypeScript file of the app: the compiler has no code of it.`,
   ),
+  fromDuoryn: refused(
+    'functions of `.duo` files with other types',
+    inModule(
+      "import { total } from 'duo:lib/prices'\nexport const sum = (cents: number[]) => total(cents)",
+    ),
+    (source: string) =>
+      `This function of \`${source}\` takes or gives a type that the program can't make of one of TypeScript yet: a \`Map\`, an enum whose variants hold values, a type of another file, or an \`Option\` with a default that is a value.`,
+  ),
   fromOther: refused(
     'names from a file that is not TypeScript',
     inModule("import data from './README.md'\nexport const f = (n: number) => data + n"),

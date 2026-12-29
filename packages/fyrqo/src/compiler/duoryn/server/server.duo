@@ -1316,3 +1316,15 @@ fn wholeNumber(value: Float, name: Text) -> Result<Int> {
     if value - value == 0.0 && floor(value) == value && abs(value) <= 9007199254740991.0 { return Ok(value.toInt()) }
     return Err("\u0002" + name + ": no whole number")
 }
+
+/// The same for a `Float`, which JSON has no infinity for, and no -0.
+fn realNumber(value: Float, name: Text) -> Result<Float> {
+    if value - value == 0.0 { return Ok(value + 0.0) }
+    return Err("\u0002" + name + ": expected Float, found null")
+}
+
+/// The other way. JavaScript has no exact form for larger ones.
+fn safeNumber(value: Int) -> Result<Float> {
+    if value <= 9007199254740991 && value >= -9007199254740991 { return Ok(toFloat(value)) }
+    return Err("\u0002the Int " + intText(value) + " does not fit into a number of JavaScript, let the function return it as a Text")
+}

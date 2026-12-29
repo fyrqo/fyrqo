@@ -546,11 +546,8 @@ export async function checkDuoServer(
   parts: ServerParts,
   log: (message: string) => void,
 ): Promise<DuoReading> {
-  const { says } = await readDuoServer(
-    config.root,
-    parts,
-    nativesOf(config, log),
-    async (names) => callables(await duoFiles(config, names)).all,
+  const { says } = await readDuoServer(config.root, parts, nativesOf(config, log), async (names) =>
+    callables(await duoFiles(config, names)),
   )
   return says
 }
@@ -681,7 +678,6 @@ export async function buildDuoServer(
   log: (message: string) => void,
 ): Promise<DuoServer> {
   let files: readonly DuoOutput[] = []
-  let code: readonly string[] = []
   let bound: readonly NativeFile[] = []
   const natives = nativesOf(config, log, (found) => {
     bound = found
@@ -692,13 +688,11 @@ export async function buildDuoServer(
     natives,
     async (names) => {
       files = await duoFiles(config, names)
-      const made = callables(files)
-      code = made.code
-      return made.all
+      return callables(files)
     },
   )
   const app = files.map((output) => ({ file: duoFile(config, output.name), output }))
-  const { duo, settings, sources } = duoModules(app, bound, code)
+  const { duo, settings, sources } = duoModules(app, bound)
   const main = serverMain(compiled, { ...parts, routes: tried, duo })
   const file = await compileDuoProgram(
     config,
