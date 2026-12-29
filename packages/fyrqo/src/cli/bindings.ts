@@ -72,6 +72,8 @@ export function bindingsEntry(
   }
 }
 
+const WITH_BINDINGS = "import { withBindings } from '@fyrqo/server'"
+
 /** The same for the entry of the whole app: what stands `before` and `after` the call that makes its handler. */
 export function boundApp(
   bindings: Record<string, string>,
@@ -80,7 +82,7 @@ export function boundApp(
   if (Object.keys(bindings).length === 0) return { imports: [], before: '', after: '' }
   const { imports, object } = bindingsEntry(bindings, genDir)
   return {
-    imports: [...imports, "import { withBindings } from '@fyrqo/server'"],
+    imports: [...imports, WITH_BINDINGS],
     before: 'withBindings(',
     after: `, ${object})`,
   }
