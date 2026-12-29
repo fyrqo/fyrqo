@@ -636,6 +636,13 @@ function owe(at: [number, number] | undefined): void {
   growing.observe(root)
 }
 
+/** The next frame. A window that nobody sees draws none, and the page goes on all the same. */
+const frame = (): Promise<unknown> =>
+  new Promise((on) => {
+    requestAnimationFrame(on)
+    setTimeout(on, NAV_FRAME_TIMEOUT, 1)
+  })
+
 /** Scrolls to where the page of `to` opens. Gives the element that its #fragment names. */
 function scroll(
   to: URL,
@@ -702,13 +709,8 @@ async function leaveLayers(stay?: unknown): Promise<void> {
     if (shared.stepping) await new Promise((on) => shared.held.push(() => setTimeout(on)))
     else {
       closeAbove()
-      // What closes tells the app by the next frame, and that can write to the address of the page being left. (A
-      // window that is covered draws none.)
-      if (!told && entry().fyrqoLayer)
-        told = await new Promise((on) => {
-          requestAnimationFrame(on)
-          setTimeout(on, NAV_FRAME_TIMEOUT, 1)
-        })
+      // What closes tells the app by the next frame, and that can write to the address of the page being left.
+      if (!told && entry().fyrqoLayer) told = await frame()
       else {
         if (!stay) settle()
         if (!shared.stepping) return
@@ -915,7 +917,15 @@ async function go(href: string, options: GoOptions): Promise<void> {
       await t.updateCallbackDone
       clearTimeout(late)
       if (signal.aborted) return
-    } else run()
+    } else {
+      run()
+      // The page is here: nothing says any more that it is on its way.
+      stopTimers()
+      // Custom elements that are new to the page draw themselves right after this. The place is looked for in the
+      // frame that shows them all, before it is painted: earlier, what they add above it would push it down.
+      await frame()
+      if (signal.aborted) return
+    }
     const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to

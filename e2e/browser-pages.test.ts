@@ -23,7 +23,7 @@ const app = {
   export default {
     navigation: { mode: 'client', viewTransition: false, showAfter: 50 },
     elements: Object.fromEntries(
-      ['x-note', 'x-field', 'x-dialog', 'x-panel'].map((tag) => [tag, { load: './src/elements.ts', when: 'load' }]),
+      ['x-note', 'x-field', 'x-dialog', 'x-panel', 'x-late'].map((tag) => [tag, { load: './src/elements.ts', when: 'load' }]),
     ),
     plugins: [sessions()],
   }`,
@@ -61,12 +61,23 @@ const app = {
       this.shadowRoot.querySelector('p').textContent = 'started'
     }
   }
+  // One that has its height a moment after it is on the page.
+  class Late extends HTMLElement {
+    async connectedCallback() {
+      await null
+      await null
+      this.style.cssText = 'display:block;height:60px'
+    }
+  }
+  customElements.define('x-late', Late)
   customElements.define('x-panel', Panel)
   customElements.define('x-note', Note)
   customElements.define('x-field', Field)
   customElements.define('x-dialog', Dialog)`,
   'src/routes/+layout.tsx': `import { Bag } from '../components/Bag.tsx'
   export default (props) => <><header><a id="home" href="/">Home</a><Bag client:load /></header><main>{props.children}</main></>`,
+  'src/routes/tall/+page.tsx': `export const head = { title: 'Tall' }
+  export default () => <><h1>Tall</h1><x-late></x-late><p style="height:3000px"></p><p id="mark">Mark</p></>`,
   'src/routes/+page.tsx': `export default () => <><h1>Home</h1>
     <a id="to-file" href="/file">Report</a><form method="post" action="/file"><button id="make">Make a report</button></form></>`,
   // A file under a name with letters outside of ASCII. It ends when the test says so. (Of a type that a browser takes
@@ -296,6 +307,40 @@ test('a page with a scroll area of its own opens where the link, the answer or t
   )
   await arrive(page, 'Long', () => page.click('#to-long'))
   expect(await area(page)).toBe(0)
+  await page.close()
+})
+
+test('Back opens the page where it was left, below an element that is drawn a moment after it is there', async () => {
+  const page = await open('/tall')
+  await page.waitForFunction(() => document.querySelector('x-late')?.clientHeight === 60)
+  await page.evaluate(() => scrollTo(0, 700))
+  const at = () =>
+    page.evaluate(() => [
+      Math.round(scrollY),
+      document.querySelector('#mark')?.getBoundingClientRect().top,
+    ])
+  const left = await at()
+  expect(left[0]).toBe(700)
+  await arrive(page, 'Home', () => page.evaluate(() => document.getElementById('home')?.click()))
+  // What a visitor sees in each frame since the page changed.
+  await page.evaluate(() => {
+    const seen: number[] = []
+    const look = (): void => {
+      if (document.querySelector('#mark')) seen.push(Math.round(scrollY))
+      if (seen.length < 5) requestAnimationFrame(look)
+    }
+    new MutationObserver((_, all) => {
+      if (!document.querySelector('#mark')) return
+      all.disconnect()
+      // After what is set in the frame that shows the page.
+      requestAnimationFrame(() => queueMicrotask(() => setTimeout(look)))
+    }).observe(document.body, { childList: true, subtree: true })
+    Reflect.set(window, 'seen', seen)
+  })
+  await arrive(page, 'Tall', () => page.goBack())
+  await page.waitForFunction(() => Reflect.get(window, 'seen').length === 5)
+  expect(await page.evaluate(() => Reflect.get(window, 'seen'))).toEqual(Array(5).fill(700))
+  expect(await at()).toEqual(left)
   await page.close()
 })
 
