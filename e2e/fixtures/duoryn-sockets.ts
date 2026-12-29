@@ -226,9 +226,8 @@ export function socketTests<S extends Server>(
     two.socket.destroy()
   }, 20_000)
 
-  test.skipIf(!dies)(
-    'JavaScript that ends takes its WebSockets with it, and the client connects again',
-    async () => {
+  if (dies)
+    test('JavaScript that ends takes its WebSockets with it, and the client connects again', async () => {
       const server = await start()
       const chat = connect<typeof contract>('chat', { baseUrl: server.url })
       expect(await chat.rpc.twice({ n: 1 })).toBe(2)
@@ -245,9 +244,7 @@ export function socketTests<S extends Server>(
         'the client is there again',
       )
       chat.close()
-    },
-    30_000,
-  )
+    }, 30_000)
 
   test('a stop ends WebSockets and streams at once', async () => {
     const server = await start()

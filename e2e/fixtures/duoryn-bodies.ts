@@ -152,9 +152,8 @@ interface Server {
 
 /** `both`: the program with what is behind it, and the same app alone. `js`: that one is JavaScript, not Rust. */
 export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolean): void {
-  test.skipIf(!js)(
-    'a strange body has the answer that JavaScript gives',
-    async () => {
+  if (js)
+    test('a strange body has the answer that JavaScript gives', async () => {
       const { duo, alone } = both()
       const said = async (
         { url }: Server,
@@ -182,13 +181,10 @@ export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolea
         expect(is, name).toEqual(wants)
         expect(is?.status, name).toBe(200)
       }
-    },
-    60_000,
-  )
+    }, 60_000)
 
-  test.skipIf(!js)(
-    'an endpoint that reads the body itself gets what JavaScript gets',
-    async () => {
+  if (js)
+    test('an endpoint that reads the body itself gets what JavaScript gets', async () => {
       const { duo, alone } = both()
       const good = '{"name":"tea","price":2,"parts":[{"id":4}],"note":null}'
       const bodies = { ...STRANGE_BODIES, ...HALVES, good, list: '{"ids":["a","é"]}', all: '[1]' }
@@ -214,9 +210,7 @@ export function bodyTests(both: () => { duo: Server; alone: Server }, js: boolea
       )
       expect(is).toBe('{"is":""}')
       expect(is).toBe(wants)
-    },
-    60_000,
-  )
+    }, 60_000)
 
   test('an endpoint that never ends is stopped, also with a short body', async () => {
     const { duo } = both()
