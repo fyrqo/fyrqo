@@ -1,6 +1,6 @@
 /** The statements of the form as Duoryn. */
 
-import { type Failure, held, type Reason, type Step, type Value } from '../targets/form.ts'
+import { type Failure, held, type Step, type Value } from '../targets/form.ts'
 import {
   type Empty,
   holdsFunction,
@@ -22,7 +22,8 @@ import { boundCall } from './bound.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
 import { callsIn } from './deeds.ts'
-import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
+import { AWAY, HALF } from './errors.ts'
+import { failure } from './failures.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
 import { change } from './keyed.ts'
@@ -31,7 +32,7 @@ import { originOf } from './origin.ts'
 import { eachTogether, keptOutside } from './outside.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
-import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
+import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { setPart } from './tables.ts'
 import { asText, equals, math, type Of, truth } from './values.ts'
@@ -585,58 +586,6 @@ function select(p: Printer, step: Extract<Step, { op: 'switch' }>): string[] {
     otherwise,
   )
   return [...out, ...(code ? [code] : [])]
-}
-
-/* ------------------------------------------------------------ errors */
-
-/** The text of what is thrown. */
-/** The text of what is thrown, for `p.thrown()`. */
-export function failure(p: Printer, error: Failure): string {
-  switch (error.is) {
-    case 'error':
-      return `(${text(PLAIN)} + ${reason(p, error.text)})`
-    case 'missing':
-      return `(${text(`${ANSWER}404 `)} + ${reason(p, error.text)})`
-    case 'answer': {
-      const { status: written } = error
-      if (written?.op === 'number')
-        return `(${text(`${ANSWER}${written.value} `)} + ${reason(p, error.text)})`
-      const status = error.status && p.value(error.status)
-      if (status?.type.is !== 'number') return p.refuse(DUORYN.thrown())
-      return `(${text(ANSWER)} + ${asText(p, status)} + " " + ${reason(p, error.text)})`
-    }
-    case 'value': {
-      const again = p.value(error.value)
-      return again.error ? again.code : p.refuse(DUORYN.thrown())
-    }
-    case 'redirect': {
-      // What catches it would get an answer, which is no value here.
-      if (!p.around.outside || p.tries) return p.refuse(DUORYN.thrown())
-      const { to, status } = error
-      const code = statusOf(p, {
-        op: 'answer',
-        as: 'redirect',
-        value: to,
-        status,
-        headers: [],
-        at: p.here,
-      })
-      if (code === undefined) return p.refuse(DUORYN.builtin('redirect() with this status'))
-      return `(${text(`${AWAY}${code} `)} + ${textOf(p, to, 'redirect() to something other than a text')})`
-    }
-    default:
-      return p.refuse(DUORYN.thrown())
-  }
-}
-
-function reason(p: Printer, { value, or }: Reason): string {
-  if (!value) return text(or)
-  const code = p.value(value)
-  const empty: Empty | undefined = missing(code.type)
-  if (!empty || empty === 'null') return asText(p, code)
-  if (code.type.is === 'maybe') return p.which(code, (some) => asText(p, some), text(or))
-  if (empty === 'either') p.refuse(DUORYN.whichMissing())
-  return p.after(code.code, text(or))
 }
 
 /* ------------------------------------------------------------ the body of a callback */

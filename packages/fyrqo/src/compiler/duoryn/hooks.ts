@@ -14,6 +14,7 @@ import { join, maybe, missing, present, type Type, typeText } from '../targets/t
 import { type Around, type Code, unread } from './code.ts'
 import { endpointsOf, type Input, inputsIn, listIn } from './endpoint.ts'
 import { HALF } from './errors.ts'
+import { failure } from './failures.ts'
 import { halvesOf, KEPT } from './handle.ts'
 import { exportedAs, isFound, linkOf, type Source } from './links.ts'
 import { text } from './names.ts'
@@ -22,7 +23,7 @@ import type { Printer } from './print.ts'
 import { fieldName, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item } from './scan.ts'
-import { braces, failure } from './steps.ts'
+import { braces } from './steps.ts'
 import type { Of } from './values.ts'
 
 /** The lists of hooks that a file may export, each with the end of the name of a function in it, which no code can have. */
