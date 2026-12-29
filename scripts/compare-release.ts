@@ -319,7 +319,9 @@ function thisSide(side: string, last: string, tools: Record<string, string> = {}
     recursive: true,
     filter: (file) => !OUTPUT.test(file.slice(last.length)),
   })
-  manifest(side, `file:${join(side, tarballName('fyrqo', version))}`, tools)
+  // From where it lies in every side: Bun names the browser's files also after the folder of the package, and a side has
+  // another name each time, which moved the sizes by some bytes.
+  manifest(side, `file:./${tarballName('fyrqo', version)}`, tools)
   // The crates are not out yet either. An app with a crate of its own sets their version, as `fyrqo doctor` says.
   const crates = readdirSync(join(ROOT, 'crates')).map(
     (name) => `${name} = { path = ${JSON.stringify(join(ROOT, 'crates', name))} }`,
