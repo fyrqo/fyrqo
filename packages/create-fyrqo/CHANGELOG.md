@@ -1,5 +1,12 @@
 # create-fyrqo
 
+## 0.12.16
+
+### Patch Changes
+
+- 0aa7fc4: A new app with Prismora's theme gets Prismora 0.21, and one with ArkType gets ArkType 3. They got Prismora 0.16 and
+  ArkType 2. A release now stops when a starter names an older version than the newest one.
+
 ## 0.12.15
 
 ### Patch Changes
