@@ -60,7 +60,7 @@ export default defineConfig({ bindings: { DB: 'some-package' } })
   says that the change may have been made and that its answer can't be told.
 - An argument that JSON can't hold, such as a `Date` or a `bigint`, is found by the build. The route stays JavaScript.
 - The package's own types decide the shape. The program checks the JSON against them, as with `await answer.json()`, and
-  `json(user)` sends all of it, also what the type says nothing of.
+  `json(user)` sends all of it, also what the type says nothing of, and also when a function of the app gave it.
 - The calls of one `Promise.all()` are made one after the other. All are made, also when one of them fails, and the first
   error is thrown.
 - The build compiles the file with the program. A file that the compiler of the app can't compile, because it needs a newer
@@ -76,7 +76,6 @@ JavaScript beside it, until a package can bring a crate.
 
 - A code of an error as the first word before `: `, so that `error.code` in a `catch` has a form.
 - Several calls of one `Promise.all()` at once.
-- The JSON of what a function of the app returns: `json(await userOf(id))`.
 
 ## Drawbacks
 

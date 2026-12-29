@@ -34,6 +34,7 @@ import {
 import type { HelperName } from './helpers.ts'
 import { goesOn } from './hooks.ts'
 import { item } from './items.ts'
+import { shownJson, wholeGiven } from './kept.ts'
 import { asMarkup } from './markup.ts'
 import { asMixed, onlyKind } from './mixed.ts'
 import { named, text } from './names.ts'
@@ -117,6 +118,8 @@ export class Printer {
   sent: string | undefined
   /** The record that the function gives, with that for its caller (`Told`). */
   tells: string | undefined
+  /** It gives the JSON of its value as well. */
+  keeps = false
   /** Whether what may change in the HTML has marks for the browser. */
   marks: boolean
   /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */
@@ -426,7 +429,9 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
+    const json = showing && shownJson(this, value)
+    if (json) return json
+    this.showing = showing && /^(record|list|bound|call|together)$/.test(value.op)
     try {
       const before = this.loose
       const found = written(this, value, want)
@@ -638,6 +643,8 @@ export class Printer {
     if (gives.is === 'passed') return goesOn(this, value, isThrown).join('\n')
     if (gives.is === 'leaving') return leaving(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
+    const whole = this.keeps && wholeGiven(this, value ?? { op: 'undefined' }, gives)
+    if (whole) return `return ${this.throws ? `Ok(${this.told(whole)})` : this.told(whole)}`
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
     const fits = isNothing ? this.nothing(code) : this.fit(code, gives)

@@ -64,6 +64,17 @@ function inEnv(em: BoundEmitter, node: Node, scope: Scope): BoundObject | undefi
   return found === 'stays' ? em.fail(node, BOUND.stays(name ?? '')) : found
 }
 
+/** Whether `call` is one on such an object, whatever its arguments are. */
+export function isBoundCall(em: Pick<BoundEmitter, 'ctx'>, call: Node, scope: Scope): boolean {
+  let on = unwrapTs(call)
+  while (on.type === 'CallExpression' || on.type === 'MemberExpression') {
+    const name = /^platform\.env\.([\w$]+)$/.exec(behindContext(on, scope) ?? '')?.[1]
+    if (name !== undefined) return em.ctx.bound?.(name) !== undefined
+    on = unwrapTs(on.type === 'CallExpression' ? on.callee : on.object)
+  }
+  return on.type === 'Identifier' && scope.get(on.name)?.kind === 'bound'
+}
+
 /** What `node` is of an object: the object itself, or what a method of it gives. */
 export function partOf(em: BoundEmitter, node: Node, scope: Scope): Part | undefined {
   const e = unwrapTs(node)

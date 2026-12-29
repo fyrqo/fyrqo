@@ -104,7 +104,8 @@ export function functionOnce(
     return `${code}: ${p.typed(type)}`
   })
   p.tells = called.tells
-  const is = called.tells ?? p.typed(gives)
+  p.keeps = called.whole !== undefined
+  const is = called.tells ?? called.whole ?? p.typed(gives)
   const result = throws ? `Result<${is}>` : is
   const { takes, does } = fn.body
   // Both are asked, as each refuses what has no form.

@@ -404,6 +404,8 @@ class Reader {
 
   /** What a promise is of. An async function gives its value to who waits for it. */
   private async awaited(type: TsType): Promise<TsType> {
+    // `id ? DB.get(id) : null` gives a promise or `null`.
+    if (type.isUnionType()) return (await this.checker.getAwaitedType(type)) ?? type
     if (!type.isTypeReference() || (await type.getSymbol())?.name !== 'Promise') return type
     const [of] = await this.checker.getTypeArguments(type)
     return of ?? type

@@ -7,6 +7,7 @@ import { askedOf, hooksOf } from './asked.ts'
 import { Files } from './links.ts'
 import { App, type Typed, UNKNOWN } from './module.ts'
 import { openNatives } from './natives.ts'
+import { markPromises } from './promises.ts'
 import { questionsOf } from './scan.ts'
 import {
   type Asks,
@@ -41,6 +42,7 @@ export async function duorynServer(
   const shown = new Map(texts.map(([file, text]) => [file, all.read(file, text)]))
   const bound = asks.natives && (await openNatives(all, asks.natives))
   const sources = all.sources()
+  markPromises(sources, bound?.natives, bound?.inEnv)
   const probe = join(root, SESSION_PROBE)
   const types = await askTypes(
     root,

@@ -12,6 +12,7 @@ import {
 } from '../ast.ts'
 import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
+import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { DUORYN } from './rules.ts'
@@ -236,6 +237,15 @@ function waitedIn(part: Node): number[] {
   return all.flatMap((one) => (one ? [unwrapTs(one).start] : []))
 }
 
+/** Where the calls end whose promise a function hands on: `return DB.get(id)`. */
+const handedOn = (part: AnyNode): number[] => {
+  const given = part.type === 'ReturnStatement' ? part.argument : part.expression && part.body
+  const calls = given ? callsGiven(given) : []
+  return calls.flatMap(({ callee, end }) =>
+    asNode(callee)?.type === 'MemberExpression' ? [end - 1] : [],
+  )
+}
+
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
   source: string,
@@ -253,7 +263,7 @@ export function questionsOf(
       if (part.type === 'Identifier') names.add(part.start)
       // What a call gives that has no name to ask for.
       if (part.type === 'AwaitExpression') waits.push(part.start)
-      waits.push(...waitedIn(part))
+      waits.push(...waitedIn(part), ...handedOn(part))
       const type = part.type === 'TSAsExpression' ? asNode(part.typeAnnotation) : undefined
       if (type && !isSafeClaim(part)) claims.push(type.start)
       const says = part.type === 'VariableDeclarator' ? patternType(part) : undefined

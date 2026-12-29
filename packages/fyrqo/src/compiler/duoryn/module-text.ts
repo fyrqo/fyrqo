@@ -9,6 +9,7 @@ import { Givens } from './given.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { HOOK, isLast, localsCode, OF_METHOD } from './hooks.ts'
 import { type Instance, Instances, instanceOf, pathIn, typesFor } from './instances.ts'
+import { mayKeep } from './kept.ts'
 import type { App, DuorynModule } from './module.ts'
 import { ENDPOINT_NEEDS, named } from './names.ts'
 import { PAGE_PART_NAME } from './page-part.ts'
@@ -40,6 +41,8 @@ export class ModuleText {
   private readonly tables = new Map<string, string>()
   /** The records of functions that say something of the answer, by the type of what they give. */
   private readonly tells = new Map<string, string>()
+  /** The records of values with their JSON, by the type of the value. */
+  private readonly wholes = new Map<string, string>()
   private readonly helpers = new Set<HelperName>()
   /** What the program leaves to the JavaScript when a request gets there, by its place. */
   private readonly losses = new Map<string, PortableError>()
@@ -342,6 +345,10 @@ export class ModuleText {
         this.app.loose.add(self)
         return true
       },
+      whole: (type) => this.whole(unit, type),
+      scatters: () => {
+        if (self !== undefined) this.app.scattered.add(self)
+      },
       live: isLive,
       islands: this.app.hasIslands,
       images: this.app.hasImages,
@@ -417,21 +424,32 @@ export class ModuleText {
       const endpoint = known.inputs !== undefined
       const { context } = known
       const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
-      const tells = context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
+      const whole = mayKeep(gives) && this.app.keeps(path) ? this.whole(to.unit, gives) : undefined
+      const tells =
+        context && saysSome(this.app.says(path)) ? this.told(to.unit, gives, whole) : undefined
       const name = named('f_', to.name, this.taken)
       const exact = this.app.exact.has(path)
       const loose = this.app.loosens(path)
       const speaks = !endpoint && this.app.speaks(path)
       const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
-      called = { ...is, context, tells }
+      called = { ...is, context, tells, whole }
       this.functions.set(key, called)
     }
     return called
   }
 
-  /** The record of a value that a function gives with what it says of the answer. */
-  private told(unit: Unit, gives: Type): string {
+  /** The record of a value with the JSON that it was made of. */
+  private whole(unit: Unit, gives: Type): string {
     const type = typeCode(this.around(unit), gives)
+    const name = this.wholes.get(type) ?? `Whole${this.wholes.size}`
+    if (!this.wholes.has(type)) this.code.push(`record ${name} { value: ${type}, json: Text }`)
+    this.wholes.set(type, name)
+    return name
+  }
+
+  /** The record of a value that a function gives with what it says of the answer. */
+  private told(unit: Unit, gives: Type, whole: string | undefined): string {
+    const type = whole ?? typeCode(this.around(unit), gives)
     const name = this.tells.get(type) ?? `Told${this.tells.size}`
     if (!this.tells.has(type)) this.code.push(`record ${name} { value: ${type}, given: Given }`)
     this.tells.set(type, name)

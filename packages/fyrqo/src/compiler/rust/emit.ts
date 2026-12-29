@@ -160,6 +160,7 @@ import {
   type Ran,
 } from './typed-functions.ts'
 import { typedMatch } from './typed-matching.ts'
+import { waitedFor } from './typed-promises.ts'
 import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
 
@@ -2349,6 +2350,13 @@ export class Emitter {
     return e.expressions.flatMap((one: Node) => this.effects(one, scope))
   }
 
+  /** The value that the function gives. What it is the promise of, its caller waits for, but no `try` in it. */
+  given(node: Node, scope: Scope): Value {
+    const isOwn = this.tries === 0 && this.fn.ret.every(({ kind }) => kind !== 'label')
+    const goesOn = this.ctx.typed && this.fn.async && isOwn
+    return this.value(goesOn ? waitedFor(this, node, scope) : node, scope)
+  }
+
   private returnStmt(s: Node, scope: Scope): Step {
     if (this.answersByReturn()) this.keep(s.argument)
     this.returns(s.argument)
@@ -2361,7 +2369,7 @@ export class Emitter {
     if (!this.returnsResponse())
       return {
         op: 'return',
-        value: s.argument ? this.value(s.argument, scope) : { op: 'undefined' },
+        value: s.argument ? this.given(s.argument, scope) : { op: 'undefined' },
         ending,
       }
     if (!s.argument) this.fail(s, CONTEXT.returnsNothing())

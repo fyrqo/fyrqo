@@ -3,6 +3,7 @@ import type { PortableError } from '../targets/errors.ts'
 import { missing, nothing, present, same, type Type, typeText } from '../targets/types.ts'
 import { type Code, NOTHING } from './code.ts'
 import { contextGiven, told } from './contexts.ts'
+import { keptCall } from './kept.ts'
 import { holdsRecord, made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
@@ -58,14 +59,15 @@ export function apply(p: Printer, { fn, args, loose, why, at }: Of<'apply'>): Co
   return { code: p.risky(`${code}(${given.join(', ')})`), type: type.gives }
 }
 
-export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
-  const { name, params, gives, throws, own, loose, speaks, tells } = p.around.called(to, at)
+/** `asIs`: with the record of a function that gives its JSON as well. */
+export function call(p: Printer, { to, args, at, context }: Of<'call'>, asIs = false): Code {
+  const { name, params, gives, throws, own, loose, speaks, tells, whole } = p.around.called(to, at)
   // What a function gives is made of its arguments, of constants and of what it makes itself.
   let isMade = !loose
-  const given = params.map((type, i) => {
+  const taken = params.map((type, i) => {
     const arg = args[i]
     if (arg) {
-      const value = p.value(arg, type)
+      const value = p.shows(false, () => p.value(arg, type))
       isMade &&= made(value)
       if (!same(value.type, type)) {
         // One that loses fields on the way is no longer all that JavaScript has, also for who calls this function.
@@ -78,8 +80,8 @@ export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
   })
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
-  const is = { type: gives, made: isMade, own }
-  if (tells) return { ...told(p, code, throws), ...is }
-  return { code: throws ? p.risky(code) : code, ...is }
+  const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...taken])})`
+  const given = tells ? told(p, code, throws).code : throws ? p.risky(code) : code
+  if (whole && !asIs) return keptCall(p, given, gives)
+  return { code: given, type: gives, made: isMade, own }
 }

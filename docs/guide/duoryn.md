@@ -298,6 +298,7 @@ export const GET: EndpointHandler = async () => {
 - The method and the names of the headers stand in the code. The address, the values and the `body`, a text, may be worked out. Of the answer there are `status`, `ok`, `headers.get('etag')`, `text()` and `json()`.
 - `const [user, orders] = await Promise.all([fetch(a), fetch(b)])` sends both at the same time. In the list may also stand functions of the app that ask no other server, and `Promise.all(rows.map((row) => priced(row)))` runs one for each row. An endpoint with two functions in the list that each call `fetch()` stays JavaScript.
 - Give the JSON its type to read a part of it, as above or with `as User`. The program checks that the JSON has this type. Where it has not, the JavaScript answers the request, so that the result is the one of the other runtimes. JSON without a type can be passed on: `json(await answer.json())`.
+- What another server sends may have more fields than its type. `json(user)` sends them all, as in JavaScript, also when a function of yours gives the object, alone, in a list or in another object: `json({ user: await userOf(id) })`.
 - Some servers and answers are for the JavaScript, which then runs the endpoint once more: a server without TLS 1.3, an answer that is compressed with Brotli only, a name that is not found, an address in an unusual form. That is only possible as long as nothing was done that must be done once. So after a `POST`, `PUT`, `PATCH` or `DELETE` a second call leaves the endpoint to the JavaScript from the start, and so does reading a part of the JSON of such an answer.
 - A `signal`, `fetchPublic()` and an app with `server.fetch.connectionsPerHost` stay JavaScript.
 
@@ -377,7 +378,7 @@ fn call(path: Text, given: Text) -> Result<Text> uses files {
 - An empty `Err` leaves the request to the JavaScript for a method in `asks`. After any other method it is an error, since the change may be made already.
 - The types of the package decide the shape of the result, and the program checks it. `json(user)` sends all that came.
 - The calls of one `Promise.all()` run one after the other, and all of them run, also when one fails.
-- These leave a route to the JavaScript: the object as a value, `error.code` of a caught error, an argument that JSON can't hold such as a `Date`, and the JSON of what a function of yours returns, `json(await userOf(id))`. So does a file that needs a newer Duoryn than the one of your app. The build names each.
+- These leave a route to the JavaScript: the object as a value, `error.code` of a caught error and an argument that JSON can't hold such as a `Date`. So does a file that needs a newer Duoryn than the one of your app. The build names each.
 
 ## When it is worth it
 

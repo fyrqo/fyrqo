@@ -227,6 +227,79 @@ export const loader = async (ctx: RequestContext<'/page/[id]'>) => ({
 })
 export default ({ data }: PageProps<'/page/[id]'>) => <p>{data.user ? data.user.name : 'nobody'}</p>
 `,
+  'src/people.ts': `import { type RequestContext } from 'fyrqo/server'
+import { DB, notes, type User } from './db.ts'
+export const userOf = (id: string) => DB.collection('users').get(id)
+export const foundUser = async (id: string): Promise<User | null> => {
+  if (id === 'nobody') return null
+  const user = await userOf(id)
+  return user ?? null
+}
+export const noteOf = async (id: string) => (id ? await notes.find(id) : null)
+export async function profileOf(id: string) {
+  const [user, note] = await Promise.all([userOf(id), notes.get('first')])
+  return { id, user, note, tags: user?.tags.length ?? 0 }
+}
+export const changedUser = async (id: string): Promise<User | undefined> => {
+  let user = await userOf(id)
+  if (id === 'none') user = { name: 'new', age: 0, tags: [] }
+  return id === 'ada' ? userOf(id) : user
+}
+export const askedFor = async (ctx: RequestContext) => {
+  ctx.setHeader('x-for', 'user')
+  return DB.collection('users').find(ctx.url.searchParams.get('id') ?? 'ada')
+}
+export const nameOnly = async (id: string): Promise<{ name: string }> => {
+  const user = await userOf(id)
+  return user ?? { name: 'nobody' }
+}
+`,
+  'src/routes/people/[id]/+server.ts': `import { error, json, type RequestContext } from 'fyrqo/server'
+import { userOf } from '../../../people.ts'
+export const GET = async (ctx: RequestContext<'/people/[id]'>) => {
+  const user = await userOf(ctx.params.id)
+  if (!user) return json({ error: 'nobody' }, { status: 404 })
+  return json(user)
+}
+export const POST = async (ctx: RequestContext<'/people/[id]'>) => json({ user: await userOf(ctx.params.id), at: 1 })
+export const PUT = async (ctx: RequestContext<'/people/[id]'>) => json((await userOf(ctx.params.id)) ?? null)
+`,
+  'src/routes/found/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { changedUser, foundUser, nameOnly, noteOf } from '../../../people.ts'
+type Ctx = RequestContext<'/found/[id]'>
+export const GET = async (ctx: Ctx) => json(await foundUser(ctx.params.id))
+export const POST = async (ctx: Ctx) => json([await noteOf(''), await noteOf('first'), await noteOf(ctx.params.id)])
+export const PUT = async (ctx: Ctx) => json(await nameOnly(ctx.params.id))
+export const DELETE = async (ctx: Ctx) => json({ name: (await changedUser(ctx.params.id))?.name })
+`,
+  'src/routes/profile/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { profileOf, userOf } from '../../../people.ts'
+type Ctx = RequestContext<'/profile/[id]'>
+export const GET = async (ctx: Ctx) => json(await profileOf(ctx.params.id))
+export const POST = async (ctx: Ctx) => {
+  const [profile, user] = await Promise.all([profileOf(ctx.params.id), userOf('ada')])
+  return json({ profile, name: user?.name, user })
+}
+export const PUT = async (ctx: Ctx) => {
+  const user = await userOf(ctx.params.id)
+  const out = { user, list: [user ?? null], at: 'x' }
+  return json(out)
+}
+`,
+  'src/routes/asked/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { askedFor } from '../../people.ts'
+export const GET = async (ctx: RequestContext<'/asked'>) => json(await askedFor(ctx))
+`,
+  'src/routes/each/+server.ts': `import { json } from 'fyrqo/server'
+import { notes } from '../../db.ts'
+import { userOf } from '../../people.ts'
+export const GET = async () => json(await Promise.all(['ada', 'none'].map((id) => userOf(id))))
+export const PUT = async () => {
+  const users = await Promise.all(['ada', 'none'].map(userOf))
+  return json({ users, names: users.map((user) => user?.name ?? '-'), note: await notes.get('first') })
+}
+export const POST = async () => json({ all: await Promise.all(['first', 'none'].map((id) => notes.find(id))) })
+`,
   'src/routes/whole/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 const known = (db: object) => Object.keys(db).length > 0
 export const GET = (ctx: RequestContext<'/whole'>) => json(known(ctx.platform.env.DB))
@@ -267,6 +340,30 @@ export const BOUND_CASES: readonly [path: string, calls: string[], init?: Reques
   ['/together', ['put', 'put', 'get'], { method: 'POST' }],
   ['/some', ['get', 'get', 'get']],
   ['/locked', ['put'], { method: 'POST' }],
+  ['/people/ada', ['get']],
+  ['/people/none', ['get']],
+  ['/people/ada', ['get'], { method: 'POST' }],
+  ['/people/none', ['get'], { method: 'POST' }],
+  ['/people/ada', ['get'], { method: 'PUT' }],
+  ['/people/none', ['get'], { method: 'PUT' }],
+  ['/found/ada', ['get']],
+  ['/found/none', ['get']],
+  ['/found/nobody', []],
+  ['/found/none', ['find', 'find'], { method: 'POST' }],
+  ['/found/ada', ['get'], { method: 'PUT' }],
+  ['/found/none', ['get'], { method: 'PUT' }],
+  ['/found/ada', ['get', 'get'], { method: 'DELETE' }],
+  ['/found/none', ['get'], { method: 'DELETE' }],
+  ['/profile/ada', ['get', 'get']],
+  ['/profile/none', ['get', 'get']],
+  ['/profile/ada', ['get', 'get', 'get'], { method: 'POST' }],
+  ['/profile/ada', ['get'], { method: 'PUT' }],
+  ['/profile/none', ['get'], { method: 'PUT' }],
+  ['/asked', ['find']],
+  ['/asked?id=none', ['find']],
+  ['/each', ['get', 'get']],
+  ['/each', ['find', 'find'], { method: 'POST' }],
+  ['/each', ['get', 'get', 'get'], { method: 'PUT' }],
   ['/page/ada', ['get']],
   ['/page/none', ['get']],
 ]

@@ -62,6 +62,8 @@ export interface Called {
   readonly context?: boolean | undefined
   /** The record of what it gives and of what it says of the answer, for one that says something. */
   readonly tells?: string | undefined
+  /** The record of what it gives and of the JSON that this was made of (`kept.ts`). */
+  readonly whole?: string | undefined
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -99,6 +101,10 @@ export interface Around {
   exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
+  /** The record of a value of this type with its JSON. */
+  whole(type: Type): string
+  /** Notes that the function gives something from outside without all of its JSON. */
+  scatters(): void
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
   /** Whether `value` always shows something. */

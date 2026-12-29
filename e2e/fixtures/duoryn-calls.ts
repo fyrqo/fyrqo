@@ -49,6 +49,26 @@ export const GET: EndpointHandler = () => {
   'src/routes/out/json/+server.ts': asking(
     'const answer = await fetch(base + path)\n  return json({ of: path, data: await answer.json() })',
   ),
+  // Functions that give what the other server sent, with fields that its type does not have.
+  'src/lib/kept.ts': `import type { User } from './user'
+export const userOf = async (base: string, path: string): Promise<User> => {
+  const answer = await fetch(base + path)
+  return answer.json()
+}
+export const maybeUser = (base: string, path: string) => (path === '/none' ? null : userOf(base, path))
+export async function around(base: string, path: string) {
+  const user = await userOf(base, path)
+  return { user, first: user.tags[0] ?? null, at: [user.age] }
+}
+`,
+  'src/routes/out/kept/+server.ts': asking(
+    'return json(await userOf(base, path))',
+    "import { userOf } from '../../../lib/kept'\n",
+  ),
+  'src/routes/out/around/+server.ts': asking(
+    'const found = await around(base, path)\n  const other = (await maybeUser(base, path)) ?? found.user\n  return json({ found, other, name: found.user.name })',
+    "import { around, maybeUser } from '../../../lib/kept'\n",
+  ),
   'src/routes/out/text/+server.ts': asking(
     "const answer = await fetch(base + path, { headers: { 'X-One': ' a b ', accept: 'text/plain', connection: 'close' } })\n  return json({ status: answer.status, ok: answer.ok, kind: answer.headers.get('Content-Type'), none: answer.headers.get('x-none'), two: answer.headers.get('x-two'), text: await answer.text() })",
   ),
@@ -255,6 +275,8 @@ export const CALL_CASES: [string, RequestInit?][] = [
   ...paths('/out/text', ['/echo', '/user?a=1&b=%20#c', '/a b/ü', '/./user', '/x/../user']),
   ...paths('/out/typed', [...USERS, '/missing', '/rows', '/broken']),
   ...paths('/out/changed', USERS),
+  ...paths('/out/kept', [...USERS, '/missing', '/broken']),
+  ...paths('/out/around', [...USERS, '/missing', '/broken']),
   ...paths('/out/part', USERS),
   ...paths('/out/cast', ['/rows', '/value', '/user']),
   ...paths('/out/two', USERS),

@@ -115,7 +115,7 @@ export function bodyOf(em: Emitter, fn: Node, scope: Scope, takes: readonly Step
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
     em.gives(fn.body)
-    const gives = em.value(fn.body, scope)
+    const gives = em.given(fn.body, scope)
     return { takes, does: { gives, ending: em.ending() }, calls: em.calls }
   }
   const steps = em.steps(fn.body.body, scope)
