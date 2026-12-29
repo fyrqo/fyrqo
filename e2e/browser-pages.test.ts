@@ -630,7 +630,8 @@ test('a form in a dialog closes it when it was taken, and leaves it open with th
   await page.click('#save')
   await page.waitForSelector('[aria-invalid]')
   expect(await shown()).toBe(true)
-  expect(await page.evaluate(() => document.activeElement?.getAttribute('name'))).toBe('note')
+  // The focus follows a moment after the mark, as the field of a component library is drawn by then.
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'note')
   await page.fill('[name=note]', 'Buy milk')
   await page.click('#save')
   await page.waitForSelector('li')

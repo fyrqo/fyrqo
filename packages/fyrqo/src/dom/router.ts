@@ -647,7 +647,7 @@ const frame = (): Promise<unknown> =>
 function scroll(
   to: URL,
   saved: [number, number] | undefined,
-  keep: boolean,
+  keep: boolean | undefined,
 ): HTMLElement | null | undefined {
   owe(undefined)
   if (saved) {
@@ -662,7 +662,7 @@ function scroll(
   } catch {
     /* A literal percent sign is legal in an id. */
   }
-  const anchor = id ? document.getElementById(id) : null
+  const anchor = document.getElementById(id)
   if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
   else jump(0, 0)
   return anchor
@@ -863,7 +863,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
     // has not gone anywhere.
     const same = keyOf(final) === keyOf(from)
-    const inPlace = !!options.form && same
+    const inPlace = options.form && same
     // What the page asked to focus before: only an `autofocus` that is new says where to look now.
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
@@ -916,17 +916,17 @@ async function go(href: string, options: GoOptions): Promise<void> {
       const late = setTimeout(() => t.skipTransition(), NAV_FRAME_TIMEOUT)
       await t.updateCallbackDone
       clearTimeout(late)
-      if (signal.aborted) return
     } else {
       run()
       // The page is here: nothing says any more that it is on its way.
       stopTimers()
       // Custom elements that are new to the page draw themselves right after this. The place is looked for in the
-      // frame that shows them all, before it is painted: earlier, what they add above it would push it down.
-      await frame()
-      if (signal.aborted) return
+      // frame that shows them all, before it is painted: earlier, what they add above it would push it down. (A form
+      // that was refused stays where it is.)
+      if (!inPlace) await frame()
     }
-    const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    if (signal.aborted) return
+    const place = scroll(final, options.pop?.state?.fyrqoScroll, options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to
       // look: the first field it calls invalid, or else an `autofocus` it did not have before. The field of a
@@ -935,8 +935,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       if (signal.aborted) return
       const auto = find('[autofocus]')
       placeFocus(
-        deep(document).find((el) => el.matches('[aria-invalid=true]')) ??
-          (auto === had ? null : auto),
+        deep(document).find((el) => el.matches('[aria-invalid=true]')) ?? (auto !== had && auto),
         false,
       )
     } else if (!options.keepScroll) {
