@@ -51,6 +51,13 @@ export function callsIn(form: unknown, out = new Set<string>()): ReadonlySet<str
   return out
 }
 
+/** The functions that `form` calls inside of a `<Suspense>` or an `<ErrorBoundary>`. */
+export function regionsIn(form: unknown): string[] {
+  if (typeof form !== 'object' || form === null) return []
+  if (Reflect.get(form, 'op') === 'region') return [...callsIn(form)]
+  return Object.values(form).flatMap(regionsIn)
+}
+
 /** The paths of the constants that `form` reads. */
 export function constantsIn(form: unknown, out = new Set<string>()): ReadonlySet<string> {
   if (typeof form !== 'object' || form === null) return out

@@ -145,9 +145,17 @@ test('a page that needs more stays JavaScript, with the line and the reason', as
       `${COUNT}export default ({ url }: { url: URL }) => <Count of={1} client:load={url.search === ''} />`,
       /^3: `client:load` has no Duoryn form yet/,
     ],
-    Suspense: [
-      "import { Suspense } from 'fyrqo'\nexport default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>",
-      /^2: `<Suspense>` has no Duoryn form yet/,
+    Await: [
+      "import { Await } from 'fyrqo'\nconst later = async () => 1\nexport default () => <Await value={later()}>{(n) => <b>{n}</b>}</Await>",
+      /^3: `<Await>` has no Duoryn form yet/,
+    ],
+    'a component that waits in a Suspense': [
+      "import { Suspense } from 'fyrqo'\nconst later = async () => 1\nconst Late = async () => { const n = await later(); return <b>{n}</b> }\nexport default () => <Suspense fallback={<i>…</i>}><p><Late /></p></Suspense>",
+      /^4: Visitors see the `\+loading` page or the `fallback` of a `<Suspense>`/,
+    ],
+    'a Suspense in an island': [
+      'import { Suspense, signal } from \'fyrqo\'\nconst Count = () => { const n = signal(0); return <button onClick={() => n.value++}><Suspense fallback="…">{n.value}</Suspense></button> }\nexport default () => <Count client:load />',
+      /`<Suspense>` in an island has no Duoryn form yet/,
     ],
     'attributes that are spread': [
       page("<b {...{ title: 'a' }}>x</b>"),

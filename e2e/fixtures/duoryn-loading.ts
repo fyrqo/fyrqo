@@ -39,6 +39,45 @@ export default () => <h1><Late n={4} /></h1>
 `,
 }
 
+/** The same app without `+loading`, whose pages have regions of their own. */
+export const REGION_FILES: Readonly<Record<string, string>> = {
+  'src/routes/+layout.tsx': `import { ErrorBoundary, type LayoutProps } from 'fyrqo'
+export default ({ children }: LayoutProps) => <main><ErrorBoundary fallback={<p>Broken</p>}>{children}</ErrorBoundary> end</main>
+`,
+  'src/routes/+page.tsx': page(`import { ErrorBoundary, Suspense } from 'fyrqo'
+const Row = ({ n }: { n: number }) => {
+  if (n > 8) throw new Error('too many')
+  return <li>{n}</li>
+}
+export const loader = ({ url }: RequestContext) => ({ n: Number(url.searchParams.get('n') ?? 1) })
+export default ({ data }: PageProps<'/'>) => (
+  <>
+    <Suspense fallback={<i>…</i>}>a <b>{data.n}</b></Suspense>
+    <ErrorBoundary fallback={(e) => <p>Failed: {e.message}</p>}><ul><Row n={data.n} /></ul></ErrorBoundary>
+    <Suspense>{data.n > 1 && <Suspense fallback="…">{'<' + data.n}</Suspense>}</Suspense>text
+    <ErrorBoundary fallback="none">{data.n}{data.n}</ErrorBoundary>
+  </>
+)`),
+  'src/routes/waits/+page.tsx': `import { Suspense } from 'fyrqo'
+const later = async (n: number) => n
+const Late = async ({ n }: { n: number }) => {
+  const found = await later(n)
+  return <b>{found}</b>
+}
+export default () => <Suspense fallback={<i>…</i>}><Late n={4} /></Suspense>
+`,
+  // Nothing is shown instead of it, so the page waits as a whole.
+  'src/routes/whole/+page.tsx': `const later = async (n: number) => n
+const Late = async ({ n }: { n: number }) => {
+  const found = await later(n)
+  return <b>{found}</b>
+}
+export default () => <Late n={5} />
+`,
+}
+
+export const REGION_PATHS = ['/', '/?n=2', '/?n=9', '/waits', '/whole']
+
 export const LOADING_PATHS = [
   '/',
   '/data',

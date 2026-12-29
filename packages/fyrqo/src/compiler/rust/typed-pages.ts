@@ -21,9 +21,9 @@ import { COMPONENTS } from './rules/context.ts'
 
 /** What of a page a target with types has no form for. */
 export const PAGE_PART = refused(
-  'parts of a page such as `<Suspense>`, `<ErrorBoundary>`, islands and elements with spread attributes',
+  'parts of a page such as `<Await>` and elements with spread attributes',
   inComponent(
-    "import { Suspense } from 'fyrqo'\nexport default function Page() { return <Suspense fallback={<i>…</i>}><b>1</b></Suspense> }",
+    "import { Await } from 'fyrqo'\nconst later = async () => 1\nexport default function Page() { return <Await value={later()}>{(n) => <b>{n}</b>}</Await> }",
   ),
   (what: string) => `${what} has no Duoryn form yet.`,
 )
@@ -134,7 +134,7 @@ function island(
   return { op: 'island', to: path, props, name, file, strategy, at }
 }
 
-/** `<Show>` and `<For>`. */
+/** `<Show>`, `<For>`, `<Suspense>` and `<ErrorBoundary>`. */
 export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, parts: Parts): Value {
   const fallbackNode = parts.attrOf(node, 'fallback')
   const none = (): Value =>
@@ -157,6 +157,13 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, pa
     const takes = em.bind(render.params[0], held(name), inner, { known: 'some' })
     const then = em.fnBodyValue(render, inner)
     return { op: 'shown', when: test, name, takes, then, otherwise: none(), at: node.start }
+  }
+  if (kind === 'Suspense' || kind === 'ErrorBoundary') {
+    const render = parts.renderFn(em, node)
+    const value = render
+      ? em.fnBodyValue(render, scope.child())
+      : (parts.children(em, node, scope) ?? { op: 'undefined' })
+    return { op: 'region', kind, value, at: node.start }
   }
   if (kind !== 'For') return em.fail(node, PAGE_PART(`\`<${kind}>\``))
   const each = parts.attrOf(node, 'each')

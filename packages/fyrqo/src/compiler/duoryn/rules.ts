@@ -431,9 +431,9 @@ export const DUORYN = {
   ),
   pagePart: PAGE_PART,
   pageWaits: refusedElsewhere(
-    'a component that waits, in a page with a `+loading` page',
+    'a component that waits, in a page with a `+loading` page or in a `<Suspense>`',
     () =>
-      'Visitors see the `+loading` page while a component of this page waits, and the program sends a page as a whole. Load the data in the `loader`.',
+      'Visitors see the `+loading` page or the `fallback` of a `<Suspense>` while a component of this page waits, and the program sends a page as a whole. Load the data in the `loader`.',
   ),
   pageActs: refusedElsewhere(
     'a page that changes something, on another server or with a `.duo` function',

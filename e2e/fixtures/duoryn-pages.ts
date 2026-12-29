@@ -364,7 +364,12 @@ export function Other({ name }: { name: string }) {
   'src/routes/stays/children/+page.tsx': `import { Fold } from '../../../components/Fold.tsx'
 export default ({ url }: { url: URL }) => <Fold>{url.search === '' ? <b>1</b> : null}</Fold>\n`,
   'src/routes/stays/waits/+page.tsx': `import { Suspense } from 'fyrqo'
-export default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>\n`,
+const later = async () => 1
+const Late = async () => {
+  const n = await later()
+  return <b>{n}</b>
+}
+export default () => <Suspense fallback={<i>…</i>}><Late /></Suspense>\n`,
   'src/routes/stays/browser/+page.tsx': `export const ssr = false
 export default function Page() { return <b>1</b> }\n`,
   'src/routes/stays/both/+page.tsx': 'export default () => <b>page</b>\n',
@@ -390,7 +395,7 @@ export const PAGES = [
 /** Why the others stay. */
 export const PAGES_THAT_STAY = {
   '/stays/children': /line 2: An island with children that may be nothing has no Duoryn form yet/,
-  '/stays/waits': /line 2: `<Suspense>` has no Duoryn form yet/,
+  '/stays/waits': /line 7: Visitors see the `\+loading` page or the `fallback` of a `<Suspense>`/,
   '/stays/browser': /the browser renders it/,
   '/stays/both': /a page and an endpoint at one address/,
 }

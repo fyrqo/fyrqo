@@ -35,7 +35,7 @@ import type { HelperName } from './helpers.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list } from './items.ts'
 import { entry, keyed, sizeOf } from './keyed.ts'
-import { component, flow, island, markup, part } from './markup.ts'
+import { component, flow, island, markup, part, region } from './markup.ts'
 import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
 import { number, text } from './names.ts'
@@ -141,6 +141,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'shown':
     case 'rows':
       return flow(p, value)
+    case 'region':
+      return region(p, value, () => p.value(value.value, want))
     case 'items': {
       const code = p.value(value.value)
       // Each place of it is a field.

@@ -275,6 +275,8 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
     }
     case 'shown':
       return shown(p, value, side)
+    case 'region':
+      return region(p, value, () => child(p, value.value, is, to))
     case 'body': {
       const written = bodyWritten(p, value, part)
       if (!written) break
@@ -478,6 +480,10 @@ function headField(p: Printer, code: Code, text: boolean): string {
 }
 
 /** Any of the values whose HTML has another form than a text. */
+/** What stands in a region. The browser finds one of an island by marks around it, which nothing writes here yet. */
+export const region = <T>(p: Printer, { kind, at }: Of<'region'>, write: () => T): T =>
+  p.around.live ? p.refuse(DUORYN.pagePart(`\`<${kind}>\` in an island`), at) : write()
+
 export function flow(p: Printer, value: Of<'rows' | 'shown'>): Code {
   const to = p.fresh('html')
   const lines = p.scoped(() => child(p, value, 'inside', to))

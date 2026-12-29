@@ -173,6 +173,7 @@ export function rust(value: Value): string {
     case 'part':
     case 'shown':
     case 'rows':
+    case 'region':
     case 'isError':
     case 'sort':
     case 'request':

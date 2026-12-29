@@ -45,11 +45,17 @@ export const GROUPS = [sum('a', others), sum('b', [part('x', 9)]), ...others.map
 export const pick = (n: number) => (n > 2 ? part('one', n) : sum('two', [part('y', n)]))
 `,
   'src/routes/groups/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
-import { GROUPS, pick } from '../../groups'
+import { GROUPS } from '../../groups'
+export const GET: EndpointHandler = () => {
+  const rows = GROUPS.map(({ label, pct, parts }) => ({ label, pct, parts: parts.map((part) => part + '!') }))
+  return json({ rows, sum: GROUPS.reduce((sum, item) => sum + item.pct, 0), first: GROUPS[0].label, last: GROUPS.at(-1)?.label ?? null })
+}
+`,
+  'src/routes/picked/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { pick } from '../../groups'
 export const GET: EndpointHandler = ({ url }) => {
   const one = pick(Number(url.searchParams.get('n') ?? 3))
-  const rows = GROUPS.map(({ label, pct, parts }) => ({ label, pct, parts: parts.map((part) => part + '!') }))
-  return json({ rows, sum: GROUPS.reduce((sum, item) => sum + item.pct, 0), one: one.label, of: one.parts.join(), first: GROUPS[0].label, last: GROUPS.at(-1)?.label ?? null })
+  return json({ one: one.label, of: one.parts.join() })
 }
 `,
   'src/routes/groups/all/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
@@ -103,11 +109,13 @@ export const LOOSE_PATHS = [
   '/spread',
   '/spread?n=1',
   '/fails',
-  '/groups',
-  '/groups?n=1',
+  '/picked',
+  '/picked?n=1',
 ]
 /** What shows the fields: the JavaScript has them all, in their order. */
 export const LOOSE_OTHERS = [
+  // A constant that the program gets from the JavaScript once.
+  '/groups',
   '/given',
   '/given?of=inside',
   '/given?of=turned',

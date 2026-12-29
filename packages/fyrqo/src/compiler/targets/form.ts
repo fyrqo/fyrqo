@@ -313,6 +313,11 @@ export type Value =
   /** `<For>` with a fallback, for a target with types: `rows`, or `none` when there are none. */
   | { op: 'rows'; rows: Value; none: Value; at: number }
   /**
+   * What `<Suspense>` or `<ErrorBoundary>` shows when nothing in it waits or throws, for a target with types. A page that
+   * throws is drawn by the JavaScript, with what stands there instead.
+   */
+  | { op: 'region'; kind: string; value: Value; at: number }
+  /**
    * What a page or a layout adds to the page, for a target with types: what its loader gives has the name `data` in
    * `head` and in what it shows. `loader.at`: where the file names it.
    */

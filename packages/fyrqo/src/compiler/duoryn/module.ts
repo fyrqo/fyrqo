@@ -15,7 +15,7 @@ import { hooksOf } from './asked.ts'
 import { mayChange } from './changes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
-import { callsIn, constantsIn, deedsIn, orderOf, throwsRedirect } from './deeds.ts'
+import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
 import { type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
@@ -301,15 +301,22 @@ export class App {
     return [path, ...this.called(path)].flatMap((to) => strategiesIn(this.knownOf(to)?.fn))
   }
 
-  /** Refuses a page with a loading page that has a component which waits: its HTML goes out in two parts. */
-  private whole({ unit, name }: Wanted): void {
-    const path = unit.path(name)
-    if (!this.serving?.pages.get(unit.source.file)?.loading) return
-    const waits = [...this.called(path)].some((to) => {
+  /** Refuses a page whose HTML goes out in parts: a component waits where visitors see something else meanwhile. */
+  private whole({ unit, name, layouts = [] }: Wanted): void {
+    const waits = (to: string): boolean => {
       const known = this.knownOf(to)
-      return known?.fn.waits && present(known.gives).is === 'markup'
-    })
-    if (waits)
+      return known?.fn.waits === true && present(known.gives).is === 'markup'
+    }
+    const path = unit.path(name)
+    const loading = this.serving?.pages.get(unit.source.file)?.loading === true
+    const inside = [path, ...layouts.map((of) => of.path(name))].flatMap((one) =>
+      [one, ...this.called(one)].flatMap((to) => regionsIn(this.formOf(to))),
+    )
+    const drawn = [
+      ...(loading ? this.called(path) : []),
+      ...inside.flatMap((to) => [to, ...this.called(to)]),
+    ]
+    if (drawn.some(waits))
       unit.attempt(name, () => unit.refuse(DUORYN.pageWaits(), unit.known.get(name)?.fn.at ?? 0))
   }
 
