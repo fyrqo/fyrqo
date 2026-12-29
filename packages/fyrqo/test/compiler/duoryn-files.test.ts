@@ -30,7 +30,7 @@ const why = ({ stays }: DuorynModule): Record<string, string> =>
 const RATES = `const base = 2
 export const rate = base * 1.5
 export function half(n: number): number { if (n < 0) throw new Error('below'); return n / 2 }
-export const odd = (n: number) => parseInt(String(n), 2) === 1
+export const odd = (n: number) => Math.cosh(n) === 1
 export let hits = 0
 `
 
@@ -109,8 +109,8 @@ export const ok = () => rate`,
   })
   expect([...module.functions.keys()]).toEqual(['d', 'ok'])
   expect(why(module)).toMatchObject({
-    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
-    b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), `parseInt() with a base other than 10` has no Duoryn form yet.',
+    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.',
+    b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), `Math.cosh()` has no Duoryn form yet.',
     c: '11: A program in Duoryn has no variables outside of its functions.',
     e: '13: Import the names that you use of `./rates.ts`.',
     f: '14: This comes from `node:path`, which is no TypeScript file of the app: the compiler has no code of it.',

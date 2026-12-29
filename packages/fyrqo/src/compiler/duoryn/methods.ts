@@ -288,6 +288,11 @@ function onList(given: Given, of: Type): Code {
 function onNumber(given: Given): Code {
   const { p, name, on, args } = given
   const [digits] = args
+  if (name === 'toString' && args[0])
+    return {
+      code: p.cut(p.js('js_text_based', on.code, numeric(p, p.value(args[0])))),
+      type: TEXT,
+    }
   if (name === 'toString') return { code: asText(p, on), type: TEXT }
   if (name !== 'toFixed') return p.refuse(DUORYN.method(name))
   if (digits && digits.op !== 'number') {

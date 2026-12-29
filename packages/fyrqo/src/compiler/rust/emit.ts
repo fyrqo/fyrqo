@@ -652,8 +652,9 @@ export class Emitter {
   /** `value.method(a, b)`. JavaScript looks the method up, runs the arguments, and then calls it. */
   private methodCall(e: Node, callee: Node, name: MethodName, scope: Scope): Value {
     const method: Method = METHODS[name]
-    if (name === 'toString' && e.arguments.length) this.fail(e.arguments[0], VALUES.radix())
-    this.arity(e, method.max, `.${name}()`)
+    const based = name === 'toString' && e.arguments.length > 0
+    if (based && !this.ctx.typed) this.fail(e.arguments[0], VALUES.radix())
+    this.arity(e, based ? 1 : method.max, `.${name}()`)
     if (method.iterator && isForm(callee.object, scope)) this.checkIterable(callee.object, scope)
     if (method.iterator && !this.iterated.has(e)) this.fail(callee.property, VALUES.iterator(name))
     if (method.changes && !this.isOwn(e, callee.object, scope))
@@ -1165,6 +1166,7 @@ export class Emitter {
       if (b?.kind === 'npm') this.fail(e, foreign(name, b))
       if (b?.kind === 'stays' && b.why) throw b.why
       if (b) this.fail(e, LANGUAGE.calledHere(name))
+      if (name === 'Error') return this.answer(e, name, scope)
       return this.globalCall(name, e, scope)
     }
     if (callee.type === 'MemberExpression' && !callee.computed) {
@@ -1382,11 +1384,11 @@ export class Emitter {
       const given: Node | undefined = e.arguments[i]
       return { value: args[i], sure: !!given && knownOf(given, scope) !== undefined, or }
     }
-    if (e.type === 'NewExpression')
-      return callee.name === 'Error'
-        ? { is: 'error', text: text(this.args(e, scope), 0, '') }
-        : undefined
     const b = scope.get(callee.name)
+    // `Error('…')` makes one too.
+    if (callee.name === 'Error' && !b)
+      return { is: 'error', text: text(this.args(e, scope), 0, '') }
+    if (e.type === 'NewExpression') return undefined
     if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
     const args = this.args(e, scope)
     const [first, status] = args

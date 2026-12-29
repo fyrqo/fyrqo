@@ -96,7 +96,7 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
   const from = asText(p, value)
   if (name.endsWith('Float')) return p.js('js_parse_float', from)
   const ten = radix?.op === 'number' && radix.value === 10
-  if (radix && !ten) return p.refuse(DUORYN.builtin(`${name}() with a base other than 10`))
+  if (radix && !ten) return p.cut(p.js('js_parse_based', from, numeric(p, p.value(radix))))
   return p.js('js_parse_int', from, String(ten))
 }
 

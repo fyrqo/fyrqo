@@ -250,7 +250,7 @@ export const DUORYN = {
   ),
   builtin: refused(
     'other functions of JavaScript, `typeof` and `void`',
-    fn('t: string', 'return parseInt(t, 36)'),
+    fn('t: string', 'return Math.cosh(t.length)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
   ),
   numbersOnly: refused(
@@ -408,7 +408,7 @@ export const DUORYN = {
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
     inModule(
-      'const half = (n: number) => parseInt(String(n), 2)\nexport const f = (n: number) => half(n) + 1',
+      'const half = (n: number) => Math.cosh(n)\nexport const f = (n: number) => half(n) + 1',
     ),
     (name: string, where: string, why?: string) =>
       `\`${name}\` (${where}) stays JavaScript, so what uses it does too${why ? `: ${rootOf(why)}` : '.'}`,

@@ -211,6 +211,13 @@ export function dust(count: number): string[] {
   for (let n = 0; n < count; n++) { const a = rand() * 6, r = rand() * rand(); out[n % 3] += 'M' + Math.round(a) + ' ' + Math.round(r * 9) }
   return out
 }
+export function plainError(n: number): string {
+  try { if (n > 1) throw Error('large'); throw Error(String(n)) } catch (e) { return e instanceof Error ? e.message : 'none' }
+}
+export function based(x: number, t: string, by: number): (string | null)[] {
+  const from = [parseInt(t, 16), Number.parseInt(t, 2), parseInt(t, by), parseInt(t.slice(0, 2), 36)]
+  return [...from.map((n) => String(n)), x.toString(16), x.toString(by), x.toString(10), (-x).toString(2)]
+}
 export function untilLarge(xs: number[]): number[] {
   let i = 0
   const next = (): number | null => (i < xs.length ? (xs[i++] ?? null) : null)
@@ -524,6 +531,16 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   ],
   waves: [[0], [1], [-2.5], [9], [10], [1000], [1e300]],
   dust: [[0], [1], [7]],
+  plainError: [[1], [2]],
+  based: [
+    [255, 'ff', 16],
+    [0, '0xFf', 8],
+    [-7, ' -101z', 3],
+    [1e15, '', 36],
+    [35, '+0X', 36],
+    [12, '12.5', 10],
+    [9, 'zz', 2],
+  ],
   untilLarge: [[[]], [[1, 2, 60, 3]], [[1, 2]]],
   setsInside: [
     [null, 1],
