@@ -6,6 +6,10 @@
 
 import type { KEPT_OUT } from '#config/raw-text'
 import type { Builtin } from './builtins.ts'
+import type { DateMethod } from './dates.ts'
+import type { PortableError } from './errors.ts'
+import type { DateShape, Format, NumberStyle } from './formats.ts'
+import type { Refusal } from './rule.ts'
 
 /** A kind of value that has methods. */
 export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
@@ -33,7 +37,9 @@ export type Place =
 export type Kept = 'copied' | 'shared' | 'localized'
 
 /** The operators that give a number, or a text for `+`. */
-export const MATH_OPERATORS = ['+', '-', '*', '/', '%', '**'] as const
+export const BIT_OPERATORS = ['&', '|', '^', '<<', '>>', '>>>'] as const
+export type BitOperator = (typeof BIT_OPERATORS)[number]
+export const MATH_OPERATORS = ['+', '-', '*', '/', '%', '**', ...BIT_OPERATORS] as const
 export type MathOperator = (typeof MATH_OPERATORS)[number]
 
 /** The operators that give `true` or `false`. */
@@ -172,8 +178,94 @@ export type Value =
    * decide. `undefined`: its comparison is no order of numbers.
    */
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | 'text' | undefined; at: number }
-  /** What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. */
-  | { op: 'request'; part: RequestPart; name: string; at: number }
+  /**
+   * What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. `by`: a name that is
+   * worked out.
+   */
+  | { op: 'request'; part: RequestPart; name: string; by?: Value; at: number }
+  /**
+   * `/a/.test(text)` and the like, for a target with types. `pattern`: in the syntax of `translate` (`rust/patterns.ts`),
+   * and `halves` says that it can tell an emoji from two characters. `first`: with its groups. `by`: the text that takes
+   * the place of what is found, or the function that gives it.
+   */
+  | {
+      op: 'matching'
+      way: 'test' | 'first' | 'every' | 'all' | 'replace' | 'replaceFirst' | 'split'
+      pattern: string
+      /** As the code has it. */
+      source: string
+      halves: boolean
+      /** Whether a match can be without each group, when one has some like that. */
+      lacks: readonly boolean[] | undefined
+      text: Value
+      by: Value | undefined
+      at: number
+    }
+  /** What a signal that is no name of its own holds: `status.count.value`. `peeked`: by `peek()`, which no test counts for. */
+  | { op: 'holds'; value: Value; peeked: boolean; at: number }
+  /** `1n` and `BigInt(value)`, for a target with types. */
+  | { op: 'bigint'; of: string | Value; at: number }
+  /** `new Date(value)`, `Date.parse(text)` and `Date.UTC(year, …)`, for a target with types. */
+  | { op: 'date'; way: 'new' | 'parse' | 'UTC'; args: readonly Value[]; at: number }
+  | { op: 'dateMethod'; of: Value; name: DateMethod; at: number }
+  /** As many times `undefined`: `Array.from({ length: count })`, for a target with types. */
+  | { op: 'places'; count: Value; at: number }
+  /** What stands where no server comes: `typeof window !== 'undefined' ? this : …`. */
+  | { op: 'unreached' }
+  /** What only a browser has, `localStorage.getItem(key)`: a `try` around it gets the error. */
+  | { op: 'browser'; name: string; error: PortableError; at: number }
+  /** One side of a test that has no form: JavaScript answers the request that gets there. */
+  | { op: 'lost'; error: PortableError; at: number }
+  /** `key in value`, for a target with types. */
+  | { op: 'in'; key: Value; of: Value; at: number }
+  /** `crypto.randomUUID()`, for a target with types. */
+  | { op: 'randomId'; at: number }
+  /** `new Map(from)` and `new Set(from)`, for a target with types. */
+  | { op: 'keyed'; map: boolean; from: Value | undefined; at: number }
+  /** `map.get(key)`, `map.has(key)` and `set.has(key)`, and those of `url.searchParams`, with `getAll(key)` */
+  | { op: 'entry'; way: 'get' | 'has' | 'getAll'; of: Value; key: Value; at: number }
+  /** `Math.max(...list)` */
+  | { op: 'mostOf'; way: 'max' | 'min'; of: Value; at: number }
+  /** `value.toLocaleString('en', { … })`: `number` and `date` say how one and the other are written. */
+  | {
+      op: 'localText'
+      of: Value
+      number?: NumberStyle | undefined
+      date?: DateShape | undefined
+      at: number
+    }
+  /** What `format` writes of a value: `new Intl.NumberFormat('en').format(n)`. */
+  | { op: 'formatted'; of: Value; format: Format; at: number }
+  /** `value!`, for a target with types: the program looks whether it is there. */
+  | { op: 'sure'; value: Value; at: number }
+  /** `value as Type`, as the code has it. `at`: of the type. */
+  | { op: 'claimed'; value: Value; written: string; at: number }
+  /** Code that has no form, for a target with types: the build hears of it when the program may reach it. */
+  | { op: 'refused'; why: Refusal; at: number }
+  /**
+   * A function as a value, for a target with types. It has copies of the variables that it reads. `error`: why it has no
+   * form, which matters when code of the server calls it. `named`: it has a name, by which the code around it calls it.
+   * `field`: where the name of the field begins that it is written for.
+   */
+  | {
+      op: 'function'
+      fn: Fn | undefined
+      error?: PortableError | undefined
+      named?: true
+      field?: number
+      at: number
+    }
+  /** The call of such a value. `why`: what to say when it is no function. `loose`: it may take fewer values. */
+  | {
+      op: 'apply'
+      fn: Value
+      args: readonly Value[]
+      loose?: true
+      why: Refusal
+      at: number
+    }
+  /** The value of a signal of a store, which the function `to` gives, for a target with types. */
+  | { op: 'stored'; to: string; at: number }
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie
@@ -189,6 +281,7 @@ export type Value =
     }
   | Fetch
   | Received
+  | Spoken
   /** HTML: an element with all that is in it, or a fragment. */
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
@@ -259,6 +352,18 @@ export type Piece =
   | { is: 'raw'; value: Value; inside?: HoldsRaw | undefined }
   /** An attribute with its name, or nothing. `own`: of a custom element. */
   | { is: 'attribute'; name: string; value: Value; own: boolean }
+  /**
+   * What a `<select>` with a `value` holds, or a `<textarea>` with one in its place. An `<option>` inside is selected
+   * when it is that value, or one of a list. Only for a target with types.
+   */
+  | { is: 'select' | 'textarea'; value: Value; inside: readonly Piece[] }
+  /** An option of such a `<select>`. `start`: its tag with its attributes. */
+  | {
+      is: 'option'
+      start: readonly Piece[]
+      value: Value | undefined
+      inside: readonly Piece[]
+    }
   /** An element that has no pieces yet: the Rust of it. */
   | { is: 'rust'; code: string }
 
@@ -266,11 +371,16 @@ export type Piece =
 export type RequestPart =
   | 'param'
   | 'query'
+  /** All values with a name, of which `query` is the first. */
+  | 'queryAll'
   | 'header'
   | 'cookie'
   /** A variable of the environment: `ctx.platform.env.NAME`. */
   | 'env'
   | 'path'
+  /** The address as a whole, and all that it asks for. */
+  | 'url'
+  | 'searchParams'
   | 'search'
   | 'href'
   | 'origin'
@@ -279,6 +389,8 @@ export type RequestPart =
   | 'hostname'
   | 'port'
   | 'method'
+  /** `ctx.request`, as far as its body is read. */
+  | 'body'
   /** What a hook added: `ctx.locals.NAME`. */
   | 'local'
   /** `ctx.requestId` */
@@ -314,6 +426,44 @@ export interface SentHeader {
   readonly sent: boolean
 }
 
+/**
+ * What `fyrqo/i18n` gives in the language of the request, for a target with types. `slots`: the values in the message by
+ * their names, each a text. `of`: its other arguments.
+ */
+export interface Spoken {
+  op: 'spoken'
+  way: /** `locale()` */
+    | 'code'
+    /** A message as a text, and with what is around its parts as HTML. */
+    | 'text'
+    | 'html'
+    | 'plural'
+    /** `resolveMessage(value)`, and the text of `message(value)`, which is the same in all languages. */
+    | 'resolved'
+    | 'escaped'
+    | 'link'
+    | 'format'
+    | 'locales'
+    /** `localesFor(href)`, and the two parts of `localeRoute(href)`. */
+    | 'published'
+    | 'routeId'
+    | 'routePath'
+    /** A text of a `head`. */
+    | 'headed'
+  id: number | undefined
+  /** The message in the language of the code. */
+  source: string
+  /** The forms of a plural in that language, by their category. */
+  forms: ReadonlyMap<string, string>
+  /** The language of the code, when it is not that of the app. */
+  lang: string | undefined
+  slots: readonly Field[]
+  /** What stands around a part of the message, which is in the variable `name`. */
+  tags: readonly (Taken & { readonly name: string })[]
+  of: readonly Value[]
+  at: number
+}
+
 /** What is read of the answer to a `fetch`. `name`: of a header. */
 export interface Received {
   op: 'received'
@@ -323,11 +473,11 @@ export interface Received {
   at: number
 }
 
-/** `json(value, init)`, `new Response(text, init)` or `redirect(to, status)`. */
+/** `json(value, init)`, `problem(status, details)`, `new Response(text, init)` or `redirect(to, status)`. */
 export interface Answer {
   op: 'answer'
   /** How `value` is sent. Of a redirect it is where to, and `text` without a value is an answer without a body. */
-  as: 'json' | 'text' | 'redirect'
+  as: 'json' | 'problem' | 'text' | 'redirect'
   value: Value | undefined
   status: Value | undefined
   /** The headers that the code names, each once and in small letters. */
@@ -422,7 +572,7 @@ export interface Reason {
 }
 
 /** The operators of an assignment, without its `=`. `++` counts, also when the variable holds text. */
-export const ASSIGNMENTS = ['+', '-', '*', '/', '%', '??', '||', '&&'] as const
+export const ASSIGNMENTS = [...MATH_OPERATORS, '??', '||', '&&'] as const
 export type Assignment = (typeof ASSIGNMENTS)[number] | '++'
 
 /** What a `return` leaves, and so what becomes of its value. */
@@ -449,6 +599,8 @@ export type Step =
       changes: boolean
       value: Value
       at: number
+      /** In the browser it is a function that gives the value: a row of `<For key>`. */
+      accessor?: true
     }
   /** A new helper variable. */
   | { op: 'keep'; name: string; value: Value }
@@ -459,9 +611,22 @@ export type Step =
       op: 'set'
       place: Place
       operator: Assignment | undefined
+      /** A field of the object in `place`, or what gives its name: that is what changes. */
+      key?: string | Value
       value: Value
       /** `list.push(item)`: `value` is the list of `place` with this behind it. */
       adds?: Value | undefined
+      /** The list with that `key` is there. */
+      sure?: boolean
+      at: number
+    }
+  /** `map.set(key, value)`, `set.add(key)`, `delete(key)` and `clear()`, for a target with types. */
+  | {
+      op: 'enter'
+      place: Place
+      way: 'set' | 'add' | 'delete' | 'clear'
+      key: Value | undefined
+      value: Value | undefined
       at: number
     }
   /** `ctx.locals.name = value`, for a target with types. */
@@ -509,6 +674,8 @@ export type Step =
     }
   /** Ends the `switch` with this label. */
   | { op: 'leave'; label: string }
+  /** The statements on one side of an `if`, when they have no form. */
+  | { op: 'lost'; error: PortableError; at: number }
   /** Ends the statements of a `try`, to go on with the way out that has this number, from 1, in its `exit`. */
   | { op: 'exit'; name: string; way: number }
   | { op: 'return'; value: Value; ending: Ending }

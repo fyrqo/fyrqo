@@ -31,6 +31,7 @@ import { devHosts, refuseHost } from './dev-hosts.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
+import { TargetWatch } from './dev-targets.ts'
 import {
   changeKind,
   changesStores,
@@ -121,6 +122,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const generate = options.generate ?? typeGenerators()
   const say = options.label ? `${options.label}: ` : ''
   const settings = new DevConfig(root, overrides, options.service)
+  const compiled = new TargetWatch(root, options.service, (line) => console.log(`  ${say}${line}`))
   let config = await settings.read(options.initial)
   let assets = publicFiles(config, nodeFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
@@ -347,6 +349,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const note of notes) if (hookNotes?.has(note) === false) console.log(`  ${say}${note}`)
       hookNotes = notes
       options.onBuilt?.()
+      const { manifest, options: given } = result.devStyles
+      compiled.look(
+        { serverEntry: result.serverEntry, manifest, options: given },
+        config.dev.targets,
+      )
       console.log(
         `${colour('green', '✓')} ${say}built in ${Math.round(performance.now() - started)} ms`,
       )
@@ -478,6 +485,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     },
     async stop() {
       stopped = true
+      compiled.stop()
       translations.cancel()
       clearTimeout(batchTimer)
       clearTimeout(platformTimer)

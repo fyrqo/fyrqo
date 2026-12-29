@@ -2,8 +2,9 @@
 
 import type { Value } from '../targets/form.ts'
 import { FLAG, maybe, TEXT } from '../targets/types.ts'
+import type { Code } from './code.ts'
 import { text } from './names.ts'
-import type { Code, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { compared, textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { braces } from './steps.ts'

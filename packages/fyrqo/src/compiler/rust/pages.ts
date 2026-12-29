@@ -25,7 +25,7 @@ import {
   type Value,
 } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { isCallback } from './callbacks.ts'
+import { forComponent } from './callbacks.ts'
 import type { About, EmitContext, FnState, Node, Scope } from './emit.ts'
 import { deferred } from './given.ts'
 import { knownOf } from './known.ts'
@@ -41,6 +41,8 @@ import { PAGE_PART, component as typedComponent, flow as typedFlow } from './typ
 export interface PageEmitter {
   readonly ctx: EmitContext
   readonly fn: FnState
+  /** Whether the `<select>` around what is written has a `value`, or `undefined` outside of one. */
+  selecting: 'value' | 'plain' | undefined
   calls: boolean
   uid(prefix: string): string
   fail(node: Node, refusal: Refusal): never
@@ -48,6 +50,7 @@ export interface PageEmitter {
   value(node: Node, scope: Scope): Value
   bind(p: Node | undefined, value: Value, scope: Scope, about?: About): Step[]
   fnBodyValue(fn: Node, scope: Scope): Value
+  side(walk: () => Value): Value
   waits(node: Node | null | undefined): void
   shows(node: Node | null | undefined): void
   promised(node: Node, scope: Scope): boolean
@@ -167,94 +170,153 @@ function heldRaw(tag: string, el: Node): HoldsRaw | undefined {
     : undefined
 }
 
+/** Collects what an element writes. */
+class Pieces {
+  readonly all: Piece[] = []
+
+  add = (piece: Piece): void => {
+    const last = this.all.at(-1)
+    if (piece.is === 'html' && last?.is === 'html')
+      this.all[this.all.length - 1] = { is: 'html', html: last.html + piece.html }
+    else this.all.push(piece)
+  }
+
+  push = (html: string): void => this.add({ is: 'html', html })
+}
+
+/** What of its attributes an element needs once more. */
+interface Read {
+  /** What is written in place of its children. */
+  raw?: Piece
+  /** That of a field or an option. */
+  value?: Value
+}
+
+/** Writes the tag of an element with its attributes. The `value` of a field that `holds` one is no attribute. */
+function startTag(
+  em: PageEmitter,
+  { tag, attrs, holds }: { tag: string; attrs: Node[]; holds: boolean },
+  scope: Scope,
+  { add, push }: Pieces,
+): Read {
+  const read: Read = {}
+  push(`<${tag}`)
+  for (const attr of attrs) {
+    let name = jsxAttrName(attr)
+    if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
+    if (name === 'className') name = 'class'
+    if (name === 'htmlFor') name = 'for'
+    const v = attr.value as Node | null
+    const isValue = name === 'value'
+    // Whether it counts depends on the `value` of the `<select>`.
+    const asked = name === 'selected' && tag === 'option' && em.selecting === 'value'
+    if (v === null) {
+      if (isValue) read.value = { op: 'boolean', value: true }
+      if (asked) add({ is: 'attribute', name, value: { op: 'boolean', value: true }, own: false })
+      else if (!holds || !isValue) push(booleanText(name) ? ` ${name}="true"` : ` ${name}`)
+      continue
+    }
+    if (v.type === 'Literal') {
+      const text = decodeEntities(String(v.value))
+      if (isValue) read.value = { op: 'text', value: text }
+      if (asked) add({ is: 'attribute', name, value: { op: 'text', value: text }, own: false })
+      else if (!holds || !isValue) push(` ${name}="${escapeAttr(text)}"`)
+      continue
+    }
+    const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
+    if (expr.type === 'JSXEmptyExpression') continue
+    if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
+      read.raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.value(expr, scope) }
+      continue
+    }
+    const lit = name === 'style' || isValue || asked ? undefined : literal(expr)
+    if (lit) {
+      if (typeof lit.value === 'boolean' && booleanText(name)) push(` ${name}="${lit.value}"`)
+      else if (lit.value === true) push(` ${name}`)
+      else if (lit.value !== false && lit.value !== null)
+        push(` ${name}="${escapeAttr(String(lit.value))}"`)
+      continue
+    }
+    const value = em.value(expr, scope)
+    if (isValue) read.value = value
+    if (holds && isValue) continue
+    if (value.op === 'template') {
+      // A text, whatever its parts are.
+      push(` ${name}="`)
+      filled(value).forEach(add)
+      push('"')
+      continue
+    }
+    add({ is: 'attribute', name, value, own: tag.includes('-') })
+  }
+  push('>')
+  return read
+}
+
 /** An intrinsic element tree, written into one string. */
 export function element(em: PageEmitter, node: Node, scope: Scope): Value {
-  const pieces: Piece[] = []
-  const add = (piece: Piece): void => {
-    const last = pieces.at(-1)
-    if (piece.is === 'html' && last?.is === 'html')
-      pieces[pieces.length - 1] = { is: 'html', html: last.html + piece.html }
-    else pieces.push(piece)
-  }
-  const push = (html: string): void => add({ is: 'html', html })
-  const build = (el: Node): void => {
-    const tag = jsxName(el.openingElement.name)
-    const attrs: Node[] = el.openingElement.attributes
-    const holds = em.ctx.typed && heldRaw(tag, el)
-    if (
-      tag === 'option' ||
-      (!holds && (tag === 'style' || (tag === 'script' && children(el.children).length > 0))) ||
-      attrs.some(
-        (a) =>
-          a.type === 'JSXSpreadAttribute' ||
-          ((tag === 'select' || tag === 'textarea') && jsxAttrName(a) === 'value'),
-      )
-    ) {
-      if (em.ctx.typed) em.fail(el, PAGE_PART(`This form of \`<${tag}>\``))
-      add({ is: 'rust', code: elementTag(em, el, scope, tag, attrs) })
-      return
-    }
-    push(`<${tag}`)
-    let raw: Piece | undefined
-    for (const attr of attrs) {
-      let name = jsxAttrName(attr)
-      if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
-      if (name === 'className') name = 'class'
-      if (name === 'htmlFor') name = 'for'
-      const v = attr.value as Node | null
-      if (v === null) {
-        push(booleanText(name) ? ` ${name}="true"` : ` ${name}`)
-        continue
-      }
-      if (v.type === 'Literal') {
-        push(` ${name}="${escapeAttr(decodeEntities(String(v.value)))}"`)
-        continue
-      }
-      const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
-      if (expr.type === 'JSXEmptyExpression') continue
-      if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
-        raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.value(expr, scope) }
-        continue
-      }
-      const lit = name === 'style' ? undefined : literal(expr)
-      if (lit) {
-        if (typeof lit.value === 'boolean' && booleanText(name)) push(` ${name}="${lit.value}"`)
-        else if (lit.value === true) push(` ${name}`)
-        else if (lit.value !== false && lit.value !== null)
-          push(` ${name}="${escapeAttr(String(lit.value))}"`)
-        continue
-      }
-      const value = em.value(expr, scope)
-      if (value.op === 'template') {
-        // A text, whatever its parts are.
-        push(` ${name}="`)
-        filled(value).forEach(add)
-        push('"')
-        continue
-      }
-      add({ is: 'attribute', name, value, own: tag.includes('-') })
-    }
-    push('>')
-    if (VOID_ELEMENTS.has(tag)) return
+  const inside = (el: Node, tag: string, to: Pieces, holds: HoldsRaw | undefined): void => {
     // Dynamic children are marked inside islands (`hole`), like the TS runtime does.
     const is = RAW_TEXT_ELEMENTS.has(tag) ? 'text' : 'child'
-    if (raw !== undefined) add(raw)
-    else
-      for (const kid of children(el.children)) {
-        if (holds)
-          if (kid.kind === 'text') {
-            const [from, to] = KEPT_OUT[holds]
-            push(decodeEntities(kid.text ?? '').replaceAll(from, to))
-          } else add({ is: 'raw', value: childValue(em, kid, scope), inside: holds })
-        else if (kid.kind === 'text')
-          push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
-        else if (kid.kind === 'element') build(kid.node)
-        else add({ is, value: childValue(em, kid, scope) })
-      }
-    push(`</${tag}>`)
+    for (const kid of children(el.children)) {
+      if (holds)
+        if (kid.kind === 'text') {
+          const [from, by] = KEPT_OUT[holds]
+          to.push(decodeEntities(kid.text ?? '').replaceAll(from, by))
+        } else to.add({ is: 'raw', value: childValue(em, kid, scope), inside: holds })
+      else if (kid.kind === 'text')
+        to.push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
+      else if (kid.kind === 'element') build(kid.node, to)
+      else to.add({ is, value: childValue(em, kid, scope) })
+    }
   }
-  build(node)
-  return { op: 'markup', pieces, at: node.start }
+  const build = (el: Node, to: Pieces): void => {
+    const tag = jsxName(el.openingElement.name)
+    const attrs: Node[] = el.openingElement.attributes
+    const raw = em.ctx.typed ? heldRaw(tag, el) : undefined
+    const spreads = attrs.some((a) => a.type === 'JSXSpreadAttribute')
+    const holds =
+      !spreads &&
+      (tag === 'select' || tag === 'textarea') &&
+      attrs.some((a) => jsxAttrName(a) === 'value')
+    const other =
+      spreads || (!raw && (tag === 'style' || (tag === 'script' && children(el.children).length)))
+    if (em.ctx.typed) {
+      if (other) em.fail(el, PAGE_PART(`This form of \`<${tag}>\``))
+      // Only the `<select>` around it says whether it is selected, and nothing says which that is.
+      if (tag === 'option' && !em.selecting)
+        em.fail(el, PAGE_PART('An `<option>` that is not written inside its `<select>`'))
+    } else if (other || holds || tag === 'option') {
+      to.add({ is: 'rust', code: elementTag(em, el, scope, tag, attrs) })
+      return
+    }
+    const outer = em.selecting
+    if (tag === 'option' && outer === 'value') {
+      const [start, held] = [new Pieces(), new Pieces()]
+      const read = startTag(em, { tag, attrs, holds }, scope, start)
+      if (read.raw) held.add(read.raw)
+      else inside(el, tag, held, undefined)
+      to.add({ is: 'option', start: start.all, value: read.value, inside: held.all })
+      return
+    }
+    const read = startTag(em, { tag, attrs, holds }, scope, to)
+    if (VOID_ELEMENTS.has(tag)) return
+    if (tag === 'select') em.selecting = holds ? 'value' : 'plain'
+    const part = holds && read.value ? new Pieces() : to
+    if (read.raw) part.add(read.raw)
+    else inside(el, tag, part, raw)
+    if (part !== to && read.value)
+      to.add({
+        is: tag === 'select' ? 'select' : 'textarea',
+        value: read.value,
+        inside: part.all,
+      })
+    if (tag === 'select') em.selecting = outer
+    to.push(`</${tag}>`)
+  }
+  const pieces = new Pieces()
+  build(node, pieces)
+  return { op: 'markup', pieces: pieces.all, at: node.start }
 }
 
 /** Component props as a JS object, in source order (spreads merged like `mergeProps`). */
@@ -287,8 +349,10 @@ export function propsOf(
       const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
       if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
       else if (name === 'ref') continue
-      else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: em.ctx.file })) continue
-      else value = em.expr(expr, scope)
+      else {
+        const isOn = /^on[A-Z:]/.test(name)
+        value = em.expr(isOn ? forComponent(expr, { scope, file: em.ctx.file }) : expr, scope)
+      }
     }
     entries.push({ name, code: value })
   }

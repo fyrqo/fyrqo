@@ -187,6 +187,11 @@ fn readJson(data: Bytes) -> Result<Json> {
     return Ok(one.value)
 }
 
+/// What the app's JavaScript said of its constants in the file `path`.
+fn givenBeside(path: Text) -> Json uses files {
+    return match fileBytes(path) { Ok(data) { readJson(data).getOr(Json.Missing) } Err(_none) { Json.Missing } }
+}
+
 fn fieldOf(names: List<Text>, values: List<Json>, name: Text) -> Json {
     let at = names.indexOf(name)
     return if at < names.len { values[at] } else { Json.Missing }
@@ -390,6 +395,26 @@ fn matchPath(routes: List<List<Part>>, path: Text) -> Result<Option<Found>> {
     return Ok(None<Found>())
 }
 
+/// What the parameters of one route have in this path, as they stand there.
+fn rawParams(parts: List<Part>, path: Text) -> Option<List<Option<Text>>> { return follow(parts, 0, path, 0) }
+
+/// The path as `readable()` has it: with its letters, but for the escapes of `%`, `/` and `*`, which mean something else.
+fn readable(path: Text) -> Text { return if path.contains("%") { path.split("/").map(part => readablePart(part)).join("/") } else { path } }
+
+private fn readablePart(part: Text) -> Text {
+    let data = part.asBytes()
+    var out = bytes(0)
+    var at = 0
+    while at < data.len {
+        if data[at] != 37 { out += data.slice(at, at + 1) at += 1 continue }
+        let code = if at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
+        if code < 0 { out += "%25".asBytes() at += 1 continue }
+        out += if code == 37 || code == 42 || code == 47 { part.slice(at, at + 3).asciiUpper().asBytes() } else { bytes(1, code) }
+        at += 3
+    }
+    return tryText(out).getOr(part)
+}
+
 /// The routes of these addresses. One whose route has parameters is left out.
 fn placesOf(routes: List<List<Part>>, paths: List<Text>) -> Map<Text, Int> {
     var out = emptyMap<Text, Int>()
@@ -588,10 +613,10 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit }
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit() }
+    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
 }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
@@ -618,7 +643,7 @@ fn requestId(name: Text) -> Text uses net, random {
 }
 
 /// Whether each byte of the text is one that `is` takes.
-private fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
+fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
     for c in text.asBytes() { if !is(c) { return false } }
     return true
 }
@@ -659,6 +684,11 @@ fn askedParam(asked: Asked, name: Text) -> Option<Text> {
 }
 
 fn askedQuery(name: Text) -> Option<Text> uses net { return queryFirst(name) }
+
+/// `searchParams.getAll(name)`
+fn askedQueries(name: Text) -> List<Text> uses net {
+    return queryPairs(requestQuery()).filter(pair => pair[0] == name).map(pair => pair[1])
+}
 
 /// `ctx.url.search`: what a browser leaves as it is stays, and the rest is written as `URL` does it.
 fn askedSearch() -> Text uses net {
@@ -1110,19 +1140,20 @@ fn ledAway(text: Text) -> Option<Answer> {
     }
 }
 
-private fn problem(status: Int, body: Text) -> Answer {
+/// `problem(status, details)`
+fn problemAnswer(status: Int, body: Text) -> Answer {
     return plain(Response { status: status, contentType: "application/problem+json", body: body })
 }
 
 /// `error(status, detail)`
 fn failure(status: Int, title: Text, detail: Text) -> Answer {
-    return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"message\":" + toJson(detail) + "}")
+    return problemAnswer(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"message\":" + toJson(detail) + "}")
 }
 
 /// The answer to an input that is not as its schema says.
 fn invalid(status: Int, title: Text, detail: Text, issues: List<Issue>) -> Answer {
     let all = issues.map(i => "{\"path\":" + toJson(i.path) + ",\"message\":" + toJson(i.message) + "}").join(",")
-    return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
+    return problemAnswer(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
 }
 
 /// Whether an answer with this type is compared with its schema (`openapi/check-response.ts`).

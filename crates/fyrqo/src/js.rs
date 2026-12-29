@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+pub mod bitwise;
 mod checked;
 mod crossing;
 mod deep;
@@ -23,6 +24,7 @@ mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
 mod quick;
+mod reads;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
@@ -69,6 +71,8 @@ pub enum Value {
     Error(Arc<crate::answers::ErrorValue>),
     /// A `URL` (`ctx.url`, the `url` prop): its plain fields, and its address where a string is wanted.
     Url(Arc<crate::Url>),
+    /// A function for the browser that a component is given (`onSave={save}`): the server only sees that it is there.
+    Function,
     /// A child of an island, as the island's code gets it ([`Render::island_props`](crate::Render::island_props)).
     Children(Arc<Children>),
 }
@@ -169,6 +173,12 @@ impl Value {
         matches!(self, Value::Undefined | Value::Null)
     }
 
+    /// Whether JSON has nothing for it: a field that holds it is left out, and an item is `null`.
+    #[inline]
+    pub(crate) fn is_left_out(&self) -> bool {
+        matches!(self, Value::Undefined | Value::Function)
+    }
+
     /// `typeof`.
     pub fn type_of(&self) -> &'static str {
         match self {
@@ -183,6 +193,7 @@ impl Value {
             | Value::Error(_)
             | Value::Url(_)
             | Value::Children(_) => "object",
+            Value::Function => "function",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -205,7 +216,7 @@ impl Value {
     #[inline]
     pub fn to_number(&self) -> f64 {
         match self {
-            Value::Undefined => f64::NAN,
+            Value::Undefined | Value::Function => f64::NAN,
             Value::Null => 0.0,
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
@@ -226,6 +237,7 @@ impl Value {
     pub fn to_js_string(&self) -> String {
         match self {
             Value::Undefined => "undefined".into(),
+            Value::Function => "function".into(),
             Value::Null => "null".into(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => number_to_string(*n),
@@ -346,7 +358,7 @@ impl Value {
 
     /// `JSON.stringify(v)`; `None` for `undefined` (as JS returns `undefined`).
     pub fn to_json(&self) -> Option<String> {
-        if matches!(self, Value::Undefined) {
+        if self.is_left_out() {
             return None;
         }
         let mut out = String::with_capacity(128);
@@ -376,7 +388,7 @@ impl Value {
 
     fn tree(&self) -> serde_json::Value {
         match self {
-            Value::Undefined | Value::Null => serde_json::Value::Null,
+            Value::Undefined | Value::Null | Value::Function => serde_json::Value::Null,
             Value::Bool(b) => serde_json::Value::Bool(*b),
             Value::Number(n) => serde_json::Number::from_f64(*n)
                 .map(|n| {
@@ -395,7 +407,7 @@ impl Value {
                 let mut map = serde_json::Map::with_capacity(o.len());
                 // A loop, not `extend`: the calls in between would take most of the stack of a deep value.
                 for (k, v) in own_properties(o) {
-                    if !matches!(v, Value::Undefined) {
+                    if !v.is_left_out() {
                         map.insert(k.to_string(), v.tree());
                     }
                 }
@@ -532,7 +544,7 @@ pub fn string_to_number(s: &str) -> f64 {
 fn write_json(out: &mut String, v: &Value, depth: usize) {
     match v {
         Value::Array(_) | Value::Object(_) if depth == deep::DEEP => deep::write_json_of(out, v),
-        Value::Undefined | Value::Null => out.push_str("null"),
+        Value::Undefined | Value::Null | Value::Function => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => {
             if n.is_finite() {
@@ -561,7 +573,7 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
             out.push('{');
             let mut first = true;
             for (k, item) in own_properties(o) {
-                if matches!(item, Value::Undefined) {
+                if item.is_left_out() {
                     continue;
                 }
                 if !first {
@@ -593,6 +605,7 @@ fn primitive(v: &Value) -> Value {
         | Value::File(_)
         | Value::Response(_)
         | Value::Error(_)
+        | Value::Function
         | Value::Url(_) => Value::str(v.to_js_string()),
         Value::Children(c) => primitive(&c.value),
         other => other.clone(),
@@ -1037,6 +1050,13 @@ impl Value {
     /// as in JS (an empty pattern matches between every two code units), with the replacement patterns
     /// `$$`, `$&`, `` $` `` and `$'` filled in.
     pub fn replace_all(&self, from: &Value, to: &Value) -> Value {
+        self.replaced(from, to, true)
+    }
+    /// `replace(pattern, replacement)` with a string pattern: the first occurrence only.
+    pub fn replace_first(&self, from: &Value, to: &Value) -> Value {
+        self.replaced(from, to, false)
+    }
+    fn replaced(&self, from: &Value, to: &Value, all: bool) -> Value {
         let (s, from, to) = (utf16(&self.to_js_string()), utf16(&from.to_js_string()), utf16(&to.to_js_string()));
         let step = from.len().max(1);
         let mut out = Vec::with_capacity(s.len());
@@ -1047,7 +1067,7 @@ impl Value {
             out.extend_from_slice(&s[copied..at]);
             substitute(&mut out, &to, &s, at, end);
             copied = end;
-            found = if at + step > s.len() { None } else { find16(&s, &from, at + step) };
+            found = if !all || at + step > s.len() { None } else { find16(&s, &from, at + step) };
         }
         out.extend_from_slice(&s[copied..]);
         Value::str(String::from_utf16_lossy(&out))
@@ -1231,7 +1251,7 @@ pub fn split(text: &Value, sep: &Value, limit: &Value) -> crate::Result<Value> {
 
 /// `Math.*` for the portable subset.
 pub mod math {
-    use super::Value;
+    use super::{Value, to_int32, to_uint32};
     use std::cmp::Ordering;
 
     /// `Math.round`: halves go towards +Infinity, and a result of zero keeps the sign of the value.
@@ -1261,6 +1281,50 @@ pub mod math {
     }
     pub fn sqrt(v: &Value) -> Value {
         Value::Number(v.to_number().sqrt())
+    }
+    /// Functions of one number.
+    macro_rules! of_one {
+        ($($name:ident: $with:expr),* $(,)?) => {$(
+            #[doc = concat!("`Math.", stringify!($name), "`.")]
+            pub fn $name(v: &Value) -> Value {
+                Value::Number($with(v.to_number()))
+            }
+        )*};
+    }
+    // Exact but for the last digits, in which JavaScript engines differ from each other too.
+    of_one! {
+        acos: f64::acos,
+        acosh: f64::acosh,
+        asin: f64::asin,
+        asinh: f64::asinh,
+        atan: f64::atan,
+        atanh: f64::atanh,
+        cbrt: f64::cbrt,
+        clz32: |n| f64::from(to_uint32(n).leading_zeros()),
+        cos: f64::cos,
+        cosh: f64::cosh,
+        exp: f64::exp,
+        expm1: f64::exp_m1,
+        fround: |n| f64::from(n as f32),
+        log: f64::ln,
+        log10: f64::log10,
+        log1p: f64::ln_1p,
+        log2: f64::log2,
+        sin: f64::sin,
+        sinh: f64::sinh,
+        tan: f64::tan,
+        tanh: f64::tanh,
+    }
+    pub fn atan2(y: &Value, x: &Value) -> Value {
+        Value::Number(y.to_number().atan2(x.to_number()))
+    }
+    pub fn imul(a: &Value, b: &Value) -> Value {
+        let [a, b] = [a, b].map(|v| to_int32(v.to_number()));
+        Value::Number(f64::from(a.wrapping_mul(b)))
+    }
+    /// The root of the sum of all squares. One endless value counts more than a `NaN`.
+    pub fn hypot(values: &[Value]) -> Value {
+        Value::Number(values.iter().map(Value::to_number).fold(0.0, f64::hypot))
     }
     /// `a ** b`. Where the C function `pow` says 1, JavaScript says `NaN`: `1 ** NaN`, `1 ** Infinity`.
     pub fn pow(a: &Value, b: &Value) -> Value {
@@ -1305,6 +1369,18 @@ pub fn boolean(v: &Value) -> Value {
 /// `Array.isArray(v)`.
 pub fn is_array(v: &Value) -> bool {
     matches!(v, Value::Array(_))
+}
+/// `Number.isFinite(v)`.
+pub fn is_finite(v: &Value) -> bool {
+    matches!(v, Value::Number(n) if n.is_finite())
+}
+/// `Number.isNaN(v)`.
+pub fn is_nan(v: &Value) -> bool {
+    matches!(v, Value::Number(n) if n.is_nan())
+}
+/// `Number.isSafeInteger(v)`.
+pub fn holds_safe_integer(v: &Value) -> bool {
+    matches!(v, Value::Number(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0)
 }
 /// `Number.isInteger(v)`.
 pub fn is_integer(v: &Value) -> bool {
@@ -1395,7 +1471,7 @@ impl Serialize for Value {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::{Error as _, SerializeMap, SerializeSeq};
         match self {
-            Value::Undefined | Value::Null => s.serialize_unit(),
+            Value::Undefined | Value::Null | Value::Function => s.serialize_unit(),
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Number(n) => {
                 if is_safe_integer(*n) {
@@ -1420,7 +1496,7 @@ impl Serialize for Value {
             Value::Object(o) => {
                 crate::stack::check().map_err(S::Error::custom)?;
                 let mut map = s.serialize_map(None)?;
-                for (k, v) in own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined)) {
+                for (k, v) in own_properties(o).filter(|(_, v)| !v.is_left_out()) {
                     map.serialize_entry(k.as_str(), v)?;
                 }
                 map.end()
@@ -1449,7 +1525,7 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         Value::Array(_) => Ok(v.clone()),
         Value::String(s) => Ok(Value::array(s.chars().map(text::of_char).collect())),
         Value::Children(c) => iterable(&c.value),
-        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) | Value::Function => {
             Err(thrown("TypeError", format!("{} is not iterable", v.to_js_string())))
         }
         Value::Object(_)
@@ -1520,6 +1596,30 @@ pub fn omit(v: &Value, keys: &[&str]) -> Value {
 /// `Object.entries(v)`: `[key, value]` pairs; the keys of an array or a string are its indices, as strings.
 pub fn object_entries(v: &Value) -> Value {
     Value::array(own_entries(v).into_iter().map(|(k, x)| Value::array(vec![Value::str(k), x])).collect())
+}
+
+/// `Object.hasOwn(v, key)`.
+pub fn has_own(v: &Value, key: &Value) -> crate::Result<bool> {
+    let name = key.to_js_string();
+    Ok(match object(v)? {
+        Value::Array(items) => name == "length" || index_of_key(&name).is_some_and(|at| at < items.len()),
+        Value::Object(fields) => fields.contains_key(&name),
+        other => own_entries(other).iter().any(|(key, _)| *key == name),
+    })
+}
+
+/// `Object.fromEntries(v)`: an object of pairs, which each have a name and a value.
+pub fn object_from_entries(v: &Value) -> crate::Result<Value> {
+    let Value::Array(pairs) = iterable(v)? else { return Ok(Value::Undefined) };
+    let mut out = Object::default();
+    for pair in pairs.iter() {
+        if !matches!(pair, Value::Array(_) | Value::Object(_)) {
+            let shown = pair.to_js_string();
+            return Err(thrown("TypeError", format!("{shown} is not an object: an entry is `[name, value]`")));
+        }
+        out.insert(pair.index(&Value::from(0)).to_js_string(), pair.index(&Value::from(1)));
+    }
+    Ok(Value::Object(Arc::new(out)))
 }
 
 /// What `<For each={v}>` renders a row for: the items of an array, or the characters of a string by their index.
@@ -1953,6 +2053,24 @@ mod tests {
     }
 
     #[test]
+    fn an_object_of_pairs_has_the_names_in_the_order_of_javascript() {
+        let of = |json: &str| object_from_entries(&json_parse(json).unwrap());
+        let shown = of(r#"[["b", 1], ["2", "x"], ["a", null], [1, true], ["b", 3], ["c"]]"#).unwrap();
+        assert_eq!(shown.to_json().unwrap(), r#"{"1":true,"2":"x","b":3,"a":null}"#);
+        let has = |json: &str, key: &str| has_own(&json_parse(json).unwrap(), &Value::str(key)).unwrap();
+        assert!(has(r#"{"a":null}"#, "a") && !has(r#"{"a":1}"#, "toString") && has("[1]", "0") && has("[]", "length"));
+        assert!(
+            !has("[1]", "1")
+                && !has("[1]", "01")
+                && !has("3", "length")
+                && has_own(&Value::Null, &Value::str("a")).is_err()
+        );
+        for wrong in ["[1]", "[null]", r#"["ab"]"#, "{}", "null"] {
+            assert!(of(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn json_parse_reads_numbers_as_javascript_does() {
         // serde_json's default parse can be one unit off in the last place; `JSON.parse` never is.
         for text in ["123456789012345680000", "0.30000000000000004", "1.7976931348623157e308", "5e-324"] {
@@ -1997,6 +2115,19 @@ mod tests {
         assert!(!Value::str("").truthy() && Value::str("0").truthy() && !Value::Number(f64::NAN).truthy());
         assert_eq!(rem(&(-5).into(), &3.into()).to_js_string(), "-2");
         assert_eq!(math::round(&(-2.5).into()).to_js_string(), "-2");
+        assert_eq!(math::sin(&"x".into()).to_js_string(), "NaN");
+        assert_eq!(math::log(&(-0.0).into()).to_js_string(), "-Infinity");
+        assert_eq!(math::log10(&1000.into()).to_js_string(), "3");
+        assert_eq!(math::clz32(&(-1).into()).to_js_string(), "0");
+        assert_eq!(math::fround(&5.5.into()).to_js_string(), "5.5");
+        assert_eq!(math::fround(&5.05.into()).to_js_string(), "5.050000190734863");
+        assert_eq!(math::imul(&4294967295i64.into(), &5.into()).to_js_string(), "-5");
+        assert_eq!(math::atan2(&0.0.into(), &(-0.0).into()).to_js_string(), "3.141592653589793");
+        let [none, endless] = [f64::NAN, f64::NEG_INFINITY].map(Value::from);
+        assert_eq!(math::hypot(&[none.clone(), endless]).to_js_string(), "Infinity");
+        assert_eq!(math::hypot(&[3.into(), 4.into()]).to_js_string(), "5");
+        assert_eq!(math::hypot(&[]).to_js_string(), "0");
+        assert_eq!(math::hypot(&[none, 1.into()]).to_js_string(), "NaN");
         assert_eq!(math::round(&2.5.into()).to_js_string(), "3");
         let zeros = [Value::from(0), Value::Number(-0.0)];
         for values in [&zeros, &[zeros[1].clone(), zeros[0].clone()]] {
@@ -2108,6 +2239,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replace_first_changes_one_occurrence() {
+        let first =
+            |s: &str, from: &str, to: &str| Value::str(s).replace_first(&from.into(), &to.into()).to_js_string();
+        assert_eq!(first("ada", "a", "X"), "Xda");
+        assert_eq!(first("ada", "d", "<$`|$'|$&>"), "a<a|a|d>a");
+        assert_eq!(first("ada", "", "-"), "-ada");
+        assert_eq!(first("ada", "z", "$&"), "ada");
+    }
     #[test]
     fn replace_all_substitutes_like_js() {
         let all = |s: &str, from: &str, to: &str| Value::str(s).replace_all(&from.into(), &to.into()).to_js_string();
@@ -2272,6 +2412,13 @@ mod tests {
         }
         let p = Post { title: "a\"b</".into(), views: 3, score: 1.0, tags: vec!["x".into()], draft: None };
         assert_eq!(stringify(&p), r#"{"title":"a\"b</","views":3,"score":1,"tags":["x"],"draft":null}"#);
+        let there = Value::Function;
+        assert!(there.truthy() && !there.is_nullish() && !strict_eq(&there, &Value::Undefined));
+        assert_eq!((there.type_of(), there.to_json()), ("function", None));
+        let given = Value::object([("a", there.clone()), ("b", Value::array(vec![there.clone()]))]);
+        assert_eq!(given.to_json().as_deref(), Some(r#"{"b":[null]}"#));
+        assert_eq!(serde_json::to_string(&given).unwrap(), r#"{"b":[null]}"#);
+        assert_eq!(given.to_json_value(), serde_json::json!({ "b": [null] }));
         let v = Value::object([("a", Value::Undefined), ("b", Value::array(vec![Value::Undefined]))]);
         assert_eq!(v.to_json().unwrap(), r#"{"b":[null]}"#);
         assert_eq!(Value::str("\u{1}\n").to_json().unwrap(), r#""\u0001\n""#);

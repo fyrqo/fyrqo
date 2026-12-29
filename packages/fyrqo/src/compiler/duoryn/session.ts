@@ -3,8 +3,9 @@
 import type { Questions } from '../targets/checker.ts'
 import type { RequestPart } from '../targets/form.ts'
 import { FLAG, join, maybe, NUMBER, nothing, TEXT, type Type } from '../targets/types.ts'
+import type { Code, Outside } from './code.ts'
 import { text } from './names.ts'
-import type { Code, Outside, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 
 /** A file that no app has, in which TypeScript is asked what the app says of its sessions. */
@@ -34,7 +35,7 @@ export function ofSession(p: Printer, part: SessionPart, name: string, at: numbe
   // A function behind `=>` can't set a variable around it.
   p.leaves++
   const read = (code: string): string =>
-    p.block([`if _ctx.visit.known { ${p.sent}.own = true }`], code)
+    p.block([`if _ctx.visit.known { ${p.answers()}.own = true }`], code)
   switch (part) {
     case 'sessionNew':
       return { code: read('!_ctx.visit.known'), type: FLAG }

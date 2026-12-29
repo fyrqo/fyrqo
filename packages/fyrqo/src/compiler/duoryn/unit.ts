@@ -1,6 +1,6 @@
 /** The functions and constants of one file on their way to Duoryn: walked, checked, and why the others stay JavaScript. */
 
-import { asNode, unwrapTs } from '../ast.ts'
+import { asNode, isNode, isSafeClaim, type Spanned, unwrapTs, walk } from '../ast.ts'
 import { builtInto, type EnvOptions, envRead } from '../env.ts'
 import {
   type Binding,
@@ -10,22 +10,41 @@ import {
   type Node,
   Scope,
 } from '../rust/emit.ts'
+import { writtenFormat } from '../rust/formats.ts'
 import { functionOf } from '../rust/functions.ts'
+import { browserOnly } from '../rust/later.ts'
+import { isMoved, type Written, writtenPattern } from '../rust/matching.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
+import { NotInRust } from '../rust/print.ts'
+import { changedCopy } from '../rust/typed-functions.ts'
+import { givenBy, type Stored } from '../rust/typed-stores.ts'
 import type { Types } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { ANSWER, LEAVING, MARKUP, PART, PASSED, type Type } from '../targets/types.ts'
+import { LANGUAGE } from '../targets/rules/language.ts'
+import {
+  ANSWER,
+  holdsFunction,
+  LEAVING,
+  MARKUP,
+  PART,
+  PASSED,
+  type Type,
+} from '../targets/types.ts'
 import { isWritten } from './after.ts'
 import { CALLS } from './deeds.ts'
 import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
+import { paramTypes } from './function-code.ts'
 import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
+import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
-import { paramTypes } from './print.ts'
+import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { each, type Item, nameOf, type Scan } from './scan.ts'
+import { SPEECH_FROM } from './speech-constants.ts'
+import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
 
 /** The names at the top of a file that it does not import. */
@@ -50,6 +69,8 @@ export interface Known {
   readonly live?: boolean
   /** Of an endpoint: the checked inputs that it takes. */
   readonly inputs?: readonly Input[]
+  /** The type parameters of a function that has some. */
+  readonly generic?: readonly Type[] | undefined
 }
 
 /** The JSON Schemas of what the endpoint `method` of a route's file takes, by its part of the request. */
@@ -66,12 +87,16 @@ export interface Serving {
   readonly env?: EnvOptions | undefined
   /** The language of an app with one. */
   readonly lang?: string | undefined
+  /** The build knows what the app says in its languages. */
+  readonly speaks?: boolean
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
   readonly hooks: readonly HookOf[]
   /** Some file of the app has a component that a browser brings to life. */
   readonly islands: boolean
+  /** The server has pages, whose `head` may ask functions of the app. */
+  readonly heads: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
   duo(source: string, name: string): { path: string; params: number } | undefined
 }
@@ -82,8 +107,53 @@ export interface Serving {
  */
 export const LIVE = '+live'
 
-/** Only such a file has what an island draws in another way. */
-const drawsHtml = ({ file }: Source): boolean => file.endsWith('x')
+/** Which names a file has at its top. */
+const namesOf = ({ scan }: Pick<Source, 'scan'>) => ({
+  get: (name: string): unknown => topNames(scan).includes(name) || undefined,
+})
+
+/** The regular expression that the constant `name` of a file is. */
+function patternOf({ scan }: Source, name: string): Written | undefined {
+  const node = scan.constants.get(name)?.node
+  const written = node && writtenPattern(node, namesOf({ scan }))
+  if (!written) return undefined
+  // What another file does with it is not known here.
+  const used = [...scan.exports.values()].includes(name) || isMoved(scan.program, name)
+  return { ...written, name, moves: used && written.flags.includes('g') }
+}
+
+/** The functions that make an answer, by where an app imports them from. */
+const ANSWERS_FROM: ReadonlyMap<string, string> = new Map([
+  ['fyrqo/server', 'json'],
+  ['fyrqo/openapi', 'problem'],
+])
+
+const forIslands = new WeakMap<Source, boolean>()
+
+/** What a file takes of Fyrqo for signals, effects and stores. */
+const isReactive = (from: string, name = ''): boolean =>
+  from === STORES_FROM ? name === 'useStore' : from === 'fyrqo' && COMPONENT_CALLS.has(name)
+
+/**
+ * Whether the functions of a file have a form of their own for what an island draws: those that may give HTML, or make
+ * signals and read stores for it, and those that call some of another file.
+ */
+function drawsHtml(source: Source): boolean {
+  const known = forIslands.get(source)
+  if (known !== undefined) return known
+  const seen = new Set([source])
+  // Files may import each other.
+  for (const { file, scan, loads } of seen) {
+    const taken = [...scan.imports.values()]
+    if (file.endsWith('x') || taken.some((of) => isReactive(of.source, of.imported))) {
+      forIslands.set(source, true)
+      return true
+    }
+    for (const of of loads.values()) if ('scan' in of) seen.add(of)
+  }
+  forIslands.set(source, false)
+  return false
+}
 
 /** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
 function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
@@ -97,6 +167,8 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
   if (
     outside ||
     op === 'throw' ||
+    op === 'apply' ||
+    (op === 'matching' && !isWritten(Reflect.get(form, 'by'))) ||
     op === 'setCookie' ||
     op === 'setHeader' ||
     (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||
@@ -110,21 +182,6 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
     op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
   for (const part of parts) risksOf(part, out)
   return out
-}
-
-/**
- * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
- * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives. Whether JSON of another
- * server is what `(await answer.json()) as User` says, the program looks at.
- */
-const isSafe = ({ expression, typeAnnotation }: Node): boolean => {
-  const name = nameOf(asNode(typeAnnotation)?.typeName)
-  const of = asNode(expression)
-  if (name === 'const' || (name === 'Error' && of?.type === 'Identifier')) return true
-  const read = of && unwrapTs(of)
-  const call = read?.type === 'AwaitExpression' ? asNode(read.argument) : undefined
-  const callee = asNode(call?.callee)
-  return callee?.type === 'MemberExpression' && nameOf(callee.property) === 'json'
 }
 
 /** `import.meta.env.NAME`, whose value is part of the build, and `process.env.NAME`. */
@@ -153,6 +210,22 @@ function builtValue(e: Node, env: EnvOptions): Value | undefined {
     : { op: 'text', value: String(value) }
 }
 
+const STORES_FROM = 'fyrqo/store'
+
+/** A function that gives the value of `node`. */
+function firstValue(
+  ctx: EmitContext,
+  scope: Scope,
+  node: Node | undefined,
+  name: string,
+  at: number,
+): Fn {
+  const em = new Emitter(ctx, { async: false, ret: [{ kind: 'own' }], island: false })
+  const gives: Value = node ? em.value(node, scope) : { op: 'undefined' }
+  const does = { gives, ending: em.ending() }
+  return { name, params: [], body: { takes: [], does, calls: em.calls }, waits: false, at }
+}
+
 interface Constant {
   readonly value: Value
   readonly type: Type
@@ -164,7 +237,13 @@ interface Constant {
 export class Unit {
   readonly known = new Map<string, Known>()
   readonly values = new Map<string, Constant>()
+  /** The same for islands, where a function in one may draw something. */
+  readonly drawing = new Map<string, Constant>()
   readonly stays = new Map<string, PortableError>()
+  /** What it takes from packages, whose code no compiler sees, and why that is so. */
+  readonly packaged = new Map<string, PortableError>()
+  /** The functions that are looked at for the store that they give. */
+  private readonly asked = new Set<string>()
 
   constructor(
     readonly source: Source,
@@ -187,6 +266,8 @@ export class Unit {
       if (!endpoints.has(item)) {
         if (!source.scan.islands.has(item.name))
           this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
+        if (serving?.heads && givesHead(item.node))
+          this.attempt(item.name + HEAD, () => this.known.set(item.name + HEAD, this.head(item)))
         if (serving?.islands && drawsHtml(source))
           this.attempt(item.name + LIVE, () =>
             this.known.set(item.name + LIVE, this.walk(item, true)),
@@ -194,7 +275,38 @@ export class Unit {
       }
     for (const item of constants.values())
       if (!endpoints.has(item))
-        this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
+        this.attempt(item.name, () => {
+          const store = this.storeAt({ in: source, name: item.name })
+          if (store) this.store(store)
+          else {
+            const constant = this.constant(item)
+            this.values.set(item.name, constant)
+            if (serving?.islands && drawsHtml(source) && holdsFunction(constant.type))
+              this.drawing.set(item.name, this.constant(item, true))
+          }
+        })
+  }
+
+  private storeAt(found: Found): StoreIn | undefined {
+    return this.serving && storeIn(found.in, found.name, (name) => this.pathOf({ ...found, name }))
+  }
+
+  /** The functions that give what is in a store at first. */
+  private store({ parts, locals }: StoreIn): void {
+    for (const { name, at, node, computed } of parts)
+      this.attempt(name, () => {
+        if (node) this.check(node)
+        const gives = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
+        const ctx = this.context()
+        const scope = this.scope()
+        for (const [local, binding] of locals) scope.set(local, binding)
+        const fn = this.walkedIn(ctx, () =>
+          computed && node
+            ? functionOf(ctx, scope, node, name, false, undefined)
+            : firstValue(ctx, scope, node, name, at),
+        )
+        this.known.set(name, { fn, params: [], gives, uses: ctx.uses, ...risksOf(fn) })
+      })
   }
 
   /** The one name that `name` of this file has in the form. */
@@ -223,19 +335,47 @@ export class Unit {
     }
   }
 
+  /** Runs `walk`, and then looks at the functions in it that were found to run on the server. */
+  private walkedIn<T>(ctx: EmitContext, walk: () => T): T {
+    const made = this.walked(walk)
+    const { ran = [] } = ctx
+    for (const one of ran) {
+      const { value, node } = one
+      try {
+        if (value.error)
+          this.walked(() => {
+            throw value.error
+          })
+        this.check(node)
+        const changed = changedCopy(one, ran)
+        if (changed) this.refuse(LANGUAGE.functionChanges(changed), node.start)
+      } catch (error) {
+        if (!(error instanceof PortableError)) throw error
+        value.fn = undefined
+        value.error = error
+      }
+    }
+    return made
+  }
+
   /** Runs `walk`, whose rules are those of all targets, and says what they mean for this one. */
   private walked<T>(walk: () => T): T {
     try {
       return walk()
     } catch (error) {
+      if (error instanceof NotInRust && error.at !== undefined)
+        return this.refuse(DUORYN.unfinished(), error.at)
       if (!(error instanceof PortableError)) throw error
       const at = error.start
-      const name = /^[$\p{ID_Continue}]+/u.exec(this.source.text.slice(at))?.[0] ?? ''
-      const link = linkOf(this.source, name)
-      if (link && !isFound(link)) return this.refuse(link, at)
       const refusal = { rule: error.rule, text: error.reason }
       // The text of a rule of this target is about it already.
-      return this.refuse(DUORYN_RULES.includes(error.rule) ? refusal : shared(refusal), at)
+      if (DUORYN_RULES.includes(error.rule)) return this.refuse(refusal, at)
+      const name = /^[$\p{ID_Continue}]+/u.exec(this.source.text.slice(at))?.[0] ?? ''
+      const link = linkOf(this.source, name)
+      const taken = this.source.scan.imports.get(name)
+      const hasForm =
+        taken && (taken.source === STORES_FROM || isReactive(taken.source, taken.imported))
+      return this.refuse(link && !isFound(link) && !hasForm ? link : shared(refusal), at)
     }
   }
 
@@ -249,6 +389,9 @@ export class Unit {
       typed: true,
       built: env && ((e) => builtValue(e, env)),
       lang: this.serving?.lang,
+      ran: this.serving && [],
+      holds: (at) => this.types.holds(at),
+      holdsEach: (at) => this.types.holdsEach(at),
     }
   }
 
@@ -266,21 +409,34 @@ export class Unit {
         continue
       }
       const own = BUILTIN_FLOW.has(imported) || (this.serving && COMPONENT_CALLS.has(imported))
+      if (source === STORES_FROM && this.serving && imported === 'useStore') {
+        scope.set(name, { kind: 'builtin', name: imported })
+        continue
+      }
       if (source === 'fyrqo' && own) {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
       }
-      if (this.serving && source === 'fyrqo/server' && imported === 'json') {
+      if (this.serving && ANSWERS_FROM.get(source) === imported) {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
       }
+      if (this.serving?.speaks && SPEECH_FROM.has(source)) {
+        scope.set(name, { kind: 'builtin', name: `i18n.${imported}` })
+        continue
+      }
       const link = linkOf(this.source, name)
-      scope.set(
-        name,
-        link && isFound(link) ? this.binding(link, live) : { kind: 'npm', source: name },
-      )
+      scope.set(name, link && isFound(link) ? this.binding(link, live) : this.outside(name, link))
     }
     return scope
+  }
+
+  /** What a name is that no file of the app has: the JavaScript may know its value (`given.ts`). */
+  private outside(name: string, why: Refusal | undefined): Binding {
+    const at = this.source.scan.imports.get(name)?.at
+    if (!this.serving || !why || at === undefined) return { kind: 'npm', source: name }
+    this.packaged.set(name, this.error(why, at))
+    return { kind: 'value', at: { is: 'constant', path: this.path(name), kept: 'copied' } }
   }
 
   /** What a name of this file or another one is to the walk. */
@@ -295,48 +451,118 @@ export class Unit {
       return fn
         ? { kind: 'island', path: path + LIVE, name: island, file: found.in.file }
         : { kind: 'stays', name, shared: DUORYN.pagePart(`The island \`<${name}>\``) }
-    if (drawn) {
-      const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
-      return { kind: 'fn', path: path + LIVE, async: fn.node.async === true, params: params.length }
-    }
     if (fn) {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
-      return { kind: 'fn', path, async: fn.node.async === true, params: params.length }
+      const stored = this.storedBy(found, path, fn.node)
+      const own = { path: drawn ? path + LIVE : path, async: fn.node.async === true }
+      return { kind: 'fn', ...own, params: params.length, stored }
     }
+    const written = this.serving && patternOf(found.in, name)
+    if (written) return { kind: 'pattern', written }
+    const node = this.serving && constants.get(name)?.node
+    const format = node && writtenFormat(node, namesOf(found.in))
+    if (format) return { kind: 'format', format }
+    const store = constants.has(name) && this.definedAt(found)
+    if (store instanceof PortableError)
+      return { kind: 'stays', name, shared: { rule: store.rule, text: store.reason } }
+    if (store) return { kind: 'stored', of: store.of, defines: true }
+    const other = this.serving && this.otherName(found, live)
+    if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
   }
 
-  /** What no function and no constant can have, whatever it does. */
+  /** The function that `const isAddress = validAddress` has another name for. */
+  private otherName({ in: source, name }: Found, live: boolean): Binding | undefined {
+    const init = asNode(source.scan.constants.get(name)?.node)
+    const to = init && unwrapTs(init)
+    if (to?.type !== 'Identifier' || to.name === name) return undefined
+    const other = String(to.name)
+    const link = source.scan.imports.has(other)
+      ? linkOf(source, other)
+      : { in: source, name: other }
+    const is = link && isFound(link) ? this.binding(link, live) : undefined
+    return is?.kind === 'fn' ? is : undefined
+  }
+
+  /** The store of this file or another one, or why it has no form. */
+  private definedAt(found: Found): StoreIn | PortableError | undefined {
+    try {
+      return this.storeAt(found)
+    } catch (error) {
+      if (error instanceof PortableError) return error
+      throw error
+    }
+  }
+
+  /** The store that a function gives, as `const wallet = () => useStore(walletStore)` does, or an object with some. */
+  private storedBy(found: Found, path: string, fn: Node): Stored | undefined {
+    if (!this.serving || this.asked.has(path)) return undefined
+    this.asked.add(path)
+    try {
+      return givenBy(fn, (name) => {
+        const { scan } = found.in
+        const taken = scan.imports.get(name)
+        if (taken?.source === STORES_FROM && taken.imported === 'useStore')
+          return { kind: 'builtin', name: 'useStore' }
+        if (!taken) return this.binding({ in: found.in, name }, false)
+        const link = linkOf(found.in, name)
+        return link && isFound(link) ? this.binding(link, false) : undefined
+      })
+    } finally {
+      this.asked.delete(path)
+    }
+  }
+
+  /** What no function and no constant can have, whatever it does. Code for the browser alone may have it. */
   private check(node: Node): void {
-    each(node, (part) => {
-      const assertion = part.type === 'TSAsExpression' && !isSafe(part)
-      if (!assertion && !/^TS(NonNullExpression|TypeAssertion)$/.test(part.type)) return
+    const apart: Spanned[] = []
+    const { text } = this.source
+    walk(node, (part, parent) => {
+      if (isNode(parent) && browserOnly(part, parent)) {
+        apart.push(part)
+        return false
+      }
+      const isClaim =
+        part.type === 'TSNonNullExpression' ||
+        (part.type === 'TSAsExpression' && !isSafeClaim(part))
+      // A server has the JavaScript for what is not as the code says.
+      if ((!isClaim || this.serving) && part.type !== 'TSTypeAssertion') return undefined
       const inner = asNode(part.expression)
-      const text = this.source.text.slice(inner?.end ?? part.start, part.end).trim()
-      this.refuse(DUORYN.assertion(text), part.start)
+      const said = text.slice(inner?.end ?? part.start, part.end).trim()
+      return this.refuse(DUORYN.assertion(said), part.start)
     })
-    const quiet = /@ts-(ignore|expect-error)\b/.exec(this.source.text.slice(node.start, node.end))
-    if (quiet) this.refuse(DUORYN.silenced(quiet[0]), node.start + quiet.index)
-    const whole = this.source.text.indexOf('@ts-nocheck')
+    const counts = (at: number): boolean =>
+      at >= node.start && at < node.end && !apart.some((of) => at >= of.start && at < of.end)
+    for (const quiet of text.matchAll(/@ts-(?:ignore|expect-error)\b/g))
+      if (counts(quiet.index)) this.refuse(DUORYN.silenced(quiet[0]), quiet.index)
+    const whole = text.indexOf('@ts-nocheck')
     if (whole >= 0) this.refuse(DUORYN.silenced('@ts-nocheck'), whole)
-    const wrong = this.types.errors.find((e) => e.start >= node.start && e.start < node.end)
+    const wrong = this.types.errors.find((e) => counts(e.start))
     if (wrong) this.refuse(DUORYN.typeError(wrong.text), wrong.start)
   }
 
-  private walk({ name, at, node }: Item, live = false): Known {
+  /** A function that works out what a `head` gives. */
+  private head(item: Item): Known {
+    const scope = this.scope()
+    const known = this.walk({ ...item, node: this.headed(item.node, scope) }, false, scope)
+    const gives = headType(known.gives) ?? this.refuse(DUORYN.headList(), item.at)
+    return { ...known, gives }
+  }
+
+  private walk({ name, at, node }: Item, live = false, scope = this.scope(live)): Known {
     if (node.generator === true) this.refuse(DUORYN.generator(), node.start)
     const signature = this.types.signature(at)
-    if (node.typeParameters || signature?.generic) this.refuse(DUORYN.generic(), at)
     this.check(node)
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
-    const fn = this.walked(() =>
-      functionOf(ctx, this.scope(live), node, name, node.async === true, undefined, live),
+    const fn = this.walkedIn(ctx, () =>
+      functionOf(ctx, scope, node, name, node.async === true, undefined, live),
     )
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(fn, signature.params)
-    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn) }
+    const generic = signature.generic.length ? signature.generic : undefined
+    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn), generic }
   }
 
   private endpoint({ name, node }: Item): Known {
@@ -344,8 +570,11 @@ export class Unit {
     const of = functionIn(this.source.scan, node, refuse)
     this.check(of)
     const ctx = this.context()
-    const { fn, inputs } = this.walked(() => endpointOf(ctx, this.scope(), of, name, refuse))
+    const { fn, inputs } = this.walkedIn(ctx, () => endpointOf(ctx, this.scope(), of, name, refuse))
     const schemas = this.serving?.schemas?.(this.source.file, name)
+    const reads = bodyReads(fn.body)
+    const [first, again = schemas?.body === undefined ? undefined : first] = reads
+    if (again !== undefined) this.refuse(DUORYN.bodyAgain(), again)
     const params = inputs.map(({ part, at }) => {
       const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
       return inSchemaOrder(type, schemas?.[part])
@@ -357,10 +586,28 @@ export class Unit {
     this.check(node)
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const ctx = this.context()
-    const fn = this.walked(() => hookOf(ctx, this.scope(), node, name, list, refuse))
+    const fn = this.walkedIn(ctx, () => hookOf(ctx, this.scope(), node, name, list, refuse))
     const known = { fn, inputs: [], params: [], uses: ctx.uses, ...risksOf(fn) }
     // One before the route may always give an error in the place of what it passes on; one after it says so when it can fail.
     return isLast(list) ? { ...known, gives: LEAVING } : { ...known, gives: PASSED, throws: true }
+  }
+
+  /** `node`, a function that gives what a `head` does, with elements. `scope`: gets the functions of the app that help it. */
+  private headed(node: Node, scope: Scope): Node {
+    const named = (name: string): string | undefined => {
+      const { functions, imports } = this.source.scan
+      if (!imports.has(name) && !functions.has(name)) return undefined
+      const link = imports.has(name) ? linkOf(this.source, name) : { in: this.source, name }
+      if (!link || !isFound(link)) return undefined
+      const fn = link.in.scan.functions.get(link.name)
+      if (!fn || !givesHead(fn.node)) return undefined
+      const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
+      const is = { path: this.pathOf(link) + HEAD, async: fn.node.async === true }
+      scope.set(name + HEAD, { kind: 'fn', ...is, params: params.length })
+      return name + HEAD
+    }
+    scope.set(HEAD_TEXT, { kind: 'builtin', name: 'i18n.head' })
+    return withElements(node, named, (refusal, at) => this.refuse(refusal, at))
   }
 
   /** What this file adds to a page. */
@@ -373,23 +620,26 @@ export class Unit {
       this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
     for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
     const ctx = this.context()
+    const scope = this.scope(live)
+    const { head } = parts
+    const drawn = head && { ...head, node: this.headed(head.node, scope) }
     const island = own === undefined ? undefined : { name: own, file: this.source.file }
-    const fn = this.walked(() =>
-      partOf(ctx, this.scope(live), parts, { kind: file.kind, island }, refuse),
+    const fn = this.walkedIn(ctx, () =>
+      partOf(ctx, scope, { ...parts, head: drawn }, { kind: file.kind, island }, refuse),
     )
     const params = fn.params.map(() => MARKUP)
     const known = { fn, inputs: [], params, gives: PART, uses: ctx.uses, live }
     return { ...known, ...risksOf(fn), throws: true }
   }
 
-  private constant({ at, node }: Item): Constant {
+  private constant({ at, node }: Item, live = false): Constant {
     this.check(node)
     const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
     const ctx = this.context()
-    const value = this.walked(() =>
+    const value = this.walkedIn(ctx, () =>
       new Emitter(ctx, { async: false, ret: [{ kind: 'own' }], island: false }).value(
         node,
-        this.scope(),
+        this.scope(live),
       ),
     )
     return { value, type, uses: ctx.uses }

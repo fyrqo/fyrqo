@@ -4,8 +4,8 @@
 use http
 use web
 
-/// What some files are sent with.
-private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, dated: Bool, ranges: Bool }
+/// What some files are sent with. `mark`: the end of their tags, where files of several languages have one address.
+private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, mark: Text, dated: Bool, ranges: Bool }
 
 /// A file changed so many milliseconds ago may change again without another time on it.
 private const DUORYN_FILE_SETTLED = 3000
@@ -16,7 +16,7 @@ private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: T
 /// `root`: the folder of the files. `copies`: that of the compressed ones, which the process beside this one makes.
 record FileTable { sets: List<Sent>, files: Map<Text, Seen>, root: Text, copies: Text }
 
-private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, dated: false, ranges: false } }
+private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, mark: "", dated: false, ranges: false } }
 
 /// A date before 1970 has no form here, and such a file is never sent (`sentFile`).
 private fn seen(set: Int, place: Text, info: List<Int>, kept: Bytes) -> Seen {
@@ -58,7 +58,7 @@ fn fileTable(root: Text, path: Text, copies: Text, each: Int, most: Int, made: B
         let value = line.slice(at + 2)
         match line.slice(0, at) {
             "content-type" { one.kind = value }
-            "etag" { one.tag = true }
+            "etag" { one.tag = true one.mark = value }
             "last-modified" { one.dated = true }
             "accept-ranges" { one.ranges = true }
             else {
@@ -121,12 +121,13 @@ fn sentFile(table: FileTable, request: Request, path: Text, coding: Text) -> Opt
             let file = if info == before.info { before } else { seen(before.set, before.place, info, bytes(0)) }
             if info[2] != 0 || info[1] < 0 || (coding == "" && data.len != info[0]) { return None }
             if since != "" && since != file.date { return None }
-            let has = since != "" || (sent.tag && isKnown(known, file.tag))
+            let tag = if sent.mark == "" { file.tag } else { file.tag.slice(0, file.tag.len - 1) + "-" + sent.mark + "\"" }
+            let has = since != "" || (sent.tag && isKnown(known, tag))
             var body = data
             if coding != "" && !has { match copyOf(table, file, coding) { Some(copy) { body = copy } None { return None } } }
             for i in 0..sent.names.len { responseHeader(sent.names[i], sent.values[i]) }
             if sent.dated { responseHeader("last-modified", file.date) }
-            if sent.tag { responseHeader("etag", "W/" + file.tag) }
+            if sent.tag { responseHeader("etag", "W/" + tag) }
             if has { return Some(Response { status: 304, contentType: sent.kind, body: "" }) }
             if sent.ranges { responseHeader("accept-ranges", "bytes") }
             return Some(Response { status: 200, contentType: sent.kind, body: body })

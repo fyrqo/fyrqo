@@ -50,7 +50,11 @@ function gate({ url }: RequestContext) {
 const late = (ctx: HookRequestContext): { locals: { late: number } } | undefined =>
   ctx.url.searchParams.has('late') ? { locals: { late: ctx.locals.count + 1 } } : undefined
 
-export const before = [identify, sequence(mark, user), gate, late, (ctx: RequestContext) => ctx.setHeader('x-last', ctx.url.pathname)] as const
+/** An answer on one side of a condition only. */
+const early = ({ url }: RequestContext) =>
+  url.searchParams.has('early') ? (url.searchParams.get('early') === 'away' ? redirect('/plain', 303) : error(409, 'early')) : undefined
+
+export const before = [identify, sequence(mark, user), gate, early, late, (ctx: RequestContext) => ctx.setHeader('x-last', ctx.url.pathname)] as const
 
 /** The last word: it sees what the others have done. */
 const seen: After = ({ ctx, response }) => {
@@ -181,9 +185,16 @@ const ada = { ...id, 'x-user': 'ada' }
 
 /** Requests whose answers have to be the same from both servers. */
 export const HOOK_CASES: readonly (readonly [path: string, init: RequestInit])[] = [
-  ...['', '?late', '?mark=a', '?mark=caf%C3%A9', '?mark=%F0%9F%98%80', '?mark='].map(
-    (query) => [`/plain${query}`, { headers: id }] as const,
-  ),
+  ...[
+    '',
+    '?late',
+    '?early',
+    '?early=away',
+    '?mark=a',
+    '?mark=caf%C3%A9',
+    '?mark=%F0%9F%98%80',
+    '?mark=',
+  ].map((query) => [`/plain${query}`, { headers: id }] as const),
   ...['answer', 'text', 'return', 'throw', 'none', 'crash', 'away', 'other'].flatMap((stop) => [
     [`/plain?stop=${stop}&mark=1`, { headers: id }] as const,
     [`/page?stop=${stop}`, { headers: { ...id, accept: 'text/html' } }] as const,

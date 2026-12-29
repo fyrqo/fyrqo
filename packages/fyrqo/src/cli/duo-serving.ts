@@ -1,6 +1,10 @@
 /** What the options of an app's server ask of one in Duoryn: `compression()`, `profile()` and the rest of `server`. */
+
+import { LANGUAGES } from '#compiler/duoryn'
 import { COMPRESS_ENCODINGS, COMPRESS_MIN_BYTES, COMPRESSIBLE } from '#config/defaults'
 import { isRecord } from '#config/guards'
+import { besideSource } from '#i18n/resolve'
+import type { I18nOptions } from '#spec'
 import { fits, hasNoCheck } from './validator-duoryn.ts'
 
 /** What `compression()` says: the types that are worth it, as a pattern, and the bytes of the smallest answer. */
@@ -83,18 +87,28 @@ export function servingOf(options: object | undefined): {
 /** The condition that a type of an answer is worth compressing. */
 const isWorth = ({ types }: Packs, type: string): string => fits(types, type)
 
-/** What the program does with a file at the address `sent`. */
-export function filesCode(packs: Packs | undefined): string {
+/** What the program does with a file at the address `sent`. With `i18n` a page has one for each language. */
+export function filesCode(packs: Packs | undefined, i18n: I18nOptions | undefined): string {
   const worth = packs && isWorth(packs, 'typeOf(FILES, sent)')
   const left = packs
     ? `        let packs = ${worth} && mayPack()
-        let coding = if packs { codingOf(FILES, sent, ${packs.least}) } else { "" }
+        let coding = if packs { codingOf(FILES, ${i18n ? 'file' : 'sent'}, ${packs.least}) } else { "" }
 `
     : ''
   const varies = packs ? 'if packs { saysCoding(coding, response.status) } ' : ''
-  return `    if FILES.files.get(sent).isSome() {
+  const told = i18n ? 'for name in place.vary { responseHeader("vary", name) } ' : ''
+  // Where the address does not name the language, the page has its files beside each other (`/about?es` in the table).
+  const beside = i18n && besideSource(i18n) ? ' if place.lang > 0 { file += "?" + ' : undefined
+  const place = i18n
+    ? `    let isPage = typeOf(FILES, sent).startsWith("text/html")
+    let place = if isPage { spokenAt(webPath(sent)) } else { withoutSpeech() }
+    ${beside ? `var file = sent\n   ${beside}${LANGUAGES}.codes[place.lang] }` : 'let file = sent'}
+`
+    : ''
+  const file = i18n ? 'file' : 'sent'
+  return `${place}    if FILES.files.get(${file}).isSome()${i18n ? ' && isHere(place)' : ''} {
         if !hasTurn(false) { return full() }
-${left}        match sentFile(FILES, request, sent, ${packs ? 'coding' : '""'}) { Some(response) { ${varies}return response } None { } }
+${left}        match sentFile(FILES, request, ${file}, ${packs ? 'coding' : '""'}) { Some(response) { ${told}${varies}return response } None { } }
     }
 `
 }

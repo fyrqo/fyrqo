@@ -3,11 +3,12 @@
  * one text where it belongs, as a text of its own for each row or side of a condition would be made and copied.
  */
 
-import { KEPT_OUT } from '#config/raw-text'
+import { KEPT_OUT, optionText } from '#config/raw-text'
 import { booleanText, cssProperty, escapeHtml } from '#config/text'
 import { filled } from '../rust/markup.ts'
 import { type Field, held, type Piece, type Value } from '../targets/form.ts'
 import {
+  FLAG,
   JSON_TEXT,
   MARKUP,
   missing,
@@ -17,15 +18,18 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { type Code, unread } from './code.ts'
 import { rowsWritten } from './each.ts'
-import { jsonOfFields } from './json.ts'
+import { json, jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
-import { type Code, fieldName, type Printer, unread } from './print.ts'
+import type { Printer } from './print.ts'
+import { fieldName } from './record-types.ts'
 import { record } from './records.ts'
 import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { braces, returns, statements } from './steps.ts'
-import { asText, literal, type Of, truth } from './values.ts'
+import { chunkOf, headText, passed, saidLines } from './speech.ts'
+import { bodyWritten, braces, statements } from './steps.ts'
+import { asText, isMissing, literal, type Of, truth } from './values.ts'
 
 /** How a value is written that stands between two tags, or in a list there. */
 type Inside = Extract<Piece, { value: Value }>['is']
@@ -78,7 +82,7 @@ function written(p: Printer, piece: Piece, to: string): string[] {
       return some(p, code, (value) => add(to, held(asText(p, value))))
     }
     case 'attribute': {
-      const { name, value } = piece
+      const { name, value, own } = piece
       const listed = name === 'class' && value.op === 'list' && !value.items.some((i) => i.spread)
       return listed
         ? classList(
@@ -86,18 +90,127 @@ function written(p: Printer, piece: Piece, to: string): string[] {
             value.items.map((item) => item.value),
             to,
           )
-        : attribute(p, name, p.value(value), to)
+        : attribute(p, name, p.value(value), to, own)
     }
     case 'rust':
       return p.refuse(DUORYN.unfinished())
+    case 'select':
+      return selectHeld(p, piece.value, () => pieced(p, piece.inside, to))
+    case 'textarea':
+      return textHeld(p, piece, to, (html) => pieced(p, piece.inside, html))
+    case 'option':
+      return option(p, piece, to)
     default: {
       const lines = child(p, piece.value, piece.is, to)
       // The browser tells what may change from what stands beside it by these marks.
-      return piece.is === 'child' && p.around.live
+      return piece.is === 'child' && p.marks
         ? [...add(to, '"<!--[-->"'), ...lines, ...add(to, '"<!--]-->"')]
         : lines
     }
   }
+}
+
+/** What stands in a `<select>` with this `value`. */
+function selectHeld(p: Printer, value: Value, inside: () => string[]): string[] {
+  const code = p.value(value)
+  const all = (one: Code): string => {
+    if (one.type.is !== 'list') return `[${asText(p, one)}]`
+    if (one.type.of.is === 'never') return p.empty(TEXT)
+    const item = p.fresh('item')
+    return `${one.code}.map(${item} => ${asText(p, { code: item, type: one.type.of })})`
+  }
+  const outer = p.selection
+  const kept = p.fresh('selected')
+  const isMaybe = missing(code.type) !== undefined
+  const none = code.type.is === 'nothing'
+  const held = isMaybe
+    ? `Option<List<Text>> = ${none ? 'None' : p.match(code, (one) => `Some(${all(one)})`, 'None')}`
+    : `List<Text> = ${all(code)}`
+  p.selection = { code: kept, sure: !isMaybe }
+  const lines = p.scoped(inside)
+  p.selection = outer
+  return [...(none ? unread(code.code) : []), `let ${kept}: ${held}`, ...lines]
+}
+
+/** What stands in a `<textarea>` with this `value`. A browser takes the first new line away. */
+function textHeld(
+  p: Printer,
+  { value }: Extract<Piece, { is: 'select' | 'textarea' }>,
+  to: string,
+  inside: (to: string) => string[],
+): string[] {
+  const code = p.maybe(p.value(value))
+  const lined = (html: string): string[] => {
+    const text = p.fresh('text')
+    return [
+      `let ${text} = ${html}`,
+      `if ${text}.startsWith("\\n") { ${to} += "\\n" }`,
+      ...add(to, text),
+    ]
+  }
+  const write = (one: Code): string[] => lined(escaped(p, asText(p, one), one.type))
+  const or = (): string[] => {
+    const html = p.fresh('html')
+    return lined(p.block([`var ${html} = ""`, ...p.scoped(() => inside(html))], html))
+  }
+  if (code.type.is === 'nothing') return [...unread(code.code), ...or()]
+  if (!missing(code.type)) return write(code)
+  const some = p.fresh('some')
+  const lines = p.scoped(() => write({ ...code, code: some, type: present(code.type) }))
+  return [`match ${code.code} { Some(${some}) ${braces(lines)} None ${braces(p.scoped(or))} }`]
+}
+
+/** An `<option>`, which is selected when the `<select>` says so. */
+function option(
+  p: Printer,
+  { start, value, inside }: Extract<Piece, { is: 'option' }>,
+  to: string,
+): string[] {
+  const { selection } = p
+  // A function that is a value is one of its own, and does not know where it is called.
+  if (!selection) return p.refuse(DUORYN.pagePart('An `<option>` in a function that is given away'))
+  const lines: string[] = []
+  let own: Code | undefined
+  for (const piece of start.slice(0, -1)) {
+    if (piece.is !== 'attribute' || (piece.name !== 'value' && piece.name !== 'selected')) {
+      lines.push(...written(p, piece, to))
+    } else if (piece.name === 'value') {
+      const code = p.value(piece.value)
+      own = { ...code, code: p.fresh('value'), whole: undefined }
+      lines.push(`let ${own.code} = ${code.code}`, ...attribute(p, 'value', own, to))
+    } else if (!selection.sure)
+      lines.push(`if ${selection.code}.isNone() ${braces(p.scoped(() => written(p, piece, to)))}`)
+  }
+  // The end of its tag, with the last of what is written there.
+  const last = start.at(-1)
+  const html = last?.is === 'html' ? last.html.slice(0, -1) : ''
+  lines.push(...add(to, literal(p, html)))
+  const of = own ?? (value && p.value(value))
+  const [only, more] = inside
+  const isWritten = !more && (!only || only.is === 'html')
+  const text = p.fresh('text')
+  if (!isWritten)
+    lines.push(
+      `let ${text} = ${p.block([`var ${text}_html = ""`, ...p.scoped(() => pieced(p, inside, `${text}_html`))], `${text}_html`)}`,
+    )
+  const shown = only?.is === 'html' ? only.html : ''
+  const label = isWritten ? literal(p, optionText(shown)) : p.js('js_option', text)
+  const said =
+    !of || of.type.is === 'nothing'
+      ? label
+      : missing(of.type)
+        ? p.match(of, (one) => asText(p, one), label)
+        : asText(p, of)
+  const test = selection.sure
+    ? `${selection.code}.contains(${said})`
+    : `${selection.code}.getOr(${p.empty(TEXT)}).contains(${said})`
+  return [
+    ...lines,
+    `if ${test} { ${to} += " selected" }`,
+    ...(isWritten
+      ? add(to, literal(p, `>${shown}</option>`))
+      : [`${to} += ">" + ${text} + "</option>"`]),
+  ]
 }
 
 const add = (to: string, code: string): string[] => (code === '""' ? [] : [`${to} += ${code}`])
@@ -113,14 +226,21 @@ function some(p: Printer, code: Code, write: (value: Code) => string[]): string[
   if (!missing(type)) return write(code)
   const name = p.fresh('some')
   const lines = write({ ...code, code: name, type: present(type) })
-  return [`match ${code.code} { Some(${name}) ${braces(lines)} None { } }`]
+  return [`match ${p.maybe(code).code} { Some(${name}) ${braces(lines)} None { } }`]
 }
 
 /** Statements that add a child to the page, without making it first where it is written in the code. */
-function child(p: Printer, value: Value, is: Inside, to: string): string[] {
+export function child(p: Printer, value: Value, is: Inside, to: string): string[] {
   if ('at' in value) p.here = value.at
   const part = (of: Value): string[] => p.scoped(() => child(p, of, is, to))
+  const side = (of: Value): string[] =>
+    p.side(
+      () => part(of),
+      (lines) => lines,
+    )
   switch (value.op) {
+    case 'lost':
+      return p.lost(value.error)
     case 'undefined':
     case 'null':
     case 'boolean':
@@ -131,13 +251,17 @@ function child(p: Printer, value: Value, is: Inside, to: string): string[] {
       return pieced(p, filled(value), to)
     case 'markup':
       return pieced(p, value.pieces, to)
+    case 'spoken':
+      if (value.way === 'html') return saidLines(p, value, to)
+      break
     case 'choice': {
+      if (isMissing(p, value.test)) return part(value.otherwise)
       const test = p.test(value.test)
       if (value.test.op === 'isError') return part(value.then)
-      return either(test, part(value.then), part(value.otherwise))
+      return either(test, side(value.then), side(value.otherwise))
     }
     case 'logical':
-      return logical(p, value, part, to)
+      return logical(p, value, side, to)
     case 'list':
       if (value.items.some(({ spread }) => spread)) break
       return value.items.flatMap((item) => part(item.value))
@@ -150,13 +274,11 @@ function child(p: Printer, value: Value, is: Inside, to: string): string[] {
       return rowsWritten(p, value.rows, (gives) => child(p, gives, is, to), none)
     }
     case 'shown':
-      return shown(p, value, part)
+      return shown(p, value, side)
     case 'body': {
-      // The statements of a component, whose last one gives what it shows.
-      const last = value.steps.at(-1)
-      const before = value.steps.slice(0, -1)
-      if (last?.op !== 'return' || before.some((step) => returns(step, value.label))) break
-      return p.scoped(() => [...statements(p, before), ...child(p, last.value, is, to)])
+      const written = bodyWritten(p, value, part)
+      if (!written) break
+      return written
     }
     default:
   }
@@ -182,8 +304,12 @@ function logical(
     if (first.type.is === 'nothing') return [...unread(first.code), ...part(right)]
     const name = p.fresh('some')
     const there = added(p, { ...first, code: name, type: present(first.type) }, to)
-    return [`match ${first.code} { Some(${name}) ${braces(there)} None ${braces(part(right))} }`]
+    return [
+      `match ${p.maybe(first).code} { Some(${name}) ${braces(there)} None ${braces(part(right))} }`,
+    ]
   }
+  if (first.type.is === 'nothing')
+    return [...unread(first.code), ...(operator === '||' ? part(right) : [])]
   const kept = p.fresh('left')
   const code: Code = { ...first, code: kept, whole: undefined }
   const test = truth(p, code)
@@ -201,11 +327,12 @@ function shown(
   part: (value: Value) => string[],
 ): string[] {
   const code = p.value(when)
+  if (code.type.is === 'nothing') return [...unread(code.code), ...part(otherwise)]
   const kept = p.fresh('when')
   const test = truth(p, { ...code, code: kept, whole: undefined })
   const none = part(otherwise)
   const yes = p.scoped(() => {
-    const sure = missing(code.type) && code.type.is !== 'nothing' ? p.js('js_sure', kept) : kept
+    const sure = p.sure({ code: kept, type: code.type })
     p.hold(name, { ...code, code: sure, whole: undefined, type: present(code.type) })
     return [...statements(p, takes), ...part(then)]
   })
@@ -221,6 +348,8 @@ function added(p: Printer, code: Code, to: string): string[] {
     case 'text':
     case 'number':
       return add(to, escaped(p, asText(p, code), type))
+    case 'mixed':
+      return add(to, escaped(p, p.js('js_mixed_drawn', code.code), TEXT))
     case 'flag':
     case 'nothing':
     case 'never':
@@ -244,7 +373,8 @@ function added(p: Printer, code: Code, to: string): string[] {
 export function asMarkup(p: Printer, code: Code): string {
   const { type } = code
   if (type.is === 'markup') return code.code
-  if (type.is === 'text' || type.is === 'number') return escaped(p, asText(p, code), type)
+  if (type.is === 'text' || type.is === 'number' || type.is === 'big')
+    return escaped(p, asText(p, code), type)
   const to = p.fresh('html')
   return p.block([`var ${to} = ""`, ...added(p, code, to)], to)
 }
@@ -261,7 +391,8 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
     const code = p.scoped((): Code => {
       const before = statements(p, takes)
       const value = p.value(given, gives)
-      return { ...originOf(value), code: p.block(before, p.fit(value, gives)), type: gives }
+      const code = p.fitted(value, gives)
+      return { ...originOf(value, code), code: p.block(before, code.code), type: gives }
     })
     lines.push(`let ${name} = ${code.code}`)
     p.hold(data, { ...code, code: name })
@@ -269,17 +400,23 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
   const fields = ['title: None<Text>()', 'description: None<Text>()', 'meta: ""', 'links: ""']
   if (head) {
     const name = p.fresh('head')
+    const { marks } = p
     p.scoped(() => {
+      // Nothing in the head is brought to life.
+      p.marks = false
       lines.push(...statements(p, head.takes))
       const code = p.value(head.gives)
       if (code.type.is !== 'record') return p.refuse(DUORYN.asText(typeText(code.type)))
       lines.push(`let ${name} = ${code.code}`)
       for (const [i, key] of ['title', 'description', 'meta', 'links'].entries()) {
         const type = code.type.fields.get(key)
-        if (type)
-          fields[i] = `${key}: ${headField(p, { code: `${name}.${fieldName(key)}`, type }, i < 2)}`
+        if (type) {
+          const said = { code: `${name}.${fieldName(key)}`, type }
+          fields[i] = `${key}: ${headField(p, i < 2 ? headText(p, said) : said, i < 2)}`
+        }
       }
     })
+    p.marks = marks
   }
   const to = p.fresh('html')
   const [open, close] = island ? pageIsland(p, island, loader && p.held(data), at) : ['""', []]
@@ -312,10 +449,19 @@ function pageIsland(
   ])
   const open = literal(p, opening(url, name))
   return [
-    `${open} + ${p.js('js_html', props)} + ${literal(p, '" data-s="load" data-u="1">')}`,
+    [
+      open,
+      p.js('js_html', props),
+      ...closing(p, url),
+      literal(p, ' data-s="load" data-u="1">'),
+    ].join(' + '),
     ['"</fyrqo-island>"'],
   ]
 }
+
+/** The end of an island's values, and where its texts are. */
+const closing = (p: Printer, url: string): string[] =>
+  ['"\\""', chunkOf(p, url)].filter((code) => code !== '""')
 
 const opening = (url: string, name: string): string =>
   `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
@@ -353,7 +499,7 @@ function isMixed({ parts }: Of<'record'>, type: Type | undefined): boolean {
 
 /** The call of a component with its properties. */
 export function component(p: Printer, { to, props, at }: Of<'component'>): Code {
-  const { name, params, gives, throws } = p.around.called(to, at)
+  const { name, params, gives, throws, speaks } = p.around.called(to, at)
   const [type, more] = params
   if (more) p.refuse(DUORYN.unfinished(), at)
   const own = (): Code =>
@@ -363,7 +509,7 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   const given = type ? p.fit(own(), type, true) : ''
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${given})`
+  const code = `${name}(${passed(speaks, given ? [given] : [])})`
   return { code: throws ? p.risky(code) : code, type: gives }
 }
 
@@ -400,10 +546,11 @@ export function island(p: Printer, value: Of<'island'>): Code {
         type?.fields.get(field.name),
       )
       const kept = p.fresh('prop')
-      before.push(`let ${kept} = ${code.code}`)
+      before.push(p.bound(kept, code))
       const own = { ...code, code: kept, whole: undefined }
       p.hold(kept, own)
-      if (!isChildren) shown.push([field.name, own])
+      // JSON has nothing for a function, and the browser makes its own.
+      if (!isChildren && present(own.type).is !== 'function') shown.push([field.name, own])
       return { name: field.name, value: held(kept) }
     })
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
@@ -413,8 +560,8 @@ export function island(p: Printer, value: Of<'island'>): Code {
     if (children) before.push(`let ${kids} = islandChildren(${html})`)
     const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
-    const close = `"${strategy === 'visible' ? '' : ` data-s="${strategy}"`}`
-    const parts = [literal(p, opening(url, name)), p.js('js_html', data)]
+    const close = strategy === 'visible' ? '' : ` data-s="${strategy}"`
+    const parts = [literal(p, opening(url, name)), p.js('js_html', data), ...closing(p, url)]
     if (children) parts.push(literal(p, close), `${kids}.tag`, '">"', html)
     else parts.push(literal(p, `${close}>`), html)
     return {
@@ -474,14 +621,26 @@ function classList(p: Printer, items: readonly Value[], to: string): string[] {
   return items.length ? [open, `${to} += ${p.js('js_html', all)}`, close] : [open, close]
 }
 
-function attribute(p: Printer, written: string, code: Code, to: string): string[] {
+function attribute(p: Printer, written: string, code: Code, to: string, own = false): string[] {
   const { type } = code
   const name = literal(p, ` ${written}`).slice(0, -1)
   const quoted = (text: string): string[] => [`${to} += ${name}=\\"" + ${text} + "\\""`]
   switch (type.is) {
     case 'text':
     case 'number':
+    case 'big':
       return quoted(escaped(p, asText(p, code), type))
+    case 'mixed': {
+      if (!type.kinds.includes('flag')) return quoted(escaped(p, asText(p, code), TEXT))
+      const [flag, all] = [p.fresh('flag'), p.fresh('all')]
+      const shown = attribute(p, written, { code: flag, type: FLAG }, to)
+      const kinds = type.kinds.filter((kind) => kind !== 'flag')
+      const others = attribute(p, written, { code: all, type: { is: 'mixed', kinds } }, to)
+      return [
+        `let ${all} = ${code.code}`,
+        `match ${all} { MixedFlag(${flag}) ${braces(shown)} else ${braces(others)} }`,
+      ]
+    }
     case 'flag':
       return booleanText(written)
         ? quoted(asText(p, code))
@@ -489,16 +648,31 @@ function attribute(p: Printer, written: string, code: Code, to: string): string[
     case 'nothing':
       return unread(code.code)
     case 'maybe':
-      return some(p, code, (value) => attribute(p, written, value, to))
+      return some(p, code, (value) => attribute(p, written, value, to, own))
     case 'list':
     case 'record': {
       const parts = written === 'class' ? classes(p, code) : styles(p, written, code)
-      return parts ?? p.refuse(DUORYN.asText(typeText(type)))
+      return parts ?? data()
     }
+    case 'table':
+    case 'date':
+    case 'keyed':
+      return data()
+    case 'function':
+      return unread(code.code)
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     default:
       return p.refuse(DUORYN.asText(typeText(type)))
+  }
+
+  /**
+   * Data for a custom element: in an island the browser sets the property, and elsewhere the element reads it from JSON.
+   * Any other element has nothing of it.
+   */
+  function data(): string[] {
+    if (!own || p.around.live || !/^(list|record|table)$/.test(type.is)) return unread(code.code)
+    return quoted(p.js('js_html', json(p, code).code))
   }
 
   /** Names or rules, each a text or empty, between quotes. */
@@ -513,15 +687,21 @@ function attribute(p: Printer, written: string, code: Code, to: string): string[
   }
 
   function classes(p: Printer, { code: from, type: of }: Code): string[] | undefined {
+    const named = (one: Code): string => `if ${truth(p, one)} { ${asText(p, one)} } else { "" }`
     if (of.is === 'list') {
       if (of.of.is === 'never') return quoted('""')
       const item = p.fresh('item')
       const one = { code: item, type: of.of }
-      const text = `if ${truth(p, one)} { ${asText(p, one)} } else { "" }`
-      return joined([], `${from}.map(${item} => ${text})`, ' ')
+      return joined([], `${from}.map(${item} => ${named(one)})`, ' ')
     }
     if (of.is !== 'record') return undefined
     const all = p.fresh('all')
+    if (of.tuple) {
+      const each = [...of.fields].map(([key, type]) =>
+        named({ code: `${all}.${fieldName(key)}`, type }),
+      )
+      return joined([`let ${all} = ${from}`], `[${each.join(', ')}]`, ' ')
+    }
     const names = [...of.fields].map(([key, type]) => {
       const test = truth(p, { code: `${all}.${fieldName(key)}`, type })
       return `if ${test} { ${literal(p, key)} } else { "" }`

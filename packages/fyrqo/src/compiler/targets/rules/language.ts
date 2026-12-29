@@ -8,6 +8,7 @@ import {
   type Refusal,
   type Rule,
   refused,
+  refusedElsewhere,
 } from '../rule.ts'
 
 export const NPM =
@@ -34,17 +35,6 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
       ],
       ['Map', 'use an object, `o[key]`', 'const m = [new Map()]'],
       ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign({}, o)'],
-      [
-        'Object.freeze',
-        'leave it out, as portable code never changes an object (`as const` tells the type checker)',
-        'const a = Object.freeze(o)',
-      ],
-      [
-        'Object.fromEntries',
-        'write `pairs.reduce((o, [key, value]) => ({ ...o, [key]: value }), {})`',
-        'const a = Object.fromEntries(pairs)',
-      ],
-      ['Object.hasOwn', HAS_KEY, "const a = Object.hasOwn(o, 'a')"],
       ['Set', 'use a list, `xs.includes(x)`', 'const s = [new Set(xs)]'],
       [
         'URL',
@@ -148,6 +138,16 @@ export const LANGUAGE = {
     'const table = { double: (x) => x * 2 }',
     () => `A function value here is not portable. ${CLOSURE}`,
   ),
+  functionEarly: refusedElsewhere(
+    'functions in another one that call each other in a circle, or that are used before what they read is there',
+    (name: string) =>
+      `\`${name}\` calls itself through another function, or is used before what it reads is there. Put it at the top of the file, and give it what it reads.`,
+  ),
+  functionChanges: refusedElsewhere(
+    'a function as a value that reads a variable which changes later',
+    (name: string) =>
+      `\`${name}\` changes after this function is made, which has the value from before. Give it a copy: \`const now = ${name}\`.`,
+  ),
   functionName: refused(
     'the `retry` of an `<ErrorBoundary>` as a value',
     inPage('<ErrorBoundary fallback={(e, retry) => <p>{retry}</p>}><p>a</p></ErrorBoundary>'),
@@ -221,9 +221,8 @@ export const LANGUAGE = {
     (name: string) =>
       `\`typeof ${name}\` is not portable: servers that run JavaScript have \`${name}\`, and the Rust server does not. To find a browser, ask for \`typeof window\`.`,
   ),
-  operator: refused(
-    'the bitwise operators and `void`',
-    'const a = n | 1',
+  operator: internal(
+    'an operator that it does not know',
     (operator: string) => `The \`${operator}\` operator is not portable.`,
   ),
   statement: refused(
@@ -335,11 +334,6 @@ export const LANGUAGE = {
     'destructuring into variables that exist',
     'let a = 0; [a] = xs',
     () => 'This assignment is not portable.',
-  ),
-  assignOperator: refused(
-    'the bitwise assignments',
-    'let a = 1; a |= 2',
-    (operator: string) => `\`${operator}\` is not portable.`,
   ),
   moduleUpdate: refused(
     'an assignment to module state that reads it again',

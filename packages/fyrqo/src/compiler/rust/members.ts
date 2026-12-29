@@ -329,6 +329,11 @@ function contextField(e: Node, scope: Scope): Node | undefined {
  */
 export function withContextFields(node: Node, scope: Scope): Node {
   const e = unwrapTs(node)
+  if (e !== node) {
+    // What `as` and `!` around it say has to stay.
+    const next = withContextFields(node.expression, scope)
+    return next === node.expression ? node : { ...node, expression: next }
+  }
   const key = NEXT[e.type]
   if (key === undefined) return node
   const inner = unwrapTs(e[key])

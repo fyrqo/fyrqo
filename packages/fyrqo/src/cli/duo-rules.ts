@@ -22,6 +22,8 @@ export interface AnswerRules {
   readonly cors?: CorsOptions | undefined
   /** `Cache-Control`, where the code of the route gives none. */
   readonly cache?: string | undefined
+  /** It has a time to answer in. That can only be over while a route waits, so the JavaScript answers one that does. */
+  readonly timed?: boolean | undefined
   /** Bytes of a body. The JavaScript refuses a longer one. */
   readonly bodyLimit?: number | undefined
   /** The request needs a credential of one of them. The JavaScript refuses one that has none. */
@@ -38,7 +40,7 @@ const OWN_HEADERS = [
 ]
 
 /** Rules that need what the JavaScript has: its counts, its cache, its clock, the hooks of plugins. */
-const ELSEWHERE = ['rateLimit', 'revalidate', 'timeout', 'prerender', 'plugins'] as const
+const ELSEWHERE = ['rateLimit', 'revalidate', 'prerender', 'plugins'] as const
 
 const code = (name: string): string => `\`${name}\``
 
@@ -70,6 +72,7 @@ function headersBy(
   const answers = [...all.keys()].find(
     (name) =>
       OWN_HEADERS.includes(name) ||
+      name.startsWith('ratelimit') ||
       ((cors || packs) && name === 'vary') ||
       (packs && name === 'content-encoding') ||
       (cors && name.startsWith('access-control-')),
@@ -115,6 +118,8 @@ export function rulesOfRoute(
   { headers = [], rules = [], cors, rateLimit = {}, api }: AppOptions,
   /** Answers are compressed, which their headers say. */
   packs = false,
+  /** The program counts the route's rate limits. */
+  counts = false,
 ): Map<string, AnswerRules> | string {
   const { pattern, endpoint } = route
   const named = covering(
@@ -122,8 +127,7 @@ export function rulesOfRoute(
     pattern,
   )
   const byPath = covering(rules, pattern)
-  // The counts are shared with the JavaScript, which has them.
-  if (Object.keys(rateLimit).some((path) => routeKept({ include: [path] }, pattern)))
+  if (!counts && Object.keys(rateLimit).some((path) => routeKept({ include: [path] }, pattern)))
     return `a rule for ${code('rateLimit')}`
   if (typeof named === 'string') return partly(named)
   if (typeof byPath === 'string') return partly(byPath)
@@ -137,11 +141,13 @@ export function rulesOfRoute(
   const out = new Map<string, AnswerRules>()
   for (const target of targets) {
     const all = buildRules(route, target, everywhere)
-    const other = ELSEWHERE.find((key) => all[key] !== undefined && all[key] !== false)
+    const other = ELSEWHERE.find(
+      (key) => all[key] !== undefined && all[key] !== false && !(counts && key === 'rateLimit'),
+    )
     if (other) return `a rule for ${code(other)}`
     const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set
-    const { cache, bodyLimit } = all
+    const { cache, bodyLimit, timeout } = all
     const made: unknown = target === 'page' ? undefined : Reflect.get(endpoint ?? {}, target)
     const said = saidOf(made, api)
     const removed = new Set(set.flatMap(([name, value]) => (value === null ? [name] : [])))
@@ -154,6 +160,7 @@ export function rulesOfRoute(
       cors: all.cors || undefined,
       cache,
       bodyLimit,
+      ...(timeout === undefined ? {} : { timed: true }),
     })
   }
   return out

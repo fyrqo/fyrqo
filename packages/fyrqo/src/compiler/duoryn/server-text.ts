@@ -4,8 +4,10 @@ import type { EnvOptions } from '../env.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Type } from '../targets/types.ts'
 import type { DuoFunction, InputPart } from './endpoint.ts'
+import type { GivenConstant } from './given.ts'
 import type { HookList } from './hooks.ts'
 import type { PageFile } from './page-part.ts'
+import type { Speech } from './speech.ts'
 import type { SchemasOf } from './unit.ts'
 
 /** A function of a `.duo` file that endpoints may call. */
@@ -33,11 +35,15 @@ export interface Asks {
   readonly compared?: ReadonlySet<string> | undefined
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
+  /** The app's JavaScript runs beside the program, and may tell it what constants are (`given.ts`). */
+  readonly gives?: boolean | undefined
   readonly schemas?: SchemasOf | undefined
   /** How `import.meta.env` is read, whose values are part of the build. */
   readonly env?: EnvOptions | undefined
   /** `ctx.locale` of every request, in an app with one language. */
   readonly lang?: string | undefined
+  /** The languages of the app and all that it says in them. */
+  readonly speech?: Speech | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */
@@ -91,8 +97,12 @@ export interface ServerText {
   /** The standard modules that it uses. */
   readonly modules: readonly string[]
   readonly endpoints: readonly Endpoint[]
+  /** What the JavaScript has to say: each by its place in the list. */
+  readonly given: readonly GivenConstant[]
   /** The functions of the app's hooks. */
   readonly hooks: ServerHooks
+  /** The places where the program leaves a request to the JavaScript, and why. */
+  readonly losses: readonly PortableError[]
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
   /** Why a hook on the way to a route has no form, and with it the route, by the route's file. */
@@ -136,6 +146,8 @@ export const NO_SERVER: ServerText = {
   code: '',
   modules: [],
   endpoints: [],
+  given: [],
   hooks: NO_HOOKS,
+  losses: [],
   stays: [],
 }

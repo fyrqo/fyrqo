@@ -585,6 +585,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `dev` | `object` | — | `fyrqo dev`. |
 | `dev.hosts` | `string[]` | — | Host names that the dev server answers for, such as `['app.test']` behind a proxy, or `['.example.com']` for a name and its subdomains. Always allowed: `localhost`, `*.localhost`, IP addresses, the name of this machine (also as `<name>.local`), the `hosts` of a service, the domains of `i18n` and its `site`. |
 | `dev.servicePorts` | `boolean` | `false` | With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
+| `dev.targets` | `"duoryn" \| "rust"[]` | `["duoryn","rust"]` | The compiled targets that the app is checked for after each build, whatever it runs on. The terminal says what would stay JavaScript there. `[]` checks none. |
 | `forms` | `object of object` | — | The forms the app is built in, by name: `{ web: {}, desktop: { adapter: tauri() } }`. Each takes the options of a named app over the app's own, and is one: `fyrqo build` writes `dist/<form>/` for each. In a project with `services`, write it in the app that has these forms. |
 
 <!-- options:end -->
@@ -870,6 +871,7 @@ These can't be changed, and this is why.
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `DEV_TARGETS_DELAY` | `500` | Joins the edits of one moment into one check, which runs beside the app. |
 | `API_WRAPPER_PREFIX` | `"__fyrqo_api_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `NOT_PUBLIC` | `["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","…` | The special-purpose ranges of the IANA registries, which `fetchPublic` refuses. |
 | `NAT64_PREFIX` | `"64:ff9b::/96"` | Where RFC 6052 puts the IPv4 internet for a network without IPv4. |
@@ -937,6 +939,7 @@ These can't be changed, and this is why.
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_BEGUN` | `"begun"` | a file that the server and its program know, and nobody else sees |
+| `DUORYN_GIVEN` | `"given"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_COPIES` | `"copies"` | a folder that the server and its program know, and nobody else sees |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
@@ -963,6 +966,11 @@ These can't be changed, and this is why.
 | `DUORYN_GATE` | `"FYRQO_FRONT_GATE"` | As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it. |
 | `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
 | `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
+| `DUORYN_LIMITS` | `6290432` | As `DUORYN_SHARED`: where the counts of rate limits begin. |
+| `DUORYN_LIMIT_PLACES` | `1048576` | The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first. |
+| `DUORYN_LIMIT_WAYS` | `8` | How many places a count may take. It decides how evenly they fill up. |
+| `DUORYN_LIMIT_MOST` | `4194304` | How far a count goes: past any limit that an app would set. |
+| `COUNTED_HEADER` | `"x-fyrqo-counted"` | As `PEER_HEADER`. |
 | `DUORYN_SHARES` | `512` | As `DUORYN_SHARED`: the fewest that Duoryn shares. |
 | `DUORYN_QUICK` | `1000` | Far more than a short answer takes, and so little that thousands of them fit into a second of each processor. |
 | `DUORYN_NAP` | `250` | How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter. |

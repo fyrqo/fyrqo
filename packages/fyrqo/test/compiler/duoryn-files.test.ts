@@ -30,7 +30,7 @@ const why = ({ stays }: DuorynModule): Record<string, string> =>
 const RATES = `const base = 2
 export const rate = base * 1.5
 export function half(n: number): number { if (n < 0) throw new Error('below'); return n / 2 }
-export const odd = (n: number) => n ** 2 === 1
+export const odd = (n: number) => parseInt(String(n), 2) === 1
 export let hits = 0
 `
 
@@ -66,6 +66,7 @@ export const loop = (n: number): number => turn(n) + 1`,
   expect(module.code?.match(/^(private )?(fn|const|record) \w+/gm)).toEqual([
     'record R_Line',
     'private fn js_trim',
+    'private fn js_trimmed',
     'fn f_cost',
     'private const c_rate',
     'private const c_half',
@@ -106,15 +107,14 @@ export const ok = () => rate`,
     'tsconfig.json':
       '{"compilerOptions":{"module":"preserve","allowJs":true,"allowImportingTsExtensions":true,"noEmit":true}}',
   })
-  expect([...module.functions.keys()]).toEqual(['ok'])
+  expect([...module.functions.keys()]).toEqual(['d', 'ok'])
   expect(why(module)).toMatchObject({
-    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
-    b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
+    b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), `parseInt() with a base other than 10` has no Duoryn form yet.',
     c: '11: A program in Duoryn has no variables outside of its functions.',
-    d: '12: `./data.json` is no TypeScript file: write what you use of it as a constant.',
     e: '13: Import the names that you use of `./rates.ts`.',
     f: '14: This comes from `node:path`, which is no TypeScript file of the app: the compiler has no code of it.',
-    g: '15: `./plain.js` is no TypeScript file: write what you use of it as a constant.',
+    g: '15: `./plain.js` is neither TypeScript nor JSON: write what you use of it as a constant.',
   })
   expect(why(module).h).toStartWith('16: ')
   expect(why(module).i).toStartWith('17: ')
@@ -145,6 +145,11 @@ test('a constant that code of the app may change stays JavaScript', async () => 
     "import type { Plan } from './app.ts'\nexport const f = (p: Plan) => Object.assign(p, { price: 2 })",
     "import type { Plan } from './app.ts'\nexport const f = (p: Plan[]) => Array.prototype.sort.call(p)",
     "import type { Plan } from './app.ts'\nexport function f(p: Plan) { let own: Plan = { id: '', price: 1, tags: [] }; own = p; own.price = 2 }",
+    // TypeScript lets each of these have a `Plan`, or its tags.
+    'export const f = (p: { price: number | string }) => { p.price = "none" }',
+    'export const f = (p: { price: number; tags: string[] | null; note?: string }) => { p.price = 2 }',
+    'export const f = (p: Record<string, string | number | string[]>) => { p.price = 2 }',
+    'export const f = (tags: (string | number)[]) => { tags.push(1) }',
   ]
   for (const code of changes)
     expect((await reason(code)) ?? `not seen: ${code}`).toStartWith(
@@ -152,6 +157,43 @@ test('a constant that code of the app may change stays JavaScript', async () => 
     )
   expect(await reason('export function f(p) { p.price = 1 }', 'src/old.js')).toContain(
     'src/old.js, line 1',
+  )
+}, 20_000)
+
+test('a list that is `readonly` is none that other code changes', async () => {
+  const fixed =
+    "export const PAGES = [['/a', 'A'], ['/b', 'B']] as const\nexport const f = () => PAGES.length"
+  const mutable = fixed.replace(' as const', '')
+  const change =
+    'export const f = (rows: string[][], row: string[]) => { rows.push(row); row.sort() }\nexport function mix<T>(all: T[]) { all[0] = all[1]! }'
+  const stays = async (code: string) => [
+    ...(
+      await moduleIn({ 'src/app.ts': code, 'src/other.ts': change }, ['src/other.ts'])
+    ).stays.keys(),
+  ]
+  expect(await stays(fixed)).toEqual([])
+  expect(await stays(mutable)).toEqual(['PAGES', 'f'])
+}, 20_000)
+
+test('a constant that is a table or a tuple is told apart from other objects', async () => {
+  const app = `export const TERMS: Record<string, string[]> = { a: ['b'] }
+export const PAIR: [string, number] = ['a', 1]
+export const f = (id: string) => (TERMS[id]?.length ?? 0) + PAIR.length`
+  const stays = async (code: string) => [
+    ...(await moduleIn({ 'src/app.ts': app, 'src/other.ts': code }, ['src/other.ts'])).stays.keys(),
+  ]
+  const others = `interface Runner { x: number; speed: number }
+export const f = (r: Runner, by: Record<string, number>, texts: string[][], flags: [boolean, number]) => { r.x += 1; by.a = 2; texts.pop(); flags[0] = true }`
+  expect(await stays(others)).toEqual([])
+  expect(await stays('export const f = (all: { a?: string[] }) => { delete all.a }')).toEqual([
+    'TERMS',
+    'f',
+  ])
+  expect(
+    await stays('export const f = (all: { [name: string]: string[] | null }) => { all.x = null }'),
+  ).toEqual(['TERMS', 'f'])
+  expect(await stays('export const f = (row: (string | number)[]) => { row.reverse() }')).toContain(
+    'PAIR',
   )
 }, 20_000)
 
@@ -172,6 +214,13 @@ export function f(text: string[], other: { cost: number }, numbers: number[], el
   count.value++
   el.value = 'x'
   by.set('a', { id: 'a', price: 1, tags: text })
+  const page = signal<{ sort: string; push?: number } | null>(null)
+  numbers.push(page.peek()?.sort.length ?? 0, page.peek()?.push ?? 0)
+  new Uint8Array(3).fill(1)
+  const bytes: Uint8Array = crypto.getRandomValues(new Uint8Array(2))
+  bytes.fill(0)
+  const mixed = [...PLANS]
+  ;[mixed[0], mixed[1]] = [mixed[1] as Plan, mixed[0] as Plan]
   const all = Object.assign({}, other, { price: 3 })
   return [own, sorted, out, all, plan('a')]
 }`

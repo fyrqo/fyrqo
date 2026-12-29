@@ -107,6 +107,8 @@ export const DUORYN_FILES = 'FYRQO_FILES'
 export const DUORYN_FILE_TABLE = 'files'
 /** The file beside the sockets that says that `init` of the app has run. Until then its JavaScript answers all requests. */
 export const DUORYN_BEGUN = 'begun'
+/** The file beside the sockets in which the app's JavaScript says what constants are. */
+export const DUORYN_GIVEN = 'given'
 /** The folder beside the sockets with the compressed copies of files, which the process that made them puts there. */
 export const DUORYN_COPIES = 'copies'
 /** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
@@ -139,3 +141,13 @@ export const DUORYN_SHARES = 512
 export const DUORYN_QUICK = 1000
 /** The longest that a waiting request sleeps before it looks again whether its turn has come (ms): each look is a switch of processes. */
 export const DUORYN_NAP = 250
+/**
+ * The same for rate limits: where their numbers begin, and how many counts have a place, with two numbers each. Only pages
+ * of them that are used take memory. A count has a choice of `DUORYN_LIMIT_WAYS` places and stays below `DUORYN_LIMIT_MOST`.
+ */
+export const DUORYN_LIMITS = 6_290_432
+export const DUORYN_LIMIT_PLACES = 1_048_576
+export const DUORYN_LIMIT_WAYS = 8
+export const DUORYN_LIMIT_MOST = 4_194_304
+/** What the server in front has counted for the rate limits of a request. No visitor can send it, as `PEER_HEADER`. */
+export const COUNTED_HEADER = 'x-fyrqo-counted'

@@ -409,6 +409,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect(answers?.sort()).toEqual(
         [
           ...server.pages.map((page) => `GET ${page}`),
+          ...['DELETE', 'GET', 'PATCH', 'POST', 'PUT'].map((method) => `${method} /api/read`),
           'DELETE /api/text',
           'GET /api/bill',
           'GET /api/cut',
@@ -872,18 +873,15 @@ export const duorynSuite = (server: Behind, name: string): void =>
       for (const pid of beside) await until(() => !existsSync(`/proc/${pid}`), 'Bun is gone too')
     }, 20_000)
 
-    test.skipIf(server.alone === 'rust')(
-      'several processes with the JavaScript share the work',
-      async () => {
+    if (server.alone !== 'rust')
+      test('several processes with the JavaScript share the work', async () => {
         const server = await start('duoryn', { FYRQO_WORKERS: '3' })
         const pids = new Set<number>()
         await until(async () => {
           pids.add((await (await fetch(`${server.url}/api/who`)).json()).pid)
           return pids.size === 3
         }, 'all three have answered')
-      },
-      20_000,
-    )
+      }, 20_000)
 
     test('port 0 is a free one, which the start names, also after the program stopped', async () => {
       const [program = '', ...args] = behind.start(join(work, 'duoryn'))

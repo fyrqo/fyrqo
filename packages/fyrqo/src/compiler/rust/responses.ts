@@ -28,6 +28,7 @@ export function isResponse(node: Node, scope: Scope): boolean {
     return isResponse(e.consequent, scope) && isResponse(e.alternate, scope)
   const callee =
     e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
+  if (callee && e.type === 'CallExpression' && isStandardJson(callee, scope)) return true
   if (callee?.type !== 'Identifier')
     return e.type === 'Identifier' && scope.get(e.name)?.kind === 'response'
   if (e.type === 'NewExpression') return callee.name === 'Response'
@@ -35,6 +36,18 @@ export function isResponse(node: Node, scope: Scope): boolean {
   return (
     b?.kind === 'builtin' &&
     ['json', 'problem', 'openapi.file', 'openapi.paginate', 'openapi.stream'].includes(b.name)
+  )
+}
+
+/** Whether `callee` is `Response.json`. */
+function isStandardJson(callee: Node, scope: Scope): boolean {
+  if (callee.type !== 'MemberExpression' || callee.computed || callee.optional) return false
+  const of = unwrapTs(callee.object)
+  return (
+    callee.property.name === 'json' &&
+    of.type === 'Identifier' &&
+    of.name === 'Response' &&
+    !scope.get('Response')
   )
 }
 
@@ -81,6 +94,11 @@ export function responseOf(em: ResponseEmitter, node: Node, scope: Scope): strin
     if (error?.is === 'redirect') return `fyrqo::response::try_redirect(${redirectTo(error)})?`
     // `error()` and `notFound()`: the error page, or problem JSON, as when thrown.
     if (error) return `{ ${em.returnAnswer(`Err(${failure(error)})`)} }`
+  }
+  if (e.type === 'CallExpression' && isStandardJson(unwrapTs(e.callee), scope)) {
+    const [data, init] = em.texts(e, scope)
+    if (!data) return em.fail(e, CONTEXT.jsonValue())
+    return `fyrqo::bridge::standard_json(&${data}, &${init ?? 'fyrqo::Value::Undefined'})?`
   }
   if (
     e.type === 'NewExpression' &&

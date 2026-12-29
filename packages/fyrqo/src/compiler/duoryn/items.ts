@@ -1,0 +1,146 @@
+/** Lists, and the fields and items of a value. */
+import type { Item } from '../targets/form.ts'
+import {
+  JSON_TEXT,
+  join,
+  listOf,
+  NEVER,
+  present,
+  TEXT,
+  type Type,
+  tupleOf,
+} from '../targets/types.ts'
+import type { Code } from './code.ts'
+import { each } from './each.ts'
+import { jsonOfItem } from './json.ts'
+import { listed } from './keyed.ts'
+import { part } from './markup.ts'
+import { itemsOf, made, originOf } from './origin.ts'
+import { letterOf } from './positions.ts'
+import type { Printer } from './print.ts'
+import { DUORYN } from './rules.ts'
+import { chosen, looked } from './tables.ts'
+import { placeOf, tuple } from './tuples.ts'
+import { numeric, type Of, there } from './values.ts'
+
+/** What a spread, a pattern or a loop reads from a value. */
+export function iterated(p: Printer, code: Code): Code {
+  there(p, code)
+  if (code.type.is === 'text')
+    return { code: `${code.code}.chars()`, type: listOf(TEXT), own: true }
+  if (code.type.is === 'list') return code
+  if (code.type.is === 'keyed') return listed(p, code)
+  if (code.type.is === 'unclear') p.refuse(DUORYN.type(code.type.what))
+  return p.refuse(DUORYN.unfinished())
+}
+
+/** One item of a list, or all of another one. */
+export interface Part {
+  readonly spread: boolean
+  readonly code: Code
+}
+
+export function list(p: Printer, items: readonly Item[], want: Type | undefined): Code {
+  // Where only the JSON counts, the items need no type in common.
+  if (p.writesJson && !items.some(({ spread }) => spread)) {
+    const each = items.map(({ value }) => jsonOfItem(p, p.inside(value)))
+    const code = each.length ? `("[" + ${each.join(' + "," + ')} + "]")` : '"[]"'
+    return { code, type: JSON_TEXT, made: true, own: true }
+  }
+  const wanted = want && present(want)
+  if (wanted?.is === 'record' && wanted.tuple && !items.some(({ spread }) => spread)) {
+    const wants = [...wanted.fields.values()]
+    const codes = items.map(({ value }, i) => p.inside(value, wants[i]))
+    return tuple(p, codes, wanted)
+  }
+  const of = wanted?.is === 'list' ? wanted.of : undefined
+  // Without a type that is wanted, each item is taken for one like those before it.
+  let like = of
+  const parts = items.map(({ spread, value }): Part => {
+    // The objects of a list that has no type may each lack a field that others have.
+    const want = value.op === 'record' ? of : like
+    const code = spread ? p.value(value, like && listOf(like)) : p.inside(value, want)
+    const part = { spread, code: spread ? iterated(p, code) : code }
+    like ??= itemType(part)
+    return part
+  })
+  // Items of different types make a list whose places each have their own.
+  if (!of && !parts.some(({ spread }) => spread)) {
+    const all = tupleOf(parts.map(({ code }) => code.type))
+    const codes = parts.map(({ code }) => code)
+    if (all.is === 'record') return tuple(p, codes, all)
+  }
+  // Of a type that nobody wrote, the items know the order of the fields.
+  const seen =
+    of && isUnnamed(present(of))
+      ? parts.map(itemType).reduce<Type | undefined>((a, b) => a && join(a, b), NEVER)
+      : undefined
+  return joined(p, parts, seen && seen.is !== 'never' ? seen : of)
+}
+
+const isUnnamed = (type: Type): boolean => type.is === 'record' && type.name === undefined
+
+/** The type of the items that a part gives. */
+const itemType = ({ spread, code: { type } }: Part): Type =>
+  spread && type.is === 'list' ? type.of : type
+
+/** A list of these parts. */
+export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
+  const of = want ?? parts.map(itemType).reduce((a, b) => p.both(a, b), NEVER)
+  const type = listOf(of)
+  p.typed(type)
+  const groups: string[] = []
+  let some: string[] = []
+  const flush = (): void => {
+    if (some.length) groups.push(`[${some.join(', ')}]`)
+    some = []
+  }
+  for (const { spread, code } of parts) {
+    if (!spread) some.push(p.fit(code, of))
+    else {
+      flush()
+      groups.push(p.fit(code, type))
+    }
+  }
+  flush()
+  if (groups.length === 0) return { code: p.empty(of), type, made: true, own: true }
+  const code = groups.length === 1 ? groups.join('') : `(${groups.join(' + ')})`
+  const origins = parts.map((part) => (part.spread ? itemsOf(part.code) : originOf(part.code)))
+  return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
+}
+
+/* ------------------------------------------------------------ members */
+
+/** The item at a position of a list, or nothing. */
+export function at0(p: Printer, on: Code, index: Code): Code {
+  const { code, type } = on
+  const of = type.is === 'list' ? type.of : NEVER
+  if (type.is === 'list' && index.whole && Number(index.whole) < (type.places ?? 0)) {
+    p.typed(type)
+    return { code: p.js('js_sure', p.js('js_item', code, index.whole)), type: of, ...originOf(on) }
+  }
+  p.typed(type)
+  const found = index.whole
+    ? p.js('js_item', code, index.whole)
+    : p.js('js_at', code, numeric(p, index))
+  return { ...p.found(found, of), ...originOf(on) }
+}
+
+/** `of[index]`. `compared`: with what is no half of a character (`positions.ts`). */
+export function item(p: Printer, { of, index, at }: Of<'item'>, compared: boolean): Code {
+  const on = p.value(of)
+  const key = p.value(index)
+  p.here = at
+  there(p, on)
+  if (on.type.is === 'text') {
+    numeric(p, key)
+    return letterOf(p, on, key, compared)
+  }
+  if (on.type.is === 'unclear') p.refuse(DUORYN.type(on.type.what))
+  if (on.type.is === 'table') return looked(p, on, on.type, key)
+  if (on.type.is === 'record' && on.type.tuple)
+    return placeOf(p, on, on.type, Number(key.whole ?? Number.NaN))
+  if (on.type.is === 'record') return chosen(p, on, on.type, key)
+  if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
+  return at0(p, on, key)
+}

@@ -3,7 +3,7 @@ import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
 import { type Maybe, thenOver, whenHere } from '#config/maybe'
-import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
+import { JSON_TYPE, KEPT_OUT, optionText } from '#config/raw-text'
 import { booleanText, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
@@ -27,7 +27,7 @@ import {
 import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
-import { classText, NOT_ATTRIBUTE, optionText, styleText } from './attributes.ts'
+import { classText, NOT_ATTRIBUTE, styleText } from './attributes.ts'
 import { childrenTag } from './children-tag.ts'
 import { isData, nothing, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'

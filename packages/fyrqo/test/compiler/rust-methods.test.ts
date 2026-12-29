@@ -35,6 +35,8 @@ const methodsOf = (prototype: object): string[] =>
 /** A call of each portable method, with arguments that suit it. */
 const CALLS = new Map(
   Object.entries({
+    at: '(1)',
+    charAt: '(1)',
     concat: '(d.b)',
     endsWith: "('a')",
     every: '((x) => x)',
@@ -45,16 +47,19 @@ const CALLS = new Map(
     includes: "('a')",
     indexOf: "('a')",
     join: "('-')",
+    lastIndexOf: "('a')",
     map: '((x) => x)',
     padEnd: "(5, '-')",
     padStart: "(5, '-')",
     reduce: '((sum, x) => sum + x, 0)',
     repeat: '(2)',
+    replace: "('a', 'b')",
     replaceAll: "('a', 'b')",
     slice: '(1)',
     some: '((x) => x)',
     split: "('a')",
     startsWith: "('a')",
+    substring: '(2, 1)',
     toFixed: '(2)',
   }),
 )

@@ -59,6 +59,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       told: false,
       begins: false,
       session: undefined,
+      limits: undefined,
       tags: false,
       packs: undefined,
       profiled: false,
@@ -198,8 +199,8 @@ describe('the routes that a server in Duoryn may answer', () => {
       'the rule for `/b/one` holds for some of its addresses only',
     )
     expect(await rulesAt('/c', { timeout: 5 })).toHaveProperty('GET')
+    expect(await rulesAt('/**', { timeout: 5 })).toMatchObject({ GET: { timed: true } })
     for (const [name, rule] of [
-      ['timeout', { timeout: 5 }],
       ['rateLimit', { rateLimit: { limit: 1, window: 1 } }],
       ['revalidate', { revalidate: 5 }],
     ] as const)

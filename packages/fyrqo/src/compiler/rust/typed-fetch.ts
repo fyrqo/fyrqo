@@ -10,6 +10,7 @@ import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { isFetchCall, isResponse } from './fetch.ts'
 import { literalOf } from './options.ts'
+import { behindContext } from './request.ts'
 import { FETCH } from './rules/fetch.ts'
 
 interface CallEmitter {
@@ -27,6 +28,15 @@ const OF_CONNECTION = new Set([
   'transfer-encoding',
   'upgrade',
 ])
+
+/** What is read of a request's body that a target with types has no form for. */
+export const BODY_READ = refused(
+  'other ways to read the body of a request',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const form = await ctx.request.formData()\n  return json(form.has('a'))\n}",
+  ),
+  () => '`await ctx.request.text()` and `await ctx.request.json()` have a form here.',
+)
 
 /** Calls of `fetch()` that a target with types has no form for. */
 export const FETCH_FORM = refused(
@@ -99,12 +109,23 @@ function fetched(em: CallEmitter, call: Node, scope: Scope): Value {
 const received = (em: CallEmitter, of: Node, scope: Scope, part: Received['part'], at: number) =>
   ({ op: 'received', of: em.value(of, scope), part, name: '', at }) satisfies Received
 
+/** `ctx.request.text()` and `ctx.request.json()` */
+function bodyRead(em: CallEmitter, call: Node, callee: Node): Value {
+  const name: unknown = callee.computed ? undefined : callee.property.name
+  if ((name !== 'text' && name !== 'json') || call.arguments.length)
+    return em.fail(callee.property, BODY_READ())
+  const of: Value = { op: 'request', part: 'body', name: '', at: call.start }
+  return { op: 'received', of, part: name, name: '', at: call.start }
+}
+
 /** What `await arg` waits for: `fetch(url)`, `answer.text()` or `answer.json()`. */
 export function fetchWait(em: CallEmitter, arg: Node, scope: Scope): Value | undefined {
   if (arg.type !== 'CallExpression') return undefined
   if (isFetchCall(arg, scope)) return fetched(em, arg, scope)
   const callee = unwrapTs(arg.callee)
-  if (callee.type !== 'MemberExpression' || !isResponse(callee.object, scope)) return undefined
+  if (callee.type !== 'MemberExpression') return undefined
+  if (behindContext(callee.object, scope) === 'request') return bodyRead(em, arg, callee)
+  if (!isResponse(callee.object, scope)) return undefined
   const name: unknown = callee.computed ? undefined : callee.property.name
   if ((name !== 'text' && name !== 'json') || arg.arguments.length)
     return em.fail(callee.property, FETCH_ANSWER())

@@ -72,7 +72,7 @@ export const GET = route({ query: s.object({ id: s.string().uuid() }) }, (_ctx, 
 `,
   'src/routes/ahead/+server.ts': `import { json } from 'fyrqo/server'
 import { route, s } from 'fyrqo/openapi'
-export const POST = route({ body: s.object({ code: s.string().pattern('^[A-Z]{100}[a-z]{100}$') }) }, (_ctx, { body }) => json(body.code))
+export const POST = route({ body: s.object({ code: s.string().pattern('^(?=[A-Z])[A-Za-z]+$') }) }, (_ctx, { body }) => json(body.code))
 `,
   'src/routes/api/things/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
 import { route, s } from 'fyrqo/openapi'
@@ -528,6 +528,8 @@ export default () => (
   </main>
 )
 `,
+  'src/lib/shop.json':
+    '{"name":"Tea </b> & \\u00e9","open":true,"team":{"mail":"a@example.com","zip":10115},"tags":["a","b"],"rows":[{"z":1,"a":"x"},{"z":2.5,"a":"y"}]}',
   'src/lib/lists.ts': `interface Row { id: number; tags: string[] }
 interface Group { name: string; rows: Row[] }
 export const rowsOf = (n: number): Row[] => {
@@ -585,13 +587,148 @@ export function caught(n: number): string[] {
 }
 `,
   'src/routes/api/lists/+server.ts': `${SERVER}import { caught, groupsOf, mixed, nested, rowsOf } from '../../../lib/lists.ts'
+import shop from '../../../lib/shop.json'
 export const GET: EndpointHandler = (ctx) => {
   const n = Number(ctx.url.searchParams.get('n') ?? '3')
-  return json({ lang: ctx.locale, groups: groupsOf(rowsOf(n)), mixed: mixed(n), nested: nested(n), caught: caught(n) })
+  return json({ lang: ctx.locale, mail: shop.team.mail, tags: shop.tags, rows: shop.rows.map((r) => r.a + r.z), shop, groups: groupsOf(rowsOf(n)), mixed: mixed(n), nested: nested(n), caught: caught(n) })
 }
 `,
   'src/routes/api/index/+server.ts': `${SERVER}import { indexOf, nameOf, PAGES } from '../../../lib/site.ts'
 export const GET: EndpointHandler = () => json({ all: indexOf(PAGES, ['one', 'none', 'two']), name: nameOf(), none: process.env.SHOP_NONE ?? null, empty: process.env.SHOP_EMPTY ?? null })
+`,
+}
+
+/** Stores of the browser, which the server draws with their first values. */
+export const STORE_FILES = {
+  'src/lib/clock.ts': `import { computed, signal } from 'fyrqo'
+import { defineStore, useStore } from 'fyrqo/store'
+export type Kind = 'one' | 'two'
+export interface Meta { name: string; kind: Kind; icon?: string | undefined }
+const FIRST: Meta = { name: 'Tea & co', kind: 'two' }
+export const shopStore = defineStore('shop', () => {
+  const count = signal(2)
+  const twice = computed(() => count.value * 2 + limit)
+  const limit = 5
+  const hidden = signal('h')
+  return {
+    count,
+    twice,
+    limit,
+    who: signal<string | null>(null),
+    meta: signal<Meta | null>(FIRST),
+    list: signal<Meta[]>([]),
+    kind: signal<Kind>('one'),
+    open: signal(false),
+    text: signal('a <b> & "c"'),
+    add(n: number) { count.value += n },
+    get label() { return \`\${hidden.value}-\${count.value}\` },
+    size: computed(() => hidden.peek().length),
+  }
+}, { scope: 'browser', persist: true })
+export const clockStore = defineStore('clock', () => ({ now: signal(Math.floor(Date.now() / 1e9)), tick: signal(0) }), { scope: 'browser' })
+export const shop = () => useStore(shopStore)
+export const isOpen = () => shop().open.value
+export const cartStore = defineStore('cart', () => ({ items: signal(0) }))
+`,
+  'src/components/Later.tsx': `export const Later = () => <dialog open>later</dialog>
+`,
+  'src/components/Shop.tsx': `'use island'
+import { computed, onMount, Show, signal } from 'fyrqo'
+import { useStore } from 'fyrqo/store'
+import { clockStore, isOpen, shop, shopStore } from '../lib/clock.ts'
+export function Shop({ name }: { name: string }) {
+  const s = useStore(shopStore)
+  const now = useStore(clockStore).now
+  const own = signal(1)
+  const all = computed(() => own.value + s.count.value)
+  const dialog = signal<typeof import('./Later.tsx').Later | null>(null)
+  onMount(() => { s.count.value = 9; useStore(clockStore).tick.value++ })
+  const load = async () => { dialog.value = (await import('./Later.tsx')).Later }
+  let box: HTMLElement, timer: ReturnType<typeof setTimeout>
+  function wait() { clearTimeout(timer); timer = setTimeout(() => box.focus(), 5) }
+  return (
+    <section ref={(el: HTMLElement) => { box = el }} onFocus={wait} data-open={s.open.value} data-who={s.who.value} class={{ on: isOpen(), off: !isOpen() }}>
+      <h2>{name} {s.count.value} {s.twice.value} {s.limit} {all.value}</h2>
+      <Show when={s.who.value} fallback={<i>nobody</i>}><b>{s.who.value}</b></Show>
+      <p title={s.text.value}>{s.text.value} {s.text.peek()} {s.label} {s.size.value}</p>
+      {s.meta.value && <em>{s.meta.value.name} {s.meta.value.icon ?? 'none'}</em>}
+      <ul>{s.list.value.map((m) => <li>{m.name}</li>)}</ul>
+      <small>{now.value} {useStore(clockStore).tick.value} {shop().kind.value === 'one' ? 'first' : 'other'}</small>
+      <button type="button" onClick={() => s.add(1)}>+</button>
+      <button type="button" onClick={load}>{dialog.value ? 'there' : 'load'}</button>
+      <Show when={!s.open.value && !dialog.value}><i>waiting</i></Show>
+      <Show when={dialog.value} fallback={<i>none</i>}>{(Later) => <Later />}</Show>
+      {dialog.value && <b>open</b>}
+      {dialog.value || <u>closed</u>}
+    </section>
+  )
+}
+`,
+  'src/routes/+page.tsx': `import { Shop } from '../components/Shop.tsx'
+export default () => <main><Shop client:load name="Main" /></main>
+`,
+}
+
+/** Constants that only JavaScript can work out, which it tells the program when it starts. */
+export const GIVEN_FILES = {
+  'node_modules/chain-data/package.json':
+    '{"name":"chain-data","version":"1.0.0","type":"module","exports":{".":{"types":"./index.d.ts","default":"./index.js"}}}',
+  'node_modules/chain-data/index.d.ts': `export interface Chain { id: number; name: string; urls?: readonly string[]; more: Record<string, unknown>; send(to: string): void }
+export declare const main: Chain
+export declare const steps: readonly { at: number; label: string | null }[]
+export declare const odd: { zero: number; none: number; date: string }
+export declare const empty: { label: null; hint?: undefined; more: string | null | undefined; other?: number | null; many: readonly (string | null)[] }
+`,
+  'node_modules/chain-data/index.js': `export const main = { id: 97, name: 'Tea <& "chain"', urls: ['a', 'b'], more: {}, send() {} }
+export const steps = [{ at: 1.5, label: 'one' }, { at: 2, label: null }]
+export const odd = { zero: -0, none: NaN, date: new Date(0) }
+export const empty = { label: null, more: null, many: ['a', null] }
+`,
+  'src/lib/chain.ts': `import { main, odd, steps } from 'chain-data'
+export const CHAIN = main
+export const STEPS = steps
+export const LABELS: readonly string[] = [...new Set(['b', 'a', 'b'])].sort()
+export const TABLE: Readonly<Record<string, number>> = Object.fromEntries(LABELS.map((l, i) => [l, i]))
+export const FIRST = LABELS[0] ?? 'none'
+export const ODD = odd
+export const HERE: string = [...new Set(['here'])].join('')
+const seen: string[] = [...new Set(['x'])]
+export const note = (one: string) => { seen.push(one); return seen.length }
+export const title = (end: string) => CHAIN.name + end + FIRST
+`,
+  'src/routes/+page.tsx': `import { main as chain, steps } from 'chain-data'
+import { CHAIN, LABELS, STEPS, title } from '../lib/chain.ts'
+export const head = () => ({ title: title('!') })
+export default () => (
+  <main id={CHAIN.name}>
+    <h1>{CHAIN.name} {CHAIN.id + 1}</h1>
+    {LABELS.map((l) => <i>{l}</i>)}
+    {STEPS.map((s) => <b data-at={s.at}>{s.label}</b>)}
+    <p title={chain.name}>{chain.urls?.length ?? 0} {steps.length} {steps[0]?.label}</p>
+  </main>
+)
+`,
+  'src/routes/api/chain/+server.ts': `import { json } from 'fyrqo/server'
+import { CHAIN, FIRST, HERE, LABELS, STEPS, title } from '../../../lib/chain.ts'
+export const GET = () => json({ id: CHAIN.id, name: CHAIN.name, first: FIRST, here: HERE, labels: LABELS, steps: STEPS, title: title('?') })
+`,
+  'src/routes/api/empty/+server.ts': `import { empty } from 'chain-data'
+import { json } from 'fyrqo/server'
+export const GET = () => json({ label: empty.label, all: empty, more: empty.more === null, other: empty.other === undefined, hint: empty.hint === undefined, many: empty.many.map((one) => one ?? 'none') })
+`,
+  // What JSON can't say stays with the JavaScript, for these routes alone.
+  'src/routes/api/odd/+server.ts': `import { json } from 'fyrqo/server'
+import { ODD } from '../../../lib/chain.ts'
+export const GET = () => json({ zero: 1 / ODD.zero < 0, none: ODD.none === ODD.none })
+`,
+  'src/routes/api/date/+server.ts': `import { json } from 'fyrqo/server'
+import { ODD } from '../../../lib/chain.ts'
+export const GET = () => json({ date: ODD.date })
+`,
+  // A list that the app changes is not what it was at the start.
+  'src/routes/api/note/+server.ts': `import { json } from 'fyrqo/server'
+import { note } from '../../../lib/chain.ts'
+export const GET = () => json({ seen: note('y') })
 `,
 }
 

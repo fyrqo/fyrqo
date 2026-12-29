@@ -8,19 +8,39 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Checker, Program, Signature as TsSignature } from 'typescript/async'
+import type { Expression, TypeNode } from 'typescript/ast'
+import type {
+  Checker,
+  Program,
+  Signature as TsSignature,
+  TupleTypeReference,
+} from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
 import {
+  ADDRESS,
+  ANSWER,
+  BIG,
+  DATE,
+  FLAG,
+  fixed,
   join,
+  keyedOf,
   listOf,
   MARKUP,
+  mix,
   NEVER,
   nothing,
+  openOrClosed,
   type RecordType,
+  SEARCH,
   type Type,
+  tableOf,
+  tupleOf,
   unclear,
+  unread,
 } from './types.ts'
 
+type TsSymbol = NonNullable<Awaited<ReturnType<Checker['resolveName']>>>
 type TsType = Awaited<ReturnType<Checker['getStringType']>>
 
 /** What the build has to know of a file: the types of the names at `names`, and of the functions named at `functions`. */
@@ -30,22 +50,45 @@ export interface Questions {
   readonly functions: readonly number[]
   /** Where the file's default export begins when that is a function without a name. */
   readonly unnamed?: number | undefined
+  /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
+  readonly calls?: readonly { readonly at: number; readonly name: number }[]
+  /** Where the types of `value as Type` begin. */
+  readonly claims?: readonly number[]
+}
+
+/** What `value as Type` says that the value is, where a program can look whether that is so. */
+export interface Claimed {
+  readonly type: Type
+  /** The only texts or numbers that it may be, or its items. `undefined`: TypeScript itself is sure. */
+  readonly only: readonly (string | number)[] | undefined
+  /** It says how long lists are: `as [string, string][]`. */
+  readonly long?: true
+  /** It says which one of several objects it is, by the fields that it has: `as { index: number } | null`. */
+  readonly fields?: true
 }
 
 /** What a function takes and gives. */
 export interface Signature {
   readonly params: readonly Type[]
   readonly gives: Type
-  /** It has type parameters. */
-  readonly generic: boolean
+  /** Its type parameters. */
+  readonly generic: readonly Type[]
 }
 
 /** What the checker says of a file. */
 export interface Types {
   /** The type of what the name at an offset holds there, or of the field with that name: narrowed by the code before. */
   at(offset: number): Type | undefined
+  /** Whether the name at an offset is a signal, whose type is that of its value. */
+  holds(offset: number): boolean
+  /** Whether all that is in what the name holds are signals: `{ from: signal(''), to: signal('') }`. */
+  holdsEach(offset: number): boolean
   /** The function whose name is at an offset, or that begins there when it has none. */
   signature(offset: number): Signature | undefined
+  /** What the type parameters of the function are in the call that begins at an offset. */
+  given(offset: number): readonly Type[] | undefined
+  /** What the assertion says whose type begins at an offset. `undefined`: nothing that a program could look at. */
+  claimed(offset: number): Claimed | undefined
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
 }
@@ -56,6 +99,8 @@ const SINCE = '7.1'
 interface Compiler {
   readonly api: typeof import('typescript/async')
   readonly fs: typeof import('typescript/fs')
+  readonly is: typeof import('typescript/ast/is')
+  readonly tokenAt: typeof import('typescript/ast').getTokenAtPosition
 }
 
 /** The compiler of the app at `root`. */
@@ -71,7 +116,12 @@ async function compilerOf(root: string): Promise<Compiler> {
   }
   const load = (name: string) => import(pathToFileURL(from.resolve(name)).href)
   try {
-    return { api: await load('typescript/async'), fs: await load('typescript/fs') }
+    return {
+      api: await load('typescript/async'),
+      fs: await load('typescript/fs'),
+      is: await load('typescript/ast/is'),
+      tokenAt: (await load('typescript/ast')).getTokenAtPosition,
+    }
   } catch {
     throw new Error(
       `This build has to know the types of your code, which takes TypeScript ${SINCE} or later. ${install}`,
@@ -79,27 +129,54 @@ async function compilerOf(root: string): Promise<Compiler> {
   }
 }
 
+/** Whether `type`, or one of those that it may be, is one of `ids`. */
+async function anyOf(type: TsType, ids: ReadonlySet<number>): Promise<boolean> {
+  if (!type.isUnionType()) return ids.has(type.id)
+  return (await type.getTypes()).some(({ id }) => ids.has(id))
+}
+
 /** Turns the checker's types into those of a target. */
 class Reader {
   /** By the checker's number of a type. A record is there before its fields are, which may lead back to it. */
   private readonly known = new Map<number, Type>()
+  /** The checker's numbers of the types that are signals. */
+  private readonly signals = new Set<number>()
+  /** Those of the objects, lists and tables that have nothing but signals in them. */
+  private readonly ofSignals = new Set<number>()
   private node: Promise<number | undefined> | undefined
 
   constructor(
     private readonly checker: Checker,
     private readonly flags: Compiler['api']['TypeFlags'],
     private readonly symbols: Compiler['api']['SymbolFlags'],
+    private readonly elements: Compiler['api']['ElementFlags'],
+    private readonly is: Compiler['is'],
+    /** Whether the target has functions that are values. */
+    private readonly functions: boolean,
   ) {}
 
-  async read(type: TsType): Promise<Type> {
+  /** `way`: the unions, lists and tables that led here. An object and a function are known before what is in them. */
+  async read(type: TsType, way: readonly number[] = []): Promise<Type> {
     const known = this.known.get(type.id)
     if (known) return known
-    const made = await this.make(type)
+    // `type Tree = string | Tree[]`: no target has a list that is of itself.
+    if (way.includes(type.id)) return unclear('a type that holds itself without an object between')
+    const made = await this.make(type, [...way, type.id])
     this.known.set(type.id, made)
     return made
   }
 
-  private async make(type: TsType): Promise<Type> {
+  /** Whether a type that was read is a signal, or may be none. */
+  holds(type: TsType): Promise<boolean> {
+    return anyOf(type, this.signals)
+  }
+
+  /** Whether all that is in a value of a type that was read are signals. */
+  holdsEach(type: TsType): Promise<boolean> {
+    return anyOf(type, this.ofSignals)
+  }
+
+  private async make(type: TsType, way: readonly number[]): Promise<Type> {
     const { flags } = this
     const has = (flag: number): boolean => (type.flags & flag) !== 0
     if (type.isErrorType()) return unclear('a type that TypeScript does not find')
@@ -108,29 +185,89 @@ class Reader {
     if (has(flags.EnumLike)) return unclear('an enum')
     if (has(flags.StringLike)) return { is: 'text' }
     if (has(flags.NumberLike)) return { is: 'number' }
+    if (has(flags.BigIntLike)) return BIG
     if (has(flags.BooleanLike)) return { is: 'flag' }
     if (has(flags.VoidLike)) return nothing('undefined')
     if (has(flags.Null)) return nothing('null')
     if (has(flags.Never)) return NEVER
-    if (type.isUnionType()) return this.union(await type.getTypes())
-    if (type.isTypeParameter()) return unclear('a type parameter')
-    if (type.isTupleType()) return unclear('a tuple')
+    if (type.isUnionType()) return this.union(await type.getTypes(), way)
+    if (type.isTypeParameter())
+      return { is: 'param', name: (await type.getSymbol())?.name ?? 'T', id: type.id }
+    if (type.isTupleType()) return this.tuple(type, way)
     if (await this.checker.isArrayType(type)) {
       const [item] = type.isTypeReference() ? await this.checker.getTypeArguments(type) : []
-      return item ? listOf(await this.read(item)) : unclear('a list of unknown items')
+      if (!item) return unclear('a list of unknown items')
+      const list = listOf(await this.read(item, way))
+      if (await this.holds(item)) this.ofSignals.add(type.id)
+      return (await type.getSymbol())?.name === 'ReadonlyArray' ? fixed(list) : list
     }
-    if (type.isObjectType() || type.isIntersectionType()) return this.record(type)
+    if (type.isIntersectionType()) {
+      const sure = await this.sureParam(await type.getTypes())
+      if (sure) return sure
+    }
+    if (type.isObjectType() || type.isIntersectionType()) return this.record(type, way)
     return unclear('a type of TypeScript alone')
   }
 
+  /** Whether it is made of lists, texts and numbers alone, so that only the length of a list could be wrong. */
+  async isPlain(type: TsType): Promise<boolean> {
+    const { flags } = this
+    if (type.flags & (flags.String | flags.Number | flags.BigInt | flags.Boolean)) return true
+    if (!type.isTypeReference()) return false
+    if (!type.isTupleType() && !(await this.checker.isArrayType(type))) return false
+    const items = await this.checker.getTypeArguments(type)
+    for (const item of items) if (!(await this.isPlain(item))) return false
+    return true
+  }
+
+  /** Whether it is an object of texts and numbers, so that only a field that is not there could be wrong. */
+  async isFlat(type: TsType): Promise<boolean> {
+    if (!type.isObjectType() || (await type.getCallSignatures()).length) return false
+    const { flags } = this
+    const plain = flags.String | flags.Number | flags.BigInt | flags.Boolean
+    const fields = await this.checker.getTypeOfSymbol(await type.getProperties())
+    const there = await Promise.all(fields.map((of) => this.checker.getNonNullableType(of)))
+    return there.length > 0 && there.every((of) => (of.flags & plain) !== 0)
+  }
+
+  /** `T & {}`: how TypeScript says that a `T` is not missing. */
+  private async sureParam(parts: readonly TsType[]): Promise<Type | undefined> {
+    const param = parts.find((part) => part.isTypeParameter())
+    if (!param) return undefined
+    const of = await this.read(param)
+    for (const part of parts)
+      if (part !== param && (!part.isObjectType() || (await part.getProperties()).length))
+        return unclear('a type parameter with more')
+    return of.is === 'param' ? { ...of, sure: true } : of
+  }
+
+  /** A tuple whose items are of one kind is a list. One of others needs a fixed length. */
+  private async tuple(type: TsType & TupleTypeReference, way: readonly number[]): Promise<Type> {
+    const { elementFlags, readonly } = await type.getTarget()
+    const { Required, Rest } = this.elements
+    const count = elementFlags.findIndex((flag) => flag !== Required)
+    const places = count < 0 ? elementFlags.length : count
+    // `[string, string?]`: whether the second is there, a list can't tell.
+    if (elementFlags.slice(places).some((flag) => flag !== Rest)) return unclear('a tuple')
+    const items: Type[] = []
+    for (const item of await this.checker.getTypeArguments(type))
+      items.push(await this.read(item, way))
+    const all = tupleOf(items)
+    if (all.is === 'list') {
+      const list = listOf(all.of, places)
+      return all.of.is === 'unclear' ? unclear('a tuple') : readonly ? fixed(list) : list
+    }
+    return places === items.length ? all : unclear('a tuple')
+  }
+
   /** A union of texts is a text. One of different kinds is no type of a target. */
-  private async union(types: readonly TsType[]): Promise<Type> {
+  private async union(types: readonly TsType[], way: readonly number[]): Promise<Type> {
     for (const type of types) if (await this.isNode(type)) return MARKUP
     let all: Type = NEVER
     for (const type of types) {
-      const read = await this.read(type)
+      const read = await this.read(type, way)
       if (read.is === 'unclear') return read
-      const both = join(all, read)
+      const both = mix(all, read)
       if (!both) return unclear('a union of different kinds')
       all = both
     }
@@ -152,9 +289,38 @@ class Reader {
     return this.node
   }
 
-  private async record(type: TsType): Promise<Type> {
-    if ((await type.getCallSignatures()).length > 0) return unclear('a function')
-    if ((await type.getIndexInfos()).length > 0) return unclear('an object used as a table')
+  private async functionType(type: TsType, [of, more]: readonly TsSignature[]): Promise<Type> {
+    if (!this.functions || !of) return unclear('a function')
+    const closed: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
+    // What it is while its own types are read, which may lead back to it.
+    this.known.set(type.id, closed)
+    if (more || of.typeParameters?.length || of.hasRestParameter) return closed
+    const params = await of.getParameters()
+    const types = await this.checker.getTypeOfSymbol(params)
+    const gives = await this.read(await of.getReturnType())
+    const takes = await Promise.all(
+      types.map(async (one, i) => {
+        const read = await this.read(one)
+        const mayLack = read.is !== 'unclear' && (await this.mayLack(params[i]))
+        return mayLack ? (join(read, nothing('undefined')) ?? read) : read
+      }),
+    )
+    return openOrClosed(takes, gives)
+  }
+
+  /** Whether a call may leave the parameter out: the type of one with a default does not say so. */
+  private async mayLack(param: TsSymbol | undefined): Promise<boolean> {
+    const node = await param?.valueDeclaration?.resolve()
+    return (
+      node !== undefined &&
+      this.is.isParameterDeclaration(node) &&
+      this.checker.isOptionalParameter(node)
+    )
+  }
+
+  private async record(type: TsType, way: readonly number[]): Promise<Type> {
+    const signatures = await type.getCallSignatures()
+    if (signatures.length > 0) return this.functionType(type, signatures)
     const properties = await type.getProperties()
     const { Method, Class } = this.symbols
     const symbol = await type.getSymbol()
@@ -162,21 +328,64 @@ class Reader {
     const holds = /^(Readonly)?Signal$/.test(symbol?.name ?? '') && properties.some(isPeek)
     const value = holds ? properties.find((p) => p.name === 'value') : undefined
     const [held] = value ? await this.checker.getTypeOfSymbol([value]) : []
-    if (held) return this.read(held)
+    if (held) {
+      this.signals.add(type.id)
+      return this.read(held, way)
+    }
+    const isStore = STORE_MEMBERS.every((name) => properties.some((p) => p.name === name))
+    if (isStore && this.functions) return KEPT
+    const kept = symbol && /^(?:Readonly)?(Map|Set)$/.exec(symbol.name)?.[1]
+    if (
+      kept &&
+      this.functions &&
+      type.isTypeReference() &&
+      properties.some((p) => p.name === 'has')
+    )
+      return this.keyed(type, kept === 'Map', way)
+    if (symbol?.name === 'Date' && properties.some((p) => p.name === 'getUTCDay')) return DATE
+    if (symbol?.name === 'URL' && properties.some((p) => p.name === 'searchParams')) return ADDRESS
+    if (symbol?.name === 'URLSearchParams' && properties.some((p) => p.name === 'getAll'))
+      return SEARCH
+    if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
+      return ANSWER
+    // A list of what was found and of its groups.
+    if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
     if ((symbol && symbol.flags & Class) || properties.some((p) => p.flags & Method))
       return unclear('an object with methods')
+    const [index, more] = await type.getIndexInfos()
+    if (index) {
+      if (more || properties.length || !(index.keyType.flags & this.flags.String))
+        return unclear('an object used as a table')
+      const of = await this.read(index.valueType, way)
+      if (await this.holds(index.valueType)) this.ofSignals.add(type.id)
+      return tableOf(of)
+    }
     if (symbol?.name === 'Error') return unclear('an error')
     const alias = (await type.getAliasSymbol()) ?? symbol
     const name = alias && /^[A-Za-z]\w*$/.test(alias.name) ? alias.name : undefined
     const record: RecordType = { is: 'record', name, fields: new Map() }
     this.known.set(type.id, record)
+    unread.add(record)
     const types = await this.checker.getTypeOfSymbol(properties)
     for (const [i, p] of properties.entries()) {
       const of = types[i]
       if (of) record.fields.set(p.name, await this.read(of))
     }
+    unread.delete(record)
+    const each = await Promise.all(types.map((of) => of !== undefined && this.holds(of)))
+    if (each.length && each.every(Boolean)) this.ofSignals.add(type.id)
     return record
+  }
+
+  /** A `Map` or a `Set`. One of objects would have to know them by themselves. */
+  private async keyed(type: TsType, map: boolean, way: readonly number[]): Promise<Type> {
+    const [by, to] = type.isTypeReference() ? await this.checker.getTypeArguments(type) : []
+    const key = by && (await this.read(by, way))
+    const of = to ? await this.read(to, way) : FLAG
+    if (!key || !/^(text|number|flag)$/.test(key.is))
+      return unclear(`a \`${map ? 'Map' : 'Set'}\` by other keys than texts and numbers`)
+    return of.is === 'unclear' ? of : keyedOf(map, key, of)
   }
 
   /** What a promise is of. An async function gives its value to who waits for it. */
@@ -191,10 +400,19 @@ class Reader {
     return {
       params: await Promise.all(params.map((type) => this.read(type))),
       gives: await this.read(await this.awaited(await of.getReturnType())),
-      generic: (of.typeParameters?.length ?? 0) > 0,
+      generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
   }
 }
+
+/** What every `Response` has, also one whose type says what is in it. */
+const ANSWER_MEMBERS = ['status', 'ok', 'headers', 'arrayBuffer']
+
+/** What every store has. */
+const STORE_MEMBERS = ['$id', '$snapshot', '$subscribe']
+
+/** The type of what an object may hold and nothing reads there: a store is read by its name. */
+const KEPT: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
 
 const isPeek = ({ name }: { readonly name: string }): boolean => name === 'peek'
 
@@ -206,24 +424,51 @@ async function defaultOf(checker: Checker, file: string): Promise<TsType | undef
   return type
 }
 
+/** The texts or numbers that a type or the items of a list are one of. None: it says something else. */
+async function writtenIn(checker: Checker, type: TsType): Promise<readonly (string | number)[]> {
+  const of = await checker.getNonNullableType(type)
+  const isList = await checker.isArrayType(of)
+  const [item] = isList && of.isTypeReference() ? await checker.getTypeArguments(of) : [of]
+  const all = item?.isUnionType() ? await item.getTypes() : item ? [item] : []
+  const written = all.flatMap((one) =>
+    one.isStringLiteralType() || one.isNumberLiteralType() ? [one.value] : [],
+  )
+  return written.length === all.length ? written : []
+}
+
 /** What the checker says of one file. */
 async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions, unnamed }: Questions,
+  { names, functions, unnamed, calls = [], claims = [] }: Questions,
+  is: Compiler['is'],
+  tokenAt: Compiler['tokenAt'],
 ): Promise<Types> {
   const { checker } = program.getProject()
-  const [ofNames, ofFunctions, wrong, ofDefault] = await Promise.all([
+  const isGeneric = async (type: TsType | undefined): Promise<boolean> =>
+    ((await type?.getCallSignatures())?.[0]?.typeParameters?.length ?? 0) > 0
+  const [ofNames, ofFunctions, wrong, ofDefault, generic] = await Promise.all([
     checker.getTypeAtPosition(file, names),
     checker.getTypeAtPosition(file, functions),
     program.getSemanticDiagnostics(file),
     unnamed === undefined ? undefined : defaultOf(checker, file),
+    checker
+      .getTypeAtPosition(
+        file,
+        calls.map(({ name }) => name),
+      )
+      .then((all) => Promise.all(all.map(isGeneric))),
   ])
   const types = new Map<number, Type>()
+  const signals = new Set<number>()
+  const ofSignals = new Set<number>()
   for (const [i, type] of ofNames.entries()) {
     const at = names[i]
-    if (type && at !== undefined) types.set(at, await reader.read(type))
+    if (!type || at === undefined) continue
+    types.set(at, await reader.read(type))
+    if (await reader.holds(type)) signals.add(at)
+    if (await reader.holdsEach(type)) ofSignals.add(at)
   }
   const signatures = new Map<number, Signature>()
   const all = [
@@ -235,8 +480,48 @@ async function answers(
     if (signature && !other && at !== undefined)
       signatures.set(at, await reader.signature(signature))
   }
+  const given = new Map<number, readonly Type[]>()
+  const asked = calls.filter((_, i) => generic[i])
+  const tree = asked.length || claims.length ? await program.getSourceFile(file) : undefined
+  for (const { at, name } of tree ? asked : []) {
+    let node = tree && tokenAt(tree, name)
+    while (node && !is.isCallExpression(node) && !is.isJsxOpeningLikeElement(node))
+      node = node.parent
+    const signature = node && (await checker.getResolvedSignature(node))
+    if (!signature) continue
+    const found = await checker.getTypeArgumentsForResolvedSignature(signature)
+    given.set(at, await Promise.all(found.map((type) => reader.read(type))))
+  }
+  const claimed = new Map<number, Claimed>()
+  for (const at of tree ? claims : []) {
+    let node = tree && tokenAt(tree, at)
+    let said: { type: TypeNode; from: Expression } | undefined
+    for (; node && !said; node = node.parent) {
+      const { parent } = node
+      if (is.isAsExpression(parent) && parent.type === node)
+        said = { type: parent.type, from: parent.expression }
+      else if (is.isVariableDeclaration(parent) && parent.type === node && parent.initializer)
+        said = { type: parent.type, from: parent.initializer }
+    }
+    if (!said) continue
+    const { type, from: expression } = said
+    const says = await checker.getTypeFromTypeNode(type)
+    const has = await checker.getNonNullableType(await checker.getTypeAtLocation(expression))
+    const only = (await checker.isTypeAssignableTo(has, says))
+      ? undefined
+      : await writtenIn(checker, says)
+    if (only?.length !== 0) claimed.set(at, { type: await reader.read(says), only })
+    else if (await reader.isPlain(says))
+      claimed.set(at, { type: await reader.read(says), only: undefined, long: true })
+    else if (await reader.isFlat(await checker.getNonNullableType(says)))
+      claimed.set(at, { type: await reader.read(says), only: undefined, fields: true })
+  }
   return {
     at: (offset) => types.get(offset),
+    claimed: (offset) => claimed.get(offset),
+    given: (offset) => given.get(offset),
+    holds: (offset) => signals.has(offset),
+    holdsEach: (offset) => ofSignals.has(offset),
     signature: (offset) => signatures.get(offset),
     errors: wrong.map(({ pos, text }) => ({ start: pos, text })),
   }
@@ -249,8 +534,9 @@ const STRICT = { strict: true, noUncheckedIndexedAccess: true, noEmit: true }
 export async function askTypes(
   root: string,
   files: ReadonlyMap<string, Questions>,
+  { functions = false }: { readonly functions?: boolean } = {},
 ): Promise<ReadonlyMap<string, Types>> {
-  const { api, fs } = await compilerOf(root)
+  const { api, fs, is, tokenAt } = await compilerOf(root)
   const { serverFS } = fs
   const checker = new api.API({
     cwd: root,
@@ -274,10 +560,17 @@ export async function askTypes(
       // The compiler reads the JSX of every app, also of one whose tsconfig does not name it.
       { jsx: api.JsxEmit.Preserve, jsxImportSource: 'fyrqo', ...(app?.options ?? own), ...STRICT },
     )
-    const reader = new Reader(program.getProject().checker, api.TypeFlags, api.SymbolFlags)
+    const reader = new Reader(
+      program.getProject().checker,
+      api.TypeFlags,
+      api.SymbolFlags,
+      api.ElementFlags,
+      is,
+      functions,
+    )
     const out = new Map<string, Types>()
     for (const [file, questions] of files)
-      out.set(file, await answers(program, reader, file, questions))
+      out.set(file, await answers(program, reader, file, questions, is, tokenAt))
     return out
   } finally {
     await checker.close()

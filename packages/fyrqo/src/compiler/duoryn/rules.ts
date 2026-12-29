@@ -5,9 +5,12 @@
 
 import { GROWING } from '../rust/lists-alone.ts'
 import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
+import { OPEN_FORMAT } from '../rust/rules/formats.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
-import { FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
+import { BODY_READ, FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
 import { PAGE_PART } from '../rust/typed-pages.ts'
+import { OPEN_FORMS, OTHER_CATALOG } from '../rust/typed-speech.ts'
+import { STORE_SCOPE } from '../rust/typed-stores.ts'
 import {
   inEndpoint,
   inModule,
@@ -52,7 +55,18 @@ export const DUORYN = {
   generic: refused(
     'functions with type parameters',
     inModule('export function f<T>(xs: T[]): number { return xs.length }'),
-    () => 'A function with type parameters has no Duoryn form yet: name the type it is used with.',
+    () =>
+      'A function with type parameters has a Duoryn form where code in Duoryn calls it, one for each type that it is used with.',
+  ),
+  functionType: refusedElsewhere(
+    'a function as a value whose type is not clear, or that has type parameters',
+    () =>
+      'A function that is a value needs one clear type here: what it takes and gives has to have a form in Duoryn.',
+  ),
+  functionActs: refusedElsewhere(
+    'a function as a value that calls another server, or that changes the answer',
+    () =>
+      'A function that is a value may only work something out here: make the call or the change before it.',
   ),
   manyParams: refused(
     'functions with more than 16 parameters',
@@ -89,6 +103,15 @@ export const DUORYN = {
     (has: string, wants: string) =>
       `This is ${has}, and ${wants} is wanted: an object in Duoryn has exactly the fields of its type, in their order. Make one with these fields.`,
   ),
+  longPattern: refused(
+    'a regular expression whose repetitions come to more than 2,000 steps',
+    {
+      in: 'endpoint',
+      code: "import { json } from 'fyrqo/server'\nexport const GET = () => json(/^(a{100}-){22}$/.test('a'))",
+    },
+    () =>
+      'The repetitions of this regular expression come to more steps than a pattern in Duoryn has: test the length of the text, and repeat less.',
+  ),
   mayBeMissing: refused(
     'using a value that may be missing',
     fn(
@@ -100,9 +123,9 @@ export const DUORYN = {
   ),
   whichMissing: refused(
     'telling `null` from `undefined` in one value',
-    fn('a: string | null | undefined', 'return a === null'),
+    fn('a: number', 'const none = a > 1 ? null : undefined; return none === null'),
     () =>
-      'This may be `null` or `undefined`, and Duoryn has one missing value for both. Ask for both with `== null`.',
+      'This is `null` or `undefined` and never a value, and the program can not tell which. Ask for both with `== null`.',
   ),
   fieldOrder: refused(
     'the fields of an object in another order than its type has',
@@ -122,10 +145,14 @@ export const DUORYN = {
     (name: string) =>
       `JavaScript puts the field \`${name}\` before all others, wherever it is written: give it a name with a letter.`,
   ),
-  computedField: refused(
-    'computed names of fields',
-    fn("k: 'a' | 'b'", 'return [{ [k]: 1 }].length'),
-    () => 'A field of a Duoryn record has a fixed name.',
+  computedField: refusedElsewhere(
+    'computed names of props of an island',
+    () => 'A prop of an island has a fixed name in Duoryn.',
+  ),
+  placeInMixed: refused(
+    'a worked-out place in a list whose items are of different types',
+    fn('n: number', "return String([n, 'a'][n])"),
+    () => 'Each item of this list has a type of its own: name the place with a number.',
   ),
   cutAgain: refused(
     'cutting a text in an endpoint that changes something, on another server or with a `.duo` function',
@@ -167,6 +194,15 @@ export const DUORYN = {
     (name: string) =>
       `\`security.report\` compares pages with \`${name}\` set here with what the build knows, which the JavaScript does.`,
   ),
+  bodyRead: BODY_READ,
+  bodyAgain: refused(
+    'reading the body of a request twice',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const first = await ctx.request.text()\n  return json([first, await ctx.request.text()])\n}",
+    ),
+    () =>
+      'The body can be read once, by the endpoint itself. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
+  ),
   fetchForm: FETCH_FORM,
   fetchAnswer: FETCH_ANSWER,
   jsonType: refused(
@@ -179,21 +215,31 @@ export const DUORYN = {
   ),
   method: refused(
     'other methods of strings and lists',
-    fn('xs: number[]', 'return [...xs.entries()].length'),
+    fn('n: number', "return [n, 'a'].join()"),
     (name: string) => `\`.${name}()\` has no Duoryn form yet.`,
+  ),
+  keyedBy: refused(
+    'a `Map` or a `Set` by objects, or whose types nobody can tell',
+    fn('', 'return new Set([{ a: 1 }]).size'),
+    (what: string) =>
+      `This \`${what}\` needs texts, numbers or booleans as its keys${what === 'Map' ? ', and a list of pairs: `[key, value]`' : ''}. Write the types when it begins empty: \`new ${what}<${what === 'Map' ? 'string, number' : 'string'}>()\`.`,
   ),
   argument: refused(
     'arguments of a method that Duoryn has no form for',
-    fn('t: string, s: string', 'return t.split(s)'),
+    fn('a: number[], n: number', 'return a.includes(n, 1)'),
     (what: string) => what,
   ),
   regex: NO_PATTERNS,
+  format: OPEN_FORMAT,
   growing: GROWING,
+  storeScope: STORE_SCOPE,
   contextPart: CONTEXT_PART,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
   setSession: SET_SESSION,
+  otherCatalog: OTHER_CATALOG,
+  openForms: OPEN_FORMS,
   cookieAgain: refused(
     'reading a cookie after it was set',
     inEndpoint(
@@ -206,11 +252,6 @@ export const DUORYN = {
     'other functions of JavaScript, `typeof` and `void`',
     fn('t: string', 'return parseInt(t, 36)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
-  ),
-  power: refused(
-    '`**`',
-    fn('n: number', 'return n ** 2'),
-    () => 'Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   ),
   numbersOnly: refused(
     'arithmetic with something else than numbers',
@@ -234,16 +275,17 @@ export const DUORYN = {
   ),
   mixedValue: refused(
     'a value of one of two kinds',
-    fn('a: number, b: boolean', 'return [b && a].length'),
+    fn('a: number, b: boolean', 'return [b && { a }, a].length'),
     (a: string, b: string) => `This gives ${a} or ${b}, and a value in Duoryn has one type.`,
   ),
   callbackReturn: refused(
-    'a `return` of a callback in a loop, a `switch` or half of an `if`',
+    'a `return` of a callback in a loop',
     fn(
       'xs: number[]',
       'return xs.map((x) => { for (const y of xs) { if (y > x) return y } return x })',
     ),
-    () => 'Let the callback end in one `if` and `else` for each value that it gives.',
+    () =>
+      'Let the callback give its value outside of the loop, or make the loop a function of its own.',
   ),
   outerLoop: refused(
     '`break` and `continue` of an outer loop, with a label',
@@ -327,9 +369,9 @@ export const DUORYN = {
   ),
   fromOther: refused(
     'names from a file that is not TypeScript',
-    inModule("import data from './package.json'\nexport const f = (n: number) => data.name + n"),
+    inModule("import data from './README.md'\nexport const f = (n: number) => data + n"),
     (source: string) =>
-      `\`${source}\` is no TypeScript file: write what you use of it as a constant.`,
+      `\`${source}\` is neither TypeScript nor JSON: write what you use of it as a constant.`,
   ),
   wholeFile: refused(
     'a whole file as a value, `import * as`',
@@ -365,7 +407,9 @@ export const DUORYN = {
   ),
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
-    inModule('const half = (n: number) => n ** 2\nexport const f = (n: number) => half(n) + 1'),
+    inModule(
+      'const half = (n: number) => parseInt(String(n), 2)\nexport const f = (n: number) => half(n) + 1',
+    ),
     (name: string, where: string, why?: string) =>
       `\`${name}\` (${where}) stays JavaScript, so what uses it does too${why ? `: ${rootOf(why)}` : '.'}`,
   ),
@@ -459,6 +503,12 @@ export const DUORYN = {
     inModule('const STARTED = Date.now()\nexport const age = (now: number) => now - STARTED'),
     (name: string) =>
       `\`${name}\` is worked out when the server starts, and in Duoryn when something reads it first, which is another time.`,
+  ),
+  // What uses the constant is refused, so an example of its own can't show it: `duoryn-speech.test.ts` does.
+  constantSpeaks: internal(
+    'a constant of a file that takes a translated text apart',
+    (name: string) =>
+      `\`${name}\` is worked out once in JavaScript, in the language of the code. Work it out in a function.`,
   ),
   unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
 } as const

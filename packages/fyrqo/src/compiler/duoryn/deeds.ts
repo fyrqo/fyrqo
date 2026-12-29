@@ -23,7 +23,7 @@ export interface Order {
 }
 
 /** The operations that call a function of the form. */
-export const CALLS: ReadonlySet<unknown> = new Set(['call', 'component', 'island'])
+export const CALLS: ReadonlySet<unknown> = new Set(['call', 'component', 'island', 'stored'])
 
 const REPEATS: ReadonlySet<unknown> = new Set(['loop', 'while', 'each'])
 
@@ -33,6 +33,15 @@ export function deedsIn(form: unknown, out = new Set<Deed>()): ReadonlySet<Deed>
   const deed = deedOf(form)
   if (deed) out.add(deed)
   for (const part of Object.values(form)) deedsIn(part, out)
+  return out
+}
+
+/** The paths of the functions that `form` calls. */
+export function callsIn(form: unknown, out = new Set<string>()): ReadonlySet<string> {
+  if (typeof form !== 'object' || form === null) return out
+  const to: unknown = CALLS.has(Reflect.get(form, 'op')) && Reflect.get(form, 'to')
+  if (typeof to === 'string') out.add(to)
+  for (const part of Object.values(form)) callsIn(part, out)
   return out
 }
 

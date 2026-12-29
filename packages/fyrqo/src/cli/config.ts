@@ -598,6 +598,11 @@ export interface FyrqoConfig {
     hosts?: string[]
     /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
     servicePorts?: boolean
+    /**
+     * The compiled targets that the app is checked for after each build, whatever it runs on: what would stay JavaScript
+     * there is said in the terminal. Default: `['duoryn', 'rust']`. `[]` checks none.
+     */
+    targets?: ('duoryn' | 'rust')[]
   }
 }
 
@@ -1063,7 +1068,11 @@ export interface ResolvedConfig {
   services: Record<string, ServiceConfig>
   defaultService?: string
   isolation: Isolation
-  dev: { servicePorts: boolean; hosts: readonly string[] }
+  dev: {
+    servicePorts: boolean
+    hosts: readonly string[]
+    targets: readonly ('duoryn' | 'rust')[]
+  }
   /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
   service?: ResolvedService
 }
@@ -1767,6 +1776,7 @@ const resolveDev = (
   overrides: ConfigOverrides,
 ): ResolvedConfig['dev'] => ({
   servicePorts: dev?.servicePorts ?? d.DEV_SERVICE_PORTS,
+  targets: dev?.targets ?? d.DEV_TARGETS,
   hosts: [...(dev?.hosts ?? []), ...(overrides.hosts ?? [])],
 })
 

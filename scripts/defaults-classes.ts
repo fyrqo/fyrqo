@@ -445,6 +445,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'The dev watcher groups notifications for one save without delaying continuous edits indefinitely.',
   ),
   DEV_PATH_PREFIX: fixed(OWN_PARTS),
+  DEV_TARGETS_DELAY: fixed(
+    'Joins the edits of one moment into one check, which runs beside the app.',
+  ),
   API_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
@@ -606,6 +609,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_FILES: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_BEGUN: fixed('a file that the server and its program know, and nobody else sees'),
+  DUORYN_GIVEN: fixed('a file that the server and its program know, and nobody else sees'),
   DUORYN_COPIES: fixed('a folder that the server and its program know, and nobody else sees'),
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
@@ -660,6 +664,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_SHARED: fixed(
     'A place in the memory of the program, away from those that a `.duo` file uses first.',
   ),
+  DUORYN_LIMITS: fixed('As `DUORYN_SHARED`: where the counts of rate limits begin.'),
+  DUORYN_LIMIT_PLACES: fixed(
+    'The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first.',
+  ),
+  DUORYN_LIMIT_WAYS: fixed('How many places a count may take. It decides how evenly they fill up.'),
+  DUORYN_LIMIT_MOST: fixed('How far a count goes: past any limit that an app would set.'),
+  COUNTED_HEADER: fixed('As `PEER_HEADER`.'),
   DUORYN_SHARES: fixed('As `DUORYN_SHARED`: the fewest that Duoryn shares.'),
   DUORYN_QUICK: fixed(
     'Far more than a short answer takes, and so little that thousands of them fit into a second of each processor.',

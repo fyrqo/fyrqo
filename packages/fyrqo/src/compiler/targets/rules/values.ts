@@ -9,8 +9,6 @@ const itself = (instead: string): string =>
 
 /** What to write instead of a method that is not portable, and what it is called on in the example. */
 const METHODS: readonly (readonly [name: string, instead: string, example: string])[] = [
-  ['at', 'read an item by its index: `xs[0]`, `xs[xs.length - 1]`.', 'xs.at(-1)'],
-  ['charAt', 'read a character by its index: `text[0]`.', 'text.charAt(0)'],
   ['copyWithin', itself('`[...xs.slice(0, i), ...]`'), 'xs.copyWithin(0, 1)'],
   ['fill', itself('`xs.map(() => value)`'), 'xs.fill(0)'],
   [
@@ -18,7 +16,6 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
     'search the reversed copy: `[...xs].reverse().find(…)`.',
     'xs.findLast((x) => x > 1)',
   ],
-  ['flat', 'use `xs.flatMap((x) => x)`.', 'xs.flat()'],
   ['forEach', 'use `for (const x of xs) { … }`.', 'xs.forEach((x) => x)'],
   [
     'getAll',
@@ -34,23 +31,14 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
     'reduce the reversed copy: `[...xs].reverse().reduce(…)`.',
     'xs.reduceRight((a, b) => a + b, 0)',
   ],
-  [
-    'replace',
-    'use `replaceAll`, or `split` and `slice` for the first match only.',
-    "text.replace('a', 'b')",
-  ],
   ['shift', itself('`xs.slice(1)`, and read the first item as `xs[0]`'), 'xs.shift()'],
   ['sort', 'sort in the query that reads the data, or in a `rust:` function.', 'xs.sort()'],
   ['splice', itself('`[...xs.slice(0, i), ...xs.slice(i + 1)]`'), 'xs.splice(0, 1)'],
-  ['substring', 'use `slice`.', 'text.substring(1)'],
-  ['substr', 'use `slice`.', 'text.substr(1)'],
+  ['substr', 'use `slice` or `substring`.', 'text.substr(1)'],
   ['toLocaleDateString', 'use `date()` of `fyrqo/fmt`.', 'o.a.toLocaleDateString()'],
   ['toLocaleString', 'use `number()` or `date()` of `fyrqo/fmt`.', 'n.toLocaleString()'],
-  ['toReversed', 'use `[...xs].reverse()`.', 'xs.toReversed()'],
   ['toSorted', 'sort in the query that reads the data, or in a `rust:` function.', 'xs.toSorted()'],
   ['toSpliced', 'use `[...xs.slice(0, i), ...xs.slice(i + 1)]`.', 'xs.toSpliced(0, 1)'],
-  ['trimEnd', 'use `trim`.', 'text.trimEnd()'],
-  ['trimStart', 'use `trim`.', 'text.trimStart()'],
   ['unshift', itself('`xs = [item, ...xs]`'), 'xs.unshift(4)'],
   ['with', 'use `xs.map((x, at) => (at === i ? item : x))`.', 'xs.with(0, 4)'],
 ]
@@ -236,7 +224,11 @@ export const notPortableMethod = (name: string): Refusal =>
   methodRules.get(name)?.() ?? VALUES.method(name)
 
 /** Members JavaScript gives every value, and Rust none. */
-const INHERITED = new Set([
+export const INHERITED: ReadonlySet<string> = new Set([
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
   '__proto__',
   'constructor',
   'hasOwnProperty',

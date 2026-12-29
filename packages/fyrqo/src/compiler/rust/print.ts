@@ -78,11 +78,23 @@ const MADE: ReadonlySet<Place['is']> = new Set(['module', 'number'])
 
 type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
+/** The walk for a target with types came to a place that knows Rust alone, with a value that only such a target has. */
+export class NotInRust extends Error {
+  override name = 'NotInRust'
+  constructor(
+    what: string,
+    readonly at?: number,
+  ) {
+    super(`The walk refuses \`${what}\` for Rust.`)
+  }
+}
+
 /** An expression that gives a `fyrqo::Value`. */
 export function rust(value: Value): string {
   switch (value.op) {
     case 'rust':
       return value.code
+    case 'unreached':
     case 'undefined':
       return `${V}::Undefined`
     case 'null':
@@ -164,13 +176,35 @@ export function rust(value: Value): string {
     case 'isError':
     case 'sort':
     case 'request':
+    case 'stored':
+    case 'refused':
+    case 'function':
+    case 'apply':
+    case 'bigint':
+    case 'date':
+    case 'dateMethod':
+    case 'localText':
+    case 'formatted':
+    case 'keyed':
+    case 'places':
+    case 'browser':
+    case 'lost':
+    case 'in':
+    case 'randomId':
+    case 'entry':
+    case 'mostOf':
+    case 'sure':
+    case 'claimed':
+    case 'holds':
+    case 'matching':
     case 'answer':
     case 'setCookie':
     case 'setHeader':
     case 'sentHeader':
     case 'fetch':
     case 'received':
-      throw new Error(`The walk refuses \`${value.op}\` for Rust.`)
+    case 'spoken':
+      throw new NotInRust(value.op, 'at' in value ? value.at : undefined)
   }
 }
 
@@ -566,7 +600,9 @@ function step(of: Step): string {
     case 'set':
       return set(of)
     case 'give':
-      throw new Error('The walk refuses `give` for Rust.')
+    case 'lost':
+    case 'enter':
+      throw new NotInRust(of.op)
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {

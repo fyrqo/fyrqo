@@ -89,18 +89,18 @@ test('types, as the code has narrowed them', async () => {
     ['node', 'Node', undefined],
     ['kind', 'string', undefined],
     ['any', '`any`', '`any`'],
-    ['pair', 'a tuple', 'a tuple'],
+    ['pair', '[number, string]', undefined],
     ['level', 'an enum', 'an enum'],
     ['name', 'string | undefined', undefined],
     ['narrowed', 'string', undefined],
     ['list', '(number | null)[]', undefined],
-    ['table', 'an object used as a table', 'an object used as a table'],
+    ['table', 'Record<string, number>', undefined],
     ['deep', '{ any }[]', '`any` (the field `any` of an object)'],
     ['shape', 'Shape', undefined],
   ])
   const f = types?.signature(at('f(node'))
-  expect(f && [f.params.length, typeText(f.gives), f.generic]).toEqual([5, 'string', false])
-  expect(types?.signature(at('g = <T'))?.generic).toBe(true)
+  expect(f && [f.params.length, typeText(f.gives), f.generic.length]).toEqual([5, 'string', 0])
+  expect(types?.signature(at('g = <T'))?.generic.length).toBe(1)
   const h = types?.signature(at('h = ('))
   expect(h && typeText(h.gives)).toBe('undefined')
 })

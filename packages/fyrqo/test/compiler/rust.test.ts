@@ -600,11 +600,13 @@ export async function loader(ctx) {
   const keys = Object.keys(rest).concat(Object.values(rest))
   const pairs = Object.entries(rest)
   const isInt = Number.isInteger(n) && Array.isArray(xs)
+  let bits = (n & 6) ^ ~(n >>> 1)
+  bits |= Number.isSafeInteger(n) || Number.isNaN(n) || Number.isFinite(n) ? 1 : 0
   const json = JSON.parse(JSON.stringify({ a, c }))
   const enc = encodeURIComponent('a b')
   const p = Number.parseFloat('2') + Number.parseInt('3')
   console.log(first)
-  return { n, s, found, idx, any, sum, flat, keys, pairs, isInt, json, enc, p, others }
+  return { n, s, found, idx, any, sum, flat, keys, pairs, isInt, bits, json, enc, p, others }
 }
 export default function P(props) { return <p>{props.data.n}</p> }`)
   for (const s of [
@@ -614,6 +616,12 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
     'fyrqo::js::parse_int(&',
     'fyrqo::js::parse_float(&',
     'fyrqo::js::is_integer(&',
+    'fyrqo::js::holds_safe_integer(&',
+    'fyrqo::js::is_nan(&',
+    'fyrqo::js::is_finite(&',
+    'fyrqo::js::bitwise::and(&',
+    'fyrqo::js::bitwise::right_unsigned(&',
+    'v_bits = fyrqo::js::bitwise::or(&v_bits, ',
     'fyrqo::js::is_array(&',
     'fyrqo::js::object_entries(&',
     '.to_json()',
@@ -1388,9 +1396,8 @@ test('context capabilities cannot silently become missing data in portable code'
 test('portable server rendering keeps values from untrack and data props beginning with on', () => {
   const code = emit(`import { untrack } from 'fyrqo'
  function Badge(p) { return <i>{p.onSale}</i> }
- export default function Page(){ const sale=untrack(()=>5); return <Badge onSale={sale} onClick={()=>{}}/> }`)
+ export default function Page(){ const sale=untrack(()=>5); return <Badge onSale={sale} /> }`)
   expect(code).toContain('onSale')
-  expect(code).not.toContain('onClick')
   expect(code).toContain('Number(5')
 })
 test('a function of the app that reads what a value of Fyrqo lacks is named in a warning', () => {
@@ -1425,27 +1432,36 @@ test('a function of the app that reads what a value of Fyrqo lacks is named in a
   ])
   expect(head("all.data.name + all.url.pathname + all.url.searchParams.get('q')")).toEqual([])
 })
-test('a handler that is chosen, or made of another function, is left out like any other', () => {
+test('a component sees that it was given a handler, whose code is not compiled', () => {
   const page = (attrs: string): string =>
     emit(`import debounce from 'lodash/debounce'
- function Badge(p) { return <i>{p.onSale}</i> }
+ function Badge(p) { return <i>{p.onSale}{p.onClick && 'can'}</i> }
  const price = (item) => item * 2
  const later = (fn, _ms) => fn
  const soon = (fn) => later(fn, 1)
  export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
-  const plain = page('')
-  expect(plain).toMatch(/fixed\("onSale"\)\]; &NAMES \}, \[[\w:]*f_price\(/)
+  const given = page('onClick={() => {}}')
+  expect(given).toMatch(/fixed\("onSale"\), .*fixed\("onClick"\)\]; &NAMES \}, \[[\w:]*f_price\(/)
+  expect(given).toContain('fyrqo::Value::Function')
   for (const handler of [
-    'p.readonly ? undefined : () => go(1)',
-    'p.can && (() => go(1))',
     'debounce(() => go(1), 200)',
     'debounce(go, 200)',
     'later(() => go(1), 200)',
     'soon(go)',
     'go.bind(null, 1)',
     'p.onClick ?? (() => {})',
+    'p.readonly ? go : () => go(1)',
   ])
-    expect(page(`onClick={${handler}}`)).toBe(plain)
+    expect(page(`onClick={${handler}}`)).toBe(given)
+  // Whether one is there depends on the data.
+  for (const [handler, test] of [
+    ['p.readonly ? undefined : () => go(1)', 'v_p.get("readonly")'],
+    ['p.can && (() => go(1))', 'v_p.get("can")'],
+  ] as const) {
+    const code = page(`onClick={${handler}}`)
+    expect(code).toContain(test)
+    expect(code).toContain('fyrqo::Value::Function')
+  }
 })
 test('data of an on… prop reaches the component, or stops the build, when its call takes a function', () => {
   const page = (value: string, before = ''): string => `import { untrack } from 'fyrqo'

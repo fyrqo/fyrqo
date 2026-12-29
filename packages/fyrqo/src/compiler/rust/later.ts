@@ -28,6 +28,22 @@ function changedBy(node: AnyNode): string[] {
     : []
 }
 
+/** The methods that change the list that they are called on. */
+const IN_PLACE = /^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$/
+
+/** The names of the objects and lists in which `node` changes something. */
+export function changedAt(node: AnyNode): string[] {
+  const isCall = node.type === 'CallExpression'
+  const member = asNode(isCall ? node.callee : (node.left ?? node.argument))
+  if (!member || !/^(CallExpression|AssignmentExpression|UpdateExpression)$/.test(node.type))
+    return []
+  let of = unwrapTs(member)
+  if (of.type !== 'MemberExpression') return []
+  if (isCall && !IN_PLACE.test(nameOf(of.property) ?? '')) return []
+  for (let next = asNode(of.object); next; next = asNode(of.object)) of = unwrapTs(next)
+  return [nameOf(of) ?? '']
+}
+
 const isFunction = (node: AnyNode | undefined): boolean =>
   node !== undefined && /Function/.test(unwrapTs(node).type)
 
@@ -64,13 +80,15 @@ function pathTo(inner: AnyNode, statements: readonly AnyNode[]): AnyNode[] {
 
 /**
  * Whether the variable `name` may get another value after the function `made`, or by it. `statements`: those of the
- * function around it. A parameter of that never changes. `skips`: what does not run at all.
+ * function around it. A parameter of that never changes. `skips`: what does not run at all. `inside`: what a node changes
+ * besides the names themselves.
  */
 export function changesLater(
   name: string,
   made: AnyNode,
   statements: readonly AnyNode[],
   skips: (node: AnyNode, parent: AnyNode) => boolean = () => false,
+  inside: (node: AnyNode) => readonly string[] = () => [],
 ): boolean {
   const path = pathTo(made, statements)
   const declared = path.map((n) => n !== made && scopeNames(n).includes(name)).lastIndexOf(true)
@@ -80,7 +98,7 @@ export function changesLater(
   const update = home.type === 'ForStatement' ? asNode(home.update) : undefined
   const loops = path.slice(declared + 1).filter((n) => LOOPS.has(n.type))
   const changes = (node: AnyNode): boolean =>
-    changedBy(node).includes(name) &&
+    (changedBy(node).includes(name) || inside(node).includes(name)) &&
     !(update && holds(update, node)) &&
     (node.end > made.start || loops.some((loop) => holds(loop, node)))
   const visit = (node: AnyNode): boolean => {

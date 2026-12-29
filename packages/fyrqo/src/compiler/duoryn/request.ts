@@ -3,12 +3,25 @@
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
 import type { RequestPart, Value } from '../targets/form.ts'
-import { ANSWER, maybe, NEVER, present, TEXT, type Type } from '../targets/types.ts'
+import {
+  ANSWER,
+  FLAG,
+  listOf,
+  maybe,
+  NEVER,
+  present,
+  RECEIVED,
+  SEARCH,
+  TEXT,
+  type Type,
+  ADDRESS as URL,
+} from '../targets/types.ts'
 import { sentPart } from './after.ts'
+import type { Code } from './code.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
-import type { Code, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
 import { numeric, type Of } from './values.ts'
@@ -19,6 +32,7 @@ export const REQUEST = '_ctx'
 const FROM = {
   param: 'askedParam',
   query: 'askedQuery',
+  queryAll: 'askedQueries',
   header: 'askedHeader',
   cookie: 'askedCookie',
   env: 'askedEnv',
@@ -35,7 +49,7 @@ const ADDRESS = {
   port: 'askedPort()',
 } as const
 
-const isAddress = (part: RequestPart): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
+const isAddress = (part: string): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
@@ -45,19 +59,49 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
+  if (part === 'body') {
+    // The code of the route could not read it once more.
+    if (p.gives?.is !== 'answer') return p.refuse(DUORYN.bodyAgain(), at)
+    return { code: `askedBody(${REQUEST})`, type: RECEIVED }
+  }
+  if (part === 'url') return { code: REQUEST, type: URL }
+  if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
   if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
   if (part === 'env' && present(p.around.types.at(at) ?? NEVER).is !== 'text')
     return p.refuse(DUORYN.builtin(`ctx.platform.env.${name} that is no text`))
+  const said = of.by ? textOf(p, of.by, 'a name that is no text') : text(name)
+  if (part === 'queryAll') return { code: `${FROM[part]}(${said})`, type: listOf(TEXT) }
   const absent = part === 'query' || part === 'header' ? 'null' : 'undefined'
   const type: Type = maybe(TEXT, absent)
   const given = part === 'param' ? `${REQUEST}, ` : ''
-  const asked = `${FROM[part]}(${given}${text(name)})`
+  const asked = `${FROM[part]}(${given}${said})`
   const code: Code = { code: part === 'cookie' ? noted(p, asked) : asked, type }
   // Code may have tested one of these before, but no call of `get()`.
   return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
+}
+
+/** `url.pathname` and `url.searchParams` of an address in a variable. */
+export function addressPart(p: Printer, on: Code, name: string): Code {
+  if (name === 'pathname') return { code: `${on.code}.path`, type: TEXT }
+  if (name === 'searchParams') return { code: on.code, type: SEARCH }
+  if (name === 'href') return { code: hrefOf(on), type: TEXT }
+  if (!isAddress(name)) return p.refuse(DUORYN.method(name))
+  return { code: p.after(on.code, ADDRESS[name]), type: TEXT }
+}
+
+export const hrefOf = ({ code }: Code): string => `askedHref(${code})`
+
+/** `get()`, `has()` and `getAll()` of a `searchParams` in a variable. */
+export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
+  const name = textOf(p, key, 'a name that is no text')
+  if (way === 'getAll')
+    return { code: p.after(on.code, `${FROM.queryAll}(${name})`), type: listOf(TEXT) }
+  const found = p.after(on.code, `${FROM.query}(${name})`)
+  if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
+  return { code: found, type: maybe(TEXT, 'null') }
 }
 
 /** The cookie that `asked` gives. An answer that is made after one was found is the visitor's own, which caches are told. */
@@ -66,7 +110,7 @@ function noted(p: Printer, asked: string): string {
   p.leaves++
   p.risks++
   const found = p.fresh('found')
-  return `(match ${asked} { Some(${found}) { ${p.sent}.own = true; Some(${found}) } None { None<Text>() } })`
+  return `(match ${asked} { Some(${found}) { ${p.answers()}.own = true; Some(${found}) } None { None<Text>() } })`
 }
 
 /** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
@@ -80,7 +124,7 @@ export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   const all = age ? `"; Max-Age=" + ${p.js('js_number', `floor(${age})`)} + ${rest}` : rest
   // A function behind `=>` can't set a variable around it.
   p.leaves++
-  return [`${p.sent} = setCookie(${p.sent}, ${text(cookie.name)}, ${value}, ${all})`]
+  return [`${p.answers()} = setCookie(${p.answers()}, ${text(cookie.name)}, ${value}, ${all})`]
 }
 
 /** Refuses a header that makes a page of an answer, or that `security.report` compares on one. */
@@ -105,8 +149,17 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
   const kept = p.fresh('header')
   return [
     `let ${kept} = ${to}`,
-    `${p.sent} = ${p.risky(`setHeader(${p.sent}, ${text(name)}, ${kept})`)}`,
+    `${p.answers()} = ${p.risky(`setHeader(${p.answers()}, ${text(name)}, ${kept})`)}`,
   ]
+}
+
+/** Where the form reads the body of the request, with one that does it more than once twice. */
+export function bodyReads(form: unknown, loop = false): number[] {
+  if (typeof form !== 'object' || form === null) return []
+  const [op, part, at] = ['op', 'part', 'at'].map((name): unknown => Reflect.get(form, name))
+  if (op === 'request' && part === 'body' && typeof at === 'number') return loop ? [at, at] : [at]
+  const inner = loop || op === 'loop' || op === 'while' || op === 'each'
+  return Object.values(form).flatMap((child) => bodyReads(child, inner))
 }
 
 /**
@@ -145,17 +198,30 @@ const EMPTY = new Set([204, 205, 304])
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
-/** The status that the code writes for an answer. One that is not a number there is not known to be allowed. */
-export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number {
-  const code = status?.op === 'number' ? status.value : status ? 0 : undefined
-  if (as === 'redirect') {
-    if (REDIRECTS.has(code ?? REDIRECT_STATUS)) return code ?? REDIRECT_STATUS
-    return p.refuse(DUORYN.builtin('redirect() with this status'))
-  }
-  const written = code ?? 200
-  const mayBe = Number.isInteger(written) && written >= 200 && written <= 599
-  if (mayBe && !(value && EMPTY.has(written))) return written
-  return p.refuse(DUORYN.builtin(`${as === 'json' ? 'json()' : 'new Response()'} with this status`))
+/** The status that the code writes for an answer, or `undefined` for one that is worked out. */
+export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number | undefined {
+  if (status && status.op !== 'number') return undefined
+  const written = status?.value ?? (as === 'redirect' ? REDIRECT_STATUS : 200)
+  const mayBe =
+    as === 'redirect'
+      ? REDIRECTS.has(written)
+      : Number.isInteger(written) && written >= 200 && written <= 599
+  if (mayBe && !(as !== 'redirect' && value && EMPTY.has(written))) return written
+  const call = as === 'text' ? 'new Response()' : `${as}()`
+  return p.refuse(DUORYN.builtin(`${call} with this status`))
+}
+
+/** The same as code. One that is worked out and not allowed is an error in JavaScript, which it makes itself. */
+function statusCode(p: Printer, answer: Of<'answer'>): string {
+  const written = statusOf(p, answer)
+  if (written !== undefined || !answer.status) return String(written)
+  const { as, value } = answer
+  const code = numeric(p, p.value(answer.status))
+  const allowed = as === 'redirect' ? [...REDIRECTS] : []
+  const refused = as !== 'redirect' && value ? [...EMPTY] : []
+  const list = (all: readonly number[]): string =>
+    all.length ? `[${all.join(', ')}]` : 'emptyList<Int>()'
+  return p.cut(p.js('js_status', code, list(allowed), list(refused)))
 }
 
 export function textOf(p: Printer, value: Value | undefined, what: string): string {
@@ -164,15 +230,15 @@ export function textOf(p: Printer, value: Value | undefined, what: string): stri
 }
 
 export function answered(p: Printer, value: Of<'answer'>): Code {
-  const status = statusOf(p, value)
+  const status = statusCode(p, value)
   const answer = (code: string): Code => ({ code, type: ANSWER, made: true, own: true })
   if (value.as === 'redirect') {
     const to = textOf(p, value.value, 'redirect() to something other than a text')
     return answer(p.risky(`redirected(${status}, ${to})`))
   }
   const body =
-    value.as === 'json' && value.value
-      ? `jsonAnswer(${status}, ${json(p, p.shown(value.value)).code})`
+    value.as !== 'text' && value.value
+      ? `${value.as}Answer(${status}, ${json(p, p.shown(value.value)).code})`
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`

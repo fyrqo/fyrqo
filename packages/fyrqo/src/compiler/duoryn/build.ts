@@ -2,13 +2,15 @@
 
 export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
 export { ANSWER, HALF, PLAIN } from './errors.ts'
+export { GIVEN, type GivenConstant, givenCode } from './given.ts'
 export type { HookList } from './hooks.ts'
-export { lastingIn } from './lasting.ts'
-export { listText, number, text } from './names.ts'
-export { holdsRecord } from './origin.ts'
+export { lastingIn, waitingIn } from './lasting.ts'
+export { ENDPOINT_NEEDS, listText, number, tableOf, text } from './names.ts'
+export { holdsNames, holdsRecord } from './origin.ts'
 export { CALLS } from './outside.ts'
 export type { PageFile } from './page-part.ts'
-export { ENDPOINT_NEEDS, fieldName } from './print.ts'
+export { fits, isShort } from './patterns.ts'
+export { fieldName } from './record-types.ts'
 export { duorynServer } from './serve.ts'
 export {
   type AfterHook,
@@ -23,3 +25,4 @@ export {
   type ServerHooks,
   type ServerText,
 } from './server-text.ts'
+export { LANGUAGES, type Language, SPEECH_MODULE, type Speech } from './speech.ts'

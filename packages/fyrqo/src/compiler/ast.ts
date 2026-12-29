@@ -68,6 +68,45 @@ export function unwrapTs<T extends Spanned>(node: T): T {
   }
 }
 
+/** What code tells TypeScript to believe of the value `of`: `value!` and `value as Type`. */
+export interface Claim<T> {
+  readonly of: T
+  /** Where the type begins. `undefined`: `value!`. */
+  readonly type: number | undefined
+}
+
+const nameIn = (node: unknown): unknown => asNode(node)?.name
+
+/**
+ * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
+ * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives.
+ */
+export function isSafeClaim(node: Spanned): boolean {
+  const type = nameIn(asNode(Reflect.get(node, 'typeAnnotation'))?.typeName)
+  const of = asNode(Reflect.get(node, 'expression'))
+  return type === 'const' || (type === 'Error' && of?.type === 'Identifier')
+}
+
+/** The outermost claim about `node`, below parentheses. */
+export function claimOf<T extends Spanned>(node: T): Claim<T> | undefined {
+  let e = node
+  for (;;) {
+    const inner: unknown = WRAPPERS.has(e.type) ? Reflect.get(e, 'expression') : undefined
+    if (!sameKind(inner, e)) return undefined
+    if (e.type === 'TSNonNullExpression') return { of: inner, type: undefined }
+    if (e.type === 'TSAsExpression' && !isSafeClaim(e))
+      return { of: inner, type: asNode(Reflect.get(e, 'typeAnnotation'))?.start }
+    e = inner
+  }
+}
+
+/** What `const { name }: Order = …` says that the value is. TypeScript takes its word where the value is `any`. */
+export function patternType(declared: object): Spanned | undefined {
+  const id = asNode(Reflect.get(declared, 'id'))
+  if (!id || id.type === 'Identifier' || !Reflect.get(declared, 'init')) return undefined
+  return asNode(asNode(Reflect.get(id, 'typeAnnotation'))?.typeAnnotation)
+}
+
 /** The value of a literal, and of a template without expressions. */
 export function literalValue(
   expr: AnyNode,

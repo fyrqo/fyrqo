@@ -6,7 +6,7 @@
  * `fromJson` refuses more than `JSON.parse`, such as a name that is there twice. It is more lenient in two places: it
  * leaves out names that the record does not have, and to it a `null` is a missing value.
  */
-import { type EndpointInput, fieldName, holdsRecord, type Type, text } from '#compiler/duoryn'
+import { type EndpointInput, fieldName, holdsNames, type Type, text } from '#compiler/duoryn'
 import { fits, patternsOf } from './validator-duoryn.ts'
 import type { CheckNode, Limit } from './validator-nodes.ts'
 
@@ -80,17 +80,17 @@ export class SureChecks {
   private counted(check: string, type: Type, value: string): string | undefined {
     const n = this.nodes.get(check)
     if (type.is === 'list') {
-      const each = holdsRecord(type.of) ? n?.item && this.counted(n.item, type.of, '_') : '0'
+      const each = holdsNames(type.of) ? n?.item && this.counted(n.item, type.of, '_') : '0'
       // One number for all items.
       return each && /^[\d+() ]+$/.test(each) ? `${each} * ${value}.len` : undefined
     }
-    if (type.is !== 'record') return holdsRecord(type) ? undefined : '0'
+    if (type.is !== 'record' || type.tuple) return holdsNames(type) ? undefined : '0'
     const fields = [...type.fields]
     if (n?.fields.some(({ name }, i) => name !== fields[i]?.[0])) return undefined
     const all = fields.map(([name, of], i) => {
       const at = `${value}.${fieldName(name)}`
       if (of.is === 'maybe')
-        return holdsRecord(of) ? undefined : `(if ${at}.isSome() { 1 } else { 0 })`
+        return holdsNames(of) ? undefined : `(if ${at}.isSome() { 1 } else { 0 })`
       const inner = this.counted(n?.fields[i]?.check ?? '', of, at)
       return inner && (inner === '0' ? '1' : `1 + ${inner}`)
     })

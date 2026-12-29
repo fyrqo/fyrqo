@@ -80,26 +80,29 @@ export function matchingRules(
 
 /**
  * Counts this request against each rule. `who(key)` names the client for a key (an address, a session id), or
- * `undefined` when it isn't known: all such requests share one count.
+ * `undefined` when it isn't known: all such requests share one count. `counted`: what a server in front has counted for
+ * each of `rules` already.
  */
 export async function checkRateLimits(
   rules: readonly [string, RateLimitRule][],
   kv: KvStore,
   who: (key: 'ip' | 'session') => string | undefined,
   nowMs: number,
+  counted?: readonly unknown[],
 ): Promise<RateLimited> {
   const out: RateLimited = { headers: [] }
   const now = Math.floor(nowMs / 1000)
-  for (const [name, rule] of rules) {
+  const given = counted?.length === rules.length ? counted : []
+  for (const [i, [name, rule]] of rules.entries()) {
     const window = Math.max(1, Math.floor(rule.window))
-    const client = countedAs(
-      rule.key ?? RATE_LIMIT_KEY,
-      who,
-      rule.ipv6Prefix ?? RATE_LIMIT_IPV6_PREFIX,
-    )
     const slot = Math.floor(now / window)
-    const id = `fyrqo:rate:${name}:${client}:${slot}`
-    const requests = await count(kv, id, window)
+    const here = (): Promise<number> => {
+      const bits = rule.ipv6Prefix ?? RATE_LIMIT_IPV6_PREFIX
+      const client = countedAs(rule.key ?? RATE_LIMIT_KEY, who, bits)
+      return count(kv, `fyrqo:rate:${name}:${client}:${slot}`, window)
+    }
+    const known = given[i]
+    const requests = typeof known === 'number' ? known : await here()
     const reset = (slot + 1) * window - now
     const remaining = Math.max(0, rule.limit - requests)
     out.headers.push(

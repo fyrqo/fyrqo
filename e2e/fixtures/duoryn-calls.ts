@@ -31,6 +31,19 @@ ${before}export const GET: EndpointHandler = async (ctx) => {
 `
 
 export const CALL_FILES = {
+  // Only what waits can be late: the first is the JavaScript's, and the other never gets the 504.
+  'src/routes/out/late/+server.ts': asking(
+    'return json(await (await fetch(base + path)).text())',
+    'export const rules = { timeout: 150 }\n',
+  ),
+  'src/routes/out/early/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+export const rules = { timeout: 1 }
+export const GET: EndpointHandler = () => {
+  let all = 0
+  for (let i = 0; i < 20_000_000; i++) all += i % 7
+  return json({ all })
+}
+`,
   'src/env.d.ts': `export {}\ndeclare module 'fyrqo/router' { interface Platform { env: { ${OTHER}?: string } } }\n`,
   'src/lib/user.ts': LIB,
   'src/routes/out/json/+server.ts': asking(
@@ -99,6 +112,7 @@ export default function Page({ data }: { data: { name: string; tags: string[] } 
 export const CALLS_THAT_STAY = {
   '/out/again': 'has to be the last one',
   '/out/changed': 'changing an object',
+  '/out/late': 'a rule for `timeout`, and it waits for a call',
 }
 
 /** The answers of the other server, by their path. */
@@ -217,6 +231,10 @@ export const NARROW_CASES: [string, RequestInit?][] = [
 
 /** What the tests ask both servers. */
 export const CALL_CASES: [string, RequestInit?][] = [
+  ['/out/late?path=/user'],
+  ['/out/late?path=/slow'],
+  ['/out/late?path=/slow', { headers: { accept: 'text/html' } }],
+  ['/out/early'],
   ...paths('/out/json', [...USERS, ...JSONS, ...CODED, ...LED, '/missing', '/nothing', '/echo']),
   ...paths('/out/text', [...CODED, ...LED, '/headers', '/bytes', '/mark', '/nothing', '/down']),
   ...paths('/out/text', ['/echo', '/user?a=1&b=%20#c', '/a b/ü', '/./user', '/x/../user']),

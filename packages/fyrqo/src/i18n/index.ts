@@ -19,9 +19,9 @@ export interface LocaleInfo {
   code: string
   name: string
   dir: 'ltr' | 'rtl'
-  script?: string
   formatLocale?: string
   pluralLocale?: string
+  script?: string
 }
 
 /** What the build defines in server and client bundles: the `i18n` options the runtime needs. */

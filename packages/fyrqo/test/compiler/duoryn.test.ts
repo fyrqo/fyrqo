@@ -1,7 +1,7 @@
 /** The Duoryn that functions of the app become. `e2e/duoryn-parity.test.ts` runs it. */
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { ANSWER, PLAIN, readError } from '../../src/compiler/duoryn/errors.ts'
 import { Files } from '../../src/compiler/duoryn/links.ts'
 import {
@@ -273,8 +273,8 @@ export function match(fn: number, record: string, ümlaut: string, $a: number) {
 test('a function stays JavaScript with what it calls, and the others do not', async () => {
   const module = await moduleOf(`
 import { rate } from './rates.ts'
-const LIMIT = 3 ** 2
-const odd = (n: number) => n ** 2 === 1
+const LIMIT = parseInt('11', 2)
+const odd = (n: number) => parseInt(String(n), 2) === 1
 export const a = (n: number) => (odd(n) ? 1 : 2)
 export const b = (n: number) => a(n) + 1
 export const c = (n: number) => n + 1
@@ -284,11 +284,11 @@ export function* f(n: number) { yield n }`)
   expect([...module.functions.keys()]).toEqual(['c'])
   expect(module.code).toBe('fn f_c(_n: Float) -> Float {\n    return (_n + 1.0)\n}\n')
   expect(why(module)).toMatchObject({
-    a: '5: `odd` (line 4) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
-    b: '6: `a` (line 5) stays JavaScript, so what uses it does too: in `odd` (line 4), Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
-    d: '8: `LIMIT` (line 3) stays JavaScript, so what uses it does too: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    a: '5: `odd` (line 4) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
+    b: '6: `a` (line 5) stays JavaScript, so what uses it does too: in `odd` (line 4), `parseInt() with a base other than 10` has no Duoryn form yet.',
+    d: '8: `LIMIT` (line 3) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
     f: '10: A generator stops between its values, and a function in Duoryn runs to its end.',
-    odd: '4: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
+    odd: '4: `parseInt() with a base other than 10` has no Duoryn form yet.',
   })
   // Where the file is not there, TypeScript has said so already.
   expect(why(module).e).toStartWith('9: ')
@@ -334,14 +334,10 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'An object in Duoryn has its fields in the order of its type, which JSON shows: write them as `{ x, y }`.',
   ],
   [
-    'export const f = (xs: (string | null)[]) => xs.find((x) => x !== "a") ?? "b"',
-    'This may be `null` or `undefined`',
+    'export const f = (n: number) => { const none = n > 1 ? null : undefined; return none === null }',
+    'This is `null` or `undefined` and never a value',
   ],
-  ['export const f = (xs: (string | null)[]) => xs[0]', 'This may be `null` or `undefined`'],
-  [
-    'export const f = (t: string) => t.replaceAll("a", "$&")',
-    '`.replaceAll()` takes two written texts',
-  ],
+  ['export const f = (t: string) => t.replaceAll("a", "$&")', '`.replaceAll()` takes two texts'],
   [
     'export function f(n: number) { let a: number[] = [1]; const b = a; a.push(n); return a.length + b.length }',
     GROWS,
@@ -380,8 +376,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   ['export function f(n: number) { let a: number[] = [1]; a = [n]; a.push(1); return a }', GROWS],
   ['export function f(a: number[]) { a.push(1); return a }', GROWS],
-  ['export const f = (t: string) => t.repeat(1.5)', '`.repeat()` takes a written whole number'],
-  ['export const f = (t: string) => t.split("a", 2)', 'The second argument of `.split()`'],
+  ['export const f = (a: number[]) => a.includes(1, 2)', '`.includes()` takes one argument here.'],
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
   ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
   [
@@ -428,7 +423,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
   // The `return` ends the turn of `forEach`, from inside of another loop.
   [
     'export const f = (xs: number[]) => { let n = 0; xs.forEach((x) => { for (const y of xs) { if (y > x) return; n++ } }); return n }',
-    'Let the callback end in one `if` and `else`',
+    'Let the callback give its value outside of the loop',
   ],
   [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,
@@ -576,18 +571,75 @@ test('every rule has an example, which it refuses at its line', async () => {
 })
 
 test('nothing else of the compiler loads the type checker', () => {
+  // A server in Duoryn is built by files that the command line imports with `import()`.
   const src = join(root, 'src')
-  // A server in Duoryn is built by these, which its build alone imports, with `import()`.
-  const own = ['cli/duo-server.ts', 'cli/validator-duoryn.ts']
-  const loads = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(
-    (file) =>
-      !file.replaceAll('\\', '/').startsWith('compiler/duoryn/') &&
-      !own.includes(file.replaceAll('\\', '/')) &&
-      /from '[^']*(\/duoryn\/[^']*|\/checker\.ts|duo-server\.ts)'/.test(
-        readFileSync(join(src, file), 'utf8'),
-      ),
-  )
-  expect(loads.map((file) => relative(src, join(src, file)))).toEqual([])
+  const imports = new Bun.Transpiler({ loader: 'ts' })
+  const reached = new Set<string>()
+  const follow = (file: string): void => {
+    if (reached.has(file) || !file.startsWith(src) || !file.endsWith('.ts')) return
+    reached.add(file)
+    for (const { kind, path } of imports.scanImports(readFileSync(file, 'utf8')))
+      if (kind === 'import-statement' && /^[.#]/.test(path))
+        follow(Bun.resolveSync(path, dirname(file)))
+  }
+  follow(join(src, 'cli/index.ts'))
+  follow(join(src, 'cli/cli.ts'))
+  expect(reached.size).toBeGreaterThan(50)
+  expect(
+    [...reached]
+      .map((file) => relative(src, file))
+      .filter((file) => /duoryn.(build|serve)|checker/.test(file)),
+  ).toEqual([])
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   expect(manifest).not.toHaveProperty('dependencies.typescript')
+})
+
+test('a type that holds itself is read to its end', async () => {
+  const module = await moduleOf(`type Tree = string | number | Tree[]
+type Table = string | { [name: string]: Table }
+type Pair = number | readonly [string, Pair]
+interface Node { name: string | number; inside: readonly Node[]; up: Node | null }
+export function tree(x: Tree) { return Array.isArray(x) ? 1 : 0 }
+export function table(x: Table) { return x === 'a' ? 1 : 0 }
+export function pair(x: Pair) { return x === 1 ? 1 : 0 }
+export function node(x: Node) { return x.inside.length + (x.up ? x.up.inside.length : 0) }
+`)
+  expect([...module.functions.keys()]).toEqual(['node'])
+  expect([...module.stays.keys()].sort()).toEqual(['pair', 'table', 'tree'])
+})
+
+test('an object changes in place as long as nothing else has it', async () => {
+  const part = `type Sums = { n: number; list: number[]; by: Record<string, number[]> }
+const start = (): Sums => ({ n: 0, list: [], by: {} })
+`
+  const works = {
+    counts: 'const a = { n: 0 }; a.n = xs.length; a.n += 1; a.n++; return a.n',
+    lists:
+      'const a: { list: number[] } = { list: [] }; for (const x of xs) a.list.push(x); return a.list.length',
+    tables:
+      'const by: Record<string, number[]> = {}; for (const x of xs) (by[`k${x}`] ??= []).push(x); return Object.keys(by).length',
+    reads: 'const a = { n: 0, m: 1 }; for (const x of xs) { a.n = a.m + x; a.m = a.n }; return a.m',
+    later: 'const a = { n: 0 }; a.n = 1; const b = a; return b.n',
+  }
+  const stays = {
+    twoNames: 'const a = { n: 0 }; const b = a; a.n = 1; return b.n',
+    twoLists:
+      'const a: { list: number[] } = { list: [] }; const l = a.list; a.list.push(1); return l.length',
+    before: 'const l = [1]; const a = { list: l }; a.list.push(2); return l.length',
+    given:
+      'const x = [1]; const a: Record<string, number[]> = {}; a.x = x; a.x!.push(2); return x.length',
+    inLoop:
+      'const all: { n: number }[] = []; const a = { n: 0 }; for (const x of xs) { a.n = x; all.push(a) }; return all.length',
+    parameter: 'const s = start(); s.n = 1; return s.n',
+    kept: 'const a = { n: 0 }; const f = () => a.n; a.n = 1; return f()',
+    deeper: 'const a = { b: { n: 0 } }; a.b.n = 1; return a.b.n',
+  }
+  const all = Object.entries({ ...works, ...stays })
+  const module = await moduleOf(
+    part +
+      all
+        .map(([name, code]) => `export function ${name}(xs: number[]): number { ${code} }`)
+        .join('\n'),
+  )
+  expect([...module.functions.keys()].sort()).toEqual(Object.keys(works).sort())
 })

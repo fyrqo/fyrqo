@@ -160,8 +160,11 @@ const prefetched = new Map<string, Prefetched>()
 let prefetchedBytes = 0
 /** Until the page of the link that is pointed at is fetched ahead. */
 let pointed: ReturnType<typeof setTimeout> | undefined
-let controller: AbortController | null = null
-let pendingPop = false
+/** The router moves the focus: it is not the visitor who points at a link. */
+let placing: boolean | undefined
+let controller: AbortController | undefined
+/** What asked for the navigation that runs: Back or Forward. */
+let pendingPop: GoOptions['pop']
 const pageUrl = () => new URL(location.href)
 let current = pageUrl()
 /** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
@@ -571,7 +574,11 @@ const find = (selector: string): HTMLElement | null => document.querySelector<HT
 /** Moves the focus to `target`, and the page with it unless `preventScroll`. Gives whether it has the focus. */
 function placeFocus(target: unknown, preventScroll: boolean): boolean {
   if (!(target instanceof HTMLElement)) return false
-  const focus = (): void => target.focus({ preventScroll })
+  const focus = (): void => {
+    placing = true
+    target.focus({ preventScroll })
+    placing = false
+  }
   focus()
   // What takes no focus by itself (a heading, a section) does so while it has it. Longer, and each click in a section
   // would give the section the focus, and Tab would leave out what is in the shadow root of one. (One that has it from
@@ -585,8 +592,6 @@ function placeFocus(target: unknown, preventScroll: boolean): boolean {
     target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
     focus()
   }
-  // It was not the visitor who pointed at a link.
-  clearTimeout(pointed)
   return document.activeElement === target
 }
 
@@ -636,11 +641,18 @@ function owe(at: [number, number] | undefined): void {
   growing.observe(root)
 }
 
+/** The next frame. A window that nobody sees draws none, and the page goes on all the same. */
+const frame = (): Promise<unknown> =>
+  new Promise((on) => {
+    requestAnimationFrame(on)
+    setTimeout(on, NAV_FRAME_TIMEOUT, 1)
+  })
+
 /** Scrolls to where the page of `to` opens. Gives the element that its #fragment names. */
 function scroll(
   to: URL,
   saved: [number, number] | undefined,
-  keep: boolean,
+  keep: boolean | undefined,
 ): HTMLElement | null | undefined {
   owe(undefined)
   if (saved) {
@@ -655,7 +667,7 @@ function scroll(
   } catch {
     /* A literal percent sign is legal in an id. */
   }
-  const anchor = id ? document.getElementById(id) : null
+  const anchor = document.getElementById(id)
   if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
   else jump(0, 0)
   return anchor
@@ -702,13 +714,8 @@ async function leaveLayers(stay?: unknown): Promise<void> {
     if (shared.stepping) await new Promise((on) => shared.held.push(() => setTimeout(on)))
     else {
       closeAbove()
-      // What closes tells the app by the next frame, and that can write to the address of the page being left. (A
-      // window that is covered draws none.)
-      if (!told && entry().fyrqoLayer)
-        told = await new Promise((on) => {
-          requestAnimationFrame(on)
-          setTimeout(on, NAV_FRAME_TIMEOUT, 1)
-        })
+      // What closes tells the app by the next frame, and that can write to the address of the page being left.
+      if (!told && entry().fyrqoLayer) told = await frame()
       else {
         if (!stay) settle()
         if (!shared.stepping) return
@@ -731,7 +738,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
   const ctl = new AbortController()
   const { signal } = ctl
   controller = ctl
-  pendingPop = !!options.pop
+  pendingPop = options.pop
   start(options.form ? 'submitting' : 'loading', to)
   emit('navigate-start', nav)
   /** The address of the page that is being put in. */
@@ -861,7 +868,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
     // has not gone anywhere.
     const same = keyOf(final) === keyOf(from)
-    const inPlace = !!options.form && same
+    const inPlace = options.form && same
     // What the page asked to focus before: only an `autofocus` that is new says where to look now.
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
@@ -914,9 +921,17 @@ async function go(href: string, options: GoOptions): Promise<void> {
       const late = setTimeout(() => t.skipTransition(), NAV_FRAME_TIMEOUT)
       await t.updateCallbackDone
       clearTimeout(late)
-      if (signal.aborted) return
-    } else run()
-    const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    } else {
+      run()
+      // The page is here: nothing says any more that it is on its way.
+      stopTimers()
+      // Custom elements that are new to the page draw themselves right after this. The place is looked for in the
+      // frame that shows them all, before it is painted: earlier, what they add above it would push it down. (A form
+      // that was refused stays where it is.)
+      if (!inPlace) await frame()
+    }
+    if (signal.aborted) return
+    const place = scroll(final, options.pop?.state?.fyrqoScroll, options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to
       // look: the first field it calls invalid, or else an `autofocus` it did not have before. The field of a
@@ -925,8 +940,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       if (signal.aborted) return
       const auto = find('[autofocus]')
       placeFocus(
-        deep(document).find((el) => el.matches('[aria-invalid=true]')) ??
-          (auto === had ? null : auto),
+        deep(document).find((el) => el.matches('[aria-invalid=true]')) ?? (auto !== had && auto),
         false,
       )
     } else if (!options.keepScroll) {
@@ -957,7 +971,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       browse((arrived ?? to).href)
     else if (!signal.aborted) finish()
   } finally {
-    if (controller === ctl) controller = null
+    if (controller === ctl) controller = undefined
   }
 }
 
@@ -1207,13 +1221,14 @@ const saveData = (navigator as Navigator & { connection?: { saveData?: boolean }
   ?.saveData
 if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   const intent = (e: Event): void => {
+    if (placing) return
     clearTimeout(pointed)
     const url = linkTarget(e, true)
     if (url) pointed = setTimeout(prefetch, e.type === 'pointerover' ? 60 : 0, url)
   }
   for (const event of ['pointerover', 'touchstart', 'focusin'])
     document.addEventListener(event, intent, { passive: true })
-  if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
+  if (config.prefetch === 'viewport') {
     const seen = new WeakSet<Element>()
     const io = new IntersectionObserver((entries) => {
       for (const { isIntersecting, target } of entries)

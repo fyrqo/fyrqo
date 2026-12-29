@@ -124,8 +124,8 @@ function patternIn(node: Node | undefined, scope: Scope): Written | undefined {
 }
 
 /** The same where it is used, which stops the build at one that nobody can tell. */
-function patternAt(
-  em: MatchEmitter,
+export function patternAt(
+  em: Pick<Emitter, 'fail'>,
   node: Node | undefined,
   scope: Scope,
   asks = false,

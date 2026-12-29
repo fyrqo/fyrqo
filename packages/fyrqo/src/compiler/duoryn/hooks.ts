@@ -11,12 +11,14 @@ import { bindBehind, changesHeaders } from '../rust/request.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { join, maybe, missing, present, type Type, typeText } from '../targets/types.ts'
+import { type Around, type Code, unread } from './code.ts'
 import { HALF } from './errors.ts'
 import { halvesOf, KEPT } from './handle.ts'
 import { exportedAs, isFound, linkOf, type Source } from './links.ts'
 import { text } from './names.ts'
 import { made } from './origin.ts'
-import { type Around, type Code, fieldName, type Printer, typeCode, unread } from './print.ts'
+import type { Printer } from './print.ts'
+import { fieldName, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item } from './scan.ts'
 import { braces } from './steps.ts'
@@ -226,8 +228,7 @@ export function localRead(p: Printer, name: string, at: number): Code {
 export function perhaps(p: Printer, value: Value, want?: Type): Code {
   if (value.op !== 'request' || value.part !== 'local') return p.value(value, want)
   const { field, type, made } = given(p, value.name, value.at)
-  const code = missing(type) ? `${field}.getOr(${p.none(type)})` : field
-  return { code, type: maybe(type, 'undefined'), made, own: false }
+  return { ...p.found(field, type), made, own: false }
 }
 
 /** `ctx.locals.name = value` in a hook that runs before the route. */
@@ -293,7 +294,7 @@ function letsIn(p: Printer, value: Value | undefined, on: string): string[] {
     }
     default: {
       if (!value) return [on]
-      const { code, type } = p.value(value)
+      const { code, type } = p.maybe(p.value(value))
       const of = present(type)
       if (of.is === 'flag')
         return [`if !${missing(type) ? `${code}.getOr(true)` : `(${code})`} { ${out} }`, on]

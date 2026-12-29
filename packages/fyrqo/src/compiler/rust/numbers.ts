@@ -1,6 +1,14 @@
 /** Writes what is calculated with variables that hold nothing but numbers (`counting.ts`) as numbers of Rust. */
 
-import type { Assignment, Comparison, MathOperator, Place, Value } from '../targets/form.ts'
+import {
+  type Assignment,
+  BIT_OPERATORS,
+  type Comparison,
+  type MathOperator,
+  operatorIn,
+  type Place,
+  type Value,
+} from '../targets/form.ts'
 import { COMPARISONS, lent, receiver, refer, rust, rustNum, rustStr } from './print.ts'
 
 export const V = 'fyrqo::Value'
@@ -13,10 +21,16 @@ export const MATH: Readonly<Record<MathOperator, string>> = {
   '/': 'div',
   '%': 'rem',
   '**': 'math::pow',
+  '&': 'bitwise::and',
+  '|': 'bitwise::or',
+  '^': 'bitwise::xor',
+  '<<': 'bitwise::left',
+  '>>': 'bitwise::right',
+  '>>>': 'bitwise::right_unsigned',
 }
 
-/** Those that Rust calculates with as JavaScript does. */
-const SAME = /^(floor|ceil|trunc|sqrt|abs)$/
+/** Those that Rust calculates with as JavaScript does, by the same name. */
+const SAME = /^(floor|ceil|trunc|sqrt|abs|a?(sin|cos|tan)|(sin|cos|tan)h|cbrt|exp|log2|log10)$/
 
 /** The functions that give a number of anything. */
 const NUMBERS = /^(Math\..+|Number|(Number\.)?parse(Int|Float)|(Date|performance)\.now)$/
@@ -112,6 +126,8 @@ function calculated(operator: MathOperator, left: Value, right: Value): string {
   const [a, b] = [counted(left), counted(right)]
   if (operator === '%')
     return `fyrqo::js::${isWhole(left) && isWhole(right) ? 'whole_remainder' : 'remainder'}(${a}, ${b})`
+  if (operatorIn(BIT_OPERATORS, operator))
+    return `fyrqo::js::${MATH[operator]}(&${V}::Number(${a}), &${V}::Number(${b})).to_number()`
   return operator === '**' ? `fyrqo::js::math::power(${a}, ${b})` : `(${a} ${operator} ${b})`
 }
 

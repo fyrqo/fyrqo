@@ -172,6 +172,11 @@ fn receivedOk(answer: Received) -> Bool { return answer.status >= 200 && answer.
 
 private fn withoutMark(data: Bytes) -> Bytes { return if data.len >= 3 && data[0] == 239 && data[1] == 187 && data[2] == 191 { data.slice(3) } else { data } }
 
+/// `ctx.request`, whose body is read as that of an answer is.
+fn askedBody(asked: Asked) -> Received {
+    return Received { status: 200, headers: emptyList<Text>(), body: if asked.method == "GET" { bytes(0) } else { asked.body } }
+}
+
 /// `await answer.text()`
 fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.body)) }
 

@@ -1,13 +1,28 @@
 /** The methods of texts, lists and numbers in Duoryn, without those that take a callback. */
 
 import type { Value } from '../targets/form.ts'
-import { FLAG, listOf, missing, NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
+import {
+  FLAG,
+  listOf,
+  maybe,
+  missing,
+  NUMBER,
+  present,
+  TEXT,
+  type Type,
+  typeText,
+} from '../targets/types.ts'
+import type { Code } from './code.ts'
+import { joined } from './items.ts'
+import { listed } from './keyed.ts'
+import { hasMixed } from './mixed.ts'
 import { text } from './names.ts'
 import { itemsOf } from './origin.ts'
 import { cutOf, unitsOf } from './positions.ts'
-import type { Code, Printer } from './print.ts'
+import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { asText, joined, type Of, there } from './values.ts'
+import { counted } from './tuples.ts'
+import { asText, numeric, type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 /** What a method is written from. */
@@ -65,12 +80,14 @@ function holds(given: Given): string {
 function padded(given: Given): string {
   const { p, name, on, args } = given
   const [size, by] = args
-  if (size?.op !== 'number' || !Number.isInteger(size.value) || Math.abs(size.value) > 1e6)
-    return argument(given, `\`.${name}()\` takes a written whole number here.`)
+  if (!size) return argument(given, `\`.${name}()\` takes a number.`)
+  const isWritten =
+    size.op === 'number' && Number.isInteger(size.value) && Math.abs(size.value) <= 1e6
   const fill = by && by.op !== 'undefined' ? there(p, p.value(by)) : SPACE
   if (fill.type.is !== 'text') return argument(given, `\`.${name}()\` fills with a text.`)
   const kept = p.fresh('text')
-  const all = [kept, String(size.value), unitsOf(p, fill)] as const
+  const to = isWritten ? String(size.value) : p.cut(p.js('js_size', position(given, size, START)))
+  const all = [kept, to, unitsOf(p, fill)] as const
   const adds = fill.plain ? p.js('js_padding', ...all) : p.cut(p.js('js_padding_cut', ...all))
   const code = name === 'padStart' ? `(${adds} + ${kept})` : `(${kept} + ${adds})`
   return p.block([`let ${kept} = ${on.code}`], code)
@@ -82,30 +99,69 @@ const written = (value: Value | undefined): string | undefined =>
   value?.op === 'text' ? value.value : undefined
 
 function replaced(given: Given): string {
-  const { p, on, args } = given
+  const { p, on, args, name } = given
   const [from, to] = args.map(written)
-  if (!from || to === undefined || to.includes('$'))
+  if (args.length < 2 || from === '' || to?.includes('$'))
     return argument(
       given,
-      '`.replaceAll()` takes two written texts here, the first not empty and the second without `$`, which has a meaning of its own in JavaScript.',
+      `\`.${name}()\` takes two texts here, the first not empty and the second without \`$\`, which has a meaning of its own in JavaScript.`,
     )
-  return `${on.code}.replace(${args.map((arg) => p.value(arg).code).join(', ')})`
+  const all = name === 'replaceAll'
+  const texts = args.map((arg) => p.fit(there(p, p.value(arg)), TEXT))
+  if (from === undefined || to === undefined)
+    return p.cut(p.js('js_replace', on.code, ...texts, String(all)))
+  return all
+    ? `${on.code}.replace(${texts.join(', ')})`
+    : p.js('js_replace_first', on.code, ...texts)
 }
 
-function repeated(given: Given): string {
-  const { on, args } = given
+function repeated(given: Given): Code {
+  const { p, on, args } = given
   const [times] = args
-  if (times?.op !== 'number' || !Number.isInteger(times.value) || times.value > 1e6)
-    return argument(given, '`.repeat()` takes a written whole number here.')
-  return `${on.code}.repeat(${times.value})`
+  if (!times) return argument(given, '`.repeat()` takes a number.')
+  const isWritten = times.op === 'number' && Number.isInteger(times.value) && times.value <= 1e6
+  const code = isWritten
+    ? `${on.code}.repeat(${times.value})`
+    : p.cut(p.js('js_repeat', on.code, p.fit(there(p, p.value(times)), NUMBER)))
+  return { code, type: TEXT }
 }
+
+/** `split`, at most so many. */
+function divided(given: Given): string {
+  const { p, on, args } = given
+  const [by, most] = args
+  const at = sought(given)
+  const all = written(by) ? `${on.code}.split(${at})` : p.cut(p.js('js_split', on.code, at))
+  if (!most || most.op === 'undefined') return all
+  return p.js('js_limited', all, position(given, most, START))
+}
+
+const TRIMS = { trim: 'js_trim', trimEnd: 'js_trim_end', trimStart: 'js_trim_start' } as const
 
 function onText(given: Given): Code {
   const { p, name, on, args } = given
   const { code } = on
   switch (name) {
     case 'trim':
-      return { code: p.js('js_trim', code), type: TEXT }
+    case 'trimEnd':
+    case 'trimStart':
+      return { code: p.js(TRIMS[name], code), type: TEXT }
+    case 'at':
+      return {
+        code: p.cut(p.js('js_text_at', unitsOf(p, on), position(given, args[0], START))),
+        type: maybe(TEXT, 'undefined'),
+      }
+    case 'charAt':
+      return {
+        code: p.cut(p.js('js_char_at', unitsOf(p, on), position(given, args[0], START))),
+        type: TEXT,
+      }
+    case 'substring': {
+      const [from, to] = [position(given, args[0], START), position(given, args[1], END)]
+      return { code: p.cut(p.js('js_between', unitsOf(p, on), from, to)), type: TEXT }
+    }
+    case 'lastIndexOf':
+      return wholeNumber(p.js('js_seek_last', unitsOf(p, on), part(given)))
     case 'toString':
       return on
     case 'includes':
@@ -113,13 +169,12 @@ function onText(given: Given): Code {
     case 'endsWith':
       return { code: holds(given), type: FLAG }
     case 'split':
-      if (!written(args[0]))
-        argument(given, '`.split()` takes a written text here, which is not empty.')
-      return { code: `${code}.split(${part(given)})`, type: listOf(TEXT), own: true }
+      return { code: divided(given), type: listOf(TEXT), own: true }
+    case 'replace':
     case 'replaceAll':
       return { code: replaced(given), type: TEXT }
     case 'repeat':
-      return { code: repeated(given), type: TEXT }
+      return repeated(given)
     case 'concat':
       return {
         code: `(${[code, ...args.map((arg) => asText(p, p.value(arg)))].join(' + ')})`,
@@ -149,7 +204,14 @@ function searched(given: Given, of: Type): string {
   const [value, from] = args
   if (!value || from) return argument(given, `\`.${name}()\` takes one argument here.`)
   const code = p.value(value, of)
-  if (of.is === 'list' || of.is === 'record' || missing(of)) p.refuse(DUORYN.identity())
+  if (
+    of.is === 'list' ||
+    of.is === 'record' ||
+    of.is === 'table' ||
+    of.is === 'keyed' ||
+    missing(of)
+  )
+    p.refuse(DUORYN.identity())
   // A list without anything that is missing has none of it.
   there(p, code)
   return p.fit(code, of)
@@ -179,6 +241,7 @@ function onList(given: Given, of: Type): Code {
   switch (name) {
     case 'includes': {
       const value = searched(given, of)
+      if (of.is === 'mixed') return hasMixed(p, code, value)
       return {
         code: of.is === 'number' ? p.js('js_has', code, value) : `${code}.contains(${value})`,
         type: FLAG,
@@ -188,8 +251,26 @@ function onList(given: Given, of: Type): Code {
       return { code: p.js('js_index', code, searched(given, of)), type: NUMBER }
     case 'join':
       return { code: joinedText(given, of), type: TEXT }
+    case 'values':
+      return on
+    case 'entries':
+    case 'keys':
+      return counted(p, on, of, name === 'entries')
     case 'slice':
       return { code: sliced(given), type, ...itemsOf(on) }
+    case 'lastIndexOf':
+      return { code: p.js('js_index_last', code, searched(given, of)), type: NUMBER }
+    case 'at':
+      return {
+        ...p.found(p.js('js_item_at', code, position(given, args[0], START)), of),
+        ...itemsOf(on),
+      }
+    case 'flat':
+      if (of.is === 'maybe' && present(of).is === 'list') p.refuse(DUORYN.whichMissing())
+      if (of.is !== 'list') return { code, type, ...itemsOf(on) }
+      p.typed(of)
+      return { code: p.js('js_flat', code), type: of, ...itemsOf(on) }
+    case 'toReversed':
     case 'reverse':
       return { code: `${code}.reversed()`, type, ...itemsOf(on) }
     case 'concat': {
@@ -209,9 +290,13 @@ function onNumber(given: Given): Code {
   const [digits] = args
   if (name === 'toString') return { code: asText(p, on), type: TEXT }
   if (name !== 'toFixed') return p.refuse(DUORYN.method(name))
-  if (digits && (digits.op !== 'number' || !(digits.value >= 0 && digits.value <= 100)))
-    return argument(given, '`.toFixed()` takes a written number from 0 to 100 here.')
-  const places = digits?.op === 'number' ? Math.trunc(digits.value) : 0
+  if (digits && digits.op !== 'number') {
+    const places = p.cut(p.js('js_fixed_places', numeric(p, p.value(digits))))
+    return { code: p.js('js_fixed', on.code, places), type: TEXT }
+  }
+  const places = digits ? Math.trunc(digits.value) : 0
+  if (places < 0 || places > 100)
+    return argument(given, '`.toFixed()` takes a number from 0 to 100.')
   return { code: p.js('js_fixed', on.code, String(places)), type: TEXT }
 }
 
@@ -220,6 +305,8 @@ export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
   p.here = at
   there(p, code)
   const given: Given = { p, name, on: code, args }
+  if (code.type.is === 'keyed' && (name === 'keys' || name === 'values' || name === 'entries'))
+    return listed(p, code, name)
   switch (code.type.is) {
     case 'text':
       return onText(given)
@@ -227,8 +314,11 @@ export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
       return onList(given, code.type.of)
     case 'number':
       return onNumber(given)
+    case 'address':
+    case 'big':
     case 'flag':
-      if (name === 'toString') return { code: asText(p, code), type: TEXT }
+    case 'mixed':
+      if (name === 'toString' && args.length === 0) return { code: asText(p, code), type: TEXT }
       return p.refuse(DUORYN.method(name))
     case 'unclear':
       return p.refuse(DUORYN.type(code.type.what))

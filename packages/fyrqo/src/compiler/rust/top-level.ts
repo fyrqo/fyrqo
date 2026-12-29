@@ -47,8 +47,11 @@ const compared = (operator: string, a: unknown, b: unknown): boolean | undefined
     ? (a === b) === operator.startsWith('=')
     : undefined
 
+/** The names that a file has itself. */
+type Declared = { has(name: string): boolean }
+
 /** What `test` gives on a server: `typeof window !== 'undefined'`, an inlined `import.meta.env.DEV`. */
-function onServer(test: unknown, declared: ReadonlySet<string>): boolean | undefined {
+function onServer(test: unknown, declared: Declared): boolean | undefined {
   const node = asNode(test)
   if (!node) return undefined
   const n = unwrapTs(node)
@@ -73,6 +76,23 @@ function onServer(test: unknown, declared: ReadonlySet<string>): boolean | undef
   if (asked === undefined || typeof kind !== 'string') return undefined
   if (declared.has(asked) || !notOnServers(asked)) return undefined
   return (kind === 'undefined') === operator.startsWith('=')
+}
+
+/** Whether `test` is never `value` on a server, whatever else it asks: `open && typeof window !== 'undefined'`. */
+export function neverOnServer(test: unknown, value: boolean, declared: Declared): boolean {
+  const node = asNode(test)
+  const n = node && unwrapTs(node)
+  if (!n) return false
+  const given = onServer(n, declared)
+  if (given !== undefined) return given !== value
+  const sides = (every: boolean): boolean => {
+    const [left, right] = [n.left, n.right].map((side) => neverOnServer(side, value, declared))
+    return every ? !!left && !!right : !!left || !!right
+  }
+  if (n.type === 'UnaryExpression' && n.operator === '!')
+    return neverOnServer(n.argument, !value, declared)
+  if (n.type !== 'LogicalExpression' || n.operator === '??') return false
+  return sides((n.operator === '||') === value)
 }
 
 /** Whether a branch does nothing on a server, or in the build that is made: `if (test) …`, `test && …`. */

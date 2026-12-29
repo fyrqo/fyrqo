@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { lastingIn } from '#compiler/duoryn'
+import { lastingIn, waitingIn } from '#compiler/duoryn'
 
 const CODE = `private record Line { count: Float }
 
@@ -89,4 +89,19 @@ test('whatever is not surely short can take long', () => {
     'return f_step29(x)',
   ])
     expect(endless(body), body).toBe(true)
+})
+
+test('only a call to another server or into a `.duo` file waits, also through others', () => {
+  const waits = waitingIn(`${CODE}
+private fn f_far() -> Result<Float> { return f_near() }
+
+private fn f_near() -> Result<Float> { match f_duo() { Ok(x) { return Ok(x) } Err(e) { return Err(e) } } }
+
+private fn f_out() -> Result<Received> { return callOut(CALLS, "GET", "http://a.example/", [], [], None, true) }
+
+private fn f_says() -> Text { return "callOut(CALLS) d0_primes(2.0)" }
+`)
+  for (const name of ['f_duo', 'f_far', 'f_near', 'f_out']) expect(waits(name), name).toBe(true)
+  for (const name of ['f_hello', 'f_while', 'f_one', 'f_says', 'f_unknown'])
+    expect(waits(name), name).toBe(false)
 })

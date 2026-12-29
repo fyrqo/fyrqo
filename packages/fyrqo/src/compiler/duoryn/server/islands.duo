@@ -35,9 +35,12 @@ private fn atOnce(html: Text) -> List<Text> {
         let name = html.indexOf("\"", from) + 1
         let props = html.indexOf("\"", html.indexOf(" data-p=\"", name) + 9)
         let next = html.indexOf(ISLAND, props)
-        if html.slice(props, min(html.len, props + 15)) == "\" data-s=\"load\"" {
-            let file = html.slice(from, name - 1)
-            if !files.contains(file) { files.push(file) }
+        // Its texts in the language of the page, when it has some.
+        let said = "\" data-l=\""
+        let texts = if html.slice(props, min(html.len, props + said.len)) == said { html.slice(props + said.len, html.indexOf("\"", props + said.len)) } else { "" }
+        let end = if texts == "" { props } else { props + said.len + texts.len }
+        if html.slice(end, min(html.len, end + 15)) == "\" data-s=\"load\"" {
+            for file in [html.slice(from, name - 1), texts] { if file != "" && !files.contains(file) { files.push(file) } }
         }
         at = next
     }

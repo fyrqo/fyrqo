@@ -449,6 +449,47 @@ export async function buildRust(
   }
 }
 
+/** What the Rust compiler gets of the app, for a check. */
+async function appOptions(
+  config: ResolvedConfig,
+  crates: CrateInfo[],
+  env: BuildEnv,
+  dev: boolean,
+): Promise<RustAppOptions> {
+  const bindings = cloudflareBindings(config.workDir)
+  return {
+    beside: staysBeside(config),
+    besideProcesses: config.backend.processes,
+    program: (await programOf(config))?.options,
+    root: config.root,
+    srcDir: config.srcDir,
+    ...conventions(config),
+    reactive: reactiveModules(),
+    crates,
+    endpoints: rustApiFiles(config, crates),
+    drivers: config.rustDrivers,
+    ...(bindings ? { bindings } : {}),
+    ...sourceTransform(config, env, dev),
+  }
+}
+
+/** What of the app would stay JavaScript beside a Rust server, one line for each. No cargo runs. */
+export async function staysInRust(config: ResolvedConfig): Promise<string[]> {
+  const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
+  const options = await appOptions(config, crates, process.env, true)
+  try {
+    const app = await compileRustApp({ ...options, beside: true })
+    const [, ...pieces] = besideNotes(config.root, app.staying)
+    return [
+      ...pieces.map((line) => line.trim()),
+      ...app.clientOnlyIslands.map((island) => `an island for the browser only: ${island}`),
+    ]
+  } catch (e) {
+    if (e instanceof PortableError) return [`every route: ${e.message.split('\n')[0]}`]
+    throw e
+  }
+}
+
 /**
  * `portable: true`: checks that the server-side TS translates to Rust, and that the plugins' Rust halves have the hooks
  * that can refuse a request (no cargo involved).
@@ -463,22 +504,8 @@ export async function checkPortable(
 ): Promise<string | null> {
   if (!config.portable) return null
   try {
-    const bindings = cloudflareBindings(config.workDir)
     const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
-    const options: RustAppOptions = {
-      beside: staysBeside(config),
-      besideProcesses: config.backend.processes,
-      program: (await programOf(config))?.options,
-      root: config.root,
-      srcDir: config.srcDir,
-      ...conventions(config),
-      reactive: reactiveModules(),
-      crates,
-      endpoints: rustApiFiles(config, crates),
-      drivers: config.rustDrivers,
-      ...(bindings ? { bindings } : {}),
-      ...sourceTransform(config, env, dev),
-    }
+    const options = await appOptions(config, crates, env, dev)
     const app = await orAlone(config, () => compileRustApp(options))
     rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
     logNotes(config.root, app, log)

@@ -3,7 +3,7 @@
  * `f` gave, sees which of the two it was. And an object from outside may have more fields than its type.
  */
 import type { Type } from '../targets/types.ts'
-import type { Code } from './print.ts'
+import type { Code } from './code.ts'
 
 const holds = (type: Type, isIt: (type: Type) => boolean): boolean =>
   isIt(type) || ('of' in type && holds(type.of, isIt))
@@ -11,8 +11,15 @@ const holds = (type: Type, isIt: (type: Type) => boolean): boolean =>
 /** Whether there is an object in it, whose fields are more than its type may say. */
 export const holdsRecord = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|unclear)$/.test(is))
+/** Whether there is something in it that has names in JSON. */
+export const holdsNames = (type: Type): boolean =>
+  holds(type, ({ is }) => /^(record|table|unclear)$/.test(is))
+export const holdsDate = (type: Type): boolean => holds(type, ({ is }) => is === 'date')
+/** Whether the address of the request may be in it. */
+export const holdsAddress = (type: Type): boolean =>
+  holds(type, ({ is }) => is === 'address' || is === 'search')
 const holdsObject = (type: Type): boolean =>
-  holds(type, ({ is }) => /^(record|list|unclear)$/.test(is))
+  holds(type, ({ is }) => /^(record|list|table|unclear)$/.test(is))
 
 /** Whether the compiled code made every object in the value, so that it has the fields of its type alone. */
 export const made = ({ type, made = false }: Code): boolean => made || !holdsRecord(type)

@@ -9,6 +9,7 @@ import type { Subprocess } from 'bun'
 import { CRATE_VERSION, cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 import { type LocalServer, startLocal } from '../scripts/local-server.ts'
+import { HANDLER_FILES, STANDARD_PATHS } from './fixtures/duoryn-handlers.ts'
 
 const { create, remove } = projects()
 const cargo = Bun.which(cargoBin()) !== null
@@ -45,6 +46,7 @@ const HANDLERS = {
 }
 
 const APP = {
+  ...HANDLER_FILES,
   'package.json': '{"name":"answers","private":true}',
   'fyrqo.config.ts': `export default {
   portable: true,
@@ -535,7 +537,7 @@ async function both<T>(what: string, ask: (origin: string) => Promise<T>): Promi
 const ask = (path: string, accept = 'application/json'): Promise<[number, string]> =>
   both(path, async (origin) => {
     const response = await fetch(`${origin}${path}`, { headers: { accept } })
-    return [response.status, await response.text()]
+    return [response.status, (await response.text()).replaceAll(origin, '')]
   })
 
 /** The status of what `/api/sent` answers, and a header of it. */
@@ -643,10 +645,21 @@ const whole = (path: string, accept: string, init: RequestInit = {}) =>
     const text = await response.text()
     for (const name of ['connection', 'content-length', 'date', 'keep-alive', 'transfer-encoding'])
       response.headers.delete(name)
-    // Bun writes the charset of its own texts in small letters.
-    const sent = [...response.headers].map(([name, value]) => `${name}: ${value.toLowerCase()}`)
+    // Bun writes the charset of its own texts in small letters, and one after the type of `Response.json()`.
+    const sent = [...response.headers].map(
+      ([name, value]) =>
+        `${name}: ${value.toLowerCase().replace(/^(application\/json);charset=utf-8$/, '$1')}`,
+    )
     return { status: response.status, headers: sent, text }
   })
+
+test.skipIf(!cargo)('`Response.json()` is as the standard has it', async () => {
+  for (const path of STANDARD_PATHS) await whole(path, 'application/json')
+  const { status, headers, text } = await whole('/api/standard?q=made', 'application/json')
+  expect([status, text]).toEqual([201, '{"q":"made"}'])
+  expect(headers).toContain('content-type: application/json')
+  expect(headers).toContain('x-made: made')
+})
 
 test.skipIf(!cargo)('each cookie goes out, also those a hook of the crate sets', async () => {
   const { headers } = await whole('/api/cookies', 'application/json')
@@ -785,6 +798,19 @@ test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
   expect(nested).toContain('<ul title="n3"><li>n4</li></ul><i>n4</i>')
   expect(nested).toContain('<li>n-9</li>')
   expect(nested).toContain('<option>n1</option><option selected>n2</option>')
+})
+
+test.skipIf(!cargo)('a component sees that it was given a function for the browser', async () => {
+  for (const [path, buttons] of [
+    ['/amounts', 1],
+    ['/amounts?some=5', 2],
+    // In an island, whose properties go to the browser without them.
+    ['/given', 1],
+    ['/given?a=1', 2],
+  ] as const) {
+    const [status, page] = await ask(path, 'text/html')
+    expect([path, status, page.split('Max</button>').length - 1]).toEqual([path, 200, buttons])
+  }
 })
 
 test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {

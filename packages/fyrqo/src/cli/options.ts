@@ -72,7 +72,7 @@ const OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['resources', SETTINGS],
   ['routes', ['--service', '--runtime', ...LISTS]],
   ['jobs', ['--service', '--limit']],
-  ['check', ['--json']],
+  ['check', ['--json', '--targets']],
   ['packages', ['--target', '--check']],
   ['doctor', ['--json']],
   ['info', ['--json']],

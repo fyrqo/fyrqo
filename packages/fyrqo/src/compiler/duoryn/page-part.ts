@@ -4,11 +4,11 @@
  * them. The document around it is not here (`cli/duo-pages.ts`).
  */
 
-import { isNode, unwrapTs } from '../ast.ts'
 import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.ts'
 import { bindBehind } from '../rust/request.ts'
 import { type Fn, held, type Step, type Taken, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
+import { rewritten } from './page-head.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 
@@ -48,17 +48,6 @@ export function partsIn(scan: Scan, file: PageFile, refuse: Refuse): Parts {
     loader: file.loader ? item('loader') : undefined,
     head: file.head ? item('head') : undefined,
   }
-}
-
-/** A copy of `node` in which `change` has put other nodes. What it gives nothing for is looked into. */
-export function rewritten(node: Node, change: (of: Node) => Node | undefined): Node {
-  const inside = (part: unknown): unknown =>
-    Array.isArray(part) ? part.map(inside) : isNode(part) ? rewritten(part, change) : part
-  const made = change(node)
-  if (made) return made
-  const out: Node = { ...node }
-  for (const [key, part] of Object.entries(node)) if (key !== 'parent') out[key] = inside(part)
-  return out
 }
 
 /** `node` with each `props.data` as a name of its own, which `props` alone does not have in a form. */
@@ -115,46 +104,6 @@ function given(
   }
 }
 
-const ELEMENTS: Readonly<Record<string, string>> = { meta: 'meta', links: 'link' }
-
-/**
- * `head` with its `meta` and `links` as the elements that they stand for: `[{ name: 'robots', content }]` is
- * `<meta name="robots" content={content}>`, so the rules of elements hold for them.
- */
-function withElements(node: Node, refuse: Refuse): Node {
-  const element = (tag: string, of: Node): Node => {
-    if (of.type !== 'ObjectExpression') return refuse(DUORYN.headList(), of.start)
-    const properties: Node[] = of.properties
-    const attributes = properties.map((p): Node => {
-      const name = p.key?.name ?? p.key?.value
-      if (p.type !== 'Property' || p.computed || typeof name !== 'string')
-        return refuse(DUORYN.headList(), p.start)
-      return {
-        ...p,
-        type: 'JSXAttribute',
-        name: { ...p.key, type: 'JSXIdentifier', name },
-        value: { ...p.value, type: 'JSXExpressionContainer', expression: p.value },
-      }
-    })
-    const opening = {
-      ...of,
-      type: 'JSXOpeningElement',
-      name: { ...of, type: 'JSXIdentifier', name: tag },
-      attributes,
-    }
-    return { ...of, type: 'JSXElement', openingElement: opening, children: [] }
-  }
-  return rewritten(node, (of) => {
-    const tag = of.type === 'Property' && !of.computed ? ELEMENTS[of.key.name] : undefined
-    if (!tag) return undefined
-    const list: Node = unwrapTs(of.value)
-    if (list.type !== 'ArrayExpression') return refuse(DUORYN.headList(), of.start)
-    const items: Node[] = list.elements
-    const children = items.map((item) => element(tag, unwrapTs(item)))
-    return { ...of, value: { ...list, type: 'JSXFragment', children } }
-  })
-}
-
 /** What a page or a layout adds to the page, as a function that is given the page inside of it. */
 export function partOf(
   ctx: EmitContext,
@@ -188,7 +137,7 @@ export function partOf(
     op: 'part',
     data,
     loader: loader && { value: load(loader.node), at: loader.at },
-    head: head && body(withElements(head.node, refuse), { data: loaded }),
+    head: head && body(head.node, { data: loaded }),
     shown: body(shown.node, props),
     island,
     at: shown.at,

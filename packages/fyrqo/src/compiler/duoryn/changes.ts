@@ -4,13 +4,15 @@
  * place counts for each constant that has something of that look in it, except for what was made right there.
  */
 
-import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
+import { scopeNames } from '../routes.ts'
+import { insideAlone } from '../rust/lists-alone.ts'
 import type { Types } from '../targets/checker.ts'
-import type { RecordType, Type } from '../targets/types.ts'
-import { each, nameOf, type Scan } from './scan.ts'
+import { kindsOf, type RecordType, type Type } from '../targets/types.ts'
+import { nameOf, type Scan } from './scan.ts'
 
-/** What a place changes: this field, the items of a list, or something of any name. */
-type What = { readonly field: string } | 'items' | 'any'
+/** What a place changes: this field, the items of a list, what is in a `Map` or a `Set`, or something of any name. */
+type What = { readonly field: string } | 'items' | 'entries' | 'any'
 
 /** A place in a file that changes an object. */
 export interface Change {
@@ -23,8 +25,12 @@ export interface Change {
   readonly name: string | undefined
   /** Only the object of that name can be meant: it was made by its declaration. */
   readonly alone: boolean
+  /** Where the name of the method is that changes it, which may be a field with a value. */
+  readonly method: number | undefined
 }
 
+/** The methods that change a `Map` or a `Set`. */
+const ENTERS = /^(set|add|delete|clear)$/
 /** The methods that change the list that they are called on. */
 const IN_PLACE = /^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$/
 /** The methods that give a new list. */
@@ -52,40 +58,90 @@ function memberName(member: AnyNode): string | undefined {
   return nameOf(property)
 }
 
-/** The names that a pattern makes, with those that its defaults read. */
+/** The names that a pattern makes, with those that its defaults read. `[a[0]] = …` leaves `a` the list that it is. */
 function namesIn(pattern: unknown): string[] {
   const names: string[] = []
-  each(pattern, (part) => {
-    if (part.type === 'Identifier') names.push(nameOf(part))
-  })
+  const look = (part: unknown): void => {
+    if (Array.isArray(part)) for (const one of part) look(one)
+    const node = asNode(part)
+    if (!node || node.type === 'MemberExpression') return
+    if (node.type === 'Identifier') names.push(nameOf(node))
+    for (const [key, inner] of Object.entries(node)) if (key !== 'parent') look(inner)
+  }
+  look(pattern)
   return names
+}
+
+/** The names of a function, a block or the whole file. */
+interface Names {
+  readonly around: Names | undefined
+  /** Whether all that a name ever holds was made where the name got it, for those of which that was seen. */
+  readonly made: Map<string, boolean | undefined>
 }
 
 /** The places of one file. */
 export class Changes {
   readonly places: Change[] = []
-  /** Whether all that a name of the file ever holds was made where the name got it. */
-  private readonly made = new Map<string, boolean>()
+  private readonly file: Names = { around: undefined, made: new Map() }
+  /** Those of the place that is looked at. */
+  private names: Names = this.file
+  /** The members that change a list in an object that was made there, as `sums[kind].push` does. */
+  private readonly apart = new Set<unknown>()
 
   constructor(
     program: unknown,
     private readonly scan: Scan,
   ) {
-    each(program, (node) => this.binds(node))
-    each(program, (node) => this.changes(node))
+    const known = new Map<AnyNode, Names>()
+    this.each(program, known, (node) => this.binds(node))
+    this.each(program, known, ({ body }) => {
+      if (Array.isArray(body))
+        for (const call of insideAlone(asNodes(body))) this.apart.add(asNode(call.callee))
+    })
+    this.each(program, known, (node) => this.changes(node))
+  }
+
+  /** Calls `visit` for each node, with the names of its place. */
+  private each(node: unknown, known: Map<AnyNode, Names>, visit: (node: AnyNode) => void): void {
+    if (Array.isArray(node)) for (const one of node) this.each(one, known, visit)
+    if (!isNode(node)) return
+    const around = this.names
+    const own = known.has(node) ? [] : scopeNames(node)
+    const inner =
+      known.get(node) ??
+      (own.length ? { around, made: new Map(own.map((name) => [name, undefined])) } : around)
+    known.set(node, inner)
+    this.names = inner
+    visit(node)
+    for (const [key, part] of Object.entries(node))
+      if (key !== 'parent') this.each(part, known, visit)
+    this.names = around
+  }
+
+  /** The names among which `name` is here. */
+  private home(name: string): Names {
+    let names = this.names
+    while (names.around && !names.made.has(name)) names = names.around
+    return names
   }
 
   /** The offsets that the checker has to know the types of. */
-  get names(): number[] {
-    return this.places.flatMap(({ of }) => (of === undefined ? [] : [of]))
+  get offsets(): number[] {
+    return this.places.flatMap(({ of, method }) => [of, method].filter((at) => at !== undefined))
   }
 
   private holds(names: readonly string[], isMade: boolean): void {
-    for (const name of names) this.made.set(name, isMade && this.made.get(name) !== false)
+    for (const name of names) {
+      const { made } = this.home(name)
+      made.set(name, isMade && made.get(name) !== false)
+    }
   }
 
   private binds(node: AnyNode): void {
     if (Array.isArray(node.params)) this.holds(namesIn(node.params), false)
+    // One of a block is the same as that of the function around it.
+    if (node.type === 'VariableDeclaration' && node.kind === 'var')
+      for (const { id } of asNodes(node.declarations)) this.holds(namesIn(id), false)
     if (node.type === 'CatchClause') this.holds(namesIn(node.param), false)
     if (/^For(Of|In)Statement$/.test(node.type)) this.holds(namesIn(node.left), false)
     const isAssignment = node.type === 'AssignmentExpression'
@@ -140,7 +196,10 @@ export class Changes {
         break
       case 'MemberExpression':
         // Also without a call: `Array.prototype.sort.call(xs)`.
-        if (IN_PLACE.test(memberName(node) ?? '')) this.add('items', node, node.object)
+        if (IN_PLACE.test(memberName(node) ?? '') && !this.apart.has(node))
+          this.add('items', node, node.object, node.computed ? undefined : asNode(node.property))
+        if (ENTERS.test(memberName(node) ?? ''))
+          this.add('entries', node, node.object, node.computed ? undefined : asNode(node.property))
         break
       case 'CallExpression':
         if (CHANGES_FIRST.test(calleeName(node))) this.add('any', node, asNodes(node.arguments)[0])
@@ -176,13 +235,17 @@ export class Changes {
     }
   }
 
-  private add(what: What, at: AnyNode, object: unknown): void {
+  private add(what: What, at: AnyNode, object: unknown, method?: AnyNode): void {
     const found = asNode(object)
     const of = found && unwrapTs(found)
     if (!of || of.type === 'ThisExpression' || (of.type !== 'Identifier' && this.isMade(of))) return
     const own = of.type === 'Identifier' ? nameOf(of) : undefined
-    const isMade = own !== undefined && this.made.get(own) === true
-    const isTop = own !== undefined && (this.scan.constants.has(own) || this.scan.imports.has(own))
+    const home = own === undefined ? undefined : this.home(own)
+    const isMade = own !== undefined && home?.made.get(own) === true
+    const isTop =
+      own !== undefined &&
+      home === this.file &&
+      (this.scan.constants.has(own) || this.scan.imports.has(own))
     if (isMade && !isTop) return
     const property =
       of.type === 'MemberExpression' && !of.computed ? asNode(of.property) : undefined
@@ -192,6 +255,7 @@ export class Changes {
       of: own === undefined ? property?.start : of.start,
       name: isTop ? own : undefined,
       alone: isMade,
+      method: method?.start,
     })
   }
 }
@@ -200,46 +264,113 @@ export class Changes {
 function partsOf(type: Type, out = new Set<Type>()): Set<Type> {
   if (out.has(type)) return out
   if (type.is === 'maybe') return partsOf(type.of, out)
-  if (type.is !== 'list' && type.is !== 'record') return out
+  if (!/^(list|record|table|keyed)$/.test(type.is)) return out
   out.add(type)
-  if (type.is === 'list') return partsOf(type.of, out)
+  if ('of' in type) return partsOf(type.of, out)
+  if (type.is !== 'record') return out
   for (const field of type.fields.values()) partsOf(field, out)
   return out
 }
 
 /** What is no plain object and no list: TypeScript lets no constant be used as one. */
-const APART = /^(a function|an object with methods|an enum|an error|a tuple)$/
+const APART = /^(a function|an object with methods|an enum|an error)$/
 
-/** Whether a value that TypeScript takes for a `seen` may be the `part` of a constant. */
+/** The items of a list, or the places of a tuple. */
+const itemsIn = (type: Type): readonly Type[] | undefined => {
+  if (type.is === 'list') return [type.of]
+  return type.is === 'record' && type.tuple ? [...type.fields.values()] : undefined
+}
+
+/**
+ * Whether a value that TypeScript takes for a `seen` may be the `part` of a constant. A place may say less of it than the
+ * constant does, such as `string | number` of a text, and nothing that would not be true of it.
+ */
 function maybeOne(seen: Type | undefined, part: Type, before: readonly Type[] = []): boolean {
-  if (!seen) return true
+  if (!seen || seen.is === 'param' || seen.is === 'json') return true
   if (seen.is === 'unclear') return !APART.test(seen.what)
-  if (seen.is === 'maybe') return maybeOne(seen.of, part, before)
+  if (seen.is === 'maybe') return part.is === 'nothing' || maybeOne(seen.of, part, before)
   if (part.is === 'maybe') return maybeOne(seen, part.of, before)
-  if (seen.is === 'never' || part.is === 'never') return true
-  if (seen.is === 'list' && part.is === 'list') return maybeOne(seen.of, part.of, before)
+  if (seen.is === 'never' || part.is === 'never' || before.includes(seen)) return true
+  const around = [...before, seen]
+  const [kinds, own] = [kindsOf(seen), kindsOf(part)]
+  if (kinds.length && own.length) return own.some((kind) => kinds.includes(kind))
+  const [items, places] = [itemsIn(seen), itemsIn(part)]
+  if (items && places) {
+    // TypeScript takes no `readonly` list where one is changed.
+    if (part.is === 'list' && part.fixed && !(seen.is === 'list' && seen.fixed)) return false
+    return items.every((item, i) => {
+      const other = part.is === 'list' ? part.of : places[i]
+      const all = seen.is === 'list' ? places : other ? [other] : []
+      return all.every((one) => maybeOne(item, one, around))
+    })
+  }
+  if (items || places) return false
+  if (seen.is === 'table' && part.is === 'table') return maybeOne(seen.of, part.of, around)
+  // An object may be used as a table, and one that a table is taken for has fields that it may have.
+  if (seen.is === 'table' && part.is === 'record')
+    return [...part.fields.values()].every(
+      (of) => of.is === 'nothing' || maybeOne(seen.of, of, around),
+    )
+  if (seen.is === 'record' && part.is === 'table')
+    return [...seen.fields.values()].every((of) => lacks(of) || maybeOne(of, part.of, around))
+  if (seen.is === 'keyed' && part.is === 'keyed')
+    return (
+      seen.map === part.map && maybeOne(seen.key, part.key) && maybeOne(seen.of, part.of, around)
+    )
   if (seen.is !== 'record' || part.is !== 'record') return seen.is === part.is
-  if (before.includes(seen)) return true
   return [...seen.fields].every(([name, type]) => {
     const other = part.fields.get(name)
-    return other ? maybeOne(type, other, [...before, seen]) : type.is === 'maybe'
+    return other ? maybeOne(type, other, around) : lacks(type)
   })
 }
 
-const hasField = (part: Type, name: string): part is RecordType =>
-  part.is === 'record' && part.fields.has(name)
+/** Whether an object with a field of this type may be without it. */
+const lacks = ({ is }: Type): boolean => is === 'maybe' || is === 'nothing'
+
+const hasField = (part: Type, name: string): boolean =>
+  part.is === 'table' || (part.is === 'record' && part.fields.has(name))
 
 /** Whether the place may change something in a constant of the type `type`. `isIt`: it names the constant. */
 export function mayChange(change: Change, types: Types, type: Type, isIt: boolean): boolean {
   const parts = [...partsOf(type)]
   if (parts.length === 0) return false
+  // `page.sort` may be a field with a text.
+  const method = change.method === undefined ? undefined : types.at(change.method)
+  if (method && !/^(unclear|param|function)$/.test(method.is)) return false
   if (change.name !== undefined && isIt) return true
   if (change.alone) return false
   const { what, of } = change
   const seen = of === undefined ? undefined : types.at(of)
   return parts.some((part) => {
-    if (what === 'items' && part.is !== 'list') return false
+    if ((what === 'entries') !== (part.is === 'keyed')) return false
+    if (what === 'items' && part.is !== 'list' && !(part.is === 'record' && part.tuple))
+      return false
     if (typeof what === 'object' && !hasField(part, what.field)) return false
     return maybeOne(seen, part)
   })
+}
+
+/**
+ * The same for a value of the type `type` that is at `fields` of a constant whose own type is not known in full: any
+ * object that may have such a field may be the constant.
+ */
+export function mayChangeField(
+  change: Change,
+  types: Types,
+  { fields, type }: { readonly fields: readonly string[]; readonly type: Type },
+  isIt: boolean,
+): boolean {
+  if (change.name !== undefined && isIt) return true
+  if (mayChange(change, types, type, false)) return true
+  const { what, of, alone } = change
+  if (
+    alone ||
+    what === 'items' ||
+    what === 'entries' ||
+    (what !== 'any' && !fields.includes(what.field))
+  )
+    return false
+  let seen = of === undefined ? undefined : types.at(of)
+  while (seen?.is === 'maybe') seen = seen.of
+  return !seen || /^(unclear|param|record|table|never)$/.test(seen.is)
 }

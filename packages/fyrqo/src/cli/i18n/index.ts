@@ -54,6 +54,8 @@ export interface Extraction {
   ids: Map<string, number>
   attributes: ComponentAttributes
   deferred: Map<string, Map<string, string>>
+  /** The keys of the texts in `message()`, which code looks up by their number. */
+  lookedUp: ReadonlySet<string>
   /** Texts that look translated and are not, by `file:line`. */
   warnings: { reference: string; text: string }[]
 }
@@ -261,6 +263,7 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
   const options = localizeOptions(config, i18n, undefined, attributes)
   const byKey = new Map<string, AppMessage>()
   const deferred = new Map<string, Map<string, string>>()
+  const lookedUp = new Set<string>()
   function add(ref: string, m: ExtractedMessage, routes?: readonly string[]): void {
     const at = `${ref}:${m.line}`
     const known = byKey.get(m.key)
@@ -297,6 +300,7 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
     }
     const found = localize(source, ref, o)
     if (found.deferred) deferred.set(file, found.deferred)
+    for (const key of found.lookedUp ?? []) lookedUp.add(key)
     for (const message of found.messages) add(ref, message)
     for (const w of found.warnings ?? [])
       warnings.push({ reference: `${ref}:${w.line}`, text: w.text })
@@ -308,7 +312,7 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
   }
   const messages = [...byKey.values()]
   const ids = new Map(messages.map((m, i) => [m.key, i]))
-  return { messages, attributes, deferred, ids, warnings }
+  return { messages, attributes, deferred, lookedUp, ids, warnings }
 }
 
 const UNREAD =
@@ -620,6 +624,13 @@ export function appI18nOptions(
   }
 }
 
+/** What `locales` of `fyrqo/i18n` has of each language. */
+export const languageInfos = (i18n: ResolvedI18n) =>
+  i18n.locales.map((code) => {
+    const { name, dir, formatLocale, pluralLocale, script } = localeInfo(code, i18n.metadata[code])
+    return { code, name, dir, formatLocale, pluralLocale, script }
+  })
+
 /** What the `fyrqo/i18n` runtime reads in both bundles (`__FYRQO_I18N__`). */
 export function runtimeConfig(
   i18n: ResolvedI18n,
@@ -629,17 +640,7 @@ export function runtimeConfig(
   const neutral = neutralPages(i18n)
   return {
     source: i18n.source,
-    locales: i18n.locales.map((code) => {
-      const l = localeInfo(code, i18n.metadata[code])
-      return {
-        code,
-        name: l.name,
-        dir: l.dir,
-        formatLocale: l.formatLocale,
-        pluralLocale: l.pluralLocale,
-        script: l.script,
-      }
-    }),
+    locales: languageInfos(i18n),
     routing: i18n.routing,
     ...(i18n.routing === 'domain' ? { domains: i18n.domains } : {}),
     ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),

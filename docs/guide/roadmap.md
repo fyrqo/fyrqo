@@ -102,6 +102,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
 | [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 3 of 3 |
 | [0048 One app in several forms](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0048-one-app-in-several-forms.md) | One app built as a site, a desktop app and an extension, from one source and one set of options | 1 of 1 |
+| [0049 Compiled targets in development](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0049-compiled-targets-in-dev.md) | Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build | 0 of 2 |
 
 ### Every feature
 
@@ -389,6 +390,11 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0048: One app in several forms
 
 - ✅ Forms of an app: one name, one source, a build for each, and a constant that tells code its form ([cf8f9f2](https://github.com/fyrqo/fyrqo/commit/cf8f9f2), 2026-12-28)
+
+#### RFC 0049: Compiled targets in development
+
+- fyrqo dev and fyrqo check --targets say what of an app stays JavaScript on Duoryn and on Rust, with place and reason
+- fyrqo dev runs the app on the runtime that it is built for
 
 <!-- tracker:end -->
 

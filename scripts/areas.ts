@@ -167,6 +167,8 @@ export const AREAS = {
     // Whether browsers make pages ahead, for a server in another language.
     document: 'document.ts',
     'endpoint-answer': 'endpoint-answer.ts',
+    // What a page says in a language of its head and its `<html>`.
+    i18n: 'i18n.ts',
     // Which `<script>` a browser runs.
     inventory: 'inventory.ts',
     // Bodies that are kept, for the copies the build renders.

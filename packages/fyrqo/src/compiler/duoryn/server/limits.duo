@@ -1,0 +1,252 @@
+/// Rate limits. All processes of the program count in the same numbers, and the server behind them goes by these counts.
+use crypto
+use web
+
+/// Where the numbers begin, and how many counts have a place: two numbers each.
+private const DUORYN_LIMITS = 6290432
+private const DUORYN_LIMIT_PLACES = 1048576
+/// How many places a count may have.
+private const DUORYN_LIMIT_WAYS = 8
+/// A number has a mark of what it counts and the count, which is smaller than this.
+private const DUORYN_LIMIT_MOST = 4194304
+
+/// `most` requests in `window` seconds, of each address (an IPv6 network of `bits`) or of all.
+record Limit { name: Text, most: Int, window: Int, each: Bool, bits: Int }
+
+/// What the limits say of a request: its counts for the server behind, whether it is refused, and the headers of its answer.
+record Counted { seen: Text, over: Bool, policy: Text, left: Text }
+
+/// Which address a proxy gives: `hops` from its end, the first with -1, and none with 0. `standard`: of `Forwarded`.
+record Trust { hops: Int, standard: Bool }
+
+/// Before the server starts: its processes share these numbers.
+fn openLimits() uses workspace { shareWork(DUORYN_LIMITS, 2 * DUORYN_LIMIT_PLACES) }
+
+private fn markOf(seen: Int) -> Int { return seen / DUORYN_LIMIT_MOST }
+private fn countOf(seen: Int) -> Int { return seen % DUORYN_LIMIT_MOST }
+
+/// One more at `place`, when it still counts `mark`. None: something else is there now.
+private fn more(place: Int, mark: Int, by: Int) -> Option<Int> uses workspace {
+    while true {
+        let seen = workGet(place)
+        if markOf(seen) != mark { return None }
+        let now = min(countOf(seen) + by, DUORYN_LIMIT_MOST - 1)
+        if workSwap(place, seen, mark * DUORYN_LIMIT_MOST + now) { return Some(now) }
+    }
+}
+
+/// Counts one more under `id`, which nobody asks for after `until` (seconds).
+private fn count(id: Text, until: Int, now: Int) -> Int uses workspace {
+    let hash = sha256(id.asBytes())
+    var first = 0
+    for i in 0..4 { first = first * 256 + hash[i] }
+    var mark = 0
+    for i in 4..9 { mark = mark * 256 + hash[i] }
+    if mark == 0 { mark = 1 }
+    while true {
+        var free = -1
+        var was = 0
+        var ends = 0
+        for i in 0..DUORYN_LIMIT_WAYS {
+            let place = DUORYN_LIMITS + 2 * ((first + i) % DUORYN_LIMIT_PLACES)
+            match more(place, mark, 1) { Some(found) { return found } None { } }
+            let seen = workGet(place)
+            let end = if seen == 0 { 0 } else { workGet(place + 1) }
+            // The first that is over, else the one that is over first.
+            if free < 0 || (ends > now && end < ends) {
+                free = place
+                was = seen
+                ends = end
+            }
+        }
+        // First until when, which only grows: nobody takes the place of a count that has begun.
+        while true {
+            let end = workGet(free + 1)
+            if end >= until || workSwap(free + 1, end, until) { break }
+        }
+        if !workSwap(free, was, mark * DUORYN_LIMIT_MOST + 1) { continue }
+        // Another process may have begun the same count at the same time, in another place.
+        var all = 1
+        for i in 0..DUORYN_LIMIT_WAYS {
+            let place = DUORYN_LIMITS + 2 * ((first + i) % DUORYN_LIMIT_PLACES)
+            let seen = workGet(place)
+            if place == free || markOf(seen) != mark { continue }
+            // The first place stays.
+            let from = max(place, free)
+            let to = min(place, free)
+            let moved = workGet(from)
+            if markOf(moved) == mark && workSwap(from, moved, 0) { all = more(to, mark, countOf(moved)).getOr(all) }
+            free = to
+        }
+        return all
+    }
+}
+
+private fn isDigit(c: Int) -> Bool { return c >= 48 && c <= 57 }
+
+/// The four numbers of an IPv4 address, or nothing.
+private fn fourOf(text: Text) -> List<Int> {
+    let parts = text.split(".")
+    if parts.len != 4 { return emptyList<Int>() }
+    var out = emptyList<Int>()
+    for part in parts {
+        let data = part.asBytes()
+        if data.len == 0 || data.len > 3 || (data.len > 1 && data[0] == 48) { return emptyList<Int>() }
+        var n = 0
+        for i in 0..data.len {
+            if !isDigit(data[i]) { return emptyList<Int>() }
+            n = n * 10 + data[i] - 48
+        }
+        if n > 255 { return emptyList<Int>() }
+        out.push(n)
+    }
+    return out
+}
+
+/// The groups of one side of `::`. One that is wrong is -1.
+private fn groupsIn(text: Text) -> List<Int> {
+    var out = emptyList<Int>()
+    if text == "" { return out }
+    let parts = text.split(":")
+    for i in 0..parts.len {
+        let part = parts[i]
+        if i == parts.len - 1 && part.contains(".") {
+            let four = fourOf(part)
+            if four.len != 4 { return [-1] }
+            out.push(four[0] * 256 + four[1])
+            out.push(four[2] * 256 + four[3])
+            continue
+        }
+        let data = part.asciiLower().asBytes()
+        if data.len == 0 || data.len > 4 { return [-1] }
+        var n = 0
+        for at in 0..data.len {
+            let c = data[at]
+            if !isDigit(c) && !(c >= 97 && c <= 102) { return [-1] }
+            n = n * 16 + (if isDigit(c) { c - 48 } else { c - 87 })
+        }
+        out.push(n)
+    }
+    return out
+}
+
+/// The eight groups of an IPv6 address, or nothing.
+private fn eightOf(text: Text) -> List<Int> {
+    let sides = text.split("::")
+    if sides.len > 2 { return emptyList<Int>() }
+    let left = groupsIn(sides[0])
+    let right = if sides.len == 2 { groupsIn(sides[1]) } else { emptyList<Int>() }
+    if left.contains(-1) || right.contains(-1) || (sides.len == 2 && sides[0].contains(".")) { return emptyList<Int>() }
+    let some = left.len + right.len
+    if (sides.len == 1 && some != 8) || (sides.len == 2 && some > 7) { return emptyList<Int>() }
+    var out = left
+    for _i in some..8 { out.push(0) }
+    return out + right
+}
+
+/// The text that stands for who has this address: an IPv6 address counts by its network. Nothing for what is no address.
+fn clientOf(address: Text, bits: Int) -> Option<Text> {
+    if fourOf(address).len == 4 { return Some(address) }
+    let groups = if address.contains(":") { eightOf(address) } else { emptyList<Int>() }
+    if groups.len != 8 { return None }
+    // An IPv4 address that is written as IPv6 is that address.
+    if groups.slice(0, 5).all(group => group == 0) && groups[5] == 65535 {
+        return Some(intText(groups[6] / 256) + "." + intText(groups[6] % 256) + "." + intText(groups[7] / 256) + "." + intText(groups[7] % 256))
+    }
+    var out = ""
+    for i in 0..8 {
+        let left = min(16, max(0, bits - i * 16))
+        var rest = 1
+        for _i in left..16 { rest = rest * 2 }
+        out += intText(groups[i] / rest * rest) + ":"
+    }
+    return Some(out)
+}
+
+/// `"[2001:db8::1]:4711"` and `192.0.2.1:80` without what stands around the address.
+private fn bare(value: Text) -> Text {
+    var out = value.trim()
+    if out.len > 1 && out.startsWith("\"") && out.endsWith("\"") { out = out.slice(1, out.len - 1) }
+    if out.startsWith("[") && out.contains("]") { out = out.slice(1, out.indexOf("]")) }
+    let at = out.indexOf(":")
+    if at < out.len && out.indexOf(":", at + 1) == out.len { out = out.slice(0, at) }
+    return out.slice(0, out.indexOf("%"))
+}
+
+/// What an element of `Forwarded` says of who asks.
+private fn forIn(element: Text) -> Text {
+    for pair in element.split(";") {
+        let at = pair.indexOf("=")
+        if at < pair.len && pair.slice(0, at).trim().asciiLower() == "for" { return bare(pair.slice(at + 1)) }
+    }
+    return ""
+}
+
+/// The address in the header of the proxies. None: the request did not pass one.
+fn forwardedIn(header: Text, trust: Trust) -> Option<Text> {
+    let hops = header.split(",")
+    let one = hops[if trust.hops < 0 { 0 } else { max(0, hops.len - trust.hops) }]
+    return Some(if trust.standard { forIn(one) } else { bare(one) })
+}
+
+/// Who asks, as the server behind this one finds it (`clientAddress` in `serve/proxy.ts`).
+private fn visitor(trust: Trust) -> Text uses net {
+    if trust.hops == 0 { return requestAddress() }
+    let lines = requestHeaders(if trust.standard { "forwarded" } else { "x-forwarded-for" })
+    if lines.len == 0 { return requestAddress() }
+    return forwardedIn(lines.map(line => lossyText(line)).join(","), trust).getOr("")
+}
+
+private fn quoted(name: Text) -> Text { return "\"" + name.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }
+
+fn notCounted() -> Counted { return Counted { seen: "", over: false, policy: "", left: "" } }
+
+/// Counts a request against each of `limits`.
+fn counted(limits: List<Limit>, trust: Trust) -> Counted uses clock, net, workspace {
+    if limits.len == 0 { return notCounted() }
+    let now = unixMillis() / 1000
+    let who = visitor(trust)
+    var out = notCounted()
+    for limit in limits {
+        let slot = now / limit.window
+        let ends = (slot + 1) * limit.window
+        let client = if limit.each { clientOf(who, limit.bits).getOr("?") } else { "*" }
+        let seen = count(limit.name + "\n" + client + "\n" + intText(slot), ends, now)
+        let more = if out.seen == "" { "" } else { ", " }
+        out.seen += (if more == "" { "" } else { "," }) + intText(seen)
+        out.policy += more + quoted(limit.name) + ";q=" + intText(limit.most) + ";w=" + intText(limit.window)
+        out.left += more + quoted(limit.name) + ";r=" + intText(max(0, limit.most - seen)) + ";t=" + intText(ends - now)
+        if seen > limit.most { out.over = true }
+    }
+    return out
+}
+
+test "an address counts by its network" {
+    assert(clientOf("192.0.2.7", 64) == Some("192.0.2.7"))
+    assert(clientOf("::ffff:192.0.2.7", 64) == Some("192.0.2.7"))
+    assert(clientOf("::ffff:c000:207", 64) == Some("192.0.2.7"))
+    assert(clientOf("2001:db8:1:2::9", 64) == clientOf("2001:DB8:1:2:ffff::1", 64))
+    assert(clientOf("2001:db8:1:2::9", 64) != clientOf("2001:db8:1:3::9", 64))
+    assert(clientOf("2001:db8:1:2::9", 56) == clientOf("2001:db8:1:3::9", 56))
+    for wrong in ["", "x", "1.2.3", "1.2.3.256", "01.2.3.4", "1.2.3.4.5", ":::", "1::2::3", "1:2:3:4:5:6:7", "12345::", "g::", "1:2:3:4:5:6:7:8:9"] { assert(clientOf(wrong, 64).isNone(), wrong) }
+}
+
+test "a proxy says who asks" {
+    let list = Trust { hops: -1, standard: false }
+    assert(forwardedIn("192.0.2.1, 10.0.0.1", list) == Some("192.0.2.1"))
+    assert(forwardedIn("9.9.9.9, 192.0.2.1", Trust { hops: 1, standard: false }) == Some("192.0.2.1"))
+    assert(forwardedIn("192.0.2.1", Trust { hops: 3, standard: false }) == Some("192.0.2.1"))
+    assert(forwardedIn("192.0.2.1:4711", list) == Some("192.0.2.1"))
+    assert(forwardedIn("\"[2001:db8::1]:4711\"", list) == Some("2001:db8::1"))
+    assert(forwardedIn("fe80::1%eth0", list) == Some("fe80::1"))
+    let standard = Trust { hops: 1, standard: true }
+    assert(forwardedIn("for=9.9.9.9, proto=https; For=\"[2001:db8::1]:47\"", standard) == Some("2001:db8::1"))
+    assert(forwardedIn("for=9.9.9.9, proto=https", standard) == Some(""))
+}
+
+test "counts are apart, and each ends with its window" uses workspace {
+    assert(count("a", 100, 10) == 1)
+    assert(count("a", 100, 10) == 2)
+    assert(count("b", 100, 10) == 1)
+    assert(count("a", 100, 11) == 3)
+}

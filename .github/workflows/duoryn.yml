@@ -13,7 +13,7 @@ permissions:
 jobs:
   latest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,4 +35,5 @@ jobs:
           set -euo pipefail
           compiler="$(bun scripts/duoryn-compiler.ts --latest)"
           echo "FYRQO_DUORYN=$compiler" >> "$GITHUB_ENV"
-      - run: bun test e2e/duoryn.test.ts e2e/duoryn-server.test.ts e2e/duoryn-main.test.ts e2e/duoryn-calls.test.ts e2e/duoryn-islands.test.ts --timeout 600000
+      # Every suite of Duoryn, by the beginning of its name.
+      - run: bun test e2e/duoryn --timeout 600000

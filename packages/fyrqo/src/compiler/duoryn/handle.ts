@@ -7,7 +7,7 @@
 import { asNode, asNodes, some } from '../ast.ts'
 import type { Node } from '../rust/emit.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { rewritten } from './page-part.ts'
+import { rewritten } from './page-head.ts'
 import { DUORYN } from './rules.ts'
 import type { Item } from './scan.ts'
 

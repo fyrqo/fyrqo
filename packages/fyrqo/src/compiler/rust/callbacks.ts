@@ -1,6 +1,7 @@
 /**
- * Which value of an `on…` prop is a function: the server has no use for it, and leaves it out. Any other is data like
- * that of every prop, so it is compiled, or stops the build with the reason (`onSale={pick(rows, isNew)}`).
+ * Which value of an `on…` prop is a function. The server never runs it, so its code is not compiled: a component only
+ * sees that it is there (`props.onClear && <button>`). Any other is data like that of every prop, so it is compiled, or
+ * stops the build with the reason (`onSale={pick(rows, isNew)}`).
  */
 import { type AnyNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { FUNCTIONS } from './answers.ts'
@@ -86,4 +87,23 @@ export function isCallback(expr: AnyNode, at: Place): boolean {
   if (b?.kind === 'builtin' && (b.name === 'untrack' || b.name === 'batch'))
     return isFunction(first) && givesCallback(first, [], at)
   return false
+}
+
+/** The value `expr` of an `on…` prop, where a node `BrowserFunction` stands for each function. */
+export function forComponent(expr: AnyNode, at: Place): Node {
+  const e: Node = unwrapTs(expr)
+  if (!isCallback(e, at)) return e
+  const { start, end } = e
+  const there: Node = { type: 'BrowserFunction', start, end }
+  if (e.type === 'ConditionalExpression') {
+    const consequent = forComponent(e.consequent, at)
+    const alternate = forComponent(e.alternate, at)
+    // Whichever it is, a function is there.
+    const both = consequent.type === there.type && alternate.type === there.type
+    return both ? there : { ...e, consequent, alternate }
+  }
+  // What stands before `??` and `||` is one as well when it is there at all.
+  if (e.type === 'LogicalExpression' && e.operator === '&&')
+    return { ...e, left: forComponent(e.left, at), right: forComponent(e.right, at) }
+  return there
 }

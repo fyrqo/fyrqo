@@ -8,6 +8,7 @@ import {
   text,
 } from '#compiler/duoryn'
 import { REQUEST_ID_HEADER } from '#config/defaults'
+import { inLanguage } from './duo-locale.ts'
 
 /** The parameter for what the hooks have left, of the functions that answer a route in an app that has some. */
 export const STATE = 'state'
@@ -29,7 +30,10 @@ export const takenBy = (hooks: boolean, request = 'request'): string =>
   `asked: Asked, ${hooks ? `${STATE}: Passed, ` : ''}${request}: Request`
 
 /** Whether the code asks for the id of its request, for that of its route, or for the host that it was sent to. */
-export const asksFor = (code: string): { id: boolean; route: boolean; site: boolean } => ({
+export const asksFor = (
+  code: string,
+): { id: boolean; route: boolean; site: boolean; body: boolean } => ({
+  body: code.includes('askedBody('),
   id: /\b_ctx\.id\b/.test(code),
   route: /\b_ctx\.route\b/.test(code),
   site: /\basked(Host|Href|Port)\(/.test(code),
@@ -78,6 +82,7 @@ function leavingCode(
   routes: HooksByRoute,
   uses: string,
   limit: string,
+  spoken: boolean,
 ): string {
   const call = (name: string): string => `${name}(asked, ${STATE}.locals, answer)`
   const own = groupsOf(routes, 'left', (hooks) => hooks.after)
@@ -111,12 +116,17 @@ function leavingCode(
     ...steps.map((step, i) =>
       stops && i > 0 ? `if whole { ${line(step, failed)} }` : line(step, failed),
     ),
+    ...(spoken ? [`answer = ${inLanguage('answer')}`] : []),
+    ...(spoken && handled ? ['let led = leadsTo(answer)'] : []),
     ...(handled
       ? [
           line(
             { code: call(handled.name), throws: handled.throws },
             'return Some(thrown(route, reason))',
           ),
+          ...(spoken
+            ? [`if leadsTo(answer) != led { answer = ${inLanguage('answer', true)} }`]
+            : []),
         ]
       : []),
   ]
@@ -213,19 +223,23 @@ export function calledCode({
   asks,
   ids,
   uses,
+  spoken,
   limit,
 }: {
   hooks: ServerHooks
   routes: HooksByRoute
   calls: string
-  asks: { id: boolean; route: boolean }
+  asks: { id: boolean; route: boolean; body: boolean }
   ids: readonly string[]
   uses: string
+  /** The app has languages. */
+  spoken: boolean
   limit: (hooks: readonly string[]) => string
 }): string {
   const own = [
     ...(asks.id ? [`asked.id = requestId(${text(REQUEST_ID_HEADER)})`] : []),
     ...(asks.route ? ['asked.route = ROUTE_IDS[route]'] : []),
+    ...(asks.body ? ['asked.body = request.body'] : []),
   ]
   const first = own.length ? ['var asked = sent', ...own] : []
   const given = own.length ? 'sent' : 'asked'
@@ -246,10 +260,12 @@ ${calls}
   const { handle } = hooks
   const leaves = lastOf(hooks, routes).length > 0
   const byRoute = leaves || routes.size > 0
+  // With `handle` the answer is in the language of the request before that sees it, else at the end.
+  const inside = spoken && handle !== undefined
   const out = (answer: string): string =>
     leaves
       ? `match leaving(route, asked, ${STATE}, ${answer}) { Some(last) { return Ok(Some(last)) } None { return Err(${text(HALF)}) } }`
-      : `return Ok(Some(${answer}))`
+      : `return Ok(Some(${inside ? inLanguage(answer) : answer}))`
   const failed = leaves
     ? `let why = thrownAfter(reason, ${STATE}.given)
             match failed(route, why) { Some(answer) { ${out('answer')} } None { return Err(why) } }`
@@ -258,12 +274,12 @@ ${calls}
   const begun = handle
     ? `    var begun = Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }
     match ${handle}(asked, NO_LOCALS) { Ok(next) { begun = next } Err(_reason) { return Ok(${NONE}) } }
-    match begun.answer { Some(early) { return Ok(Some(madeFor(early, begun.given))) } None { } }
+    match begun.answer { Some(early) { return Ok(Some(${inside ? inLanguage('madeFor(early, begun.given)', true) : 'madeFor(early, begun.given)'})) } None { } }
 `
     : ''
   return `${list}${beforeCode(hooks, routes, leaves, uses, limit)}
 
-${leaves ? `${leavingCode(hooks, routes, uses, limit(lastOf(hooks, routes).map(({ name }) => name)))}\n\n` : ''}${answers('answered', takenBy(true), [])}
+${leaves ? `${leavingCode(hooks, routes, uses, limit(lastOf(hooks, routes).map(({ name }) => name)), inside)}\n\n` : ''}${answers('answered', takenBy(true), [])}
 
 ${about}private fn called(route: Int, ${given}: Asked, request: Request) -> Result<Option<Answer>> uses ${uses} {
 ${first.map((line) => `    ${line}\n`).join('')}${begun}    let ${STATE} = before(${byRoute ? 'route, ' : ''}asked${handle ? ', begun' : ''})?

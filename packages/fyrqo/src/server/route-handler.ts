@@ -38,7 +38,7 @@ import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { isTimed, timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
-import { platformEnv } from './platform.ts'
+import { field, platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
 import { type HttpError, refusal, withHeaders } from './responses.ts'
 import type { securityCode } from './security.ts'
@@ -124,11 +124,13 @@ export async function applyLimits(
   routeId: string,
   headers: Pick<Headers, 'append' | 'set'>,
 ): Promise<HttpError | undefined> {
+  const counted = field(platformOf(ctx), 'counted')
   const limited = await rateLimiter(code).check(
     limits,
     ctx.kv,
     (key) => limitedBy(key, ctx),
     Date.now(),
+    Array.isArray(counted) ? counted : undefined,
   )
   for (const [k, v] of limited.headers) headers.append(k, v)
   if (limited.retryAfter === undefined) return undefined
