@@ -166,6 +166,9 @@ mod tests {
         assert_eq!(held, [true, false, false, false]);
     }
 
+    /// Those that measure a time hold it together, and the one that keeps all processors busy holds it alone.
+    static BUSY: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
     fn spin(ms: u64) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(ms) {
@@ -175,6 +178,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_route_is_as_slow_as_most_of_its_pieces() {
+        let _quiet = BUSY.read().await;
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
         tokio::spawn(async move {
             compute(&usual, &clocks, &mut || ());
@@ -201,6 +205,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_quick_route_whose_first_piece_was_interrupted_is_quick() {
+        let _quiet = BUSY.read().await;
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(WAITS));
         compute(&usual, &clocks, &mut || ());
         assert!(usual.load(Relaxed) < micros(SLOW), "{}", usual.load(Relaxed));
@@ -212,6 +217,7 @@ mod tests {
         // More threads than any machine has processors: each has a small part of one.
         let threads = std::thread::available_parallelism().map_or(1, usize::from) * 12;
         let clocks = Clocks::default();
+        let _alone = BUSY.blocking_write();
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
@@ -225,10 +231,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_route_that_waits_with_its_thread_needs_no_place() {
+        let _quiet = BUSY.read().await;
         let (clocks, usual) = (Clocks::default(), AtomicU32::new(0));
         tokio::spawn(async move {
-            // Long beside the time that it waits for a processor afterwards: another test keeps all of them busy.
-            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(500)));
+            compute(&usual, &clocks, &mut || std::thread::sleep(Duration::from_millis(20)));
             assert!(!computes(&usual) && usual.load(Relaxed) == WAITS);
             // It still leaves its thread to the others.
             let other = tokio::spawn(async {});
