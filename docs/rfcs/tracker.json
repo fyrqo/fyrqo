@@ -119,6 +119,9 @@
     },
     "0049": {
       "adds": "Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build"
+    },
+    "0050": {
+      "adds": "A placeholder takes the place of a page only when the next one is slow"
     }
   },
   "features": [
@@ -1522,6 +1525,12 @@
       "rfc": "0049",
       "id": "dev-runtime",
       "feature": "fyrqo dev runs the app on the runtime that it is built for",
+      "status": "todo"
+    },
+    {
+      "rfc": "0050",
+      "id": "loading-after",
+      "feature": "A +loading page shows only when the next page is slow: navigation.loadingAfter",
       "status": "todo"
     }
   ]

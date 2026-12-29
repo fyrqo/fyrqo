@@ -157,6 +157,10 @@ export const navigation: Spec = {
         },
         viewTransition: bool('Animate page swaps.', d.NAV_VIEW_TRANSITION),
         showAfter: num('Milliseconds before `<html data-nav>` is set.', d.NAV_SHOW_AFTER),
+        loadingAfter: num(
+          'Milliseconds before a `+loading` page takes the place of the page on screen.',
+          d.NAV_LOADING_AFTER,
+        ),
         prefetchMaxEntries: whole(
           'Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch.',
           d.NAV_PREFETCH_MAX_ENTRIES,

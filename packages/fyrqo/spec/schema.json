@@ -533,6 +533,12 @@
           "maximum": 9007199254740991,
           "description": "Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120."
         },
+        "loadingAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds before a `+loading` page takes the place of the page on screen. Default 500."
+        },
         "prefetchMaxEntries": {
           "type": "integer",
           "minimum": 0,

@@ -49,6 +49,7 @@ export default defineConfig({
     prefetch: 'hover', // 'hover' (also focus and touch) | 'viewport' | 'none'
     viewTransition: true,
     showAfter: 120, // ms before data-nav is set, so fast navigations never flash a loader
+    loadingAfter: 500, // ms before a +loading page takes the place of the page on screen
   },
 })
 ```

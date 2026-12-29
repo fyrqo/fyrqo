@@ -84,6 +84,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `app.navigation.loadingAfter` | `number` | `500` | Milliseconds before a `+loading` page takes the place of the page on screen. |
 | `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
@@ -572,6 +573,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `navigation.loadingAfter` | `number` | `500` | Milliseconds before a `+loading` page takes the place of the page on screen. |
 | `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |

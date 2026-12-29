@@ -502,6 +502,11 @@ const ClientNavigation = s
       .describe(
         'Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120.',
       ),
+    loadingAfter: u64()
+      .optional()
+      .describe(
+        'Milliseconds before a `+loading` page takes the place of the page on screen. Default 500.',
+      ),
     prefetchMaxEntries: u64()
       .optional()
       .describe('Maximum prefetched pages, including in-flight requests. Zero disables prefetch.'),

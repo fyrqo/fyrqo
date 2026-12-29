@@ -453,6 +453,7 @@ pub const NAV_FETCH_TIMEOUT: u64 = 30_000;
 pub const NAV_FOCUS_MAX_ENTRIES: u64 = 50;
 pub const NAV_FRAME_TIMEOUT: u64 = 500;
 pub const NAV_HEADER: &str = "x-fyrqo-nav";
+pub const NAV_LOADING_AFTER: u64 = 500;
 pub const NAV_PREFETCH: &str = "hover";
 pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;
 pub const NAV_PREFETCH_MAX_ENTRIES: u64 = 32;
