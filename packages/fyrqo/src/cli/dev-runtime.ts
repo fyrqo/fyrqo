@@ -200,7 +200,20 @@ export class DevRuntime {
   ): Promise<Response> {
     const { server } = this
     if (!server || request.headers.has('upgrade')) return javascript(request)
-    const answer = await this.compiled(server, request)
+    let answer: Response
+    try {
+      answer = await this.compiled(server, request)
+    } catch (error) {
+      if (request.signal.aborted) throw error
+      // It has ended. What it was sent of a body is gone, so such a request fails, and the next one does not.
+      if (this.server === server) {
+        this.server = undefined
+        void server.stop().catch(() => {})
+        this.without(`the server in ${NAMES[server.runtime]} does not answer any more`)
+      }
+      if (request.body) throw error
+      return javascript(request)
+    }
     if (answer.status < 500 || !/^(GET|HEAD)$/.test(request.method)) return answer
     const own = await javascript(request)
     if (own.status >= 500) return own

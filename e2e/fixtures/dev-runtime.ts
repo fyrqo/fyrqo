@@ -245,6 +245,21 @@ export function devTests(runtime: 'duoryn' | 'rust', wait: number): void {
     time,
   )
 
+  test(
+    'the JavaScript goes on when the compiled server ends, until the next save',
+    async () => {
+      const before = duo.said().split(ready).length - 1
+      expect((await asked('/api/word')).by).toBe(runtime)
+      for (const pid of below(duo.child.pid)) if (isThere(pid)) process.kill(pid, 'SIGKILL')
+      expect(await asked('/api/word')).toMatchObject({ by: undefined, status: 200 })
+      await duo.says('does not answer any more')
+      writeFileSync(join(root, 'src/routes/api/word/+server.ts'), endpoint('seven'))
+      await duo.says(ready, before + 1)
+      expect(await asked('/api/word')).toMatchObject({ by: runtime, status: 200 })
+    },
+    time,
+  )
+
   test('nothing of it runs on when it ends', async () => {
     const all = below(duo.child.pid)
     expect(all.length).toBeGreaterThan(0)
