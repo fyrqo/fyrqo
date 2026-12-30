@@ -85,6 +85,8 @@ export function listening(): void {
 export interface InFront {
   /** What the worker in this place gets in its environment. One that starts again has the place of the one before. */
   env(place: number): Record<string, string>
+  /** One of the workers has ended, before anybody hears that it is gone. */
+  lost?(): void
   /** Ends it before the workers end, which it may still ask. */
   stop(): Promise<void>
   /** Ends it at once. */
@@ -166,6 +168,7 @@ export function supervise(
   const gone = (worker: Worker, how: string | number): void => {
     alive.delete(worker)
     up.delete(worker)
+    front?.lost?.()
     relay.gone(worker)
     if (stopped) {
       if (alive.size === 0) allGone()

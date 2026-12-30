@@ -57,6 +57,8 @@ describe('the routes that a server in Duoryn may answer', () => {
       compared: undefined,
       hooks: undefined,
       told: false,
+      audits: true,
+      shared: new Map(),
       begins: false,
       session: undefined,
       limits: undefined,
@@ -234,11 +236,10 @@ describe('the routes that a server in Duoryn may answer', () => {
     )
     expect(await rulesAt('/c', { timeout: 5 })).toHaveProperty('GET')
     expect(await rulesAt('/**', { timeout: 5 })).toMatchObject({ GET: { timed: true } })
-    for (const [name, rule] of [
-      ['rateLimit', { rateLimit: { limit: 1, window: 1 } }],
-      ['revalidate', { revalidate: 5 }],
-    ] as const)
-      expect(await rulesAt('/**', rule)).toBe(`a rule for \`${name}\``)
+    const limited = { rateLimit: { limit: 1, window: 1 } }
+    expect(await rulesAt('/**', limited)).toBe('a rule for `rateLimit`')
+    // Its GET has copies, which the program gives out.
+    expect(await rulesAt('/**', { revalidate: 5 })).toBe('beside answers with `revalidate`')
     expect(await rulesAt('/**', { headers: { a: 'b' } })).toHaveProperty('GET')
   })
 
@@ -262,21 +263,17 @@ describe('the routes that a server in Duoryn may answer', () => {
     })
     const routes = [
       route('a', { layouts: [timed] }),
-      route('b', { page: shown }),
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
-      page('f', { page: { ...shown, ssr: false } }),
       page('g', { page: { ...shown, prerender: true } }),
       page('h', { layouts: [timed] }),
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/b', why: 'a page and an endpoint at one address' },
       { pattern: '/c', why: 'it has no `+server.ts`' },
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
-      { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
       { pattern: '/g', why: 'only for addresses that `prerender` made no file for' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
     ])

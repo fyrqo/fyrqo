@@ -34,6 +34,8 @@ function fieldsOf(pat: Node, refuse: Refuse): InputField[] {
 
 /** What the action of a page gave, in the form of the page behind it. */
 export const FORM = 'form'
+/** The same as its JSON, for a page that the browser brings to life. Empty when the action gave nothing. */
+export const SENT = 'sent'
 
 /** Where the function `fn` names the `part` of what it is given first. */
 function namedIn(fn: Node, part: string, refuse: Refuse): Searched | undefined {

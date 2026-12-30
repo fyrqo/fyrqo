@@ -12,7 +12,9 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { byteList, byteSlice } from './bytes.ts'
 import type { Code } from './code.ts'
+import { headerMethod } from './headers.ts'
 import { joined } from './items.ts'
 import { listed } from './keyed.ts'
 import { hasMixed } from './mixed.ts'
@@ -20,6 +22,7 @@ import { text } from './names.ts'
 import { itemsOf } from './origin.ts'
 import { cutOf, unitsOf } from './positions.ts'
 import type { Printer } from './print.ts'
+import { queryMethod } from './queries.ts'
 import { DUORYN } from './rules.ts'
 import { counted } from './tuples.ts'
 import { asText, numeric, type Of, there } from './values.ts'
@@ -264,6 +267,7 @@ function onList(given: Given, of: Type): Code {
       return {
         ...p.found(p.js('js_item_at', code, position(given, args[0], START)), of),
         ...itemsOf(on),
+        blank: on.blank,
       }
     case 'flat':
       if (of.is === 'maybe' && present(of).is === 'list') p.refuse(DUORYN.whichMissing())
@@ -325,6 +329,20 @@ export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
     case 'mixed':
       if (name === 'toString' && args.length === 0) return { code: asText(p, code), type: TEXT }
       return p.refuse(DUORYN.method(name))
+    case 'search':
+      return queryMethod(p, code, name, args.length)
+    case 'headers':
+      return headerMethod(p, code, name)
+    case 'bytes':
+      if (name === 'slice')
+        return byteSlice(
+          p,
+          code,
+          args.map((arg) => numeric(p, p.value(arg))),
+        )
+      if (!/^(at|includes|indexOf|lastIndexOf|join)$/.test(name))
+        return p.refuse(DUORYN.method(name))
+      return onList({ ...given, on: byteList(p, code) }, NUMBER)
     case 'unclear':
       return p.refuse(DUORYN.type(code.type.what))
     default:

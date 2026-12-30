@@ -1,5 +1,7 @@
 /** Names, numbers and texts as Duoryn writes them. */
 
+import type { Step } from '../targets/form.ts'
+
 /**
  * `name` with the letters that a name in Duoryn has. Each kind of name begins with a mark of its own (`prefix`), so none
  * is a word of the language, an operation or one of the runtime. Of a variable that begins with `_`, Duoryn does not
@@ -59,3 +61,9 @@ export const ENDPOINT_NEEDS = '@needs@'
 
 /** The name of the constant with the app's reader preferences. */
 export const PREFERENCES = 'PREFERENCES'
+
+/** The variable of the app that a helper goes to as it is, to name the helper by it. `or`: when there is none. */
+export function nameIn(takes: readonly Step[], helper: string, or: string): string {
+  const step = takes.find((s) => s.op === 'let' && 'name' in s.value && s.value.name === helper)
+  return step?.op === 'let' ? step.place.name : or
+}

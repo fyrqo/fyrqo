@@ -70,6 +70,25 @@ fn fileTable(root: Text, path: Text, copies: Text, each: Int, most: Int, made: B
     return table
 }
 
+/// Whether an address is written with nothing but letters, digits, `-`, `_`, `~` and dots inside of names.
+fn isPlainAddress(path: Text) -> Bool {
+    var before = 47
+    var first = true
+    for sign in path.asBytes() {
+        let isName = (sign >= 97 && sign <= 122) || (sign >= 65 && sign <= 90) || (sign >= 48 && sign <= 57) || sign == 45 || sign == 95 || sign == 126
+        if !(isName || ((sign == 46 || sign == 47) && before != 47 && before != 46) || (sign == 47 && first)) { return false }
+        before = sign
+        first = false
+    }
+    return before != 46
+}
+
+/// Whether there may be a file for `path`: one in the table that `sentFile` leaves alone, one that is not in it, or one that
+/// came later.
+fn mayBeFile(table: FileTable, path: Text) -> Bool uses files {
+    return table.root != "" && (fileInfo(table.root + path).isOk() || fileInfo(table.root + path + ".html").isOk())
+}
+
 fn base36(number: Int) -> Text {
     if number == 0 { return "0" }
     let signs = "0123456789abcdefghijklmnopqrstuvwxyz"

@@ -10,12 +10,19 @@ export type Type =
   | MixedType
   /** A `Date`. */
   | { readonly is: 'date' }
+  /** `Uint8Array` and `ArrayBuffer` */
+  | { readonly is: 'bytes' }
+  /** `CryptoKey` */
+  | { readonly is: 'key' }
   /** The address of the request, a `URL`, and its `searchParams`. A program with types has no others. */
   | { readonly is: 'address' | 'search' }
+  /** `Headers` that the code makes. */
+  | { readonly is: 'headers' }
   /** The fields of a form that was sent, a `FormData`. One with files is the JavaScript's. */
   | { readonly is: 'form' }
   /** Never anything but missing. */
   | { readonly is: 'nothing'; readonly empty: Empty }
+  | InstanceType
   | ListType
   /** A value, or none. One that may be `null` as well as `undefined` is a value that may be `null` in one that may be `undefined`. */
   | { readonly is: 'maybe'; readonly of: Type; readonly empty: Exclude<Empty, 'either'> }
@@ -38,6 +45,8 @@ export type Type =
   | { readonly is: 'json' }
   /** What another server answered. */
   | { readonly is: 'received' }
+  /** An error that was made, caught or given: an `Error`, or one of a class that extends it. */
+  | { readonly is: 'error' }
   | FunctionType
   | ParamType
   /** No value at all: the item of `[]`, and what a function gives that always throws. */
@@ -64,6 +73,12 @@ export interface RecordType {
   readonly tuple?: true
 }
 
+/** An object of a class of the app, with these fields. More belongs to it, so it is no object to code that takes all of one. */
+export interface InstanceType {
+  readonly is: 'instance'
+  readonly of: RecordType
+}
+
 /** An object that has values of one type by any names: `Record<string, V>`. */
 export interface TableType {
   readonly is: 'table'
@@ -84,6 +99,8 @@ export interface FunctionType {
   readonly params: readonly Type[]
   readonly gives: Type
   readonly closed?: true
+  /** What it is when code gives it a list for its rest parameter, which a call itself does not. */
+  readonly rests?: FunctionType
 }
 
 /** `T` in a function that has it as a type parameter. `sure`: it is not missing there. */
@@ -111,8 +128,11 @@ export const NUMBER: Type = { is: 'number' }
 export const FLAG: Type = { is: 'flag' }
 export const BIG: Type = { is: 'big' }
 export const DATE: Type = { is: 'date' }
+export const BYTES: Type = { is: 'bytes' }
+export const KEY: Type = { is: 'key' }
 export const ADDRESS: Type = { is: 'address' }
 export const SEARCH: Type = { is: 'search' }
+export const HEADERS: Type = { is: 'headers' }
 export const FORM: Type = { is: 'form' }
 export const ANSWER: Type = { is: 'answer' }
 export const ACTED: Type = { is: 'acted' }
@@ -123,6 +143,7 @@ export const MARKUP: Type = { is: 'markup' }
 export const JSON_TEXT: Type = { is: 'json' }
 export const RECEIVED: Type = { is: 'received' }
 export const NEVER: Type = { is: 'never' }
+export const ERROR: Type = { is: 'error' }
 export const unclear = (what: string): Type => ({ is: 'unclear', what })
 export const listOf = (of: Type, places = 0): Type =>
   places ? { is: 'list', of, places } : { is: 'list', of }
@@ -178,6 +199,7 @@ export function same(a: Type, b: Type, seen: readonly (readonly [Type, Type])[] 
   if (a === b || seen.some(([x, y]) => x === a && y === b)) return true
   if (a.is === 'list' && b.is === 'list') return same(a.of, b.of, seen)
   if (a.is === 'table' && b.is === 'table') return same(a.of, b.of, seen)
+  if (a.is === 'instance' && b.is === 'instance') return same(a.of, b.of, seen)
   if (a.is === 'keyed' && b.is === 'keyed')
     return a.map === b.map && same(a.key, b.key, seen) && same(a.of, b.of, seen)
   if (a.is === 'maybe' && b.is === 'maybe') return a.empty === b.empty && same(a.of, b.of, seen)
@@ -316,7 +338,7 @@ export function unknownIn(type: Type, seen: readonly Type[] = []): string | unde
   if (type.is === 'unclear') return type.what
   if (type.is === 'list' || type.is === 'table' || type.is === 'keyed')
     return unknownIn(type.of, seen)
-  if (type.is === 'maybe') return unknownIn(type.of, seen)
+  if (type.is === 'maybe' || type.is === 'instance') return unknownIn(type.of, seen)
   if (type.is !== 'record') return undefined
   for (const [name, field] of type.fields) {
     const what = unknownIn(field, [...seen, type])
@@ -325,13 +347,16 @@ export function unknownIn(type: Type, seen: readonly Type[] = []): string | unde
   return undefined
 }
 
-/** Whether a value of this type may have a function in it, which no JSON has. */
-export function holdsFunction(type: Type, seen: readonly Type[] = []): boolean {
-  if (type.is === 'function') return true
-  if ('of' in type) return holdsFunction(type.of, seen)
+/** Whether a value of this type is or may have such a one in it. */
+export function holdsAny(type: Type, is: Type['is'], seen: readonly Type[] = []): boolean {
+  if (type.is === is) return true
+  if ('of' in type) return holdsAny(type.of, is, seen)
   if (type.is !== 'record' || seen.includes(type)) return false
-  return [...type.fields.values()].some((field) => holdsFunction(field, [...seen, type]))
+  return [...type.fields.values()].some((field) => holdsAny(field, is, [...seen, type]))
 }
+
+/** Whether a value of this type may have a function in it, which no JSON has. */
+export const holdsFunction = (type: Type): boolean => holdsAny(type, 'function')
 
 /** `type` with the types `given` in the place of type parameters, by the number of each. */
 export function instantiated(
@@ -354,6 +379,10 @@ export function instantiated(
       return { ...type, of: of(type.of) }
     case 'keyed':
       return { ...type, key: of(type.key), of: of(type.of) }
+    case 'instance': {
+      const inner = of(type.of)
+      return inner.is === 'record' ? { is: 'instance', of: inner } : type
+    }
     case 'function': {
       const params = type.params.map(of)
       const gives = of(type.gives)
@@ -389,12 +418,18 @@ export function typeText(type: Type): string {
       return 'bigint'
     case 'date':
       return 'Date'
+    case 'bytes':
+      return 'Uint8Array'
+    case 'key':
+      return 'CryptoKey'
     case 'address':
       return 'URL'
     case 'search':
       return 'URLSearchParams'
     case 'form':
       return 'FormData'
+    case 'headers':
+      return 'Headers'
     case 'mixed':
       return type.kinds.map((is) => typeText({ is })).join(' | ')
     case 'nothing':
@@ -406,6 +441,8 @@ export function typeText(type: Type): string {
     case 'record':
       if (type.tuple) return `[${[...type.fields.values()].map(typeText).join(', ')}]`
       return type.name ?? `{ ${[...type.fields.keys()].join(', ')} }`
+    case 'instance':
+      return type.of.name ?? 'an object of a class'
     case 'table':
       return `Record<string, ${typeText(type.of)}>`
     case 'keyed':
@@ -424,6 +461,8 @@ export function typeText(type: Type): string {
       return 'a function'
     case 'param':
       return type.name
+    case 'error':
+      return 'an error'
     case 'unclear':
       return type.what
     default:

@@ -5,7 +5,8 @@
  */
 
 import { unwrapTs } from '../ast.ts'
-import type { Received, SentHeader, Value } from '../targets/form.ts'
+import type { Value } from '../targets/form.ts'
+import type { Received, SentHeader } from '../targets/outside.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { isFetchCall, isResponse } from './fetch.ts'
@@ -42,12 +43,12 @@ export const BODY_READ = refused(
 
 /** Calls of `fetch()` that a target with types has no form for. */
 export const FETCH_FORM = refused(
-  '`fetch()` with a method or names of headers that are worked out, or with a `signal`',
+  '`fetch()` with a method or names of headers that are worked out, or with another `signal` than `AbortSignal.timeout()`',
   inEndpoint(
     "import { json } from 'fyrqo/server'\nexport const GET = async (ctx: { params: { way: string } }) => {\n  const answer = await fetch('https://example.com', { method: ctx.params.way })\n  return json(answer.status)\n}",
   ),
   () =>
-    "Write the method and the names of the headers where `fetch()` is called: `await fetch(url, { method: 'POST', headers: { authorization: token }, body: JSON.stringify(data) })`. A `signal` and `fetchPublic()` have no form here.",
+    "Write the method and the names of the headers where `fetch()` is called: `await fetch(url, { method: 'POST', headers: { authorization: token }, body: JSON.stringify(data) })`. Of a `signal`, `AbortSignal.timeout(ms)` has a form here, and `fetchPublic()` has none.",
 )
 
 /** What is read of an answer that a target with types has no form for. */
@@ -84,6 +85,21 @@ function headersOf(em: CallEmitter, node: Node, scope: Scope): SentHeader[] {
   return out
 }
 
+/** The `ms` of `AbortSignal.timeout(ms)`. */
+function limitIn(em: CallEmitter, node: Node, scope: Scope): Node {
+  const call = unwrapTs(node)
+  const callee: Node | undefined =
+    call.type === 'CallExpression' ? unwrapTs(call.callee) : undefined
+  const isTimeout =
+    callee?.type === 'MemberExpression' && !callee.computed && callee.property.name === 'timeout'
+  const [ms, more] = isTimeout ? call.arguments : []
+  if (!ms || more || ms.type === 'SpreadElement') return em.fail(node, FETCH_FORM())
+  const of = unwrapTs(callee?.object)
+  if (of.type !== 'Identifier' || of.name !== 'AbortSignal' || scope.get(of.name))
+    return em.fail(node, FETCH_FORM())
+  return ms
+}
+
 /** `await fetch(url, { method, headers, body })` */
 function fetched(em: CallEmitter, call: Node, scope: Scope): Value {
   const [url, options, more] = call.arguments
@@ -94,6 +110,7 @@ function fetched(em: CallEmitter, call: Node, scope: Scope): Value {
   let method = 'GET'
   let headers: SentHeader[] = []
   let body: Value | undefined
+  let ends: Value | undefined
   for (const [name, key, value] of options ? fieldsOf(em, options) : []) {
     const written = literalOf(value)
     if (name === 'method' && typeof written === 'string') {
@@ -102,10 +119,11 @@ function fetched(em: CallEmitter, call: Node, scope: Scope): Value {
       method = METHODS.has(upper) ? upper : em.fail(value, FETCH_FORM())
     } else if (name === 'headers') headers = headersOf(em, value, scope)
     else if (name === 'body') body = em.value(value, scope)
+    else if (name === 'signal') ends = em.value(limitIn(em, value, scope), scope)
     else if (name !== 'redirect' || written !== 'follow') return em.fail(key, FETCH_FORM())
   }
   if (body && (method === 'GET' || method === 'HEAD')) return em.fail(call, FETCH_FORM())
-  return { op: 'fetch', method, url: href, headers, body, at: call.start }
+  return { op: 'fetch', method, url: href, headers, body, ends, at: call.start }
 }
 
 const BODY_PARTS: ReadonlyMap<string, Received['part']> = new Map([

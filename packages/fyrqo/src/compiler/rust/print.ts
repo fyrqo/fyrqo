@@ -1,10 +1,8 @@
 /** Writes the form between TypeScript and a target (`targets/form.ts`) as Rust. */
 
 import type {
-  Assignment,
   Body,
   Call,
-  Comparison,
   Ending,
   Failure,
   Field,
@@ -14,10 +12,10 @@ import type {
   Reason,
   RecordPart,
   Step,
-  UnaryOperator,
   Value,
 } from '../targets/form.ts'
 import { METHODS, type Method } from '../targets/methods.ts'
+import type { Assignment, Comparison, UnaryOperator } from '../targets/operators.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { markup } from './markup.ts'
@@ -109,10 +107,18 @@ type TypedOnly =
   | 'rows'
   | 'region'
   | 'isError'
+  | 'clone'
+  | 'isOwn'
+  | 'carries'
   | 'sort'
+  | 'spliced'
+  | 'texts'
+  | 'dateSet'
+  | 'log'
   | 'request'
   | 'stored'
   | 'preference'
+  | 'failure'
   | 'refused'
   | 'function'
   | 'apply'
@@ -122,6 +128,14 @@ type TypedOnly =
   | 'localText'
   | 'formatted'
   | 'keyed'
+  | 'grouped'
+  | 'query'
+  | 'asked'
+  | 'address'
+  | 'bytes'
+  | 'headers'
+  | 'audit'
+  | 'paged'
   | 'places'
   | 'browser'
   | 'lost'
@@ -135,6 +149,7 @@ type TypedOnly =
   | 'matching'
   | 'answer'
   | 'setCookie'
+  | 'setSession'
   | 'setHeader'
   | 'sentHeader'
   | 'together'
@@ -484,6 +499,8 @@ export function failure(error: Failure): string {
       return `fyrqo::error(404, ${reason(error.text)})`
     case 'redirect':
       return `fyrqo::redirect(${redirectTo(error)})`
+    case 'own':
+      throw new NotInRust('own')
     case 'value':
       return `fyrqo::answers::thrown(&${rust(error.value)})`
     case 'call':
@@ -623,6 +640,8 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
+    case 'drop':
+    case 'view':
       throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
     case 'do':
       return `let _ = ${rust(of.value)};`

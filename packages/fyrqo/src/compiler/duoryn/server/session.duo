@@ -1,5 +1,5 @@
-/// The session of a visitor (`server/session.ts`), read from their cookie. What has to be written, looked up elsewhere or said
-/// to be wrong is the JavaScript's: it gets every request with a cookie that is not simply good.
+/// The session of a visitor (`server/session.ts`): read from their cookie, changed, and written again. What has to be looked up
+/// elsewhere or said to be wrong is the JavaScript's: it gets every request with a cookie that is not simply good.
 use crypto
 use utf16
 use server
@@ -21,39 +21,44 @@ fn sessionKeys(name: Text) -> List<Bytes> uses env {
     return keys
 }
 
-/// The session of the request, or none where the JavaScript has to look. `fresh`: for how many seconds after it was written
-/// a cookie is not written again.
-fn visitOf(keys: List<Bytes>, cookie: Text, maxAge: Float, fresh: Float) -> Option<Visit> uses clock, net {
+/// How the app keeps its sessions. `idle`: after how many seconds without a request one ends. `rest`: what stands in the header
+/// of the cookie behind its age. `most`: how large it may be.
+record Keeping { cookie: Text, maxAge: Float, idle: Float, rest: Text, most: Int }
+
+/// The session of the request, or none where the JavaScript has to look.
+fn visitOf(keys: List<Bytes>, of: Keeping) -> Option<Visit> uses clock, net {
     if keys.len == 0 { return None }
-    let sent = askedCookie(cookie).getOr("")
+    let sent = askedCookie(of.cookie).getOr("")
     if sent == "" { return Some(newVisit()) }
     if !sent.startsWith("v1.") { return None }
     let sealed = fromBase64Url(sent.slice(3)).getOr(bytes(0))
     if sealed.len < 28 { return None }
     for key in keys {
         // 2: AES-256-GCM.
-        match openBytes(2, key, sealed.take(12), cookie.asBytes(), sealed.slice(12, sealed.len)) {
-            Ok(plain) { return visitIn(plain, maxAge, fresh) }
+        match openBytes(2, key, sealed.take(12), of.cookie.asBytes(), sealed.slice(12, sealed.len)) {
+            Ok(plain) { return visitIn(plain, of) }
             Err(_other) { }
         }
     }
     return None
 }
 
-private fn visitIn(plain: Bytes, maxAge: Float, fresh: Float) -> Option<Visit> uses clock {
-    let now = toFloat(unixMillis() / 1000)
+private fn visitIn(plain: Bytes, of: Keeping) -> Option<Visit> uses clock {
+    let now = secondsNow()
     match readJson(plain).getOr(Json.Missing) {
         Fields(names, values) {
             // Whether the sessions of an owner were ended is known elsewhere.
             if names.contains("o") { return None }
             let made = seconds(fieldOf(names, values, "c")).getOr(0.0)
             let seen = seconds(fieldOf(names, values, "a")).getOr(0.0)
-            if now - made >= maxAge || now - seen >= fresh { return None }
+            if now - made >= of.maxAge || now - seen >= of.idle { return None }
+            // Once a quarter of that time has passed, so that busy sessions do not end.
+            let late = now - seen >= floor(of.idle / 4.0)
             let signedIn = seconds(fieldOf(names, values, "r"))
             match fieldOf(names, values, "i") {
                 Word(id) {
                     match fieldOf(names, values, "d") {
-                        Fields(own, data) { return Some(Visit { known: true, id: id, names: own, values: data, signedIn: signedIn }) }
+                        Fields(own, data) { return Some(Visit { known: true, id: id, names: own, values: data, made: made, signedIn: signedIn, late: late }) }
                         else { return None }
                     }
                 }
@@ -65,3 +70,178 @@ private fn visitIn(plain: Bytes, maxAge: Float, fresh: Float) -> Option<Visit> u
 }
 
 private fn seconds(value: Json) -> Option<Float> { return match value { Number(at) { Some(at) } else { None<Float>() } } }
+
+private fn secondsNow() -> Float uses clock { return toFloat(unixMillis() / 1000) }
+
+/// `given` with a change of the session: `ctx.session.set(name, …)` with the JSON of the value, `delete(name)`, `regenerate()` or
+/// `destroy()`. It goes the way of a cookie, up to the answer.
+fn sessionChanged(given: Given, way: Text, name: Text, value: Text) -> Given uses clock, random {
+    var out = given
+    let id = if way == "regenerate" { base64Url(randomBytes(16).getOr(bytes(0))) } else { "" }
+    out.names.push("set-cookie")
+    // `headerBytes` lets no app write this byte, so `isChange` tells it from the cookies that the code sets.
+    out.values.push(("\u0004" + base64Url(("[" + toJson(way) + "," + toJson(name) + "," + value + "," + toJson(id) + "," + numberOf(secondsNow()) + "]").asBytes())).asBytes())
+    return out
+}
+
+private fn isChange(value: Bytes) -> Bool { return value.len > 0 && value[0] == 4 }
+
+/// A session with its changes. `dirty`: it has to be written. `ended`: it was destroyed, and nothing came after that. `other`:
+/// it is another session than before.
+private record Changed { visit: Visit, dirty: Bool, ended: Bool, other: Bool }
+
+private fn without(list: Visit, name: Text) -> Visit {
+    var out = list
+    out.names = emptyList<Text>()
+    out.values = emptyList<Json>()
+    for i in 0..list.names.len {
+        if list.names[i] == name { continue }
+        out.names.push(list.names[i])
+        out.values.push(list.values[i])
+    }
+    return out
+}
+
+private fn changedBy(visit: Visit, values: List<Bytes>) -> Changed {
+    var out = Changed { visit: visit, dirty: false, ended: false, other: false }
+    for one in values {
+        if !isChange(one) { continue }
+        match readJson(fromBase64Url(lossyText(one.slice(1))).getOr(bytes(0))).getOr(Json.Missing) {
+            Items(parts) {
+                let name = wordOf(parts[1])
+                match wordOf(parts[0]) {
+                    "set" {
+                        let at = out.visit.names.indexOf(name)
+                        if at < out.visit.names.len { out.visit.values[at] = parts[2] } else {
+                            out.visit.names.push(name)
+                            out.visit.values.push(parts[2])
+                        }
+                        out.dirty = true
+                        out.ended = false
+                    }
+                    "delete" {
+                        if out.visit.names.contains(name) {
+                            out.visit = without(out.visit, name)
+                            out.dirty = true
+                        }
+                    }
+                    "regenerate" {
+                        out.visit.id = wordOf(parts[3])
+                        out.visit.signedIn = seconds(parts[4])
+                        out.dirty = true
+                        out.ended = false
+                        out.other = true
+                    }
+                    else {
+                        out.visit.id = ""
+                        out.visit.names = emptyList<Text>()
+                        out.visit.values = emptyList<Json>()
+                        out.visit.made = seconds(parts[4]).getOr(0.0)
+                        out.visit.signedIn = None
+                        out.dirty = false
+                        out.ended = true
+                        out.other = true
+                    }
+                }
+            }
+            else { }
+        }
+    }
+    return out
+}
+
+private fn wordOf(value: Json) -> Text { return match value { Word(text) { text } else { "" } } }
+
+/// The request as code sees it after what was `given`: with the session as it is then.
+fn sessionNow(asked: Asked, given: Given) -> Asked {
+    if !given.names.contains("set-cookie") { return asked }
+    var out = asked
+    out.visit = changedBy(asked.visit, given.values).visit
+    return out
+}
+
+/// An answer with the cookie of its session. `other`: the session ended, or another one began.
+record Remembered { answer: Answer, other: Bool }
+
+/// The answer with the cookie of the session where that has changed or has to be kept alive. None: no browser would take
+/// that cookie, so the request fails.
+fn withSession(answer: Answer, asked: Asked, keys: List<Bytes>, of: Keeping) -> Option<Remembered> uses clock, net, random {
+    let visit = asked.visit
+    let changes = answer.values.any(isChange)
+    if !changes && !visit.late { return Some(Remembered { answer: answer, other: false }) }
+    var out = answer
+    if changes {
+        out.names = emptyList<Text>()
+        out.values = emptyList<Bytes>()
+        for i in 0..answer.names.len {
+            if isChange(answer.values[i]) { continue }
+            out.names.push(answer.names[i])
+            out.values.push(answer.values[i])
+        }
+    }
+    let all = changedBy(visit, answer.values)
+    if all.ended {
+        if visit.known { out = kept(out, of.cookie + "=; Max-Age=0" + of.rest) }
+    } else {
+        if (all.visit.names.len > 0 || visit.known) && (all.dirty || visit.late) {
+            let now = secondsNow()
+            let made = if visit.known || all.visit.made > 0.0 { all.visit.made } else { now }
+            let left = max(0.0, made + of.maxAge - now)
+            let value = "v1." + sealed(all.visit, made, now, keys[0], of.cookie)
+            if of.cookie.len + value.len > of.most { return None }
+            out = kept(out, of.cookie + "=" + value + "; Max-Age=" + numberOf(floor(left)) + of.rest)
+        }
+    }
+    return Some(Remembered { answer: out, other: all.other })
+}
+
+private fn numberOf(value: Float) -> Text {
+    if abs(value) >= 1e15 { return floatText(value) }
+    return if value == toFloat(toInt(value)) { intText(toInt(value)) } else { floatText(value) }
+}
+
+private fn jsonOf(value: Json) -> Text {
+    return match value {
+        Missing { "null" }
+        Null { "null" }
+        Flag(is) { if is { "true" } else { "false" } }
+        Number(of) { numberOf(of) }
+        Word(text) { toJson(text) }
+        Items(all) { "[" + all.map(one => jsonOf(one)).join(",") + "]" }
+        Fields(names, values) {
+            var all = emptyList<Text>()
+            for i in 0..names.len { all.push(toJson(names[i]) + ":" + jsonOf(values[i])) }
+            "{" + all.join(",") + "}"
+        }
+    }
+}
+
+/// The session as its cookie has it.
+private fn sealed(visit: Visit, made: Float, now: Float, key: Bytes, cookie: Text) -> Text uses random {
+    let id = if visit.id == "" { base64Url(randomBytes(16).getOr(bytes(0))) } else { visit.id }
+    let signedIn = match visit.signedIn { Some(at) { ",\"r\":" + numberOf(at) } None { "" } }
+    let plain = "{\"i\":" + toJson(id) + ",\"d\":" + jsonOf(Json.Fields(visit.names, visit.values)) + ",\"c\":" + numberOf(made) + ",\"a\":" + numberOf(now) + signedIn + "}"
+    let nonce = randomBytes(12).getOr(bytes(0))
+    assert(nonce.len == 12, "the system gave no random bytes")
+    // 2: AES-256-GCM.
+    return base64Url(nonce + sealBytes(2, key, nonce, cookie.asBytes(), plain.asBytes()))
+}
+
+/// `answer` with the cookie `line`. Nobody but the visitor keeps it.
+private fn kept(answer: Answer, line: Text) -> Answer {
+    var out = answer
+    out.names = emptyList<Text>()
+    out.values = emptyList<Bytes>()
+    for i in 0..answer.names.len {
+        let name = answer.names[i]
+        if name == "cache-control" || name.endsWith("cdn-cache-control") || name == "surrogate-control" { continue }
+        out.names.push(name)
+        out.values.push(answer.values[i])
+    }
+    out.alone = true
+    out.names.push("cache-control")
+    out.values.push("private, no-store".asBytes())
+    out.names.push("set-cookie")
+    out.values.push(line.asBytes())
+    return out
+}

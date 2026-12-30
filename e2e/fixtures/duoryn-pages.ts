@@ -383,6 +383,8 @@ export function Other({ name }: { name: string }) {
   const on = signal(false)
   return <button type="button" onClick={() => { on.value = !on.value }}>{on.value ? 'on' : 'off'} {name}</button>
 }\n`,
+  'src/routes/pages/browser/+page.tsx': `export const ssr = false
+export default function Page() { return <b>1</b> }\n`,
   // These stay JavaScript.
   'src/routes/stays/children/+page.tsx': `import { Fold } from '../../../components/Fold.tsx'
 const Half = ({ on }: { on: boolean }) => on ? <b>1</b> : null
@@ -394,10 +396,8 @@ const Late = async () => {
   return <b>{n}</b>
 }
 export default () => <Suspense fallback={<i>…</i>}><Late /></Suspense>\n`,
-  'src/routes/stays/browser/+page.tsx': `export const ssr = false
-export default function Page() { return <b>1</b> }\n`,
-  'src/routes/stays/both/+page.tsx': 'export default () => <b>page</b>\n',
-  'src/routes/stays/both/+server.ts': "export const GET = () => new Response('endpoint')\n",
+  'src/routes/pages/both/+page.tsx': 'export default () => <b>page</b>\n',
+  'src/routes/pages/both/+server.ts': "export const GET = () => new Response('endpoint')\n",
 }
 
 /** The pages that the program answers. */
@@ -410,6 +410,9 @@ export const PAGES = [
   '/islands/later',
   '/islands/load',
   '/islands/raw',
+  '/pages/both',
+  '/pages/both (the endpoint)',
+  '/pages/browser',
   '/pages/form',
   '/pages/list',
   '/pages/of/[name]',
@@ -421,8 +424,6 @@ export const PAGES = [
 export const PAGES_THAT_STAY = {
   '/stays/children': /line 3: An island with children that may be nothing has no Duoryn form yet/,
   '/stays/waits': /line 7: Visitors see the `\+loading` page or the `fallback` of a `<Suspense>`/,
-  '/stays/browser': /the browser renders it/,
-  '/stays/both': /a page and an endpoint at one address/,
 }
 
 const html = { accept: 'text/html,*/*;q=0.8' }
@@ -488,8 +489,8 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/stays/children',
     '/stays/children?a',
     '/stays/waits',
-    '/stays/browser',
-    '/stays/both',
+    '/pages/browser',
+    '/pages/both',
   ].flatMap((path): [string, RequestInit?][] => [[path, { headers: html }], [path]]),
   ['/pages/of/told', { headers: { ...html, cookie: 'name=%3Ci%3E' } }],
   ['/pages/of/kept', { headers: { ...html, cookie: 'name=b' } }],

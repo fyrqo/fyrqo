@@ -35,25 +35,39 @@ function searchCheck(schemas: unknown, roots: ReadonlyMap<string, string>): stri
   return `${check}(${queryCall(schema)}, "/search", 0, true)`
 }
 
+/** What an object may say of itself and still let any query pass once the wrong fields are left out. */
+const LENIENT = new Set(['type', 'properties', 'additionalProperties'])
+
+/** Whether some query is refused although wrong fields count as missing ones. */
+const mayRefuse = (schemas: unknown): boolean => {
+  const query = isRecord(schemas) ? schemas.query : undefined
+  if (!isRecord(query)) return false
+  const { required } = query
+  return (
+    (Array.isArray(required) && required.length > 0) ||
+    Object.keys(query).some((key) => key !== 'required' && !LENIENT.has(key))
+  )
+}
+
 /**
- * What a route does with its query when its code names `search`. A query that the schema does not take is for the
- * JavaScript, which puts in what is missing, or refuses it.
+ * What a route does with its query when its code names `search`, or when a query may be refused. One that the schema does
+ * not take is for the JavaScript, which puts in what is missing, or refuses it.
  */
 export function searchCode(
   schemas: unknown,
   roots: ReadonlyMap<string, string>,
   inputs: readonly EndpointInput[],
-): { lines: string[]; given: string } | undefined {
+): { lines: string[]; given?: string } | undefined {
   const input = inputs.find(({ part }) => part === 'search')
-  const check = input && searchCheck(schemas, roots)
+  const check = (input || mayRefuse(schemas)) && searchCheck(schemas, roots)
   if (!check) return undefined
-  const exact = input.exact ? ` || !${input.exact}(search.value)` : ''
+  const exact = input?.exact ? ` || !${input.exact}(search.value)` : ''
   return {
     lines: [
       `let search = ${check}`,
       `if search.issues.len > 0${exact} { return Err(${text(HALF)}) }`,
     ],
-    given: `${input.taker}(search.value)`,
+    ...(input && { given: `${input.taker}(search.value)` }),
   }
 }
 
@@ -62,15 +76,14 @@ export const REFUSED_SEARCH = 'isWrongSearch'
 
 /**
  * Whether the query of a route does not fit its `search`, which the JavaScript answers with a 400 before all else of the
- * route. `sorted`: the patterns of the routes. None: no route has one.
+ * route. `searches`: that of each route. None: no route has one.
  */
 export function searchRefused(
-  sorted: readonly string[],
-  schemas: (pattern: string) => unknown,
+  searches: readonly unknown[],
   roots: ReadonlyMap<string, string>,
 ): string | undefined {
-  const cases = sorted.flatMap((pattern, i) => {
-    const check = searchCheck(schemas(pattern), roots)
+  const cases = searches.flatMap((schemas, i) => {
+    const check = searchCheck(schemas, roots)
     return check ? [`${i} { ${check}.issues.len > 0 }`] : []
   })
   return cases.length
@@ -121,6 +134,8 @@ export const actionCode = (
   uses: string,
   hooks: boolean,
   page: string | undefined,
+  /** The app has sessions: the page sees what the action did to that of the visitor. */
+  sessions: boolean,
 ): string => `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {
     match ${made}(asked, ${hooks ? `${STATE}, ` : ''}request) {
         Ok(answer) { return Ok(answer) }
@@ -130,7 +145,7 @@ export const actionCode = (
               page
                 ? `
             let gave = thrownWith(reason)
-            if isOutcome(gave.reason) { match ${page}(asked, ${hooks ? `${STATE}, ` : ''}request, gave) { Ok(answer) { return Ok(answer) } Err(_why) { } } }`
+            if isOutcome(gave.reason) { match ${page}(${sessions ? 'sessionNow(asked, gave.given)' : 'asked'}, ${hooks ? `${STATE}, ` : ''}request, gave) { Ok(answer) { return Ok(answer) } Err(_why) { } } }`
                 : ''
             }
             return Err(outcome)
@@ -211,7 +226,7 @@ export function runner(
   }
   if (search) lines.unshift(...search.lines)
   const taken = ({ part, taker }: EndpointInput): string => {
-    if (part === 'search' && search) return search.given
+    if (part === 'search' && search?.given) return search.given
     if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
     const slowly = `${taker}(${part}.value)`
     return part === 'body' && reader

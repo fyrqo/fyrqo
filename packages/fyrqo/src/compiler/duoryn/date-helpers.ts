@@ -1,7 +1,11 @@
 /** `Date` in Duoryn: its milliseconds, which are no number where there is no such date. */
 
+import { DUORYN_ZONE } from '#config/defaults-duoryn'
+
 /** The largest distance from 1970 that a `Date` holds. */
 const LAST = '8640000000000000.0'
+/** Farther from 1970 (the years 1 to 9999 are what Duoryn knows of zones) only JavaScript goes on. */
+const ZONED = '62000000000000.0'
 
 export const DATE_HELPERS = {
   /** `new Date(ms)` */
@@ -73,6 +77,10 @@ export const DATE_HELPERS = {
     for _x in _all { if _x - _x != 0.0 || js_size_of(_x) > 1000000000000000.0 { return 0.0 / 0.0 } }
     let _n = _all.map(_x => toInt(js_trunc(_x)))
     let _year = if _n[0] >= 0 && _n[0] <= 99 { 1900 + _n[0] } else { _n[0] }
+    return js_date_made(_year, _n)
+}
+
+private fn js_date_made(_year: Int, _n: List<Int>) -> Float {
     let _month = _year * 12 + _n[1]
     if _month < -12000000 || _month > 12000000 { return 0.0 / 0.0 }
     let _y = js_down(_month, 12)
@@ -168,5 +176,55 @@ export const DATE_HELPERS = {
     return Ok(js_date(toFloat(js_days(_year, _month, _day) * 86400000 + _hour * 3600000 + _minute * 60000 + _second * 1000 + _milli - _off)))
 }`,
     needs: ['js_date', 'js_days', 'js_date_digits', 'js_byte'],
+  },
+  /** A date with other parts from `_at` on. One that is none gets a year all the same, and stays none without. */
+  js_date_put: {
+    code: `private fn js_date_put(_x: Float, _at: Int, _new: List<Float>) -> Float {
+    if _x != _x && _at != 0 { return _x }
+    for _one in _new { if _one - _one != 0.0 || js_size_of(_one) > 1000000000000000.0 { return 0.0 / 0.0 } }
+    var _all = js_calendar(if _x != _x { 0 } else { toInt(_x) }).slice(0, 7)
+    _all[1] = _all[1] - 1
+    for _i in 0.._new.len { _all[_at + _i] = toInt(js_trunc(_new[_i])) }
+    return js_date_made(_all[0], _all)
+}`,
+    needs: ['js_calendar', 'js_date_utc'],
+  },
+  /** The zone of the machine, or none where this system has no data about it: the JavaScript knows it. */
+  js_zone: {
+    code: `private const js_zone: Option<Zone> uses env, files = js_zone_of(environment("${DUORYN_ZONE}").getOr(""))
+
+private fn js_zone_of(_name: Text) -> Option<Zone> uses files { return match timeZone(_name) { Ok(_z) { Some(_z) } Err(_) { None } } }`,
+    uses: 'time',
+  },
+  /** What the clocks of the machine show at a time, as if that was the time in UTC. */
+  js_date_there: {
+    code: `private fn js_date_there(_x: Float) -> Result<Float> uses env, files {
+    if _x != _x { return Ok(_x) }
+    match js_zone {
+        Some(_z) { return if js_size_of(_x) < ${ZONED} { Ok(_x + toFloat(zoneOffset(_z, toInt(_x)))) } else { Err("\\u0004") } }
+        None { return Err("\\u0004") }
+    }
+}`,
+    needs: ['js_zone', 'js_size_of'],
+  },
+  /** The other way: when the clocks of the machine show this. */
+  js_date_here: {
+    code: `private fn js_date_here(_x: Float) -> Result<Float> uses env, files {
+    if _x != _x { return Ok(_x) }
+    if js_size_of(_x) >= ${ZONED} { return Err("\\u0004") }
+    match js_zone {
+        Some(_z) { return match localMillis(_z, moment(toInt(_x))) { Ok(_ms) { Ok(toFloat(_ms)) } Err(_) { Err("\\u0004") } } }
+        None { return Err("\\u0004") }
+    }
+}`,
+    needs: ['js_zone', 'js_size_of'],
+  },
+  /** `date.getTimezoneOffset()`. Long ago, zones were apart by seconds as well. */
+  js_zone_minutes: {
+    code: `private fn js_zone_minutes(_x: Float) -> Result<Float> uses env, files {
+    let _off = js_date_there(_x)? - _x
+    return if _off % 60000.0 != 0.0 && _off == _off { Err("\\u0004") } else { Ok(0.0 - _off / 60000.0) }
+}`,
+    needs: ['js_date_there'],
   },
 } as const

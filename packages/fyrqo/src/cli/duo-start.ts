@@ -112,7 +112,7 @@ private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
     // The page of an error is made by the JavaScript, which knows all of the app's.
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
     match ledAway(reason) { Some(answer) { return Some(answer) } None { } }
-    let why = thrownWith(reason).reason
+${paged ? '    if !hasDone() && requestHeader("accept").contains("text/html") { return None<Answer>() }\n' : ''}    let why = thrownWith(reason).reason
     if why == ${text(HALF)} && hasDone() { return Some(thrown(route, ${text(`${PLAIN}Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time.`)})) }
     // A cut may go through a character, and only the JavaScript has halves of one.
     return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }
@@ -142,7 +142,7 @@ private fn own(route: Int, request: Request, made: Answer) -> Response uses net,
         }
     }
     if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
-    configured(route, request.method, answer.names)
+    configured(route, request.method, answer.names, answer.alone)
 ${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
 }
@@ -167,6 +167,8 @@ export const start = (
   /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
   shared: readonly string[],
   { begins, limits, notes }: Pick<MainParts, 'begins' | 'limits' | 'notes'>,
+  /** More that it does. */
+  more = '',
 ): string => `fn main() uses ${uses} {
     assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
@@ -179,5 +181,5 @@ export const start = (
     waitLimit(WAITING + BESIDE + 2 * workers)
 ${limits ? '    openLimits()\n' : ''}${notes?.counts ? notesStart : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
-${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
+${more}${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`

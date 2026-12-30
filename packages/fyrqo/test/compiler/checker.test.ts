@@ -90,7 +90,7 @@ test('types, as the code has narrowed them', async () => {
     ['kind', 'string', undefined],
     ['any', '`any`', '`any`'],
     ['pair', '[number, string]', undefined],
-    ['level', 'an enum', 'an enum'],
+    ['level', 'number', undefined],
     ['name', 'string | undefined', undefined],
     ['narrowed', 'string', undefined],
     ['list', '(number | null)[]', undefined],

@@ -1,15 +1,18 @@
 /** The Rust functions made of an app's own functions. */
 import { unwrapTs, walk } from '../ast.ts'
 import { patternNames } from '../routes.ts'
+import type { Contexts } from '../targets/checker.ts'
 import type { Body, Fn, Step } from '../targets/form.ts'
 import { EXIT } from './answers.ts'
 import { type About, type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
+import { isAloneIn } from './lists-alone.ts'
 import type { given } from './members.ts'
 import { functionBody } from './print.ts'
 import { boxedName } from './recursion.ts'
 import { bindBehind } from './request.ts'
 
-const NO_CONTEXT: ReadonlySet<number> = new Set()
+const NO_CONTEXT: Contexts = new Map()
+const NO_ANSWERS: ReadonlySet<number> = new Set()
 
 /** What the runtime gives a function that it calls. */
 type Runs = ReturnType<typeof given>
@@ -61,7 +64,7 @@ export function paramsOf(fn: Node): readonly { param: Node; about: Pick<About, '
   })
 }
 
-/** What a function of the app means. */
+/** What a function of the app means. `taken`: the parameters that are answers whose headers it changes. */
 export function functionOf(
   ctx: EmitContext,
   scope: Scope,
@@ -70,7 +73,8 @@ export function functionOf(
   waits: boolean,
   runs: Runs,
   island = false,
-  context: ReadonlySet<number> = NO_CONTEXT,
+  context: Contexts = NO_CONTEXT,
+  taken: ReadonlySet<number> = NO_ANSWERS,
 ): Fn {
   const all = paramsOf(fn)
   const list = all.filter((_, i) => !context.has(i))
@@ -82,12 +86,23 @@ export function functionOf(
   if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx', app: runs.ctx === 'app' })
   const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
   if (context.size) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
-  const first = all.flatMap((p, i) =>
-    context.has(i) ? (bindBehind(em, p.param, '', inner) ?? []) : [],
-  )
+  const first = all.flatMap((p, i) => {
+    const part = context.get(i)
+    return part === undefined ? [] : (bindBehind(em, p.param, part, inner) ?? [])
+  })
   const others = list.flatMap((p, i) =>
-    em.bind(p.param, param(`p${i}`), inner, { ...(i === 0 ? about : {}), ...p.about }),
+    em.bind(p.param, param(`p${i}`), inner, {
+      ...(i === 0 ? about : {}),
+      ...p.about,
+      ...(taken.has(all.indexOf(p)) ? { mutable: true } : {}),
+    }),
   )
+  for (const i of taken) {
+    const { name }: Node = fn.params[i]
+    const b = inner.get(name)
+    if (b?.kind === 'value' && isAloneIn(name, fn.body.body ?? [fn.body], fn))
+      inner.set(name, { ...b, grows: true, answers: true })
+  }
   const takes = [...first, ...others]
   return { name, params, body: bodyOf(em, fn, inner, takes), waits: async, at: fn.start }
 }

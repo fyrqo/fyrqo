@@ -408,13 +408,16 @@ export function author(side: string, app: string, host: string): Results {
   }
 }
 
+/** `line` without the size that is over a budget: the same budget failed before, and the comparison shows what grew. */
+const withoutSize = (line: string): string => line.replace(/[\d.]+ \w+(?= > budget )/, '')
+
 /** What an app's author sees after the update and did not see before. */
 function seen(app: string, before: Results, after: Results): Difference[] {
   return Object.entries(before.ran).flatMap(([request, old]) => {
     const now = after.ran[request]
     if (!now || now.ok) return []
-    const known = new Set(old.ok ? [] : old.output.split('\n'))
-    const lines = now.output.split('\n').filter((line) => !known.has(line))
+    const known = new Set(old.ok ? [] : old.output.split('\n').map(withoutSize))
+    const lines = now.output.split('\n').filter((line) => !known.has(withoutSize(line)))
     const text = lines.join('\n')
     const was = old.ok ? 'works' : old.output
     return text ? [{ app, request, address: '', part: 'result', old: was, new: text }] : []

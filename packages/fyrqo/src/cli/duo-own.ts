@@ -1,8 +1,11 @@
 /** The functions of a server in Duoryn that answer the routes themselves, and which of them answers what. */
-import { ENDPOINT_NEEDS, FORM, SEARCH_OF, type ServerText, text } from '#compiler/duoryn'
+import { ENDPOINT_NEEDS, FORM, SENT, type ServerText, text } from '#compiler/duoryn'
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
+import type { ErrorPages } from './duo-error-pages.ts'
+import { type Place, searchOf } from './duo-halves.ts'
 import { STATE } from './duo-hooks.ts'
+import { type KeptWith, keptCode } from './duo-kept.ts'
 import { PageTexts, pageCode } from './duo-pages.ts'
 import { actionCode, responseCheck, runner, searchCode } from './duo-runner.ts'
 import type { MainParts } from './duo-server.ts'
@@ -23,6 +26,8 @@ export type OwnRoutes = readonly (readonly {
   forms?: boolean | undefined
   /** It is the action of a page. */
   action?: boolean | undefined
+  /** Of a page: an error that it throws may have a page here. */
+  shows?: boolean
   /** Hooks of its own `route()` stand around it. */
   inner?: boolean
 }[])[]
@@ -64,6 +69,8 @@ export function callsOf(own: OwnRoutes, hooks: boolean): string {
     .flatMap((all, i) => {
       const calls = all.map((e) => {
         const answer = `${e.name}(${given})?`
+        if (e.shows)
+          return `${asks(e.method)} { match ${e.name}(${given}) { Ok(made) { return Ok(Some(made)) } Err(reason) { return Ok(Some(pageFailed(${i}, reason, ${given})?)) } } }`
         // A page begins with the headers of the hooks, and those of a method put them on themselves.
         const made = hooks && !e.inner && !e.page ? `madeFor(${answer}, ${STATE}.given)` : answer
         return `${asks(e.method)} { return Ok(Some(${made})) }`
@@ -76,15 +83,17 @@ export function callsOf(own: OwnRoutes, hooks: boolean): string {
     .join('\n')
 }
 
-/** The functions that answer the routes `sorted`, and which of them answers what. */
+/** The functions that answer the routes of `places`, and which of them answers what. */
 export function runnersOf(
-  sorted: readonly string[],
+  places: readonly Place[],
   endpoints: ServerText['endpoints'],
-  parts: Pick<MainParts, 'routes' | 'timeout'> & {
+  parts: Pick<MainParts, 'timeout' | 'session'> & {
     uses: string
     lasts: (name: string) => boolean
     hooks: boolean
     images: boolean
+    kept: KeptWith
+    errors?: ErrorPages | undefined
   },
   {
     operations,
@@ -92,18 +101,30 @@ export function runnersOf(
     sure,
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
-  const { routes, timeout, uses, lasts, hooks, images } = parts
+  const { timeout, uses, lasts, hooks, images, kept: copies, errors } = parts
+  const sessions = parts.session !== undefined
   const runners: string[] = []
   const texts = new PageTexts()
-  const own = sorted.map((pattern, i) => {
-    const { file, page, rules } = routes.find((route) => route.pattern === pattern) ?? {}
+  const own = places.map(({ pattern, route }, i) => {
+    const { file, page, rules, kept } = route ?? {}
+    if (kept) {
+      if (!endpoints.some((e) => e.file === file)) return []
+      const name = `kept_${i}`
+      runners.push(keptCode(name, kept, copies))
+      // Whoever draws the pages of the app answers when there is no copy.
+      return [{ method: 'GET', name, page: true, alone: true }]
+    }
     if (page) {
       const made = endpoints.find((e) => e.file === file && e.method === 'GET')
       if (!made) return []
       const name = `page_${i}`
-      const schemas = operations[`${SEARCH_OF} ${pattern}`]
+      const schemas = searchOf(operations, route)
       const drawn = (name: string, of: typeof made, method: 'GET' | 'POST'): string => {
-        const all = [...(of.layouts ?? []), of.name]
+        const isFilled = page.parts.at(-1)?.kind === 'inside'
+        const around = of.layouts ?? []
+        const all = isFilled
+          ? [...around.slice(0, -1), of.name, ...around.slice(-1)]
+          : [...around, of.name]
         const form = of.inputs.find(({ part }) => part === FORM)
         return pageCode(name, all, page.frame, {
           cache: rules?.get(method)?.cache ?? CACHE_PAGE,
@@ -114,12 +135,14 @@ export function runnersOf(
           hooks,
           texts,
           images,
-          ...(of.after && { after: { form } }),
+          filled: isFilled,
+          ...(of.after && { after: { form, whole: of.inputs.some(({ part }) => part === SENT) } }),
         })
       }
       runners.push(drawn(name, made, 'GET'))
       const loaders = page.parts.filter(({ loader }) => loader)
-      const shown = { method: 'GET', name, page: true, alone: loaders.length < 2 }
+      const shows = !route?.failure && errors?.byRoute.has(pattern) === true
+      const shown = { method: 'GET', name, page: true, alone: loaders.length < 2, shows }
       const action = endpoints.find((e) => e.file === file && e.action)
       if (!action) return [shown]
       const [own, inner] = [`run_${i}_POST`, `made_${i}_POST`]
@@ -134,7 +157,7 @@ export function runnersOf(
           cache: undefined,
           search: searchCode(schemas, roots, action.inputs),
         }),
-        actionCode(own, inner, uses, hooks, behind),
+        actionCode(own, inner, uses, hooks, behind, sessions),
       )
       return [shown, { method: 'POST', name: own, acts: true, forms: true, action: true }]
     }
@@ -148,7 +171,7 @@ export function runnersOf(
         const all = isRecord(schemas) ? schemas : {}
         const cache = rules?.get(method)?.cache
         const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
-        const search = searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, endpoint.inputs)
+        const search = searchCode(searchOf(operations, route), roots, endpoint.inputs)
         const more = { timeout, lasts: lasting, hooks, cache, search }
         const operation = `${method} ${pattern}`
         const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })

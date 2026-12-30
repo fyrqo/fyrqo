@@ -34,11 +34,17 @@ export function typeCode(around: Around, type: Type): string {
     case 'text':
     case 'markup':
     case 'json':
+    case 'error':
       return 'Text'
     case 'number':
       return 'Float'
     case 'date':
       return 'Float'
+    case 'bytes':
+      return 'Bytes'
+    case 'key':
+      around.helpers.add('js_key')
+      return 'JsKey'
     case 'mixed':
       around.helpers.add('js_mixed')
       return 'JsMixed'
@@ -54,9 +60,11 @@ export function typeCode(around: Around, type: Type): string {
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
     case 'address':
+      around.helpers.add('js_address')
+      return 'JsAddress'
     case 'search':
-      return 'Asked'
     case 'form':
+    case 'headers':
       return 'List<List<Text>>'
     case 'answer':
     case 'acted':
@@ -73,6 +81,8 @@ export function typeCode(around: Around, type: Type): string {
       const [gives = '', ...params] = [type.gives, ...type.params].map((of) => typeCode(around, of))
       return `fn(${params.join(', ')}) -> Result<${gives}> uses ${ENDPOINT_NEEDS}`
     }
+    case 'instance':
+      return typeCode(around, type.of)
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name

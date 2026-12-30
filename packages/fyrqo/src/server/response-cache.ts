@@ -22,6 +22,7 @@ import { platformOf } from './context-parts.ts'
 import { typedHeaders, utf8Text } from './kept-body.ts'
 import { endRequest } from './request-end.ts'
 import { runInRequest } from './runtime.ts'
+import { shelfOf } from './shelf.ts'
 
 /** One app's response cache: what `createHandler` makes it with. */
 export interface ResponseCacheOptions {
@@ -243,11 +244,30 @@ export function responseCache(o: ResponseCacheOptions): {
     return render !== undefined && id >= render.since
   }
 
+  /** Lets a program in front of this server give out a copy that is fresh. */
+  function shelve(key: string, entry: CacheEntry, route: CachedRoute, ctx: RequestContext): void {
+    const { fresh, tags } = route.rule
+    // In a codec's type it is for some of the visitors only.
+    const { type } = route
+    if (type !== undefined) return
+    shelfOf()?.put(key.slice(prefix.length), {
+      route: ctx.route.id ?? '',
+      status: entry.status,
+      headers: [...entry.headers, ['cache-control', route.cacheControl]],
+      body: entry.body,
+      time: entry.time,
+      until: Math.min(entry.time + fresh * 1000, Number.MAX_SAFE_INTEGER),
+      tags,
+      most: o.maxEntries,
+    })
+  }
+
   /** The page is gone: its copy goes too, and the next request gets what the route answers now. */
   function forget(key: string, route: CachedRoute, ctx: RequestContext): void {
     const built = builtPath(route, route.url)
     if (built) seed.delete(built)
     io.drop(key, ctx)
+    shelfOf()?.take(key.slice(prefix.length))
   }
 
   /** Renders the copy for everybody, or `null` if it must not be stored. `behind`: an older copy is there. */
@@ -297,6 +317,8 @@ export function responseCache(o: ResponseCacheOptions): {
     if (built) seed.delete(built)
     // Kept while it can still be served: fresh, then stale while it regenerates.
     io.write(key, entry, route.rule.fresh + route.rule.stale, ctx)
+    // The next request gets this one from here, which says that somebody asks for it (`every`).
+    shelfOf()?.take(key.slice(prefix.length))
     arm(key, route, ctx)
     return entry
   }
@@ -387,6 +409,7 @@ export function responseCache(o: ResponseCacheOptions): {
           if (age < rule.fresh * 1000) {
             // A copy the build made, or another instance stored: this instance's timer takes it over.
             arm(key, route, ctx)
+            shelve(key, entry, route, ctx)
             return send(entry, 'HIT')
           }
           waitUntil(platformOf(ctx), refresh(key, route, ctx))

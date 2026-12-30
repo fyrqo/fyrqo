@@ -42,11 +42,15 @@ function rootOf(node: AnyNode): { root: AnyNode; names: string[] } {
   }
 }
 
-/** Takes the functions of `sources` that hand on a promise for async ones. */
+/**
+ * Takes the functions of `sources` that hand on a promise for async ones. `methodAt`: the function of the method that the
+ * name at an offset is one of, once TypeScript has said that.
+ */
 export function markPromises(
   sources: readonly Source[],
   natives: Natives | undefined,
   inEnv: EnvBound | undefined,
+  methodAt?: (source: Source, at: number) => Found | undefined,
 ): void {
   const isAsync = ({ in: source, name }: Found): boolean =>
     source.scan.functions.get(name)?.node.async === true
@@ -57,6 +61,10 @@ export function markPromises(
     return !!natives && !!link && isFound(link) && partIn(natives, link) !== undefined
   }
   const isPromise = (source: Source, fn: AnyNode, call: AnyNode): boolean => {
+    const callee = asNode(unwrapTs(call).callee)
+    const property = callee?.type === 'MemberExpression' ? asNode(callee.property) : undefined
+    const method = property && methodAt?.(source, property.start)
+    if (method) return isAsync(method)
     const { root, names } = rootOf(call)
     if (root.type !== 'Identifier') return false
     const name = nameOf(root)

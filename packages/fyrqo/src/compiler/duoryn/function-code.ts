@@ -1,21 +1,33 @@
 /** A function of the form as one in Duoryn. */
+
 import type { PortableError } from '../targets/errors.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import { type FunctionType, maybe, missing, NEVER, type Type } from '../targets/types.ts'
+import { Blanks, hasBlanks } from './blank.ts'
 import type { Around, Called } from './code.ts'
 import { saidByCalls } from './contexts.ts'
-import { ENDPOINT_NEEDS } from './names.ts'
+import { ENDPOINT_NEEDS, nameIn } from './names.ts'
 import { Printer } from './print.ts'
 import { changesAnswers } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { isMany, LANGUAGE } from './speech.ts'
-import { ends, indent, nameIn, statements } from './steps.ts'
+import { ends, indent, statements } from './steps.ts'
 
 /** Variables that hold something that was not `made` here, or that is not `own`. */
 export interface Mixed {
   readonly made: Set<string>
   readonly own: Set<string>
+  /** What the elements say that are in them. */
+  readonly blanks: Blanks
 }
+
+export const nothingMixed = (): Mixed => ({
+  made: new Set(),
+  own: new Set(),
+  blanks: new Blanks(),
+})
+
+const learned = ({ made, own, blanks }: Mixed): number => made.size + own.size + blanks.learned
 
 /** The parameter `name` of the form when `takes` gives it a default. */
 const hasDefault = (takes: readonly Step[], name: string): boolean =>
@@ -36,12 +48,12 @@ export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
 
 /** A function of the app. */
 export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
-  const mixed: Mixed = { made: new Set(), own: new Set() }
+  const mixed = nothingMixed()
   for (;;) {
-    const before = mixed.made.size + mixed.own.size
+    const before = learned(mixed)
     const { code, lifted } = functionOnce(around, fn, called, isPrivate, mixed)
     // A loop may read a variable before the place that sets it, so what was learned there counts from the start.
-    if (mixed.made.size + mixed.own.size === before) return [code, ...lifted].join('\n\n')
+    if (learned(mixed) === before) return [code, ...lifted].join('\n\n')
   }
 }
 
@@ -157,7 +169,8 @@ export function constantCode(
     at,
     needs,
     speaks,
-  }: { value: Value; type: Type; at: number; needs: boolean; speaks: number },
+    path,
+  }: { value: Value; type: Type; at: number; needs: boolean; speaks: number; path: string },
 ): string {
   const p = new Printer(around, undefined, false, at, value)
   const uses = needs ? ` uses ${ENDPOINT_NEEDS}` : ''
@@ -165,7 +178,8 @@ export function constantCode(
     p.fresh('lang')
     p.request = [LANGUAGE]
   }
-  const [is, own] = [p.typed(type), p.as(value, type)]
+  const [is, { code: own, blank }] = [p.typed(type), p.fitted(p.value(value, type), type)]
+  if (hasBlanks(type)) around.blanks.notes(path, blank)
   // One that says something has a value for each language.
   const places = Array.from({ length: speaks }, (_, i) => i).join(', ')
   const code = speaks

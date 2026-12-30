@@ -1,0 +1,49 @@
+// Fresh copies of the routes with `revalidate`. The JavaScript beside this program makes and keeps them, and puts those that
+// somebody asks for into a folder (`serve/hosts/duoryn-shelf.ts`). It takes them away before `revalidatePath()` returns.
+use http
+use web
+use server
+
+/// The longest address of a copy, in bytes.
+private const DUORYN_SHELF_KEY = 200
+
+/// The query with the parameters `names` alone, or none where only the JavaScript can say what it comes to. `only`: it
+/// looks at others too.
+fn countedQuery(names: List<Text>, only: Bool) -> Option<Text> uses net {
+    let search = askedSearch()
+    if search == "" { return Some("") }
+    let pairs = search.slice(1).split("&").filter(pair => pair != "")
+    let own = pairs.map(pair => pair.slice(0, pair.indexOf("=")))
+    // Another spelling of a name is that name.
+    if own.any(name => name.contains("%") || name.contains("+") || (only && !names.contains(name))) { return None }
+    var kept = emptyList<Text>()
+    for name in names { for i in 0..pairs.len { if own[i] == name { kept.push(pairs[i]) } } }
+    return Some(if kept.len == 0 { "" } else { "?" + kept.join("&") })
+}
+
+/// Whether what the hooks have set makes the answer the visitor's own, which no copy is.
+fn isPersonal(given: Given) -> Bool {
+    if given.names.contains("set-cookie") { return true }
+    let at = given.names.indexOf("cache-control")
+    if at == given.names.len { return false }
+    return lossyText(given.values[at]).split(",").map(rule => rule.slice(0, rule.indexOf("=")).trim().asciiLower()).any(rule => rule == "private" || rule == "no-store")
+}
+
+/// The copy for the address `key`, or none where there is no fresh one.
+fn keptCopy(folder: Text, key: Text) -> Option<Answer> uses clock, files {
+    if key.contains("!") || key.asBytes().len > DUORYN_SHELF_KEY { return None }
+    let data = match fileBytes(folder + "/" + key.replace("/", "!")) { Ok(file) { file } Err(_none) { return None } }
+    if data.len < 4 { return None }
+    let start = 4 + data.numberAt(0, 4)
+    let head = lossyText(data.slice(4, start)).split("\n")
+    // Where a file system knows no capital letters, one name stands for several addresses.
+    if head.len < 5 || head[0] != key { return None }
+    let now = unixMillis()
+    if now >= parseInt(head[2]).getOr(0) { return None }
+    var answer = Answer { response: Response { status: parseInt(head[3]).getOr(200), contentType: head[4], body: data.slice(start) }, names: ["x-fyrqo-cache", "age"], values: ["HIT".asBytes(), intText(max(0, now - parseInt(head[1]).getOr(now)) / 1000).asBytes()], own: false, whole: true }
+    for i in 0..(head.len - 5) / 2 {
+        answer.names.push(head[5 + 2 * i])
+        answer.values.push(head[6 + 2 * i].asBytes())
+    }
+    return Some(answer)
+}

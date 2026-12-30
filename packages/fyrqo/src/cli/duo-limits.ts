@@ -56,9 +56,10 @@ function limitsOfRoute(
   if (page) {
     all.set('GET', ofTarget('page'))
     if (page.action) all.set('POST', ofTarget(ACTION))
-  } else {
+  }
+  if (endpoint) {
     for (const method of ENDPOINT_METHODS)
-      if (endpoint?.[method] !== undefined) all.set(method, ofTarget(method))
+      if (endpoint[method] !== undefined) all.set(method, ofTarget(method))
     all.set('', ofTarget(''))
   }
   return { all, unsure }

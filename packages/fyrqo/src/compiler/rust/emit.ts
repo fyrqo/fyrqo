@@ -8,12 +8,11 @@
 import { type AnyNode, asNode, claimOf, unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
-import { isDateMethod } from '../targets/dates.ts'
+import type { Contexts } from '../targets/checker.ts'
+import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
-  ASSIGNMENTS,
   type Call,
-  COMPARISONS,
   type Ending,
   type Failure,
   type Field,
@@ -23,26 +22,32 @@ import {
   type Known,
   type Leave,
   leaf,
-  MATH_OPERATORS,
   type On,
-  operatorIn,
   type Place,
   type Reason,
   type RecordPart,
   type Step,
-  UNARY_OPERATORS,
   type Value,
   WAYS,
   type Way,
 } from '../targets/form.ts'
 import type { Format } from '../targets/formats.ts'
 import { fits, isMethod, METHODS, type Method, type MethodName } from '../targets/methods.ts'
+import {
+  ASSIGNMENTS,
+  COMPARISONS,
+  MATH_OPERATORS,
+  operatorIn,
+  UNARY_OPERATORS,
+} from '../targets/operators.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/language.ts'
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
+import type { Key, View } from '../targets/view.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
+import { bytesCall } from './bytes.ts'
 import {
   collectionCall,
   collectionMember,
@@ -51,7 +56,7 @@ import {
   madeBy,
 } from './collections.ts'
 import { connMember } from './connections.ts'
-import { logged } from './console.ts'
+import { logged, WRITERS } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
 import { counting } from './counting.ts'
 import { readIsoDate } from './date.ts'
@@ -71,10 +76,19 @@ import {
 } from './given.ts'
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
-import { changesAround, Inlines, type Inner } from './inlined.ts'
-import { isFresh, isPlain, isSteady, knownOf } from './known.ts'
+import { Inlines, type Inner } from './inlined.ts'
+import { isFresh, isNewDate, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
-import { ENTERING, GROWING, GROWS, listsAlone, ORDERS, orderedAlone } from './lists-alone.ts'
+import {
+  type Alone,
+  aloneIn,
+  ENTERING,
+  GROWING,
+  GROWS,
+  ORDERS,
+  orderedIn,
+  TAKES,
+} from './lists-alone.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   asValue,
@@ -105,9 +119,19 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
+import { fieldCallOf, getterOf, type MethodOf, methodCallOf, type OwnFn } from './methods-of.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
+import { isNewAt, isWhole } from './new-parts.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
+import {
+  builtInFailure,
+  CARRIES,
+  carried,
+  type Failing,
+  isBuiltInError,
+  ownFailure,
+} from './own-errors.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, NotInRust, rust, rustStr } from './print.ts'
@@ -120,6 +144,8 @@ import {
   cookieCall,
   headerCall,
   localIn,
+  noStore,
+  pagedOf,
   problemOf,
   requestCall,
   requestPart,
@@ -155,6 +181,7 @@ import {
   failureIn,
   functionValue,
   localFunction,
+  memberValue,
   namedCallback,
   namedFunction,
   type Ran,
@@ -163,11 +190,19 @@ import { typedMatch } from './typed-matching.ts'
 import { waitedFor } from './typed-promises.ts'
 import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
+import { indentedJson, textFunction, textMethod, textOfUnits } from './typed-texts.ts'
+import { address, ENTERS, isEntering, isNewPairs, webObject } from './web-objects.ts'
 
 export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
 
 export { unwrapTs }
+
+/** The part of an object that an assignment changes. `steady`: its place may be worked out twice. */
+interface Changing {
+  readonly part: { readonly place: Place; readonly key: Key; readonly through?: readonly Key[] }
+  readonly steady: boolean
+}
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
 // biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
@@ -185,6 +220,10 @@ export type Binding =
       keyed?: boolean
       /** A list that nobody else has as long as it grows (`lists-alone.ts`). */
       grows?: boolean
+      /** It is an answer that is made here, whose headers may change: `const res = json(rows)`. */
+      answers?: boolean
+      /** The function that a member of an object at the top of a file is, for a target with types: `users.find`. */
+      member?: (names: readonly string[]) => OwnFn | undefined
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
       forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -219,8 +258,12 @@ export type Binding =
       boxed?: string
       source?: Source
       stays?: true
+      /** A method that says `this`, which it loses when it is handed on: `ids.map(users.names)`. */
+      hasThis?: boolean
       /** Which parameters are the context of a request, for a target with types. `params` does not count them. */
-      context?: ReadonlySet<number>
+      context?: Contexts
+      /** The parameters that are answers whose headers it changes, for a target with types (`answersTaken`). */
+      takes?: ReadonlySet<number>
       /** What it gives is a store or a member of one, for a target with types. */
       stored?: Stored | undefined
       /** The parameters that one that stays changes: it gets a copy of each. */
@@ -249,7 +292,11 @@ export type Binding =
       inner?: Inner | undefined
     }
   /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
-  | { kind: 'npm'; source: string; whole?: true }
+  | { kind: 'npm'; source: string; name?: string; whole?: true }
+  /** A class of errors, for a target with types. */
+  | { kind: 'failing'; of: Failing }
+  /** Another class, whose instances are made by the function `make`. */
+  | { kind: 'class'; make: OwnFn }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
@@ -405,6 +452,10 @@ export interface EmitContext {
    * what Rust has no form for is walked as well: `while`, `forEach`, `sort`, what `catch` gives.
    */
   typed?: true
+  /** The method or getter of a class that the name at an offset is one of, for a target with types. */
+  method?: (at: number) => MethodOf | undefined
+  /** For a target with types: whether the name at an offset is a member of an object of the app. */
+  field?: (at: number) => boolean
   /** Whether the name at an offset is a signal, for a target with types. */
   holds?: (at: number) => boolean
   /** Whether all that is in what the name at an offset holds are signals. */
@@ -424,7 +475,7 @@ export interface EmitContext {
 }
 
 /** The name of the method that `e` calls, `forEach` of `list.forEach(…)`. */
-const calledMethod = (e: Node): unknown => {
+const calledMethod = (e: Node): string | undefined => {
   const callee = unwrapTs(e.callee)
   return callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : undefined
 }
@@ -483,6 +534,8 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   iterated = new Set<AnyNode>()
+  /** The calls that a function ends with. */
+  private readonly last = new Set<Node>()
   /** What code only looks at, a member of it or whether it is there: see `look`. */
   readonly looked = new Set<AnyNode>()
   /** Whether the `<select>` around what is written has a `value`, or `undefined` outside of one. */
@@ -502,7 +555,9 @@ export class Emitter {
   /** What is worked out together with an assignment or a call in an expression: see `assigned.ts`. */
   readonly beside = new Map<AnyNode, readonly AnyNode[]>()
   /** The declarators whose list nobody else has while it grows. */
-  private alone = new Set<AnyNode>()
+  private readonly alone = new Map<AnyNode, Alone>()
+  /** What gives a name to a part of such a list that changes: declarators and loops. */
+  private readonly views = new Set<AnyNode>()
   /** The calls that order such a list, of which nothing but what they give is seen after. */
   private ordered = new Set<AnyNode>()
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
@@ -557,7 +612,7 @@ export class Emitter {
   /** Stops the build where nothing waits for the async function's call `e`. */
   private settles(e: Node): void {
     if (!this.fn.async || !this.waited.has(e))
-      this.fail(e, notWaitedFor(unwrapTs(e.callee).name, this.fn.async))
+      this.fail(e, notWaitedFor(calledMethod(e) ?? unwrapTs(e.callee).name, this.fn.async))
   }
 
   /** The `Result` of an async function's call `e`, which something has to wait for. */
@@ -708,6 +763,7 @@ export class Emitter {
       return { op: 'claimed', value, written, at: claim.type }
     }
     const e = unwrapTs(withContextFields(node, scope))
+    if (this.iterated.has(unwrapTs(node))) this.iterated.add(e)
     if (this.ctx.beside) return this.orBeside(e, scope)
     return (this.ctx.typed && storedValue(this, e, scope)) || this.portable(e, scope)
   }
@@ -857,16 +913,21 @@ export class Emitter {
         const keyed = this.ctx.typed ? madeBy(e, scope) : undefined
         if (keyed) {
           this.arity(e, 1, `new ${keyed}()`)
+          if (e.arguments[0]) this.checkIterable(e.arguments[0], scope)
           const [from] = this.args(e, scope)
           return { op: 'keyed', map: keyed === 'Map', from, at: e.start }
         }
+        const made = e.callee.type === 'Identifier' && scope.get(e.callee.name)
+        if (made && made.kind === 'class') return this.ownCall(e, made.make, scope)
+        const web = this.ctx.typed ? webObject(this, e, scope) : undefined
+        if (web) return web
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date' && !scope.get('Date'))
           return this.newDate(e, scope)
         if (!this.ctx.typed && e.callee.name === 'RegExp' && !scope.get('RegExp'))
           this.fail(e, asValue(e, scope))
-        const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
+        const text = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
         const of = e.callee.name ?? unwrapTs(e.callee).object?.name
-        return this.fail(e, lacking(of, made, LANGUAGE.newObject))
+        return this.fail(e, lacking(of, text, LANGUAGE.newObject))
       }
       case 'ArrowFunctionExpression':
       case 'FunctionExpression':
@@ -1039,7 +1100,11 @@ export class Emitter {
     if (built) return built
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
-      this.ctx.typed && (requestPart(e, scope, this.ctx.lang) ?? fetchMember(this, e, scope))
+      this.ctx.typed &&
+      (memberValue(this, e, scope) ??
+        getterOf(this, e, scope) ??
+        requestPart(e, scope, this.ctx.lang) ??
+        fetchMember(this, e, scope))
     if (part) return part
     const stored =
       storeMember(this, e, scope) ??
@@ -1110,15 +1175,22 @@ export class Emitter {
   }
 
   /** A call of a function of the app. */
-  private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): Call {
+  ownCall(e: Node, fn: OwnFn, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
     const all: Node[] = e.arguments
     const { context } = fn
-    for (const i of context ?? []) {
+    for (const [i, part] of context ?? []) {
       const it = all[i] && unwrapTs(all[i])
       const b = it?.type === 'Identifier' ? scope.get(it.name) : undefined
-      if (b?.kind !== 'ctx' || b.app) this.fail(all[i] ?? e, CONTEXT.copied())
+      const isApp = b?.kind === 'ctx' && b.app
+      if (isApp || !it || behindContext(it, scope) !== part) this.fail(it ?? e, CONTEXT.copied())
+    }
+    for (const i of fn.takes ?? []) {
+      const it = all[i] && unwrapTs(all[i])
+      // Each has a copy here, so the one that changes has to be the only one.
+      const isOnly = it && (/^(Call|New|Await)Expression$/.test(it.type) || this.last.has(e))
+      if (it && !isOnly) this.fail(it, ENTERING(this.sourceOf(it, 'it'), 'headers.set'))
     }
     const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
     const args = this.args({ ...e, arguments: given }, scope)
@@ -1139,6 +1211,14 @@ export class Emitter {
       this.fail(e, BESIDE.calls(unwrapTs(e.callee).name))
     const call: Call = { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
     return context?.size ? { ...call, context: true } : call
+  }
+
+  /** Notes the calls that the function ends with, `return secured(withCors(res))`: nothing uses their arguments after it. */
+  private isLast(node: Node): void {
+    const e = unwrapTs(node.type === 'AwaitExpression' ? node.argument : node)
+    if (e.type !== 'CallExpression') return
+    this.last.add(e)
+    if (e.arguments.length === 1) this.isLast(e.arguments[0])
   }
 
   /** The call of a function that is a value, by its name, or with `?.` where there may be none. */
@@ -1162,10 +1242,21 @@ export class Emitter {
     const applied = this.inlines.call(e, scope) ?? (this.ctx.ran && this.applied(e, callee, scope))
     if (applied) return applied
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
-    if (this.ctx.typed) noBoundValue(this, e, scope)
+    if (this.ctx.typed && isFn(callee) && !callee.async && !callee.generator)
+      if (callee.params.length === 0 && e.arguments.length === 0)
+        return this.fnBodyValue(callee, scope.child())
+    if (this.ctx.typed) {
+      noBoundValue(this, e, scope)
+      noStore(this, e, scope)
+    }
     const part =
       this.ctx.typed &&
-      (requestCall(this, e, scope) ?? cookieCall(this, e, scope) ?? fetchCallOn(this, e, scope))
+      (methodCallOf(this, e, scope) ??
+        bytesCall(this, e, scope) ??
+        requestCall(this, e, scope) ??
+        cookieCall(this, e, scope) ??
+        fetchCallOn(this, e, scope) ??
+        fieldCallOf(this, e, scope))
     if (part) return part
     const match = this.ctx.ran && typedMatch(this, e, scope)
     if (match) return match
@@ -1222,6 +1313,9 @@ export class Emitter {
         const { value } = this.link(callee.object, callee.optional, scope, e)
         return { op: 'dateMethod', of: value, name: method, at: e.start }
       }
+      const on = (): Value => this.link(callee.object, callee.optional, scope, e).value
+      const read1 = this.ctx.typed ? textMethod(this, method, e, on, scope) : undefined
+      if (read1) return read1
       const localized = this.ctx.typed && localText(this, e, callee, scope)
       if (localized) return localized
       if (isMethod(method)) return this.methodCall(e, callee, method, scope)
@@ -1294,8 +1388,12 @@ export class Emitter {
   /** `new Date()`, `new Date(value)`, for a target with types. */
   private newDate(e: Node, scope: Scope): Value {
     if (!this.ctx.typed) this.fail(e, VALUES.date())
-    if (e.arguments.length > 1) this.fail(e.arguments[1], VALUES.dateParts())
     const at: number = e.start
+    if (this.ctx.typed && e.arguments.length > 1) {
+      this.arity(e, 7, 'new Date()')
+      return { op: 'date', way: 'parts', args: this.args(e, scope), at }
+    }
+    if (e.arguments.length > 1) this.fail(e.arguments[1], VALUES.dateParts())
     const now: Value = { op: 'builtin', name: 'Date.now', args: [], known: 'number', at }
     return { op: 'date', way: 'new', args: e.arguments[0] ? this.args(e, scope) : [now], at }
   }
@@ -1314,9 +1412,21 @@ export class Emitter {
       return { op: 'randomId', at: e.start }
     }
     if (global === 'Array.from' && this.ctx.typed) return this.listFrom(e, scope)
+    if (global === 'String.fromCharCode' && this.ctx.typed) return textOfUnits(this, e, scope)
+    if (global === 'URL.canParse' && this.ctx.typed) {
+      const asked = address(this, e, true, scope)
+      if (asked) return asked
+    }
+    if (method === 'groupBy' && this.ctx.typed && (obj === 'Object' || obj === 'Map'))
+      return this.grouped(e, obj === 'Map', scope)
     if (global === 'Response.json' && this.ctx.typed) return standardJson(this, e, scope)
+    const shown =
+      this.ctx.typed && global === 'JSON.stringify' ? indentedJson(this, e, scope) : undefined
+    if (shown) return shown
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
+      const [from]: Node[] = e.arguments
+      if (from && this.ctx.typed && global === 'Object.fromEntries') this.checkIterable(from, scope)
       const args = this.args(e, scope)
       const first: Node | undefined = obj === 'Object' ? e.arguments[0] : undefined
       notAsObject(this, first, scope)
@@ -1330,6 +1440,13 @@ export class Emitter {
       return { op: 'date', way, args: this.args(e, scope), at: e.start }
     }
     if (obj === 'Date' || obj === 'performance') this.fail(e, VALUES.dateMethod(global))
+    const to = this.ctx.typed && obj === 'console' ? WRITERS.get(method) : undefined
+    if (to) return { op: 'log', to, args: this.args(e, scope), at: e.start }
+    if (global === 'Promise.resolve' && this.ctx.typed) {
+      if (!e.arguments[0]) return { op: 'undefined' }
+      this.arity(e, 1, `${global}()`)
+      return this.value(e.arguments[0], scope)
+    }
     if (obj === 'console') return leaf(`{ ${logged(this, e, scope, originIn(scope))} ${U} }`)
     if (hasInstead(global))
       this.fail(e, lacking(global, `\`${global}()\` is not portable`, LANGUAGE.global))
@@ -1356,11 +1473,38 @@ export class Emitter {
     return this.methodCall({ ...e, callee, arguments: [by] }, callee, 'map', scope)
   }
 
+  /** `Object.groupBy(list, by)` and `Map.groupBy(list, by)` */
+  private grouped(e: Node, map: boolean, scope: Scope): Value {
+    this.arity(e, 2, `${map ? 'Map' : 'Object'}.groupBy()`)
+    const [object, by]: Node[] = e.arguments
+    if (!object || !by || object.type === 'SpreadElement')
+      return this.fail(e, LANGUAGE.spreadArguments())
+    const { start, end } = e
+    const property = { type: 'Identifier', name: 'map', start: e.callee.start, end }
+    const callee = { type: 'MemberExpression', object, property, computed: false, start, end }
+    const names = this.methodCall({ ...e, callee, arguments: [by] }, callee, 'map', scope)
+    if (names.op !== 'each') return this.fail(e, LANGUAGE.spreadArguments())
+    const list = this.uid('__all')
+    const on = { ...names.on, value: held(list) }
+    return {
+      op: 'grouped',
+      map,
+      of: names.on.value,
+      list,
+      names: { ...names, on },
+      at: start,
+    }
+  }
+
   private globalCall(name: string, e: Node, scope: Scope): Value {
     if (name === 'Boolean' && e.arguments[0]) look(this, e.arguments[0])
     // Before their arguments: a function is one of them, and the hint for that would not help.
     if (name === 'setTimeout' || name === 'setInterval') this.fail(e, LANGUAGE.timers(name))
     if (isBuiltin(name)) this.arity(e, BUILTINS[name], `${name}()`)
+    if (name === 'structuredClone' && this.ctx.typed && e.arguments.length === 1)
+      return { op: 'clone', value: this.value(e.arguments[0], scope) }
+    const read = this.ctx.typed ? textFunction(this, name, e, scope) : undefined
+    if (read) return read
     let args = this.args(e, scope)
     if (name === 'fetch') this.fail(e, FETCH.waited())
     if (name === 'BigInt' && this.ctx.typed && args[0] && args.length === 1)
@@ -1410,6 +1554,9 @@ export class Emitter {
     // `Error('…')` makes one too.
     if (callee.name === 'Error' && !b)
       return { is: 'error', text: text(this.args(e, scope), 0, '') }
+    if (b?.kind === 'failing') return ownFailure(this, e, b.of, scope)
+    if (this.ctx.typed && isBuiltInError(callee.name, scope) && e.arguments.length < 2)
+      return builtInFailure(this, e, callee.name, scope)
     if (e.type === 'NewExpression') return undefined
     if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
     const args = this.args(e, scope)
@@ -1427,6 +1574,7 @@ export class Emitter {
   }
 
   private builtinCall(name: string, e: Node, scope: Scope): Value {
+    if (name === CARRIES) return carried(this, e, scope)
     if (REACTIVE.has(name)) {
       if (!this.fn.island) this.fail(e, COMPONENTS.islandOnly(name))
       if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
@@ -1446,6 +1594,7 @@ export class Emitter {
       return this.fn.store || name === 'batch' || name === 'untrack'
         ? this.storeInline(e, name, scope)
         : { op: 'undefined' }
+    if (this.ctx.typed && name === 'openapi.paginate') return pagedOf(this, e, scope)
     if (this.ctx.ran && name.startsWith('i18n.')) return spokenCall(this, name.slice(5), e, scope)
     const given = givenBuiltin(this, name, e, scope)
     if (given !== undefined) return leaf(given)
@@ -1479,6 +1628,12 @@ export class Emitter {
   private binary(e: Node, scope: Scope): Value {
     if (this.ctx.typed && isErrorTest(e, scope))
       return { op: 'isError', value: this.value(e.left, scope), at: e.start }
+    const own = e.operator === 'instanceof' ? scope.get(e.right.name) : undefined
+    const isBuiltIn =
+      this.ctx.typed && e.operator === 'instanceof' && isBuiltInError(e.right.name, scope)
+    const mark = own?.kind === 'failing' ? (own.of.marks[0] ?? '') : isBuiltIn && e.right.name
+    if (typeof mark === 'string')
+      return { op: 'isOwn', value: this.value(e.left, scope), mark, at: e.start }
     if (e.operator === 'in' && this.ctx.typed) {
       const key = this.value(e.left, scope)
       return { op: 'in', key, of: this.value(e.right, scope), at: e.start }
@@ -1637,6 +1792,7 @@ export class Emitter {
       this.ctx.typed && (boundWait(this, arg, scope, e.start) ?? fetchWait(this, arg, scope))
     if (typed) return typed
     if (this.ctx.typed && isPromiseAll(arg, scope)) return together(this, arg, scope)
+    if (this.ctx.typed) noStore(this, arg, scope)
     const given = givenWait(this, e, arg, scope)
     if (given) return { op: 'rust', code: given, waits: e.start }
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined
@@ -1901,8 +2057,9 @@ export class Emitter {
     // A target with types of its own needs no help to tell a number.
     if (!this.ctx.typed) this.counted ??= counting(stmts, scope)
     for (const declarator of growing(stmts)) this.grows.add(declarator)
-    if (this.ctx.typed) for (const declarator of listsAlone(stmts)) this.alone.add(declarator)
-    if (this.ctx.typed) for (const call of orderedAlone(stmts)) this.ordered.add(call)
+    const alone = this.ctx.typed ? aloneIn(stmts) : []
+    for (const one of alone) this.alone.set(one.declarator, one)
+    for (const call of orderedIn(alone)) this.ordered.add(call)
     besideIn(stmts, this.beside)
     const around = this.standing
     this.standing = stmts
@@ -1977,7 +2134,9 @@ export class Emitter {
     const steps = inside(s.block.body, scope.child(), false)
     const handler = (at: Scope): Extract<Step, { op: 'try' }>['caught'] => {
       const thrown: Value = { op: 'caught', name: helpers.error }
-      const takes = this.bind(s.handler.param, thrown, at, THROWN)
+      // What an own class of errors has more, TypeScript knows.
+      const about = this.ctx.typed ? ({ known: 'some' } as const) : THROWN
+      const takes = this.bind(s.handler.param, thrown, at, about)
       return { takes, steps: inside(s.handler.body.body, at, !s.finalizer) }
     }
     const caught = s.handler ? handler(scope.child()) : undefined
@@ -2025,8 +2184,8 @@ export class Emitter {
   /** A function in this one, which is made where it stands when code of the server uses it. */
   private local(node: Node, id: Node, own: number, body: Body, scope: Scope): void {
     const use = localFunction(this, { node, id, name: ident(id.name), own }, body, scope)
-    // One that changes nothing around it is a function there as well.
-    const inner = changesAround(node).length > 0 ? this.innerOf(node, scope) : undefined
+    // One that changes nothing around it is a function there as well: see `isInPlace`.
+    const inner = this.innerOf(node, scope)
     scope.set(id.name, { kind: 'closure', node, use, inner })
   }
 
@@ -2146,13 +2305,19 @@ export class Emitter {
     if (counts) return [this.countedNumber(d.id, init, scope, kind !== 'const', counts.whole)]
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
-    const isKeyed = this.ctx.typed && madeBy(init, scope) !== undefined
-    const isAlone = isKeyed || unwrapTs(init).type === 'ObjectExpression' || isFresh(init, scope)
-    if (name !== undefined && this.alone.has(d) && isAlone) {
+    const isKeyed = this.ctx.typed && (madeBy(init, scope) !== undefined || isNewPairs(init))
+    const isMade = isNewDate(init) || isWhole(init) || unwrapTs(init).type === 'ObjectExpression'
+    const alone = this.alone.get(d)
+    const answers = alone !== undefined && this.answersAlone(init, alone, scope)
+    const isAlone = answers || isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
+    const view = this.views.has(d) ? this.viewed(d.id, d.init, scope, scope) : undefined
+    if (view) return [{ op: 'view', view, at: d.start }]
+    if (name !== undefined && alone && isAlone) {
+      for (const node of alone.views) this.views.add(node)
       const steps = this.declare(d.id, init, scope, true)
       const b = scope.get(name)
       if (b?.kind === 'value')
-        scope.set(name, { ...b, grows: true, ...(isKeyed ? { keyed: true } : {}) })
+        scope.set(name, { ...b, grows: true, answers, ...(isKeyed ? { keyed: true } : {}) })
       return steps
     }
     if (isKeyed && name !== undefined) {
@@ -2162,6 +2327,16 @@ export class Emitter {
       return steps
     }
     return this.declare(d.id, init, scope, kind !== 'const')
+  }
+
+  /** Whether `init` makes an answer, of which only the headers change while the variable has it alone. */
+  private answersAlone(init: Node, { changes }: Alone, scope: Scope): boolean {
+    const e = unwrapTs(init)
+    const call = e.type === 'AwaitExpression' ? unwrapTs(e.argument) : e
+    if (!/^(Call|New)Expression$/.test(call.type)) return false
+    const b = call.callee.type === 'Identifier' ? scope.get(call.callee.name) : undefined
+    const isOther = b?.kind === 'fn' && b.stays === true
+    return !isOther && changes.every(({ on, part }) => on.length === 0 && part === 'headers')
   }
 
   /** `const { cart, total } = useOrder()`: what is a store in the object has its name here, and the rest is a value. */
@@ -2310,6 +2485,13 @@ export class Emitter {
       this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
     const { id } = own.declarations[0]
+    const view = this.views.has(s) ? this.viewed(id, s.right, scope, inner) : undefined
+    if (view) {
+      const helpers = { list: '', item: view.name, index: undefined }
+      const steps = this.inside(loop, () => this.inner(s.body, inner))
+      const over = this.value(s.right, scope)
+      return { op: 'loop', label: loop.label, over, helpers, takes: [], steps, view, at: s.start }
+    }
     const takes = bindFound(this, id, s.right, item, inner, s) ?? this.bind(id, itemOf(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
@@ -2359,6 +2541,7 @@ export class Emitter {
   }
 
   private returnStmt(s: Node, scope: Scope): Step {
+    if (this.ctx.typed && s.argument) this.isLast(s.argument)
     if (this.answersByReturn()) this.keep(s.argument)
     this.returns(s.argument)
     // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
@@ -2433,15 +2616,28 @@ export class Emitter {
 
   /** `list.forEach((item, index) => …)`, a loop whose turn a `return` ends. */
   private forEach(e: Node, scope: Scope): Step {
-    const cb = this.inPlace(e, 'forEach')
-    this.arity(e, 1, '.forEach()')
     const label = this.uid('__loop')
     const [item, index] = [this.uid('__item'), this.uid('__i')]
+    const [passed] = e.arguments
+    const given = [itemOf(item), { op: 'position', name: index } as const]
+    const named =
+      this.ctx.ran && passed && !isFn(unwrapTs(passed))
+        ? namedCallback(this, passed, { method: 'forEach', given, scope })
+        : undefined
+    const cb = named ? undefined : this.inPlace(e, 'forEach')
+    this.arity(e, 1, '.forEach()')
     const over = this.value(unwrapTs(e.callee).object, scope)
+    if (named || !cb) {
+      const steps: Step[] = named ? [{ op: 'do', value: named }] : []
+      const helpers = { list: this.uid('__arr'), item, index }
+      return { op: 'loop', label, over, helpers, takes: [], steps, at: e.start }
+    }
     const inner = scope.child()
     const [ofItem, ofIndex]: Node[] = cb.params
+    const list = unwrapTs(e.callee).object
+    const view = ofItem && this.views.has(e) ? this.viewed(ofItem, list, scope, inner) : undefined
     const takes = [
-      ...this.bind(ofItem, itemOf(item), inner),
+      ...(view ? [] : this.bind(ofItem, itemOf(item), inner)),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
     this.fn.ret.push({ kind: 'label', label, shown: false })
@@ -2451,7 +2647,16 @@ export class Emitter {
         ? this.steps(cb.body.body, inner.child())
         : [this.exprStmt(cb.body, inner)]
       const helpers = { list: this.uid('__arr'), item, index }
-      return { op: 'loop', label, over, helpers, takes, steps, at: e.start }
+      return {
+        op: 'loop',
+        label,
+        over,
+        helpers,
+        takes,
+        steps,
+        ...(view ? { view } : {}),
+        at: e.start,
+      }
     } finally {
       this.fn.ret.pop()
     }
@@ -2463,15 +2668,52 @@ export class Emitter {
     return b?.kind === 'value' && b.mutable && b.at.is !== 'text' ? b.at : undefined
   }
 
-  /** What of an object that nobody else has yet an assignment or a call changes. */
-  private partOf(node: Node, scope: Scope): { place: Place; key: string | Value } | undefined {
+  /** What leads to a part of an object that nobody else has yet. */
+  private wayTo(
+    node: Node,
+    scope: Scope,
+  ): { place: Place; keys: Key[]; steady: boolean } | undefined {
     const part = unwrapTs(node)
-    const on =
-      part.type === 'MemberExpression' && !part.optional ? unwrapTs(part.object) : undefined
-    const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
-    if (b?.kind !== 'value' || !b.grows) return undefined
-    const { property } = part
-    return { place: b.at, key: part.computed ? this.value(property, scope) : property.name }
+    if (part.type === 'Identifier') {
+      const b = scope.get(part.name)
+      return b?.kind === 'value' && b.grows ? { place: b.at, keys: [], steady: true } : undefined
+    }
+    if (part.type === 'CallExpression' && calledMethod(part) === 'get') {
+      const on = unwrapTs(unwrapTs(part.callee).object)
+      const b = on.type === 'Identifier' ? scope.get(on.name) : undefined
+      if (b?.kind !== 'value' || !b.keyed || !b.grows || unwrapTs(part.callee).optional)
+        return undefined
+      this.arity(part, 1, '.get()')
+      const [get] = this.args(part, scope)
+      return get && { place: b.at, keys: [{ get }], steady: isSteady(part.arguments[0], scope) }
+    }
+    if (part.type !== 'MemberExpression' || part.optional) return undefined
+    const to = this.wayTo(part.object, scope)
+    if (!to) return undefined
+    const key = part.computed ? this.value(part.property, scope) : part.property.name
+    const steady = to.steady && (!part.computed || isSteady(part.property, scope))
+    return { ...to, keys: [...to.keys, key], steady }
+  }
+
+  /** What of such an object an assignment or a call changes. */
+  private partOf(node: Node, scope: Scope): Changing | undefined {
+    const to = unwrapTs(node).type === 'MemberExpression' ? this.wayTo(node, scope) : undefined
+    const key = to?.keys.at(-1)
+    if (!to || key === undefined) return undefined
+    const through = to.keys.slice(0, -1)
+    return {
+      steady: to.steady,
+      part: { place: to.place, key, ...(through.length ? { through } : {}) },
+    }
+  }
+
+  /** `id` as another name, in `inner`, for the part `node` of such an object. */
+  private viewed(id: Node, node: Node, scope: Scope, inner: Scope): View | undefined {
+    const to = this.wayTo(node, scope)
+    if (!to || id.type !== 'Identifier') return undefined
+    const place = variable(ident(id.name))
+    inner.set(id.name, { kind: 'value', at: place, grows: true })
+    return { name: place.name, place: to.place, through: to.keys }
   }
 
   /** `sums[kind] = 1`, `sums.all += 1` and `sums.all++`: `right` is what stands behind it. */
@@ -2482,18 +2724,20 @@ export class Emitter {
     right: Node,
     scope: Scope,
   ): Step | undefined {
-    const part = this.partOf(target, scope)
-    if (!part) return undefined
-    const all = { ...part, op: 'set', at: e.start } as const
+    const changing = this.partOf(target, scope)
+    if (!changing) return undefined
+    const all = { ...changing.part, op: 'set', at: e.start } as const
     if (operator === '' || operator === '??') {
       const value = this.value(right, scope)
       return { ...all, operator: operator ? '??' : undefined, value }
     }
     // Its name is worked out once.
-    if (target.computed && !isSteady(target.property, scope)) this.fail(e, LANGUAGE.changeObject())
+    if (!changing.steady) this.fail(e, LANGUAGE.changeObject())
     const type = operator === '||' || operator === '&&' ? 'LogicalExpression' : 'BinaryExpression'
     const { start, end } = e
-    const value = this.value({ type, operator, left: target, right, start, end }, scope)
+    // With what `!` says of it: `row[x]! += 1`.
+    const left = e.left ?? e.argument
+    const value = this.value({ type, operator, left, right, start, end }, scope)
     return { ...all, operator: undefined, value }
   }
 
@@ -2505,42 +2749,64 @@ export class Emitter {
     const list = unwrapTs(callee.object)
     const makes = list.type === 'AssignmentExpression' && list.operator === '??='
     const target = makes ? unwrapTs(list.left) : list
-    const part = this.partOf(target, scope)
+    const changing = this.partOf(target, scope)
     const [item, more] = e.arguments
-    if (!part || !item) return undefined
-    if (
-      more ||
-      item.type === 'SpreadElement' ||
-      (target.computed && !isSteady(target.property, scope))
-    )
+    if (!changing || !item) return undefined
+    if (more || item.type === 'SpreadElement' || !changing.steady)
       this.fail(e, LANGUAGE.changeObject())
     const adds = this.value(item, scope)
-    const all = { ...part, op: 'set', at: e.start } as const
+    const all = { ...changing.part, op: 'set', at: e.start } as const
     const step: Step = { ...all, operator: undefined, value: adds, adds, sure: makes }
     if (!makes) return step
     const made: Step = { ...all, operator: '??', value: this.value(list.right, scope) }
     return { op: 'group', steps: [made, step] }
   }
 
+  /** `byKind.get(kind)!.push(row)` */
+  private growGroup(e: Node, scope: Scope): Step | undefined {
+    const callee = unwrapTs(e.callee)
+    const got = callee.type === 'MemberExpression' ? unwrapTs(callee.object) : undefined
+    if (e.type !== 'CallExpression' || calledMethod(e) !== 'push' || got?.type !== 'CallExpression')
+      return undefined
+    const on = calledMethod(got) === 'get' ? unwrapTs(unwrapTs(got.callee).object) : undefined
+    const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
+    if (b?.kind !== 'value' || !b.keyed || !b.grows) return undefined
+    const [item, more]: Node[] = e.arguments
+    if (!item || more || item.type === 'SpreadElement') return this.fail(e, LANGUAGE.changeObject())
+    this.arity(got, 1, '.get()')
+    const [key] = this.args(got, scope)
+    const value = this.value(item, scope)
+    const way = callee.optional ? 'grow?' : 'grow'
+    return { op: 'enter', place: b.at, way, key, value, at: e.start }
+  }
+
   /** `map.set(key, value)`, `set.add(key)`, `delete(key)` and `clear()`. */
   private enter(e: Node, scope: Scope): Step | undefined {
     const way = calledMethod(e)
-    if (way !== 'set' && way !== 'add' && way !== 'delete' && way !== 'clear') return undefined
+    if (!isEntering(way)) return undefined
     const callee = unwrapTs(e.callee)
-    const on = unwrapTs(callee.object)
+    const of = unwrapTs(callee.object)
+    // `next.searchParams.set('page', '2')` changes the address, and `res.headers.set('x-total', '2')` the answer.
+    const isQuery = of.type === 'MemberExpression' && of.property.name === 'searchParams'
+    const isAnswer = of.type === 'MemberExpression' && of.property.name === 'headers'
+    const on = isQuery || isAnswer ? unwrapTs(of.object) : of
     const b = on.type === 'Identifier' ? scope.get(on.name) : undefined
-    if (b?.kind !== 'value' || !b.keyed) return undefined
+    const isInside = b?.kind === 'value' && ((isQuery && b.grows) || (isAnswer && b.answers))
+    if (b?.kind !== 'value' || !(isInside || (b.keyed && !isAnswer))) return undefined
     if (!b.grows) this.fail(callee.property, ENTERING(on.name, way))
-    this.arity(e, way === 'set' ? 2 : way === 'clear' ? 0 : 1, `.${way}()`)
+    if (way !== 'delete' || e.arguments.length !== 2)
+      this.arity(e, ENTERS.get(way) ?? 1, `.${way}()`)
     const [key, value] = this.args(e, scope)
-    return { op: 'enter', place: b.at, way, key, value, at: e.start }
+    const step = { op: 'enter', place: b.at, way, key, value, at: e.start } as const
+    return isAnswer ? { ...step, answers: true } : step
   }
 
   /** `list.push(item)` and `list.unshift(item)`. */
   private grow(e: Node, scope: Scope): Step | undefined {
     const method = String(calledMethod(e))
     const callee = unwrapTs(e.callee)
-    const list = GROWS.has(method) || ORDERS.has(method) ? unwrapTs(callee.object) : undefined
+    const isOne = [GROWS, ORDERS, TAKES, DATE_SETS].some((ways) => ways.has(method))
+    const list = isOne ? unwrapTs(callee.object) : undefined
     const b = list?.type === 'Identifier' ? scope.get(list.name) : undefined
     if (!list || b?.kind !== 'value') return undefined
     if (b.grows && ORDERS.has(method)) {
@@ -2555,6 +2821,21 @@ export class Emitter {
     }
     if (ORDERS.has(method)) return undefined
     if (!b.grows) this.fail(callee.property, GROWING(list.name, method))
+    if (isDateSetter(method)) {
+      const args = this.args(e, scope)
+      const value = {
+        op: 'dateSet',
+        of: this.value(list, scope),
+        name: method,
+        args,
+        at: e.start,
+      } as const
+      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+    }
+    if (TAKES.has(method)) {
+      const value = this.without(e, method, list, scope)
+      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+    }
     const now: Item = { spread: true, value: this.value(list, scope) }
     const more = e.arguments.map((el: Node) => this.item(el, scope))
     const items = method === 'push' ? [now, ...more] : [...more, now]
@@ -2562,6 +2843,32 @@ export class Emitter {
     const adds = method === 'push' && only && !only.spread && !second ? only.value : undefined
     const value: Value = { op: 'list', items, at: e.start }
     return { op: 'set', place: b.at, operator: undefined, value, adds, at: e.start }
+  }
+
+  /** What is in `list` after `pop()`, `shift()` and `splice(…)`. */
+  private without(e: Node, method: string, list: Node, scope: Scope): Value {
+    const at: number = e.start
+    const of = this.value(list, scope)
+    if (method !== 'splice') {
+      this.arity(e, 0, `.${method}()`)
+      const args: Value[] =
+        method === 'shift'
+          ? [{ op: 'number', value: 1 }]
+          : [0, -1].map((value) => ({ op: 'number', value }))
+      const on: On = { value: of, known: 'list', sure: true, shown: '' }
+      return { op: 'method', on, name: 'slice', args, helpers: undefined, at }
+    }
+    const [from, skip, ...more]: Node[] = e.arguments
+    if (!from || [from, skip].some((arg) => arg?.type === 'SpreadElement'))
+      return this.fail(e, LANGUAGE.spreadArguments())
+    return {
+      op: 'spliced',
+      of,
+      from: this.value(from, scope),
+      skip: skip && this.value(skip, scope),
+      items: more.map((item) => this.item(item, scope)),
+      at,
+    }
   }
 
   /** Whether nobody sees that the call `e` changes the `list` itself. */
@@ -2581,10 +2888,10 @@ export class Emitter {
     return {
       op: 'sort',
       of,
-      keys: sortKeys(this.inPlace(e, 'sort'))?.map(({ param, of, descending }) => {
+      keys: sortKeys(this.inPlace(e, 'sort'))?.map(({ param, of, ...how }) => {
         const [item, inner] = [this.uid('__item'), scope.child()]
         const takes = this.bind(param, held(item), inner)
-        return { item, takes, value: this.value(of, inner), descending }
+        return { item, takes, value: this.value(of, inner), ...how }
       }),
       at: e.start,
     }
@@ -2607,9 +2914,21 @@ export class Emitter {
           : (this.enter(e, scope) ??
               this.grow(e, scope) ??
               this.growPart(e, scope) ??
+              this.growGroup(e, scope) ??
               this.callStmt(e, scope))
+      // `byKind.get(kind)?.push(row)`
+      case 'ChainExpression':
+        if (!this.ctx.typed) break
+        return this.growGroup(e.expression, scope) ?? { op: 'do', value: this.value(e, scope) }
       case 'UnaryExpression':
-        if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
+        if (e.operator === 'delete') {
+          const drops = this.ctx.typed ? this.partOf(e.argument, scope) : undefined
+          return drops
+            ? { op: 'drop', ...drops.part, at: e.start }
+            : { op: 'do', value: this.unary(e, scope) }
+        }
+        // `void name`, which says that nobody needs it.
+        if (e.operator === 'void' && this.ctx.typed && isPlain(e.argument, scope)) return NOTHING
         if (e.operator === 'void') return this.exprStmt(e.argument, scope)
         break
       case 'MemberExpression':

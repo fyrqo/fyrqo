@@ -79,6 +79,19 @@ function propsOf(em: PageEmitter, node: Node, scope: Scope, parts: Parts): Recor
   return { op: 'record', parts: out, at: node.start }
 }
 
+/** The name of a tag, `Icon` or `props.icon`, as the expression that it is. */
+const asExpression = (name: Node): Node =>
+  name.type === 'JSXMemberExpression'
+    ? {
+        ...name,
+        type: 'MemberExpression',
+        object: asExpression(name.object),
+        property: { ...name.property, type: 'Identifier' },
+        computed: false,
+        optional: false,
+      }
+    : { ...name, type: 'Identifier' }
+
 /** A component of the app, called where it stands. */
 export function component(
   em: PageEmitter,
@@ -98,9 +111,20 @@ export function component(
   if (b?.kind === 'island') return island(em, node, b, propsOf(em, node, scope, parts))
   if (b?.kind === 'stays' && b.shared) return em.fail(node, b.shared)
   if (b?.kind === 'npm') return em.fail(node, PAGE_PART(`\`<${name}>\` of \`${b.source}\``))
-  if (b?.kind === 'closure') return em.fail(node, COMPONENTS.inner(name))
-  // `<Show when={dialog.value}>{(Dialog) => <Dialog />}</Show>`: the browser loads the component later.
-  if (b?.kind === 'value') return { op: 'refused', why: COMPONENTS.unknown(name), at: node.start }
+  if (b?.kind === 'closure' && !b.use) return em.fail(node, COMPONENTS.inner(name))
+  const tag: Node = node.openingElement.name
+  if (b?.kind === 'closure' || b?.kind === 'value' || tag.type === 'JSXMemberExpression') {
+    const props = propsOf(em, node, scope, parts)
+    const isBare = props.parts.length === 0
+    return {
+      op: 'apply',
+      fn: em.value(asExpression(tag), scope),
+      args: isBare ? [] : [props],
+      loose: true,
+      why: COMPONENTS.unknown(name),
+      at: node.start,
+    }
+  }
   return em.fail(node, COMPONENTS.unknown(name))
 }
 

@@ -84,7 +84,7 @@ test('what has no form is said, with its place', async () => {
     'export const GET = () => json({ at: 1 }, { status: 204 })',
     "export const GET = () => json({ at: 1 }, { headers: { 'content-length': '3' } })",
     "export const GET = () => json({ at: 1 }, { headers: { a: 'b', A: 'c' } })",
-    'export const GET = () => json({ at: 1 }, { headers: new Headers() })',
+    'export const GET = () => json({ at: 1 }, { statusText: "x" })',
     'export const GET = () => new Response(new Uint8Array(2))',
     "export const GET = () => new Response('a', { status: 304 })",
     "export const GET = () => { throw redirect('/a', 200) }",
@@ -113,7 +113,7 @@ test('work after the answer that sets a local of the request stays JavaScript, a
     "export const GET = async (ctx: Ctx & { defer(work: () => Promise<void>): void; locals: { after: string } }) => {\n  ctx.defer(async () => {\n    ctx.locals.after = 'it'\n  })\n  return json({ at: 1 })\n}",
   ])
   expect(stays.map(({ message }) => message)).toEqual([
-    expect.stringContaining('This has no Duoryn form yet.'),
+    expect.stringContaining('has no Duoryn form yet.'),
   ])
 }, 30_000)
 
@@ -364,6 +364,7 @@ test('a function that is a value has copies of what it reads, and only works som
     // One that changes a variable is written where it is called.
     get('let n = 1; const f = () => { n++ }; f(); return json(n)'),
     get('let n = 1; const f = (by = 2) => (n += by); return json([f(), f(3)])'),
+    get('const f = (...a: number[]) => a.length; return json(f(1, 2))'),
   ]
   const good = await made(fine)
   expect(good.stays).toEqual([])
@@ -398,7 +399,6 @@ test('a function that is a value has copies of what it reads, and only works som
       /changing an object/,
     ],
     [get('const f = <T>(a: T): T => a; return json(f(1))'), /one clear type/],
-    [get('const f = (...a: number[]) => a.length; return json(f(1, 2))'), /one clear type|rest/],
     [
       get(
         'const f = (n: number): number => (n ? g(n - 1) : 0); const g = (n: number): number => f(n); return json(f(2))',
@@ -470,3 +470,18 @@ export const GET = (ctx: Ctx) => {
     expect.stringContaining('The cookie `a` may have been set before it is read here'),
   ])
 })
+
+test('a store of `ctx` is named as the reason, awaited or not', async () => {
+  const db =
+    '{ db: { run(sql: string, values: string[]): Promise<{ id: number }> }; params: { id: string } }'
+  const made = await compile([
+    `export async function GET(ctx: ${db}) { await ctx.db.run('A', [ctx.params.id]); return json(1) }`,
+    `export async function GET(ctx: ${db}) { const { id } = await ctx.db.run('A', []); return json(id) }`,
+    `export async function GET({ db, params }: ${db}) { return json(await db.run('A', [params.id])) }`,
+  ])
+  expect(made.stays.map((e) => e.reason)).toEqual(
+    Array(3).fill(
+      '`ctx.db` belongs to the JavaScript, which has the connection. A route that uses it stays there.',
+    ),
+  )
+}, 30_000)

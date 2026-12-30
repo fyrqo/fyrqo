@@ -85,7 +85,7 @@ export class Changes {
   private readonly file: Names = { around: undefined, made: new Map() }
   /** Those of the place that is looked at. */
   private names: Names = this.file
-  /** The members that change a list in an object that was made there, as `sums[kind].push` does. */
+  /** The members that change something in an object that was made there, as `sums[kind].push` and `sums.all` do. */
   private readonly apart = new Set<unknown>()
 
   constructor(
@@ -96,7 +96,7 @@ export class Changes {
     this.each(program, known, (node) => this.binds(node))
     this.each(program, known, ({ body }) => {
       if (Array.isArray(body))
-        for (const call of insideAlone(asNodes(body))) this.apart.add(asNode(call.callee))
+        for (const member of insideAlone(asNodes(body))) this.apart.add(member)
     })
     this.each(program, known, (node) => this.changes(node))
   }
@@ -198,7 +198,7 @@ export class Changes {
         // Also without a call: `Array.prototype.sort.call(xs)`.
         if (IN_PLACE.test(memberName(node) ?? '') && !this.apart.has(node))
           this.add('items', node, node.object, node.computed ? undefined : asNode(node.property))
-        if (ENTERS.test(memberName(node) ?? ''))
+        if (ENTERS.test(memberName(node) ?? '') && !this.apart.has(node))
           this.add('entries', node, node.object, node.computed ? undefined : asNode(node.property))
         break
       case 'CallExpression':
@@ -211,6 +211,7 @@ export class Changes {
     const node = asNode(target)
     switch (node?.type) {
       case 'MemberExpression': {
+        if (this.apart.has(node)) break
         const name = memberName(node)
         const isIndex = name === undefined || /^(\d+|length)$/.test(name)
         this.add(isIndex ? 'any' : { field: name }, node, node.object)
@@ -264,6 +265,7 @@ export class Changes {
 function partsOf(type: Type, out = new Set<Type>()): Set<Type> {
   if (out.has(type)) return out
   if (type.is === 'maybe') return partsOf(type.of, out)
+  if (type.is === 'instance') return partsOf(type.of, out)
   if (!/^(list|record|table|keyed)$/.test(type.is)) return out
   out.add(type)
   if ('of' in type) return partsOf(type.of, out)
@@ -289,6 +291,8 @@ function maybeOne(seen: Type | undefined, part: Type, before: readonly Type[] = 
   if (!seen || seen.is === 'param' || seen.is === 'json') return true
   if (seen.is === 'unclear') return !APART.test(seen.what)
   if (seen.is === 'maybe') return part.is === 'nothing' || maybeOne(seen.of, part, before)
+  if (seen.is === 'instance') return maybeOne(seen.of, part, before)
+  if (part.is === 'instance') return maybeOne(seen, part.of, before)
   if (part.is === 'maybe') return maybeOne(seen, part.of, before)
   if (seen.is === 'never' || part.is === 'never' || before.includes(seen)) return true
   const around = [...before, seen]
@@ -334,6 +338,8 @@ const hasField = (part: Type, name: string): boolean =>
 export function mayChange(change: Change, types: Types, type: Type, isIt: boolean): boolean {
   const parts = [...partsOf(type)]
   if (parts.length === 0) return false
+  // The code of an own class says itself what its `bag.add(row)` changes.
+  if (change.method !== undefined && types.method(change.method)) return false
   // `page.sort` may be a field with a text.
   const method = change.method === undefined ? undefined : types.at(change.method)
   if (method && !/^(unclear|param|function)$/.test(method.is)) return false
@@ -372,5 +378,5 @@ export function mayChangeField(
     return false
   let seen = of === undefined ? undefined : types.at(of)
   while (seen?.is === 'maybe') seen = seen.of
-  return !seen || /^(unclear|param|record|table|never)$/.test(seen.is)
+  return !seen || /^(unclear|param|record|instance|table|never)$/.test(seen.is)
 }

@@ -302,4 +302,154 @@ private fn js_units(_t: Text) -> JsUnits {
     code: `private fn js_sorted(_xs: List<Text>) -> List<Text> { return _xs.sortedBy(_x => utf16Key(_x)) }`,
     uses: 'utf16',
   },
+  /** What texts are ordered by. */
+  js_text_key: {
+    code: `private fn js_text_key(_t: Text) -> Text { return utf16Key(_t) }`,
+    uses: 'utf16',
+  },
+  /** `text.charCodeAt(at)` */
+  js_code_at: {
+    code: `private fn js_code_at(_t: Text, _at: Float) -> Float {
+    let _i = js_trunc(_at)
+    if _i < 0.0 || _i >= toFloat(_t.len) { return 0.0 / 0.0 }
+    let _unit = js_unit(js_units(_t), if _i != _i { 0 } else { toInt(_i) })
+    return if _unit < 0 { 0.0 / 0.0 } else { toFloat(_unit) }
+}`,
+    needs: ['js_units', 'js_unit', 'js_trunc'],
+  },
+  /** `text.codePointAt(at)`: a character of two units as a whole at its first one. */
+  js_point_at: {
+    code: `private fn js_point_at(_t: Text, _at: Float) -> Option<Float> {
+    let _one = js_code_at(_t, _at)
+    if _one != _one { return None }
+    if _one < 55296.0 || _one >= 56320.0 { return Some(_one) }
+    let _two = js_code_at(_t, js_trunc(if _at != _at { 0.0 } else { _at }) + 1.0)
+    return Some((_one - 55296.0) * 1024.0 + _two - 56320.0 + 65536.0)
+}`,
+    needs: ['js_code_at'],
+  },
+  /** `btoa(text)`. JavaScript throws where a character is more than a byte (`HALF`). */
+  js_btoa: {
+    code: `private fn js_btoa(_t: Text) -> Result<Text> {
+    if js_length(_t) == _t.len { return Ok(base64(_t.asBytes())) }
+    let _all = js_units(_t).list
+    if _all.any(_unit => _unit > 255) { return Err("\\u0004") }
+    var _out = bytes(_all.len)
+    for _i in 0.._all.len { _out[_i] = _all[_i] }
+    return Ok(base64(_out))
+}`,
+    needs: ['js_length', 'js_units'],
+    uses: 'crypto',
+  },
+  /** `atob(text)`. What is no base64 throws in JavaScript, which also skips white space. */
+  js_atob: {
+    code: `private fn js_atob(_t: Text) -> Result<Text> {
+    if _t.contains("-") || _t.contains("_") { return Err("\\u0004") }
+    match fromBase64(_t) {
+        Ok(_b) {
+            for _c in _b { if _c > 127 { return Ok(js_latin(_b)) } }
+            return Ok(lossyText(_b))
+        }
+        Err(_) { return Err("\\u0004") }
+    }
+}`,
+    needs: ['js_latin'],
+    uses: 'crypto',
+  },
+  /** A text with a character for each byte. */
+  js_latin: {
+    code: `private fn js_latin(_b: Bytes) -> Text {
+    var _units = filledList(_b.len, 0)
+    for _i in 0.._b.len { _units[_i] = _b[_i] }
+    return utf16Text(_units)
+}`,
+    uses: 'utf16',
+  },
+  /** `text.normalize()`, which leaves ASCII as it is. Of all else only the JavaScript has the tables. */
+  js_normal: {
+    code: `private fn js_normal(_t: Text) -> Result<Text> {
+    for _c in _t.asBytes() { if _c > 127 { return Err("\\u0004") } }
+    return Ok(_t)
+}`,
+  },
+  /** `String.fromCharCode(...units)`. One that is half a character has no text here. */
+  js_from_units: {
+    code: `private fn js_from_units(_all: List<Float>) -> Result<Text> {
+    var _units = filledList(_all.len, 0)
+    for _i in 0.._all.len {
+        let _whole = _all[_i]
+        if !(_whole >= 0.0 && _whole < 65536.0) { return Err("\\u0004") }
+        let _unit = toInt(floor(_whole))
+        if _unit >= 55296 && _unit <= 57343 { return Err("\\u0004") }
+        _units[_i] = _unit
+    }
+    return Ok(utf16Text(_units))
+}`,
+    uses: 'utf16',
+  },
+  /** `decodeURIComponent(text)`. A wrong `%` and bytes that are no text throw in JavaScript. */
+  js_uri_read: {
+    code: `private fn js_uri_read(_t: Text) -> Result<Text> {
+    if !_t.contains("%") { return Ok(_t) }
+    let _b = _t.asBytes()
+    var _out = bytes(_b.len)
+    var _n = 0
+    var _i = 0
+    while _i < _b.len {
+        if _b[_i] == 37 {
+            let _high = if _i + 2 < _b.len { js_hex(_b[_i + 1]) } else { -1 }
+            let _low = if _i + 2 < _b.len { js_hex(_b[_i + 2]) } else { -1 }
+            if _high < 0 || _low < 0 { return Err("\\u0004") }
+            _out[_n] = _high * 16 + _low
+            _i += 3
+        } else {
+            _out[_n] = _b[_i]
+            _i += 1
+        }
+        _n += 1
+    }
+    match tryText(_out.take(_n)) { Ok(_text) { return Ok(_text) } Err(_) { return Err("\\u0004") } }
+}
+
+private fn js_hex(_c: Int) -> Int {
+    if _c >= 48 && _c <= 57 { return _c - 48 }
+    if _c >= 65 && _c <= 70 { return _c - 55 }
+    return if _c >= 97 && _c <= 102 { _c - 87 } else { -1 }
+}`,
+  },
+  /** `JSON.stringify(value, null, by)` of what it is without `by`. */
+  js_indented: {
+    code: `private fn js_indented(_t: Text, _by: Text) -> Text {
+    if _by == "" { return _t }
+    let _b = _t.asBytes()
+    var _parts = emptyList<Text>()
+    var _from = 0
+    var _depth = 0
+    var _quoted = false
+    var _i = 0
+    while _i < _b.len {
+        let _c = _b[_i]
+        if _quoted {
+            if _c == 92 { _i += 1 } else if _c == 34 { _quoted = false }
+        } else if _c == 34 {
+            _quoted = true
+        } else if (_c == 123 || _c == 91) && _i + 1 < _b.len && (_b[_i + 1] == 125 || _b[_i + 1] == 93) {
+            _i += 1
+        } else if _c == 123 || _c == 91 || _c == 44 {
+            if _c != 44 { _depth += 1 }
+            _parts.push(_t.slice(_from, _i + 1) + "\\n" + _by.repeat(_depth))
+            _from = _i + 1
+        } else if _c == 125 || _c == 93 {
+            _depth -= 1
+            _parts.push(_t.slice(_from, _i) + "\\n" + _by.repeat(_depth))
+            _from = _i
+        } else if _c == 58 {
+            _parts.push(_t.slice(_from, _i + 1) + " ")
+            _from = _i + 1
+        }
+        _i += 1
+    }
+    return _parts.join("") + _t.slice(_from)
+}`,
+  },
 } as const

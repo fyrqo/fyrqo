@@ -12,7 +12,9 @@ import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
 import { present, type RecordType, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
+import { Blanks } from './blank.ts'
 import { mayChange } from './changes.ts'
+import { OF_CLASS } from './classes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
@@ -21,10 +23,10 @@ import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
-import { holdsAddress } from './origin.ts'
 import { type Deed, isOnce, isOutside } from './outside.ts'
 import { HEAD } from './page-head.ts'
 import { PAGE_AFTER_NAME, PAGE_PART_NAME, type PageFile } from './page-part.ts'
+import { bodyReads } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { type Asks, type Natives, NO_SERVER, type ServerText } from './server-text.ts'
@@ -77,6 +79,8 @@ export class App {
   readonly loose = new Set<string>()
   /** The records whose JSON is shown and that may come from outside (`carried.ts`). */
   readonly carrying: RecordType[] = []
+  /** What elements say that are empty texts. */
+  readonly blanks = new Blanks()
   /** The endpoints that show all fields of their input. */
   readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
@@ -138,6 +142,7 @@ export class App {
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],
+        sourceAt: (file: string) => sources.find(([one]) => one.file === file)?.[0],
         duo: serving.duo,
       }
       this.units.push(new Unit(source, types, pathOf, own))
@@ -167,17 +172,33 @@ export class App {
 
   /** Leaves out the constants of `unit` whose value may be another one later. */
   private fixed(unit: Unit): void {
-    for (const [name, { type }] of unit.values) {
-      const item = unit.source.scan.constants.get(name)
-      if (!item) continue
-      const change = changedIn(this.typed(), unit, name, (place, types, isIt) =>
-        mayChange(place, types, type, isIt),
-      )
-      if (!change) continue
-      const { source, line } = change
-      const where = source === unit.source ? `in line ${line}` : this.placed(source, line)
-      unit.attempt(name, () => unit.refuse(DUORYN.changed(name, where), item.at))
+    const { constants, functions } = unit.source.scan
+    for (const [name, { type }] of unit.values) this.fixedAs(unit, name, type, [name])
+    // The functions of an object at the top of the file, which other code may replace (`objects.ts`).
+    const ofObjects = new Map<string, string[]>()
+    for (const name of functions.keys()) {
+      const [object = ''] = name.split(OF_CLASS)
+      if (object === name || !constants.has(object)) continue
+      ofObjects.set(object, [...(ofObjects.get(object) ?? []), name])
     }
+    for (const [name, those] of ofObjects) {
+      const type = typeOfConstant(unit, name)
+      if (type) this.fixedAs(unit, name, type, those)
+    }
+  }
+
+  /** Leaves out `those` of `unit` when the constant `name`, which has the type `type`, may be changed. */
+  private fixedAs(unit: Unit, name: string, type: Type, those: readonly string[]): void {
+    const item = unit.source.scan.constants.get(name)
+    if (!item) return
+    const change = changedIn(this.typed(), unit, name, (place, types, isIt) =>
+      mayChange(place, types, type, isIt),
+    )
+    if (!change) return
+    const { source, line } = change
+    const where = source === unit.source ? `in line ${line}` : this.placed(source, line)
+    for (const one of those)
+      unit.attempt(one, () => unit.refuse(DUORYN.changed(name, where), item.at))
   }
 
   /** Notes that the function at `path` may cut through a character. Those that call it then throw as well. */
@@ -282,9 +303,7 @@ export class App {
     if (this.mayGive?.read.has(path)) return new Set<Deed>(['given'])
     const known = this.done.get(path)
     if (known) return known
-    // It may read an address that it is given, which the request has.
-    const reads: Deed[] = this.knownOf(path)?.params.some(holdsAddress) ? ['looks'] : []
-    const deeds = new Set([...reads, ...deedsIn(this.formOf(path))])
+    const deeds = deedsIn(this.formOf(path))
     this.done.set(path, deeds)
     return deeds
   }
@@ -323,6 +342,28 @@ export class App {
     return [path, ...this.called(path)].some((to) => throwsRedirect(this.knownOf(to)?.fn))
   }
 
+  /** Refuses a route, or a function that it gives the context to, that may read the body of the request twice. */
+  private bodyOnce(wanted: Wanted): void {
+    const seen = (path: string): Set<string> => {
+      const all = new Set([path])
+      for (const one of all) for (const to of contextCalls(this.formOf(one))) all.add(to)
+      return all
+    }
+    const reads = (path: string): boolean =>
+      [...seen(path)].some((one) => bodyReads(this.knownOf(one)?.fn.body).length > 0)
+    for (const { unit, name } of filesOf(wanted)) {
+      const own = unit.path(name)
+      for (const path of seen(own)) {
+        const to = this.at(path)
+        const { layouts, hook } = wanted
+        const none = path === own && (layouts || hook || unit.known.get(name)?.hasBody)
+        const at = bodyReads(this.knownOf(path)?.fn.body, reads)[none ? 0 : 1]
+        if (to && at !== undefined)
+          to.unit.attempt(to.name, () => to.unit.refuse(DUORYN.bodyAgain(), at))
+      }
+    }
+  }
+
   /** The strategies of the islands that the function at `path` draws, also through others. */
   islands(path: string): readonly string[] {
     return [path, ...this.called(path)].flatMap((to) => strategiesIn(this.knownOf(to)?.fn))
@@ -335,16 +376,15 @@ export class App {
       const known = this.knownOf(to)
       return known?.fn.waits === true && present(known.gives).is === 'markup'
     }
-    const path = unit.path(name)
-    const loading = this.serving?.pages.get(unit.source.file)?.loading === true
-    const paths = filesOf(wanted).map((of) => of.unit.path(of.name))
+    const files = filesOf(wanted)
+    const paths = files.map((of) => of.unit.path(of.name))
+    const loading = files.flatMap((of, i) =>
+      this.serving?.pages.get(of.unit.source.file)?.loading ? [...this.called(paths[i] ?? '')] : [],
+    )
     const inside = paths.flatMap((one) =>
       [one, ...this.called(one)].flatMap((to) => regionsIn(this.formOf(to))),
     )
-    const drawn = [
-      ...(loading ? this.called(path) : []),
-      ...inside.flatMap((to) => [to, ...this.called(to)]),
-    ]
+    const drawn = [...loading, ...inside.flatMap((to) => [to, ...this.called(to)])]
     if (drawn.some(waits))
       unit.attempt(name, () => unit.refuse(DUORYN.pageWaits(), unit.known.get(name)?.fn.at ?? 0))
   }
@@ -391,6 +431,7 @@ export class App {
       this.exact.size +
       this.loose.size +
       this.carrying.length +
+      this.blanks.learned +
       (this.mayGive?.read.size ?? 0) +
       (this.locals?.learned ?? 0)
     )
@@ -495,7 +536,8 @@ export class App {
     if (packaged) return { rule: packaged.rule, text: packaged.reason }
     const { line, reason } = unit.stays.get(name) ?? {}
     const where = unit === from && line ? `line ${line}` : this.placed(unit.source, line)
-    return DUORYN.staysJavaScript(name.replace(LIVE, '').replace(HEAD, ''), where, reason)
+    const shown = name.replace(LIVE, '').replace(HEAD, '').split(OF_CLASS).join('.')
+    return DUORYN.staysJavaScript(shown, where, reason)
   }
 
   private unitOf(source: Source): Unit | undefined {
@@ -538,7 +580,10 @@ export class App {
     ]
     const hooks = this.hooksOf(this.serving?.hooks)
     const own = all.flatMap(({ asked = [] }) => asked)
-    for (const one of [...hooks, ...own, ...all]) this.outside(one)
+    for (const one of [...hooks, ...own, ...all]) {
+      this.outside(one)
+      this.bodyOnce(one)
+    }
     for (const one of all) this.whole(one)
     this.inTurn(hooks)
     for (const one of all) {
@@ -593,6 +638,7 @@ export class App {
     const around = (last: boolean): readonly Wanted[] =>
       hooks.filter(({ hook }) => isLast(hook) === last)
     const own = route ? [...(route.layouts ?? []).map((unit) => ({ ...route, unit })), route] : []
+    this.sessionInTurn(around, own, route)
     for (const one of [...around(false), ...own, ...around(true)]) {
       const said = this.says(one.unit.path(one.name))
       const again = [...said.read].find((name) => set.has(name))
@@ -604,6 +650,30 @@ export class App {
       }
       for (const name of said.set) set.add(name)
     }
+  }
+
+  /** The same of the session. The loaders of a page and its layouts run side by side, so none reads what another one changes. */
+  private sessionInTurn(
+    around: (last: boolean) => readonly Wanted[],
+    own: readonly Wanted[],
+    route?: Wanted,
+  ): void {
+    const said = ({ unit, name }: Wanted) => this.says(unit.path(name)).session
+    const reads = (one: Wanted): boolean => said(one).read
+    const changed = (all: readonly Wanted[]): boolean => all.some((one) => said(one).changed)
+    // The page behind an action is given what that has changed, and the hooks after it are not.
+    const [first, acted] = [false, true].map((is) =>
+      around(false).filter(({ action = false }) => action === is),
+    )
+    const [before = [], actions = [], after] = [first, acted, around(true)]
+    const late =
+      before.find((one, i) => reads(one) && changed(before.slice(0, i))) ??
+      own.find((one) => reads(one) && changed([...before, ...own.filter((of) => of !== one)])) ??
+      after.find((one) => reads(one) && changed([...before, ...own, ...actions]))
+    if (!late) return
+    const { unit, name } = route ?? late
+    const at = unit.known.get(name)?.fn.at ?? 0
+    unit.attempt(name, () => unit.refuse(DUORYN.sessionLater(), at))
   }
 
   private hooksOf(hooks: readonly HookOf[] = []): Wanted[] {
@@ -664,6 +734,8 @@ export const UNKNOWN: Types = {
   holds: () => false,
   holdsEach: () => false,
   signature: () => undefined,
+  method: () => undefined,
+  field: () => false,
   given: () => undefined,
   claimed: () => undefined,
   errors: [],

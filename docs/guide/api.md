@@ -5104,11 +5104,11 @@ An endpoint with typed, validated input:
 `(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`.
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[], C extends RequestContext = HookRequestContext>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: C & {
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Out extends Promise<Returned> | Response = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[], C extends RequestContext = HookRequestContext>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: C & {
     locals: HookLocals<H[number]>;
-}, input: RouteInput<P, Q, B>) => Promise<Res> | (Res & Response)): TypedRouteHandler<P, Q, B, [
+}, input: RouteInput<P, Q, B>) => Out): TypedRouteHandler<P, Q, B, [
     OkBody<Rs>
-] extends [undefined] ? ResponseData<Res> : OkBody<Rs>, ResponseTypes<Rs>>
+] extends [undefined] ? ResponseData<Awaited<Out>> : OkBody<Rs>, ResponseTypes<Rs>>
 ```
 
 #### `routeSchemas`

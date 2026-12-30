@@ -26,6 +26,8 @@ export interface AnswerRules {
   readonly timed?: boolean | undefined
   /** Bytes of a body. The JavaScript refuses a longer one. */
   readonly bodyLimit?: number | undefined
+  /** The JavaScript keeps its answers (`revalidate`). */
+  readonly revalidate?: ResolvedRules['revalidate']
   /** The request needs a credential of one of them. The JavaScript refuses one that has none. */
   readonly asks?: readonly SecurityCheck[] | undefined
 }
@@ -40,7 +42,7 @@ const OWN_HEADERS = [
 ]
 
 /** Rules that need what the JavaScript has: its counts, its cache, its clock, the hooks of plugins. */
-const ELSEWHERE = ['rateLimit', 'revalidate', 'prerender', 'plugins'] as const
+const ELSEWHERE = ['rateLimit', 'prerender', 'plugins'] as const
 
 const code = (name: string): string => `\`${name}\``
 
@@ -143,7 +145,12 @@ export function rulesOfRoute(
   for (const target of targets) {
     const all = buildRules(route, target, everywhere)
     const other = ELSEWHERE.find(
-      (key) => all[key] !== undefined && all[key] !== false && !(counts && key === 'rateLimit'),
+      (key) =>
+        all[key] !== undefined &&
+        all[key] !== false &&
+        !(counts && key === 'rateLimit') &&
+        // The build's copy of such a route is the first one of its cache, and no file.
+        !(all.revalidate && key === 'prerender'),
     )
     if (other) return `a rule for ${code(other)}`
     const set = headersBy(named, all, packs)
@@ -161,6 +168,7 @@ export function rulesOfRoute(
       cors: all.cors || undefined,
       cache,
       bodyLimit,
+      revalidate: all.revalidate,
       ...(timeout === undefined ? {} : { timed: true }),
     })
   }
@@ -203,6 +211,10 @@ function chosen(
   return `match route { ${some.map(([one, routes]) => `${routes.join(', ')} { ${one} }`).join(' ')} else { ${none} } }`
 }
 
+/** Whether CDNs follow the header before `Cache-Control` (`keptByNobody` in `server/responses.ts`). */
+const isForCdn = (name: string): boolean =>
+  name.endsWith('cdn-cache-control') || name === 'surrogate-control'
+
 /** The rules of the routes in the program, by the number of each. */
 export function rulesCode(all: RulesByRoute): string {
   const removed = chosen(
@@ -221,7 +233,7 @@ export function rulesCode(all: RulesByRoute): string {
           value === null
             ? []
             : [
-                `if !names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
+                `if ${isForCdn(name) ? '!alone && ' : ''}!names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
               ],
         )
         .join('\n    '),
@@ -259,8 +271,8 @@ private fn mayAsk(route: Int, method: Text) -> Bool uses net { return ${asks} }
 private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net { return ${crossed} }
 /// Whether a rule takes the header \`name\` away from the answers of a route.
 private fn isTaken(route: Int, method: Text, name: Text) -> Bool { return ${removed} }
-/// Sets the headers of the rules that an answer has not set itself.
-private fn configured(route: Int, method: Text, names: List<Text>) uses net {
+/// Sets the headers of the rules that an answer has not set itself. \`alone\`: a CDN would follow those of its own.
+private fn configured(route: Int, method: Text, names: List<Text>, alone: Bool) uses net {
     ${added}
 }`
 }

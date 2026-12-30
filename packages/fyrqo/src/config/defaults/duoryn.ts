@@ -109,6 +109,11 @@ export const DUORYN_BEGUN = 'begun'
 export const DUORYN_GIVEN = 'given'
 /** The folder beside the sockets with the compressed copies of files, which the process that made them puts there. */
 export const DUORYN_COPIES = 'copies'
+/** The folder beside the sockets with the fresh copies of routes with `revalidate`, and the file with the routes that have some. */
+export const DUORYN_SHELF = 'shelf'
+export const DUORYN_SHELVED = 'shelved'
+/** The longest address of a copy there, in bytes: it is the name of its file. */
+export const DUORYN_SHELF_KEY = 200
 /** Files of up to so many bytes are in the memory of the program, as many as fit into one part of so many of the memory. */
 export const DUORYN_FILE_KEPT = 65_536
 export const DUORYN_FILES_PART = 64
@@ -151,6 +156,11 @@ export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
 /** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
 export const DUORYN_NOTES = 6_289_920
+/** The same for what the code of a route writes with `console`, and how many numbers there are for it (`lines.duo`). */
+export const DUORYN_LINES = 6_150_144
+export const DUORYN_LINE_PLACES = 8192
+/** How the server that starts the program tells it the time zone of the machine, such as `Europe/Berlin`. */
+export const DUORYN_ZONE = 'FYRQO_ZONE'
 /** How the server that starts the program tells it `profile.slow`, in nanoseconds. */
 export const DUORYN_SLOW = 'FYRQO_FRONT_SLOW'
 /** The same for `server.telemetry`: the part of new traces that is recorded, and what begins the line of a span. */

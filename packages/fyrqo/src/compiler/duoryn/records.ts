@@ -1,10 +1,11 @@
 /** Object literals of the form as records of Duoryn. */
 
-import type { RecordPart, Value } from '../targets/form.ts'
-import { mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
+import { held, type RecordPart, type Value } from '../targets/form.ts'
+import { FLAG, mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
 import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
-import { originOf } from './origin.ts'
+import { text } from './names.ts'
+import { made as isMade, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName, fieldsOf, hasNames } from './record-types.ts'
 import { DUORYN } from './rules.ts'
@@ -26,6 +27,15 @@ const isWorkedOut = (part: RecordPart): boolean =>
 /** JavaScript puts names like `1` before all others, in the order of the numbers. */
 export const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
 
+/** Whether fields that are written in this order stay in it: numbers first, from the smallest on. */
+const staysInOrder = (keys: readonly string[]): boolean =>
+  keys.every((key, i) => {
+    const before = keys[i - 1]
+    return (
+      !isIndex(key) || before === undefined || (isIndex(before) && Number(before) < Number(key))
+    )
+  })
+
 /**
  * `unseen`: nobody can tell the order of its fields. `given`: it is made for a parameter, so its values may have more
  * fields than `want` has.
@@ -39,7 +49,9 @@ export function record(
   const wanted = want && present(want)
   if (wanted?.is === 'table') return table(p, parts, wanted)
   if (parts.some(isWorkedOut)) return table(p, parts, undefined)
-  const type = wanted?.is === 'record' ? wanted : undefined
+  // What the constructor of a class gives. Nobody sees the order of its fields.
+  const instance = wanted?.is === 'instance' ? wanted : undefined
+  const type = wanted?.is === 'record' ? wanted : instance?.of
   const fields: Fields = new Map()
   const before: string[] = []
   const spreads = parts.some((part) => 'spread' in part)
@@ -48,7 +60,11 @@ export function record(
   /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
   const loose = new Set<string>()
   const put = (key: string, code: Code): void => {
-    if (isIndex(key)) p.refuse(DUORYN.numberField(key), at)
+    if (
+      isIndex(key) &&
+      !(staysInOrder([...fields.keys(), key]) && staysInOrder([...(type?.fields.keys() ?? [])]))
+    )
+      p.refuse(DUORYN.numberField(key), at)
     // The place of the field depends on whether it was there.
     if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
     loose.delete(key)
@@ -62,12 +78,34 @@ export function record(
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, written, put, at })
   p.here = at
-  const all = unseen && type ? inOrder(fields, type) : fields
+  const all = (unseen || instance) && type ? inOrder(fields, type) : fields
   const record = finished(p, all, before, type, given, written)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   const spread = written.filter((part) => 'code' in part)
-  return { ...record, ...origin, made: origin.made && spread.every((part) => isPlainly(p, part)) }
+  const made = origin.made && spread.every((part) => isPlainly(p, part))
+  return { ...record, ...origin, made, type: instance ?? record.type }
+}
+
+/** `const { id, ...rest } = row`: the fields of `row` that have no name there. */
+export function restOf(p: Printer, { name, names, at }: Of<'rest'>): Code {
+  const from = p.held(name)
+  p.here = at
+  const { type } = from
+  if (type.is === 'table') {
+    const without = `[${names.map(text).join(', ')}]`
+    return { ...from, code: p.js('js_without', from.code, without) }
+  }
+  if (type.is !== 'record' || type.tuple || p.around.carried(type)) return p.refuse(DUORYN.rest())
+  // An object from outside may have fields that its type does not say, and they would be in it.
+  if (!isMade(from)) return p.refuse(DUORYN.rest())
+  const left = [...type.fields].filter(([key]) => !names.includes(key))
+  const is: Type = { is: 'record', name: undefined, fields: new Map(left) }
+  const fields = left.map(([key, of]) => {
+    p.around.blanks.put(is, key, of, { code: '', type: of, blank: p.around.blanks.in(type, key) })
+    return `${fieldName(key)}: ${from.code}.${fieldName(key)}`
+  })
+  return { ...from, code: `${p.typed(is)} { ${fields.join(', ')} }`, type: is }
 }
 
 /** Whether a literal has its fields in another order than `type`: they are worked out in the order of the literal. */
@@ -98,6 +136,41 @@ interface Putting {
   at: number
 }
 
+const NONE_THERE: Value = { op: 'undefined' }
+
+/** What `...(test ? { a: 1 } : {})` gives on each side: fields that are there or not. */
+interface Either {
+  readonly test: Value
+  readonly names: readonly string[]
+  readonly sides: readonly ReadonlyMap<string, Value>[]
+}
+
+function eitherOf(value: Value): Either | undefined {
+  if (value.op !== 'choice') return undefined
+  const sides = [value.then, value.otherwise].map(writtenFields)
+  const [then, otherwise] = sides
+  if (!then || !otherwise) return undefined
+  return {
+    test: value.test,
+    names: [...new Set([...then.keys(), ...otherwise.keys()])],
+    sides: [then, otherwise],
+  }
+}
+
+/** The fields of an object literal that has nothing else. */
+function writtenFields(value: Value): ReadonlyMap<string, Value> | undefined {
+  if (value.op !== 'record') return undefined
+  const named = new Map<string, Value>()
+  for (const part of value.parts) {
+    if (!('fields' in part)) return undefined
+    for (const { name, value: of } of part.fields) {
+      if (typeof name !== 'string' || isIndex(name) || named.has(name)) return undefined
+      named.set(name, of)
+    }
+  }
+  return named
+}
+
 function fieldsIn(
   p: Printer,
   part: RecordPart,
@@ -110,6 +183,23 @@ function fieldsIn(
       const key = fieldKey(p, name)
       put(key, p.value(value, type?.fields.get(key)))
       own.push([key, fields.get(key) ?? p.refuse(DUORYN.unfinished(), at)])
+    }
+    written.push(own)
+    return
+  }
+  const either = eitherOf(part.spread)
+  if (either && !either.names.some((name) => fields.has(name))) {
+    const test = p.fresh('has')
+    before.push(`let ${test} = ${p.test(either.test)}`)
+    p.hold(test, { code: test, type: FLAG })
+    const own: [string, Code][] = []
+    for (const name of either.names) {
+      const [then, otherwise] = either.sides.map((side) => side.get(name) ?? NONE_THERE)
+      if (!then || !otherwise) continue
+      const value: Value = { op: 'choice', test: held(test), then, otherwise }
+      put(name, p.value(value, type?.fields.get(name)))
+      loose.add(name)
+      own.push([name, fields.get(name) ?? p.refuse(DUORYN.unfinished(), at)])
     }
     written.push(own)
     return
@@ -128,7 +218,8 @@ function fieldsIn(
   )
   before.push(`let ${kept.length || carries ? all : '_'} = ${from.code}`)
   for (const [key, of] of kept) {
-    const value: Code = { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) }
+    const blank = p.around.blanks.in(from.type, key)
+    const value: Code = { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from), blank }
     const under = mayLack(of) ? fields.get(key) : undefined
     put(key, under ? spreadOver(p, { ...from, code: all }, value, under, key) : value)
     if (mayLack(of) && !under) loose.add(key)
@@ -153,6 +244,7 @@ function finished(
   const code = [...all.fields].map(([key, of]) => {
     const value = fields.get(key)
     const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
+    p.around.blanks.put(all, key, of, value)
     return `${fieldName(key)}: ${value ? p.fit(value, of, given) : none}`
   })
   const order = [...all.fields.keys()].filter((key) => fields.has(key))

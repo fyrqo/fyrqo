@@ -97,6 +97,22 @@ export const CONTEXT_PART = refused(
   (name: string) => `\`${name}\` has no Duoryn form yet.`,
 )
 
+/** What the app stores in: the server that runs JavaScript has the connections. */
+export const CONTEXT_STORE = refused(
+  'the stores of `ctx`',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { db: { path(): string } }) => json(ctx.db.path())",
+  ),
+  (name: string) =>
+    `\`ctx.${name}\` belongs to the JavaScript, which has the connection. A route that uses it stays there.`,
+)
+/** Refuses a call of a store, for a target with types. */
+export function noStore(em: AnswerEmitter, e: Node, scope: Scope): void {
+  if (e.type !== 'CallExpression') return
+  const store = /^(?:kv|db|files|kvs|dbs)(?=\.)/.exec(behindContext(e.callee, scope) ?? '')?.[0]
+  if (store) em.fail(e, CONTEXT_STORE(store))
+}
+
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url', 'url'],
   ['url.searchParams', 'searchParams'],
@@ -109,6 +125,8 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.hostname', 'hostname'],
   ['url.port', 'port'],
   ['request.method', 'method'],
+  ['request.headers', 'headers'],
+  ['params', 'params'],
   ['path', 'place'],
   ['requestId', 'id'],
   ['route.id', 'route'],
@@ -155,7 +173,11 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
 export function requestCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope) ?? ''
   const part = NAMED.get(path.replace(/\.has$/, '.get'))
-  const [name, more] = e.arguments
+  const [name, more, rest] = e.arguments
+  if (path === 'audit' && name && !rest) {
+    const details = more && em.value(more, scope)
+    return { op: 'audit', event: em.value(name, scope), details, at: e.start }
+  }
   if (path === 'session.authAge' && !name)
     return { op: 'request', part: 'sessionAge', name: '', at: e.start }
   if (!part || more || !name) return undefined
@@ -173,6 +195,7 @@ export function requestCall(em: AnswerEmitter, e: Node, scope: Scope): Value | u
 
 /** What `answerOf` needs of the emitter. */
 interface AnswerEmitter {
+  readonly ctx: { readonly typed?: boolean | undefined }
   value(node: Node, scope: Scope): Value
   fail(node: Node, refusal: Refusal): never
 }
@@ -189,12 +212,29 @@ export const SET_COOKIE = refused(
 
 /** What changes the session. */
 export const SET_SESSION = refused(
-  'changing the session',
+  'changing the session with a name that is worked out, or by its owner',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { set(name: string, value: string): void } }) => {\n  ctx.session.set('user', 'ada')\n  return json(1)\n}",
+    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { delete(name: string): void } }) => {\n  const name = 'user'\n  ctx.session.delete(name)\n  return json(1)\n}",
   ),
-  () => 'The JavaScript writes sessions. Reading one has a form.',
+  () =>
+    "Write the name where the session is changed: `ctx.session.set('user', user.id)`. `regenerate({ owner })` and `destroy({ everywhere })` have no form here, as the JavaScript keeps whose sessions they are.",
 )
+
+const SESSION_WAYS = ['set', 'delete', 'regenerate', 'destroy'] as const
+type SessionWay = (typeof SESSION_WAYS)[number]
+const isSessionWay = (way: string): way is SessionWay => SESSION_WAYS.some((one) => one === way)
+
+/** `ctx.session.set('user', user.id)`, `.delete('user')`, `.regenerate()` and `.destroy()`. */
+function sessionChange(em: AnswerEmitter, e: Node, way: SessionWay, scope: Scope): Value {
+  const [given, value, more]: (Node | undefined)[] = e.arguments
+  const name = given && literalOf(given)
+  const isKeyed = way === 'set' || way === 'delete'
+  const isWritten = typeof name === 'string' && !(name in {})
+  if (more || !value !== (way !== 'set') || (isKeyed ? !isWritten : given))
+    return em.fail(given ?? e, SET_SESSION())
+  const kept = value && em.value(value, scope)
+  return { op: 'setSession', way, name: String(name ?? ''), value: kept, at: e.start }
+}
 
 /** Headers set on the context that a target with types has no form for. */
 export const SET_HEADER = refused(
@@ -220,8 +260,8 @@ const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
 /** `ctx.cookies.set('theme', theme, { maxAge: 3600 })` and `ctx.cookies.delete('theme')`. */
 export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope)
-  if (/^session\.(set|delete|regenerate|destroy)$/.test(path ?? ''))
-    return em.fail(e, SET_SESSION())
+  const way = path?.startsWith('session.') ? path.slice(8) : undefined
+  if (way && isSessionWay(way)) return sessionChange(em, e, way, scope)
   if (path !== 'cookies.set' && path !== 'cookies.delete') return undefined
   const deletes = path === 'cookies.delete'
   const [name, ...others] = e.arguments
@@ -314,20 +354,20 @@ function optionsOf(
   return { options, maxAge }
 }
 
-type Init = Pick<Answer, 'status' | 'headers'>
+type Init = Pick<Answer, 'status' | 'headers' | 'made'>
 
 /** Options of an answer that a target with types has no form for. */
 export const ANSWER_INIT = refused(
-  'options of an answer other than a status and headers with plain names',
+  'options of an answer other than its status and headers',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const GET = () => json({ a: 1 }, { headers: [['x-a', '1']] })",
+    "import { json } from 'fyrqo/server'\nexport const GET = () => json({ a: 1 }, { statusText: 'Fine' })",
   ),
   () =>
     "Write the status and the headers where the answer is made: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Headers of the connection and `set-cookie` have no form here.",
 )
 
 /** Headers that belong to the connection or are made by the server, and one that may stand there several times. */
-const NOT_HERE = new Set([
+export const NOT_HERE: ReadonlySet<string> = new Set([
   'connection',
   'content-length',
   'keep-alive',
@@ -337,12 +377,21 @@ const NOT_HERE = new Set([
   'upgrade',
 ])
 
+/** Whether it is an object without another one in it. */
+function isWrittenOut(node: Node): boolean {
+  const e = unwrapTs(node)
+  return (
+    e.type === 'ObjectExpression' && !e.properties.some((p: Node) => p.type === 'SpreadElement')
+  )
+}
+
 /** `{ status, headers: { 'cache-control': 'no-store' } }` as it is written. */
 function initOf(em: AnswerEmitter, node: Node | undefined, scope: Scope): Init {
-  const init: { status: Value | undefined; headers: Answer['headers'][number][] } = {
-    status: undefined,
-    headers: [],
-  }
+  const init: {
+    status: Value | undefined
+    headers: Answer['headers'][number][]
+    made?: Value
+  } = { status: undefined, headers: [] }
   /** The fields of an object with plain names. */
   const fields = (of: Node): { name: string; value: Node }[] => {
     const object = unwrapTs(of)
@@ -363,6 +412,8 @@ function initOf(em: AnswerEmitter, node: Node | undefined, scope: Scope): Init {
   for (const { name, value } of node ? fields(node) : []) {
     if (name === 'status') init.status = em.value(value, scope)
     else if (name !== 'headers') return em.fail(value, ANSWER_INIT())
+    // `new Headers()`, or an object that is put together. A target without types has no form for these.
+    else if (em.ctx.typed && !isWrittenOut(value)) init.made = em.value(value, scope)
     else
       for (const field of fields(value)) {
         const header = field.name.toLowerCase()
@@ -425,8 +476,21 @@ function problemWith(
   return { op: 'answer', as: 'problem', value, status, headers: [], at }
 }
 
-/** The type that `Response.json()` gives its answer, on every host that keeps to Fetch. */
-const PLAIN_JSON = 'application/json'
+/** `paginate({ items, cursor, limit })`, for a target with types. */
+export function pagedOf(em: AnswerEmitter, e: Node, scope: Scope): Value {
+  const [given, more]: Node[] = e.arguments
+  const all = given && unwrapTs(given)
+  const fields: Node[] = all?.type === 'ObjectExpression' && !more ? all.properties : []
+  const of = (name: string): Value => {
+    const field = fields.find((one) => !one.computed && one.key?.name === name)
+    if (fields.length !== 3 || !field || field.method) return em.fail(e, ANSWER_INIT())
+    return em.value(field.value, scope)
+  }
+  return { op: 'paged', items: of('items'), cursor: of('cursor'), limit: of('limit'), at: e.start }
+}
+
+/** The type that `Response.json()` gives its answer, on every host that keeps to Fetch, and `paginate()`. */
+export const PLAIN_JSON = 'application/json'
 
 /** `Response.json(value, init)`: an answer with the text of the value, as `new Response(JSON.stringify(value), …)` is one. */
 export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {
@@ -435,10 +499,11 @@ export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {
   const at: number = e.start
   const args = [em.value(data, scope)]
   const value: Value = { op: 'builtin', name: 'JSON.stringify', args, known: undefined, at }
-  const { status, headers } = initOf(em, given, scope)
+  const { made, status, headers } = initOf(em, given, scope)
   const type = { name: 'content-type', value: { op: 'text', value: PLAIN_JSON } } as const
   const typed = headers.some(({ name }) => name === type.name) ? headers : [type, ...headers]
-  return { op: 'answer', as: 'text', value, status, headers: typed, at }
+  const all = { value, status, headers: typed, at }
+  return { op: 'answer', as: 'text', ...all, ...(made ? { made } : {}) }
 }
 
 /** `new Response(text, init)`, or `undefined` for what makes something else. */

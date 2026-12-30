@@ -1,13 +1,16 @@
 /** The methods of a list that call a function for each item, in Duoryn. */
 
 import type { Step, Value } from '../targets/form.ts'
-import { FLAG, listOf, maybe, missing, present, type Type } from '../targets/types.ts'
+import { FLAG, listOf, MARKUP, maybe, missing, present, type Type } from '../targets/types.ts'
+import { blankAs } from './blank.ts'
+import { byteList } from './bytes.ts'
 import type { Code, Loop } from './code.ts'
 import { iterated } from './items.ts'
+import { nameIn } from './names.ts'
 import { itemsOf, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { braces, nameIn, over, passed, statements } from './steps.ts'
+import { braces, over, passed, statements } from './steps.ts'
 import { type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
@@ -78,10 +81,11 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
     return p.variable(helpers.total ?? '', code, total.type)
   }
   const code = short(p, way, callback) ?? long(p, way, callback)
-  if (way === 'map') return { ...code, ...originOf(callback.gives) }
-  if (way === 'flatMap') return { ...code, ...itemsOf(callback.gives) }
-  if (way !== 'filter') return { ...code, ...originOf(list) }
-  const all = { ...code, ...itemsOf(list) }
+  const { gives: given } = callback
+  if (way === 'map') return { ...code, ...originOf(given), blank: blankAs(MARKUP, given) }
+  if (way === 'flatMap') return { ...code, ...itemsOf(given), blank: undefined }
+  if (way !== 'filter') return { ...code, ...originOf(list), blank: list.blank }
+  const all = { ...code, ...itemsOf(list), blank: list.blank }
   if (!keepsPresent(takes, gives, type.of)) return all
   const item = p.fresh('item')
   const there = `${all.code}.map(${item} => ${p.sure({ code: item, type: type.of })})`
@@ -230,8 +234,11 @@ export function rowsWritten(
 
 /** The value as a list, which no other kind of value is taken for. */
 function listed(p: Printer, code: Code, way: string, at: number): Code & { type: ListType } {
-  const list = there(p, code)
+  const from = there(p, code)
   p.here = at
+  // Each of these gives bytes again.
+  const isBytes = from.type.is === 'bytes' && !/^(map|filter)$/.test(way)
+  const list = isBytes ? byteList(p, from) : from
   const { type } = list
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
   if (type.is !== 'list') return p.refuse(DUORYN.method(way))
@@ -251,7 +258,7 @@ function itemNames(
     p.fresh(nameIn(takes, helpers.item, 'item')),
     p.fresh(nameIn(takes, helpers.index, 'at')),
   ]
-  p.hold(helpers.item, { code: item, type: list.type.of, ...originOf(list) })
+  p.hold(helpers.item, { code: item, type: list.type.of, ...originOf(list), blank: list.blank })
   p.hold(helpers.index, wholeNumber(index))
   return { item, index }
 }

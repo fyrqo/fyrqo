@@ -5,7 +5,7 @@ import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.t
 import { bodyOf, param } from '../rust/functions.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import type { RecordType, Type } from '../targets/types.ts'
+import { maybe, type RecordType, type Type } from '../targets/types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 import { given, SEARCH, searchOf } from './search.ts'
@@ -13,9 +13,9 @@ import { given, SEARCH, searchOf } from './search.ts'
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 /** The parts of the input that `route()` checks, what the `search` of a page makes of the query, and what its action gave. */
-export type InputPart = 'params' | 'query' | 'body' | 'search' | 'form'
+export type InputPart = 'params' | 'query' | 'body' | 'search' | 'form' | 'sent'
 
-const isPart = (name: unknown): name is Exclude<InputPart, 'search' | 'form'> =>
+const isPart = (name: unknown): name is Exclude<InputPart, 'search' | 'form' | 'sent'> =>
   name === 'params' || name === 'query' || name === 'body'
 
 /** A field that a function takes out of its checked input by its name. */
@@ -50,6 +50,9 @@ export function actionOf({ exports, functions, constants }: Scan): Item | undefi
   const name = exports.get('action')
   return name === undefined ? undefined : (functions.get(name) ?? constants.get(name))
 }
+
+/** What a function may not do with its checked input: only its parts have a form. */
+const INPUT_WHOLE = 'the checked input as a whole'
 
 type Refuse = (refusal: Refusal, at: number) => never
 
@@ -101,7 +104,7 @@ export function endpointOf(
   // What a name of `({ params }) => …` stands for is read from this one.
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, input, more] = fn.params
-  if (more) refuse(DUORYN.builtin('this form of the input'), more.start)
+  if (more) refuse(DUORYN.builtin('a third parameter of an endpoint'), more.start)
   const { inputs, takes } = inputsIn(em, input, inner, refuse)
   const asked = search ? searchOf([fn], refuse) : undefined
   const place = `p${inputs.length}`
@@ -123,11 +126,10 @@ export function inputsIn(
 ): { inputs: Input[]; takes: Step[] } {
   const inputs: Input[] = []
   const takes: Step[] = []
-  if (input && input.type !== 'ObjectPattern')
-    refuse(DUORYN.builtin('this form of the input'), input.start)
+  if (input && input.type !== 'ObjectPattern') refuse(DUORYN.builtin(INPUT_WHOLE), input.start)
   for (const { key, value } of input?.properties ?? []) {
     if (!isPart(key?.name) || value?.type !== 'Identifier')
-      return refuse(DUORYN.builtin('this form of the input'), input?.start ?? 0)
+      return refuse(DUORYN.builtin(INPUT_WHOLE), input?.start ?? 0)
     takes.push(...em.bind(value, param(`p${inputs.length}`), scope, {}))
     inputs.push({ part: key.name, at: value.start })
   }
@@ -152,4 +154,14 @@ export interface RecordNames {
   readonly named: (type: Type) => string
   /** What a record that it makes has beside its fields. */
   readonly more: (type: RecordType) => readonly string[]
+}
+
+/** The type of a checked input: of all of it, or of the fields that are named. */
+export function inputType({ at, fields }: Input, typeAt: (at: number) => Type): Type {
+  if (!fields) return typeAt(at)
+  const read = fields.map((of) => {
+    const type = typeAt(of.at)
+    return [of.name, of.filled ? maybe(type, 'undefined') : type] as const
+  })
+  return { is: 'record', name: undefined, fields: new Map(read) }
 }

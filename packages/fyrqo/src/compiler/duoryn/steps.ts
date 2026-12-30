@@ -2,6 +2,7 @@
 
 import { type Failure, held, type Step, type Value } from '../targets/form.ts'
 import {
+  ERROR,
   holdsFunction,
   listOf,
   missing,
@@ -13,9 +14,9 @@ import {
   TEXT,
   type Type,
   typeText,
-  unclear,
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
+import { whether } from './blank.ts'
 import { boundCall } from './bound.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
@@ -24,16 +25,19 @@ import { AWAY, HALF } from './errors.ts'
 import { failure } from './failures.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
-import { change } from './keyed.ts'
-import { text } from './names.ts'
+import { change, keyValues } from './keyed.ts'
+import { nameIn, text } from './names.ts'
 import { originOf } from './origin.ts'
 import { eachTogether, keptOutside } from './outside.ts'
+import { dropPart, setPart } from './parts.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { setPart } from './tables.ts'
-import { equals, math, type Of, truth } from './values.ts'
+import { sessionSet } from './session.ts'
+import { math } from './sums.ts'
+import { equals, type Of, truth } from './values.ts'
+import { loopIn, named } from './views.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */
@@ -115,9 +119,7 @@ function statement(p: Printer, step: Step): string[] {
       const gives = p.value(step.value, says)
       const isNone = says?.is === 'maybe' && gives.type.is === 'nothing'
       const value: Code = isNone ? { code: p.fit(gives, says), type: says, made: true } : gives
-      const name = p.fresh('part')
-      p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
-      return [`let ${name} = ${value.whole ?? value.code}`]
+      return kept(p, step.name, value)
     }
     case 'group':
       return statements(p, step.steps)
@@ -128,10 +130,13 @@ function statement(p: Printer, step: Step): string[] {
       return set(p, step)
     case 'give':
       return localSet(p, step)
+    case 'drop':
+      return dropPart(p, step)
     case 'enter':
       return change(p, step)
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
+      if (step.value.op === 'setSession') return sessionSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
       if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
       if (step.value.op === 'bound') return [`let _ = ${boundCall(p, step.value)}`]
@@ -156,7 +161,9 @@ function statement(p: Printer, step: Step): string[] {
     }
     case 'loop':
       p.repeats(step)
-      return loopOver(p, step)
+      return step.view ? loopIn(p, step, step.view) : loopOver(p, step)
+    case 'view':
+      return [...named(p, step.view, step.at)]
     case 'while':
       p.repeats(step)
       return repeat(p, step)
@@ -172,7 +179,9 @@ function statement(p: Printer, step: Step): string[] {
     case 'return':
       return returned(p, step)
     case 'throw': {
-      const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
+      // What an endpoint throws is none of its answers: its `cache` and the hooks of its method are not for that.
+      const isAnswer = p.loops.length === 0 && p.gives?.is !== 'answer'
+      const answer = isAnswer ? redirected(p, step.error, step.at) : undefined
       if (p.gives?.is === 'leaving' && !answer && !p.tries) p.refuse(DUORYN.afterThrows())
       return answer ? [p.returned(answer, true)] : p.thrown(failure(p, step.error))
     }
@@ -204,9 +213,10 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const { takes, helpers } = step
   const before = p.leaves
   const from_ = p.value(step.over)
-  // `map.forEach((value, key) => …)` has no numbers.
-  if (from_.type.is === 'keyed' && helpers.index !== undefined) p.refuse(DUORYN.method('forEach'))
-  const list = iterated(p, from_)
+  const isNamed = /^(keyed|search|headers)$/.test(from_.type.is)
+  // `map.forEach((value, key) => …)` counts nothing: each turn has the value and its key.
+  const pairs = isNamed && helpers.index !== undefined ? keyValues(p, from_) : undefined
+  const list = pairs?.list ?? iterated(p, from_)
   const leaves = p.leaves > before
   const item = p.fresh(nameIn(takes, helpers.item, 'item'))
   const index =
@@ -214,11 +224,12 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const loop: Loop = { label: step.label, callback: helpers.index !== undefined }
   const lines = p.scoped(() => {
     const type = list.type.is === 'list' ? list.type.of : NEVER
-    p.hold(helpers.item, { code: item, type, ...originOf(list) })
-    if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
+    const one: Code = { code: item, type, ...originOf(list), blank: list.blank }
+    p.hold(helpers.item, pairs ? pairs.value(one) : one)
+    if (helpers.index && index) p.hold(helpers.index, pairs ? pairs.key(one) : wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
-  const counts = index !== undefined && p.read.has(helpers.index ?? '')
+  const counts = !pairs && index !== undefined && p.read.has(helpers.index ?? '')
   // The turn is counted at its begin, as a `return` may end it anywhere.
   const all = counts ? [`${index} += 1`, ...lines] : lines
   return [
@@ -317,7 +328,7 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
     return always && !ends(caught.steps, p.over) ? [`if true ${braces(lines)}`] : lines
   const handled = p.scoped(() => {
     const code = p.js('js_sure', tried.error)
-    p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
+    p.hold(step.helpers.error, { code, type: ERROR })
     // That is no error of the app: it leaves this `catch` and all others.
     const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
     // JavaScript would have the answer of a redirect here.
@@ -356,15 +367,19 @@ function unset(p: Printer, type: Type): string {
       return 'false'
     case 'list':
       return p.empty(type.of)
+    case 'markup':
+    case 'maybe':
+      return p.none(type)
     default:
       return p.refuse(DUORYN.unfinished())
   }
 }
 
-/** The variable of the app that a helper goes to as it is, to name the helper by it. `or`: when there is none. */
-export function nameIn(takes: readonly Step[], helper: string, or: string): string {
-  const step = takes.find((s) => s.op === 'let' && 'name' in s.value && s.value.name === helper)
-  return step?.op === 'let' ? step.place.name : or
+/** Works `value` out now, for what asks for `name` later. */
+function kept(p: Printer, name: string, value: Code): string[] {
+  const made = p.fresh('part')
+  p.hold(name, value.whole ? wholeNumber(made) : { ...value, code: made })
+  return [`let ${made} = ${value.whole ?? value.code}`]
 }
 
 function declared(
@@ -380,7 +395,11 @@ function declared(
     p.hold(place.name, p.value(value))
     return []
   }
-  const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  // A name that is not in the file (`respell.ts`).
+  if (at < 0) return kept(p, place.name, p.value(value))
+  const known = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  const isRest = value.op === 'function' && value.rests && known.is === 'function'
+  const says = isRest ? (known.rests ?? known) : known
   const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
   const lines = changes ? undefined : keptOutside(p, place.name, from, says)
   if (lines) return lines
@@ -396,7 +415,9 @@ function declared(
     p.unusable(place.name, says, at)
     return []
   }
-  if (value.op !== 'caught') p.typed(says, at)
+  // `unknown` to TypeScript, and an error here.
+  if (value.op !== 'caught' && !(value.op === 'helper' && p.held(value.name).type.is === 'error'))
+    p.typed(says, at)
   const word = changes ? 'var' : 'let'
   // `let row: Row | null`: TypeScript lets nobody read it before it has a value.
   if (value.op === 'undefined' && missing(says) === 'null')
@@ -413,11 +434,13 @@ function declared(
         })
       : p.value(value, says)
   const code = isPlace(value) ? sureOf(p, given, says) : given
-  if (code.error) {
+  const isError = code.type.is === 'error' && !missing(says)
+  // Of what the request itself has, and of what was caught, the variable is another name.
+  if ((code.live || (isError && /^(caught|helper)$/.test(value.op))) && !changes) {
     p.hold(place.name, code)
     return []
   }
-  if (code.type.is === 'received' && !changes) {
+  if ((isError || code.type.is === 'received') && !changes) {
     // One of several answers, whose type TypeScript has as that of any.
     const own = p.fresh(place.name)
     p.hold(place.name, { ...code, code: own })
@@ -488,7 +511,7 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
-  if (step.key !== undefined) return setPart(p, step, step.key, held)
+  if (step.key !== undefined) return setPart(p, step, step.key)
   const assign = (code: string): string => `${held.code} = ${code}`
   if (step.adds && held.type.is === 'list') {
     const code = p.fitted(p.value(step.adds, held.type.of), held.type.of)
@@ -504,6 +527,8 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
     case undefined:
       return [given()]
     case '??':
+      if (whether(p, held, 'null').type.is === 'markup')
+        return [`if ${held.code} == "" ${braces([given()])}`]
       if (!missing(held.type)) return []
       return [`if ${p.maybe(held).code}.isNone() ${braces([given()])}`]
     case '||':
@@ -633,6 +658,8 @@ export function returns(step: Step, label: string): boolean {
       return step.steps.some((s) => returns(s, label))
     case 'if':
       return [...step.then, ...(step.otherwise ?? [])].some((s) => returns(s, label))
+    case 'try':
+      return [...step.steps, ...(step.caught?.steps ?? [])].some((s) => returns(s, label))
     case 'switch':
       return step.cases.some(({ steps }) => steps.some((s) => returns(s, label)))
     default:
@@ -641,7 +668,7 @@ export function returns(step: Step, label: string): boolean {
 }
 
 /** Whether every `return` of a body can stand where a block ends: none is in a loop or a `try`. */
-const isTree = (label: string, steps: readonly Step[]): boolean =>
+export const isTree = (label: string, steps: readonly Step[]): boolean =>
   steps.every((step) => {
     if (step.op === 'return' || !returns(step, label)) return true
     if (step.op === 'block' || step.op === 'group') return isTree(label, step.steps)

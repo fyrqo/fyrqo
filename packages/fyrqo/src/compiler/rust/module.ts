@@ -520,7 +520,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     const relative = src.startsWith('.') || src.startsWith('/')
     const target = relative || options.packages ? options.resolve(scan, src) : undefined
     if (!target) {
-      if (!relative) return { kind: 'npm', source: src }
+      if (!relative) return { kind: 'npm', source: src, name: imported }
       return fail(unresolved(scan.file, src) ?? MODULES.unresolved(`Cannot resolve "${src}".`))
     }
     loads.add(target)

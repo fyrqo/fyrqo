@@ -22,7 +22,9 @@ interface Made {
 
 /** What the compiler makes of these pages, which it is asked about at once. */
 async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[]> {
-  const files = sources.map((source, i) => [join(root, `page-${i}.tsx`), TYPES + source] as const)
+  const files = sources.map(
+    (source, i) => [join(root, `src/routes/p${i}/+page.tsx`), TYPES + source] as const,
+  )
   const all = {
     files: new Map(
       files.map(([file, text]) => [
@@ -50,19 +52,36 @@ async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[
   })
 }
 
-test('whether an element is there is asked of the JavaScript', async () => {
-  const card = (body: string, props = 'props'): string =>
-    page('<Card />', `const Card = (${props}: { icon?: JSX.Element }) => ${body}\n`)
-  const all = await pages([
-    card('<p>{props.icon ?? <i>none</i>}</p>'),
-    card('{ const icon = props.icon ?? <i>none</i>; return <p>{icon}</p> }'),
-    card('<p>{icon}</p>', '{ icon = <i>none</i> }'),
-    card('<p>{props.icon === undefined ? 1 : 2}</p>'),
-    card('<p>{null != props.icon ? 1 : 2}</p>'),
-    card('<p>{props.icon ? 1 : 2}</p>'),
-    card('<p title={`${props.icon ?? 1}`}>a</p>'),
+/** A page with a card for each of `icons`, or `''` for one that has none. */
+const cards = (body: string, icons: readonly string[], props = 'props'): string =>
+  page(
+    `<div>${icons.map((icon) => `<Card${icon && ` icon={${icon}}`} />`).join('')}</div>`,
+    `const Card = (${props}: { icon?: JSX.Element }) => ${body}\n`,
+  )
+
+test('whether an element is there is asked where an empty text says it', async () => {
+  const icons = ['<b>x</b>', 'q ? <b>{q}</b> : undefined', '']
+  const all = await Promise.all([
+    pages([cards('<p>{props.icon ?? <i>none</i>}</p>', icons)]),
+    pages([cards('<p>{icon}</p>', icons, '{ icon = <i>none</i> }')]),
+    pages([cards('<p>{props.icon === undefined ? 1 : 2}</p>', icons)]),
+    pages([cards('<p>{props.icon == null ? 1 : 2}</p>', [...icons, 'null'])]),
+    pages([cards('<p>{props.icon ? 1 : 2}</p>', [...icons, 'null', "''", 'q && <b/>'])]),
   ])
-  for (const { why } of all) expect(why).toContain('An element is a text in Duoryn')
+  for (const [made] of all) expect(made?.why).toBeUndefined()
+})
+
+test('the JavaScript answers where an empty text may be one of several things', async () => {
+  const all = await Promise.all([
+    pages([cards('<p>{icon}</p>', ['', 'null'], '{ icon = <i>none</i> }')]),
+    pages([cards('<p>{props.icon === undefined ? 1 : 2}</p>', ['', 'null'])]),
+    pages([cards('<p>{props.icon === null ? 1 : 2}</p>', ['', 'null'])]),
+    pages([cards('<p>{props.icon ?? 1}</p>', ['', "''"])]),
+    pages([cards('<p>{props.icon ? 1 : 2}</p>', ['', '<></>'])]),
+    pages([cards('<p>{props.icon ? 1 : 2}</p>', ['', '[]'])]),
+    pages([cards('<p>{props.icon ? 1 : 2}</p>', ['', 'true'])]),
+  ])
+  for (const [made] of all) expect(made?.why).toContain('An element is a text in Duoryn')
 })
 
 const page = (body: string, before = ''): string =>
@@ -198,7 +217,7 @@ test('a page that needs more stays JavaScript, with the line and the reason', as
       `import { redirect } from 'fyrqo/server'
 export const loader = () => { try { throw redirect('/a') } catch { return { a: 1 } } }
 export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
-      /^2: Throw `new Error/,
+      /^2: `loader` .* Throw `new Error/,
     ],
   }
   const made = await pages(Object.values(forms).map(([source]) => source))
@@ -343,3 +362,19 @@ ${action}\n${page}`
   expect(other).toMatchObject({ method: 'POST', why: undefined, after: undefined })
   expect(other.drawn).toBeDefined()
 }, 60_000)
+
+test('an answer that a loader returns is thrown, and is no part of its data', async () => {
+  const of = (loader: string): string =>
+    `import { notFound, redirect } from 'fyrqo/server'\nexport const loader = ${loader}\nexport default ({ data }: { data: { a: number } }) => <p>{data.a}</p>\n`
+  const ctx = '({ url }: RequestContext)'
+  const [some, either, tried] = await pages([
+    of(`${ctx} => { if (url.search) return redirect('/new'); return { a: 1 } }`),
+    of(`${ctx} => (url.search ? notFound() : { a: 1 })`),
+    of(
+      `${ctx} => { try { if (url.search) return redirect('/new') } catch { return { a: 2 } } return { a: 1 } }`,
+    ),
+  ])
+  expect([some?.why, either?.why]).toEqual([undefined, undefined])
+  // What is returned in a `try` goes past its `catch`, and what is thrown would not.
+  expect(tried?.why).toContain('a union of different kinds')
+})

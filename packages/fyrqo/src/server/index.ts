@@ -83,7 +83,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
-export { runtime, sleep } from './responses.ts'
+export { plainErrorPage, runtime, sleep } from './responses.ts'
 export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,
@@ -102,8 +102,14 @@ export {
 } from './runtime.ts'
 export { securityCode } from './security.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
-export { kvSessionStore, memorySessionStore, sessionsCode } from './session.ts'
+export {
+  kvSessionStore,
+  memorySessionStore,
+  SESSION_COOKIE_REST,
+  sessionsCode,
+} from './session.ts'
 export { endSessions } from './session-owner.ts'
+export { useShelf } from './shelf.ts'
 export type {
   SignOptions,
   VerifyWebhookOptions,

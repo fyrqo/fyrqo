@@ -120,6 +120,13 @@ export const isFixed = (node: Node, scope: Scope): boolean =>
   /^(text|number|boolean)$/.test(knownOf(node, scope) ?? '')
 
 /** Whether an array is made where it is written, so that nothing else holds it. */
+/** `new Date(…)`, a date that nobody else has. */
+export function isNewDate(node: Node): boolean {
+  const e = unwrapTs(node)
+  const callee = e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
+  return callee?.type === 'Identifier' && callee.name === 'Date'
+}
+
 export function isFresh(node: Node, scope: Scope): boolean {
   const e = unwrapTs(node)
   if (e.type === 'ArrayExpression') return true

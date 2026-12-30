@@ -16,24 +16,43 @@ import type {
   TupleTypeReference,
 } from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
+import { nameByNumber } from './enums.ts'
+import {
+  ANSWER_MEMBERS,
+  areFields,
+  CONTEXT_MEMBERS,
+  isAnswer,
+  isFile,
+  isOfApp,
+  membersAt,
+  partOfContext,
+  STORE_MEMBERS,
+  writtenIn,
+} from './known-types.ts'
 import {
   ADDRESS,
   ANSWER,
   BIG,
+  BYTES,
   DATE,
+  ERROR,
   FLAG,
   FORM,
   fixed,
+  HEADERS,
   join,
+  KEY,
   keyedOf,
   listOf,
   MARKUP,
   mix,
   NEVER,
+  NUMBER,
   nothing,
   openOrClosed,
   type RecordType,
   SEARCH,
+  TEXT,
   type Type,
   tableOf,
   tupleOf,
@@ -41,8 +60,8 @@ import {
   unread,
 } from './types.ts'
 
-type TsSymbol = NonNullable<Awaited<ReturnType<Checker['resolveName']>>>
-type TsType = Awaited<ReturnType<Checker['getStringType']>>
+export type TsSymbol = NonNullable<Awaited<ReturnType<Checker['resolveName']>>>
+export type TsType = Awaited<ReturnType<Checker['getStringType']>>
 
 /** What the build has to know of a file: the types of the names at `names`, and of the functions named at `functions`. */
 export interface Questions {
@@ -51,12 +70,19 @@ export interface Questions {
   readonly functions: readonly number[]
   /** Where the file's default export begins when that is a function without a name. */
   readonly unnamed?: number | undefined
+  /** The functions among them that give an answer in the place of their data: `return redirect('/')`. */
+  readonly answering?: readonly number[]
   /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
   readonly calls?: readonly { readonly at: number; readonly name: number }[]
-  /** Where each `await` begins, and each call that a `Promise.all()` waits for. What it gives is the type at that place. */
+  /**
+   * Where each `await` begins, each call that a `Promise.all()` waits for, and each `{ … }` in a pattern. What it gives
+   * or takes apart is the type at that place.
+   */
   readonly waits?: readonly number[]
   /** Where the types of `value as Type` begin. */
   readonly claims?: readonly number[]
+  /** The names behind a point, `total` of `cart.total()`, which may be those of methods. */
+  readonly members?: readonly number[]
 }
 
 /** What `value as Type` says that the value is, where a program can look whether that is so. */
@@ -70,14 +96,26 @@ export interface Claimed {
   readonly fields?: true
 }
 
+/** A method or getter of a class. */
+export interface Method {
+  /** The file with the class, and its name there. */
+  readonly file: string
+  readonly of: string
+  readonly name: string
+  readonly is: 'method' | 'static' | 'getter'
+}
+
+/** Parameters by their number, each with the part of the context that it is: '' for all, `request`, `cookies`, `session`. */
+export type Contexts = ReadonlyMap<number, string>
+
 /** What a function takes and gives. */
 export interface Signature {
   readonly params: readonly Type[]
   readonly gives: Type
   /** Its type parameters. */
   readonly generic: readonly Type[]
-  /** Which of its parameters are the context of a request. */
-  readonly contexts: ReadonlySet<number>
+  /** Which of its parameters are the context of a request, or a part of it. */
+  readonly contexts: Contexts
 }
 
 /** What the checker says of a file. */
@@ -94,6 +132,10 @@ export interface Types {
   given(offset: number): readonly Type[] | undefined
   /** What the assertion says whose type begins at an offset. `undefined`: nothing that a program could look at. */
   claimed(offset: number): Claimed | undefined
+  /** The method or getter of a class that the name at an offset is one of. */
+  method(offset: number): Method | undefined
+  /** Whether the name at an offset is a member of an object of the app, whatever else has methods with that name. */
+  field(offset: number): boolean
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
 }
@@ -151,8 +193,8 @@ class Reader {
   private readonly signals = new Set<number>()
   /** Those of the objects, lists and tables that have nothing but signals in them. */
   private readonly ofSignals = new Set<number>()
-  /** Those of the contexts of a request. */
-  private readonly contexts = new Set<number>()
+  /** Those of the contexts of a request and of their parts, with the name of the part. */
+  private readonly contexts = new Map<number, string>()
   private node: Promise<number | undefined> | undefined
 
   constructor(
@@ -192,7 +234,6 @@ class Reader {
     if (type.isErrorType()) return unclear('a type that TypeScript does not find')
     if (has(flags.Any)) return unclear('`any`')
     if (has(flags.Unknown)) return unclear('`unknown`')
-    if (has(flags.EnumLike)) return unclear('an enum')
     if (has(flags.StringLike)) return { is: 'text' }
     if (has(flags.NumberLike)) return { is: 'number' }
     if (has(flags.BigIntLike)) return BIG
@@ -201,6 +242,10 @@ class Reader {
     if (has(flags.Null)) return nothing('null')
     if (has(flags.Never)) return NEVER
     if (type.isUnionType()) return this.union(await this.withoutFiles(await type.getTypes()), way)
+    // `this` in a class.
+    const own = type.isTypeParameter() ? await type.getSymbol() : undefined
+    if (own && own.flags & this.symbols.Class)
+      return this.read(await this.checker.getDeclaredTypeOfSymbol(own), way)
     if (type.isTypeParameter())
       return { is: 'param', name: (await type.getSymbol())?.name ?? 'T', id: type.id }
     if (type.isTupleType()) return this.tuple(type, way)
@@ -223,7 +268,7 @@ class Reader {
   private async withoutFiles(parts: readonly TsType[]): Promise<readonly TsType[]> {
     if (!parts.some((part) => part.flags & this.flags.StringLike)) return parts
     const left: TsType[] = []
-    for (const part of parts) if (!(await this.isFile(part))) left.push(part)
+    for (const part of parts) if (!(await isFile(part))) left.push(part)
     return left
   }
 
@@ -232,11 +277,6 @@ class Reader {
     for (const part of from.isUnionType() ? await this.withoutFiles(await from.getTypes()) : [from])
       if (!(await this.checker.isTypeAssignableTo(part, to))) return false
     return true
-  }
-
-  private async isFile(type: TsType): Promise<boolean> {
-    if (!type.isObjectType() || (await type.getSymbol())?.name !== 'File') return false
-    return (await type.getProperties()).some((p) => p.name === 'lastModified')
   }
 
   /** Whether it is made of lists, texts and numbers alone, so that only the length of a list could be wrong. */
@@ -325,7 +365,7 @@ class Reader {
     const closed: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
     // What it is while its own types are read, which may lead back to it.
     this.known.set(type.id, closed)
-    if (more || of.typeParameters?.length || of.hasRestParameter) return closed
+    if (more || of.typeParameters?.length) return closed
     const params = await of.getParameters()
     const types = await this.checker.getTypeOfSymbol(params)
     const gives = await this.read(await of.getReturnType())
@@ -336,7 +376,8 @@ class Reader {
         return mayLack ? (join(read, nothing('undefined')) ?? read) : read
       }),
     )
-    return openOrClosed(takes, gives)
+    const open = openOrClosed(takes, gives)
+    return of.hasRestParameter ? { ...closed, rests: open } : open
   }
 
   /** Whether a call may leave the parameter out: the type of one with a default does not say so. */
@@ -349,12 +390,41 @@ class Reader {
     )
   }
 
+  /**
+   * `type`, or that of what is declared where TypeScript gives another one for the name: that of its values for an enum,
+   * and none for a `#rows`.
+   */
+  async declaredAs(type: TsType, file: string, at: number): Promise<TsType> {
+    const isWrong = type.isErrorType()
+    if (!isWrong && !(type.flags & this.flags.EnumLike)) return type
+    const symbol = await this.checker.getSymbolAtPosition(file, at)
+    if (!symbol || !(isWrong || symbol.flags & this.symbols.Enum)) return type
+    return (await this.checker.getTypeOfSymbol([symbol]))[0] ?? type
+  }
+
+  /** The object of an enum. */
+  private async enumObject(properties: readonly TsSymbol[]): Promise<Type> {
+    const types = await this.checker.getTypeOfSymbol(properties)
+    const known = properties.flatMap(({ name }, i) => {
+      const of = types[i]
+      return of?.isStringLiteralType() || of?.isNumberLiteralType()
+        ? [[name, of.value] as const]
+        : []
+    })
+    const names = known.length === properties.length ? nameByNumber(known) : undefined
+    if (!names) return unclear('an enum with a value that has to be worked out')
+    const typed = ([name, value]: readonly [string, string | number]) =>
+      [name, typeof value === 'string' ? TEXT : NUMBER] as const
+    return { is: 'record', name: undefined, fields: new Map([...names, ...known].map(typed)) }
+  }
+
   private async record(type: TsType, way: readonly number[]): Promise<Type> {
     const signatures = await type.getCallSignatures()
     if (signatures.length > 0) return this.functionType(type, signatures)
     const properties = await type.getProperties()
-    const { Method, Class } = this.symbols
+    const { Method, Class, Enum, GetAccessor } = this.symbols
     const symbol = await type.getSymbol()
+    if (symbol && symbol.flags & Enum) return this.enumObject(properties)
     // Where the server draws an island, a signal is the value that it begins with.
     const holds = /^(Readonly)?Signal$/.test(symbol?.name ?? '') && properties.some(isPeek)
     const value = holds ? properties.find((p) => p.name === 'value') : undefined
@@ -373,10 +443,15 @@ class Reader {
       properties.some((p) => p.name === 'has')
     )
       return this.keyed(type, kept === 'Map', way)
+    const has = (name: string): boolean => properties.some((p) => p.name === name)
     if (symbol?.name === 'Date' && properties.some((p) => p.name === 'getUTCDay')) return DATE
     if (symbol?.name === 'URL' && properties.some((p) => p.name === 'searchParams')) return ADDRESS
     if (symbol?.name === 'URLSearchParams' && properties.some((p) => p.name === 'getAll'))
       return SEARCH
+    if (/^(Uint8Array|ArrayBuffer|Buffer)$/.test(symbol?.name ?? '') && has('byteLength'))
+      return BYTES
+    if (symbol?.name === 'CryptoKey' && has('extractable')) return KEY
+    if (symbol?.name === 'Headers' && has('getSetCookie')) return HEADERS
     if (symbol?.name === 'FormData' && properties.some((p) => p.name === 'getAll')) return FORM
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER
@@ -384,13 +459,21 @@ class Reader {
       this.functions &&
       CONTEXT_MEMBERS.every((name) => properties.some((p) => p.name === name))
     ) {
-      this.contexts.add(type.id)
+      this.contexts.set(type.id, '')
       return unclear('the context of a request')
     }
+    const part = this.functions && partOfContext(symbol?.name, properties)
+    if (part) {
+      this.contexts.set(type.id, part)
+      return unclear(`the \`${part}\` of a context`)
+    }
+    if (['name', 'message', 'stack'].every(has)) return ERROR
     // A list of what was found and of its groups.
     if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
-    if ((symbol && symbol.flags & Class) || properties.some((p) => p.flags & Method))
+    const isInstance = symbol !== undefined && (symbol.flags & Class) !== 0
+    const methods = isInstance ? [] : properties.filter((p) => p.flags & Method)
+    if (isInstance ? !(await isOfApp(symbol)) : !(await areFields(this.is, methods)))
       return unclear('an object with methods')
     const [index, more] = await type.getIndexInfos()
     if (index) {
@@ -400,21 +483,24 @@ class Reader {
       if (await this.holds(index.valueType)) this.ofSignals.add(type.id)
       return tableOf(of)
     }
-    if (symbol?.name === 'Error') return unclear('an error')
     const alias = (await type.getAliasSymbol()) ?? symbol
     const name = alias && /^[A-Za-z]\w*$/.test(alias.name) ? alias.name : undefined
     const record: RecordType = { is: 'record', name, fields: new Map() }
-    this.known.set(type.id, record)
+    // Whoever leads back to it finds it before its fields are read.
+    const is: Type = isInstance ? { is: 'instance', of: record } : record
+    this.known.set(type.id, is)
     unread.add(record)
-    const types = await this.checker.getTypeOfSymbol(properties)
-    for (const [i, p] of properties.entries()) {
+    const fields = properties.filter((p) => !isInstance || !(p.flags & (Method | GetAccessor)))
+    const types = await this.checker.getTypeOfSymbol(fields)
+    for (const [i, p] of fields.entries()) {
       const of = types[i]
-      if (of) record.fields.set(p.name, await this.read(of))
+      // TypeScript has a mark of its own before the name of a `#rows`.
+      if (of) record.fields.set(p.name.replace(/^.*#/, '#'), await this.read(of))
     }
     unread.delete(record)
     const each = await Promise.all(types.map((of) => of !== undefined && this.holds(of)))
     if (each.length && each.every(Boolean)) this.ofSignals.add(type.id)
-    return record
+    return is
   }
 
   /** A `Map` or a `Set`. One of objects would have to know them by themselves. */
@@ -444,26 +530,79 @@ class Reader {
     return this.read(await this.awaited(type))
   }
 
-  async signature(of: TsSignature): Promise<Signature> {
+  /** The method or getter of a class of the app that `symbol` is. */
+  async method(symbol: TsSymbol): Promise<Method | undefined> {
+    const { Method, GetAccessor } = this.symbols
+    if (!(symbol.flags & (Method | GetAccessor))) return undefined
+    const node = await symbol.valueDeclaration?.resolve()
+    const { parent } = node ?? {}
+    if (!node || !parent || !this.is.isClassDeclaration(parent) || !parent.name) return undefined
+    const file = node.getSourceFile()
+    if (file.isDeclarationFile) return undefined
+    const isStatic =
+      this.is.isMethodDeclaration(node) &&
+      node.modifiers?.some((one) => this.is.isStaticKeyword(one)) === true
+    const is = symbol.flags & GetAccessor ? 'getter' : isStatic ? 'static' : 'method'
+    return { file: file.fileName, of: parent.name.text, name: symbol.name.replace(/^.*#/, '#'), is }
+  }
+
+  /** What the function that `duoryn/classes.ts` makes of a method, a getter or the constructor at `at` takes and gives. */
+  async ofClass(file: string, at: number): Promise<Signature | undefined> {
+    const symbol = await this.checker.getSymbolAtPosition(file, at)
+    if (
+      !symbol ||
+      !(symbol.flags & (this.symbols.Class | this.symbols.Method | this.symbols.GetAccessor))
+    )
+      return undefined
+    const [type] = await this.checker.getTypeOfSymbol([symbol])
+    if (!type) return undefined
+    if (symbol.flags & this.symbols.Class) {
+      const [make, other] = await type.getConstructSignatures()
+      return make && !other ? this.signature(make) : undefined
+    }
+    const method = await this.method(symbol)
+    const parent = (await symbol.valueDeclaration?.resolve())?.parent
+    const name = parent && this.is.isClassDeclaration(parent) ? parent.name : undefined
+    const of = name && (await this.checker.getSymbolAtLocation(name))
+    if (!method || !of) return undefined
+    const self = await this.read(await this.checker.getDeclaredTypeOfSymbol(of))
+    if (method.is === 'getter')
+      return { params: [self], contexts: new Map(), gives: await this.read(type), generic: [] }
+    const [call, other] = await type.getCallSignatures()
+    if (!call || other) return undefined
+    const own = await this.signature(call)
+    if (method.is === 'static') return own
+    const contexts = new Map([...own.contexts].map(([i, part]) => [i + 1, part]))
+    return { ...own, params: [self, ...own.params], contexts }
+  }
+
+  /** What a function gives. `answers`: its answers are no part of that. */
+  private async dataOf(type: TsType, answers: boolean): Promise<Type> {
+    if (!answers) return this.read(type)
+    const left: TsType[] = []
+    for (const part of type.isUnionType() ? await type.getTypes() : [type])
+      if (!(await isAnswer(part))) left.push(part)
+    const [one, other] = left
+    if (!one) return nothing('undefined')
+    return other ? this.union(left, []) : this.read(one)
+  }
+
+  async signature(of: TsSignature, answers = false): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
     const read = await Promise.all(params.map((type) => this.read(type)))
     return {
       params: read,
-      contexts: new Set(params.flatMap(({ id }, i) => (this.contexts.has(id) ? [i] : []))),
-      gives: await this.read(await this.awaited(await of.getReturnType())),
+      contexts: new Map(
+        params.flatMap(({ id }, i) => {
+          const part = this.contexts.get(id)
+          return part === undefined ? [] : [[i, part] as const]
+        }),
+      ),
+      gives: await this.dataOf(await this.awaited(await of.getReturnType()), answers),
       generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
   }
 }
-
-/** What every `Response` has, also one whose type says what is in it. */
-const ANSWER_MEMBERS = ['status', 'ok', 'headers', 'arrayBuffer']
-
-/** What every context of a request has. */
-const CONTEXT_MEMBERS = ['params', 'url', 'request', 'cookies', 'setHeader']
-
-/** What every store has. */
-const STORE_MEMBERS = ['$id', '$snapshot', '$subscribe']
 
 /** The type of what an object may hold and nothing reads there: a store is read by its name. */
 const KEPT: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
@@ -478,18 +617,6 @@ async function defaultOf(checker: Checker, file: string): Promise<TsType | undef
   return type
 }
 
-/** The texts or numbers that a type or the items of a list are one of. None: it says something else. */
-async function writtenIn(checker: Checker, type: TsType): Promise<readonly (string | number)[]> {
-  const of = await checker.getNonNullableType(type)
-  const isList = await checker.isArrayType(of)
-  const [item] = isList && of.isTypeReference() ? await checker.getTypeArguments(of) : [of]
-  const all = item?.isUnionType() ? await item.getTypes() : item ? [item] : []
-  const written = all.flatMap((one) =>
-    one.isStringLiteralType() || one.isNumberLiteralType() ? [one.value] : [],
-  )
-  return written.length === all.length ? written : []
-}
-
 /** Whether `node` is a call of which nothing more is read: `DB.get(id)`, and not `DB.collection('users')` in front of it. */
 const isWholeCall = (is: Compiler['is'], node: Node): boolean =>
   is.isCallExpression(node) &&
@@ -501,7 +628,16 @@ async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions, unnamed, calls = [], claims = [], waits = [] }: Questions,
+  {
+    names,
+    functions,
+    unnamed,
+    calls = [],
+    claims = [],
+    waits = [],
+    members = [],
+    answering = [],
+  }: Questions,
   is: Compiler['is'],
   tokenAt: Compiler['tokenAt'],
 ): Promise<Types> {
@@ -526,19 +662,28 @@ async function answers(
   for (const [i, type] of ofNames.entries()) {
     const at = names[i]
     if (!type || at === undefined) continue
-    types.set(at, await reader.read(type))
+    types.set(at, await reader.read(await reader.declaredAs(type, file, at)))
     if (await reader.holds(type)) signals.add(at)
     if (await reader.holdsEach(type)) ofSignals.add(at)
   }
+  const { methods, fields } = await membersAt(
+    reader,
+    await checker.getSymbolAtPosition(file, members),
+    members,
+    is,
+  )
   const signatures = new Map<number, Signature>()
   const all = [
     ...ofFunctions.map((type, i) => [functions[i], type] as const),
     [unnamed, ofDefault] as const,
   ]
   for (const [at, type] of all) {
-    const [signature, other] = type ? await type.getCallSignatures() : []
-    if (signature && !other && at !== undefined)
-      signatures.set(at, await reader.signature(signature))
+    if (at === undefined) continue
+    const own = await reader.ofClass(file, at)
+    if (own) signatures.set(at, own)
+    const [signature, other] = type && !own ? await type.getCallSignatures() : []
+    if (signature && !other)
+      signatures.set(at, await reader.signature(signature, answering.includes(at)))
   }
   const given = new Map<number, readonly Type[]>()
   const asked = calls.filter((_, i) => generic[i])
@@ -555,7 +700,14 @@ async function answers(
   }
   for (const at of tree ? waits : []) {
     let node = tree && tokenAt(tree, at)
-    while (node && !is.isAwaitExpression(node) && !isWholeCall(is, node)) node = node.parent
+    while (
+      node &&
+      !is.isAwaitExpression(node) &&
+      !is.isObjectBindingPattern(node) &&
+      !is.isArrayBindingPattern(node) &&
+      !isWholeCall(is, node)
+    )
+      node = node.parent
     if (node) types.set(at, await reader.given(await checker.getTypeAtLocation(node)))
   }
   const claimed = new Map<number, Claimed>()
@@ -584,6 +736,8 @@ async function answers(
     at: (offset) => types.get(offset),
     claimed: (offset) => claimed.get(offset),
     given: (offset) => given.get(offset),
+    method: (offset) => methods.get(offset),
+    field: (offset) => fields.has(offset),
     holds: (offset) => signals.has(offset),
     holdsEach: (offset) => ofSignals.has(offset),
     signature: (offset) => signatures.get(offset),

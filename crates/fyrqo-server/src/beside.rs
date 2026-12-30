@@ -22,6 +22,7 @@ mod routes;
 mod runner;
 mod said;
 mod turns;
+mod zone;
 use process::Program;
 use runner::{AtWork, Frame, Line, Peers, Runner};
 pub(crate) use turns::Turns;

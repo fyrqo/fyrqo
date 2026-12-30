@@ -21,6 +21,7 @@ export const AREAS = {
     address: 'address.ts',
     // An app's answer without a promise, from the handler to the server.
     'at-once': 'at-once.ts',
+    bodies: 'bodies.ts',
     api: 'api.ts',
     defaults: 'defaults.ts',
     'defaults-addresses': 'defaults/addresses.ts',

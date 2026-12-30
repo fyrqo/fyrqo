@@ -298,7 +298,7 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). `--workers` or `FYRQO_WORKERS` set it at deploy time |
+| `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). Duoryn: the processes with the app's JavaScript, a single one when no route is left to it. `--workers` or `FYRQO_WORKERS` set it at deploy time |
 | `server.reserve` | `0.1` | The part of the CPU and of the memory that stays free for what already runs: `0.1` is a limit of 90%, `0.05` of 95%, and `0` (100%) turns it off. `--usage=95%` or `--usage=full` set it at the start, without a new build |
 | `server.queue` | `1024` | Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime` |
 | `server.queueTime` | `5000` | Milliseconds that a request waits at most |

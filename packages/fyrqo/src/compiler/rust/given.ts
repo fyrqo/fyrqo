@@ -215,7 +215,8 @@ export function givenStmt(
   const obj = unwrapTs(callee.object)
   if (obj.type === 'Identifier') {
     const b = scope.get(obj.name)
-    if (!b && obj.name === 'console') return logged(em, e, scope, originIn(scope))
+    if (!b && obj.name === 'console')
+      return em.ctx.typed ? undefined : logged(em, e, scope, originIn(scope))
     if (b?.kind !== 'ctx' || callee.property.name !== 'setHeader') return undefined
     const [k, v] = em.texts(e, scope)
     return `${b.variable}.try_set_header(&${k}.to_js_string(), &${v}.to_js_string())?;`

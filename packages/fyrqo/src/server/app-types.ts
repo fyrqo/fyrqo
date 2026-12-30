@@ -15,7 +15,7 @@ import type {
   RouteInfo,
 } from '#router'
 import type { Codec } from '#router/codecs'
-import type { WorkerLine } from '#serve/types'
+import type { CopyShelf, WorkerLine } from '#serve/types'
 import type * as Spec from '#spec'
 import type { ClientManifest } from '#spec'
 import type { BuiltinCode } from './builtins.ts'
@@ -26,6 +26,7 @@ import type { SecurityReporter } from './inventory.ts'
 import type { AppJobs } from './jobs.ts'
 import type { PluginHost, RunningApp, serverLifecycle } from './plugins.ts'
 import type { SessionSettings } from './session.ts'
+import type { useShelf } from './shelf.ts'
 import type { joinWorkers } from './workers.ts'
 
 export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs' | 'session'> {
@@ -208,6 +209,8 @@ export interface App {
    * reaches the others. Passed in, so an app for other hosts bundles none of it.
    */
   workers?: typeof joinWorkers | undefined
+  /** `useShelf`, for a server with a program in front of it that gives out fresh copies of its answers. */
+  shelf?: typeof useShelf | undefined
   /**
    * The built-in plugins' code (RFC 0031 §1) for `createAppHandler`: each part only when the app uses it, so an app
    * without them bundles none of it. `createHandler` passes every part.
@@ -245,6 +248,8 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   bindings?: Readonly<Record<string, unknown>>
   /** With several workers on one machine: the server gives the app its line to the others, before it listens. */
   workers?(line: WorkerLine): Promise<void>
+  /** With a program in front of the app that gives out fresh copies of its answers: the server says where they go. */
+  shelf?(shelf: CopyShelf): void
   /**
    * Tells the app (`handleError`, the log) of an error that reached the server in its place. `false`: the runtime does
    * not know which request it came from.

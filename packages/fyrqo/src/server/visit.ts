@@ -96,6 +96,8 @@ export class Visit {
   fromCookie = false
   /** The request ended the visitor's session, or gave it a new id. */
   otherSession = false
+  /** The server in front has run the action, and told the log what that did to the session. */
+  toldBefore = false
   answeredBy: AnsweredBy | undefined
   /** The path of the version that answers, when `api.version` picked it: header rules match it too. */
   versionedPath: string | undefined

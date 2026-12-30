@@ -20,7 +20,8 @@ export function lifted(
   const { fn, error, named, field, at } = value
   // Without a type for the object around it, TypeScript has worked one out for the field.
   const wanted = want ?? (field === undefined ? undefined : p.around.types.at(field))
-  const type = wanted && present(wanted)
+  const says = wanted && present(wanted)
+  const type = says?.is === 'function' && value.rests ? (says.rests ?? says) : says
   if (type?.is !== 'function') {
     if (error) throw error
     return p.refuse(DUORYN.functionType(), at)
@@ -83,7 +84,7 @@ export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
   if (called.halves && (p.done || (called.once && p.around.recurses(to)))) p.around.tooLate()
   p.done ||= called.once === true
   const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
-  const is = { type: gives, made: isMade, own }
+  const is = { type: gives, made: isMade, own, blank: called.blank }
   if (tells) return { ...told(p, code, throws), ...is }
   return { code: throws ? p.risky(code) : code, ...is }
 }

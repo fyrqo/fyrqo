@@ -824,6 +824,7 @@ These can't be changed, and this is why.
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
 | `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
+| `FILES_TOUCHED_EVERY` | `3600000` | far below the days after which a system deletes a file |
 | `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
 | `LISTEN_SOCKETS` | `128` | It costs an idle server nothing in a turn, and more of them make no difference that was measured. |
 | `LISTEN_SOCKETS_NODE` | `"23.1"` | Node's: the version that brought `reusePort`. |
@@ -946,6 +947,9 @@ These can't be changed, and this is why.
 | `DUORYN_BEGUN` | `"begun"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_GIVEN` | `"given"` | a file that the server and its program know, and nobody else sees |
 | `DUORYN_COPIES` | `"copies"` | a folder that the server and its program know, and nobody else sees |
+| `DUORYN_SHELF` | `"shelf"` | As `DUORYN_COPIES`. |
+| `DUORYN_SHELVED` | `"shelved"` | As `DUORYN_COPIES`. |
+| `DUORYN_SHELF_KEY` | `200` | a file system takes no longer names. The JavaScript answers a longer address |
 | `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_FILE_KEPT` | `65536` | Bounds memory only. A longer file is sent from the disk, which is no slower. |
 | `DUORYN_FILES_PART` | `64` | Bounds memory only. The files that do not fit are sent from the disk. |
@@ -972,6 +976,9 @@ These can't be changed, and this is why.
 | `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
 | `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
 | `DUORYN_NOTES` | `6289920` | As `DUORYN_SHARED`: what a process knows of its request. |
+| `DUORYN_LINES` | `6150144` | As `DUORYN_SHARED`: what the code of a request writes to the log. |
+| `DUORYN_LINE_PLACES` | `8192` | 64 KB of lines wait for an answer. Longer ones are written at once. |
+| `DUORYN_ZONE` | `"FYRQO_ZONE"` | As `DUORYN_BEHIND`. The time zone is that of the machine. |
 | `DUORYN_LOG` | `"FYRQO_FRONT_LOG"` | As `DUORYN_BEHIND`. The config has `server.logs`. |
 | `DUORYN_COUNTS` | `6158336` | As `DUORYN_SHARED`: where the counts of answers begin. |
 | `DUORYN_COUNT_PLACES` | `65536` | Far more than an app has routes, methods and statuses together. An answer past that is in the total only. |

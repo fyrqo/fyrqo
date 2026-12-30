@@ -15,7 +15,17 @@ import type { Node } from '../rust/emit.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
+import { respellInput } from './checked-input.ts'
+import { respellClasses } from './classes.ts'
+import { givesAnswers, respellLoader } from './early-answers.ts'
+import { respellEnums } from './enums.ts'
+import { respellNames } from './file-names.ts'
+import { respellGroups } from './found-groups.ts'
+import { respellExports } from './handed-on.ts'
+import { respellObjects } from './objects.ts'
+import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
+import { respellWholeFiles } from './whole-files.ts'
 
 /** A function or a constant at the top of the file. */
 export interface Item {
@@ -50,6 +60,7 @@ export interface Scan {
   /** What `fyrqo/server` gives. */
   readonly answers: Set<string>
   readonly lets: Set<string>
+  readonly classes: Map<string, Item>
   /** Classes and enums, constants made by a pattern, and a default export that is no function. */
   readonly others: Set<string>
   /**
@@ -83,6 +94,7 @@ class Scanner implements Scan {
   readonly answers = new Set<string>()
   readonly lets = new Set<string>()
   readonly others = new Set<string>()
+  readonly classes = new Map<string, Item>()
 
   private statement(node: AnyNode): void {
     switch (node.type) {
@@ -163,6 +175,7 @@ class Scanner implements Scan {
     if (node.type !== 'ClassDeclaration' && node.type !== 'TSEnumDeclaration') return []
     const name = node.id ? nameOf(node.id) : (or ?? '')
     this.others.add(name)
+    if (node.type === 'ClassDeclaration') this.classes.set(name, { name, at: node.start, node })
     return [name]
   }
 
@@ -205,7 +218,22 @@ export function scan(file: string, source: string): Scan {
   const wrong = errors.find(({ severity }) => severity === 'Error')
   if (wrong)
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
-  return new Scanner(program, new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang)))
+  const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
+  if (isNode(program)) {
+    respellEnums(program)
+    respellWholeFiles(program)
+    respellClasses(program)
+    respellObjects(program)
+  }
+  respell(program)
+  if (isNode(program)) {
+    respellExports(file, program)
+    respellLoader(file, program)
+    respellInput(program)
+    respellGroups(program)
+    respellNames(program)
+  }
+  return new Scanner(program, islands)
 }
 
 /** The islands of a file by their names here, where one without a name is `default`. */
@@ -249,18 +277,29 @@ const handedOn = (part: AnyNode): number[] => {
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
   source: string,
-  { functions, constants, imports }: Scan,
+  { functions, constants, classes, imports }: Scan,
   more: readonly number[] = [],
 ): Questions {
   const names = new Set(more)
   const calls: { at: number; name: number }[] = []
   const claims: number[] = []
   const waits: number[] = []
+  const members = [...more]
   for (const { at } of imports.values()) if (at !== undefined) names.add(at)
-  for (const { at, node } of [...functions.values(), ...constants.values()]) {
-    names.add(at)
+  for (const { at, node } of [...functions.values(), ...constants.values(), ...classes.values()]) {
+    if (!classes.has(nameOf(node.id)) || node.type !== 'ClassDeclaration') names.add(at)
     each(node, (part) => {
-      if (part.type === 'Identifier') names.add(part.start)
+      // One that `respell.ts` made is nowhere in the file.
+      if (part.type === 'Identifier' && part.start >= 0) names.add(part.start)
+      const property = part.type === 'MemberExpression' && !part.computed && asNode(part.property)
+      if (property && property.start >= 0) members.push(property.start)
+      // A name in the place of a pattern: TypeScript has a type for the pattern, and none for its key.
+      if (part.type === 'Identifier' && part.ofPattern) waits.push(part.start)
+      // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.
+      if (part.type === 'JSXOpeningElement')
+        each(part.name, (tag) => {
+          if (tag.type === 'JSXIdentifier') names.add(tag.start)
+        })
       // What a call gives that has no name to ask for.
       if (part.type === 'AwaitExpression') waits.push(part.start)
       waits.push(...waitedIn(part), ...handedOn(part))
@@ -282,9 +321,19 @@ export function questionsOf(
     source,
     names: [...names],
     functions: all.filter((item) => !isUnnamed(item)).map(({ at }) => at),
+    answering: all.filter(({ node }) => givesAnswers(node)).map(({ at }) => at),
     unnamed: all.find(isUnnamed)?.at,
     calls,
     claims,
     waits,
+    members,
   }
 }
+
+/** The names at the top of a file that it does not import. */
+export const topNames = ({ functions, constants, lets, others }: Scan): string[] => [
+  ...functions.keys(),
+  ...constants.keys(),
+  ...lets,
+  ...others,
+]

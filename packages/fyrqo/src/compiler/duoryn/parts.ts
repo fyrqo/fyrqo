@@ -1,0 +1,173 @@
+/** What changes inside of an object that nobody else has: `order.address.city = city`, `grid[y][x] += 1`. */
+
+import type { Place, Step, Value } from '../targets/form.ts'
+import { missing, type RecordType, type Type } from '../targets/types.ts'
+import type { Key } from '../targets/view.ts'
+import { addressSet } from './addresses.ts'
+import { carriedAfter } from './carried.ts'
+import type { Code, Level } from './code.ts'
+import { keyText } from './keyed.ts'
+import { text } from './names.ts'
+import { originOf } from './origin.ts'
+import type { Printer } from './print.ts'
+import { fieldName } from './record-types.ts'
+import { DUORYN } from './rules.ts'
+import { nameText } from './tables.ts'
+import { numeric, there } from './values.ts'
+
+/** A part of an object, by its place in Duoryn. */
+interface Reached {
+  /** The lines that work out where it is. */
+  readonly lines: readonly string[]
+  readonly on: Code
+  readonly levels: readonly Level[]
+}
+
+const isValue = (key: Key): key is Value => typeof key !== 'string' && 'op' in key
+
+/** The field `key` of the record `type`, which has to be there. */
+function fieldOf(p: Printer, type: RecordType, key: Key): { name: string; of: Type } {
+  const of = typeof key === 'string' ? type.fields.get(key) : undefined
+  if (typeof key !== 'string' || !of || type.tuple) return p.refuse(DUORYN.computedField())
+  return { name: key, of }
+}
+
+/** The name in a table that `key` says, in a variable. */
+function nameFor(p: Printer, key: Key): { name: string; line: string } {
+  if (key === '__proto__') p.refuse(DUORYN.method(key))
+  if (typeof key !== 'string' && !isValue(key)) return p.refuse(DUORYN.computedField())
+  const name = p.fresh('name')
+  const code =
+    typeof key === 'string' ? text(key) : p.cut(p.js('js_own', nameText(p, p.value(key))))
+  return { name, line: `let ${name} = ${code}` }
+}
+
+/** One step on the way. JavaScript has an error where nothing is there, so it answers then. */
+function into(p: Printer, { lines, on, levels }: Reached, key: Key): Reached {
+  const { code, type } = on
+  const next = (
+    at: string,
+    of: Type,
+    more: readonly string[],
+    level: readonly Level[],
+  ): Reached => {
+    // What may be missing has to be taken out of its place first.
+    if (missing(of)) p.refuse(DUORYN.whichMissing())
+    return {
+      lines: [...lines, ...more],
+      on: { ...on, code: at, type: of },
+      levels: [...levels, ...level],
+    }
+  }
+  if (type.is === 'record') {
+    const { name, of } = fieldOf(p, type, key)
+    return next(`${code}.${fieldName(name)}`, of, [], [{ on: code, type, name }])
+  }
+  if (type.is === 'list' && isValue(key)) {
+    const index = p.fresh('index')
+    const line = `let ${index} = ${p.cut(p.js('js_spot', numeric(p, p.value(key)), `${code}.len`))}`
+    return next(`${code}[${index}]`, type.of, [line], [])
+  }
+  const isThere = (name: string): string => `let _ = ${p.cut(p.js('js_in', code, name))}`
+  if (type.is === 'keyed' && type.map && typeof key !== 'string' && 'get' in key) {
+    const name = p.fresh('name')
+    const line = `let ${name} = ${keyText(p, type, there(p, p.value(key.get, type.key)))}`
+    return next(`${code}[${name}]`, type.of, [line, isThere(name)], [])
+  }
+  if (type.is !== 'table') return p.refuse(DUORYN.computedField())
+  const { name, line } = nameFor(p, key)
+  return next(`${code}[${name}]`, type.of, [line, isThere(name)], [])
+}
+
+/** What `through` leads to from `place`. */
+export function reached(p: Printer, place: Place, through: readonly Key[]): Reached {
+  if (!('name' in place)) return p.refuse(DUORYN.state())
+  const held = p.held(place.name)
+  const { code, type, blank } = held
+  const on = { code, type, blank, ...originOf(held), root: held.root ?? place.name }
+  const start: Reached = { lines: [], on, levels: held.levels ?? [] }
+  const all = through.reduce((from, key) => into(p, from, key), start)
+  return { ...all, on: { ...all.on, levels: all.levels } }
+}
+
+/** `sums[kind] = 1`, and `byKind[kind].push(row)` where the step `adds` something. */
+export function setPart(
+  p: Printer,
+  { place, through = [], operator, value, adds, sure, at }: Extract<Step, { op: 'set' }>,
+  key: Key,
+): string[] {
+  p.here = at
+  if (adds && !sure) {
+    const { lines, on, levels } = reached(p, place, [...through, key])
+    if (on.type.is !== 'list') return p.refuse(DUORYN.method('push'), at)
+    const item = p.fitted(p.value(value, on.type.of), on.type.of)
+    if ('name' in place) p.sets(place.name, item)
+    return [...lines, `${on.code}.push(${item.code})`, ...carriedUp(p, levels)]
+  }
+  const { lines, on: held, levels } = reached(p, place, through)
+  const { code: on, type } = held
+  const outer = carriedUp(p, levels)
+  /** The value for a place of the type `of`. */
+  const given = (of: Type): string => {
+    const code = p.fitted(p.value(value, of), of)
+    if ('name' in place) p.sets(place.name, code)
+    return code.code
+  }
+  const grown = (list: Type): string =>
+    list.is === 'list' ? given(list.of) : p.refuse(DUORYN.method('push'), at)
+  if (type.is === 'record') {
+    const { name, of } = fieldOf(p, type, key)
+    // The type does not say whether it had the name before, and so where among the others it stands.
+    if (missing(of) && missing(of) !== 'null') p.refuse(DUORYN.looseFields(name), at)
+    const field = `${on}.${fieldName(name)}`
+    const carries = [...carriedAfter(p, on, type, name), ...outer]
+    if (adds) return [...lines, `${field}.push(${grown(of)})`, ...carries]
+    const set = [`${field} = ${given(of)}`, ...carries]
+    if (operator !== '??') return [...lines, ...set]
+    return missing(of) ? [...lines, `if ${field}.isNone() { ${set.join('; ')} }`] : lines.slice()
+  }
+  if (type.is === 'list' && isValue(key) && !operator && !adds) {
+    const [index, next] = [p.fresh('index'), p.fresh('next')]
+    return [
+      ...lines,
+      `let ${index} = ${p.cut(p.js('js_next', numeric(p, p.value(key)), `${on}.len`))}`,
+      `let ${next} = ${given(type.of)}`,
+      `if ${index} == ${on}.len { ${on}.push(${next}) } else { ${on}[${index}] = ${next} }`,
+      ...outer,
+    ]
+  }
+  if (type.is === 'address' && !operator && !adds)
+    return [...lines, ...addressSet(p, on, key, p.value(value)), ...outer]
+  if (type.is !== 'table') return p.refuse(DUORYN.computedField(), at)
+  const { name, line } = nameFor(p, key)
+  const before = [...lines, line]
+  if (adds) return [...before, `${on}[${name}].push(${grown(type.of)})`, ...outer]
+  const set = `${on}.put(${name}, ${given(type.of)})`
+  if (operator !== '??') return [...before, set, ...outer]
+  if (missing(type.of)) p.refuse(DUORYN.whichMissing(), at)
+  return [...before, `if !${on}.has(${name}) { ${[set, ...outer].join('; ')} }`]
+}
+
+/** `delete byKind[kind]` */
+export function dropPart(
+  p: Printer,
+  { place, through = [], key, at }: Extract<Step, { op: 'drop' }>,
+): string[] {
+  p.here = at
+  const { lines, on, levels } = reached(p, place, through)
+  const { code, type } = on
+  const outer = carriedUp(p, levels)
+  if (type.is === 'table') {
+    const { name, line } = nameFor(p, key)
+    return [...lines, line, `${code}.remove(${name})`, ...outer]
+  }
+  if (type.is !== 'record') return p.refuse(DUORYN.computedField(), at)
+  const { name, of } = fieldOf(p, type, key)
+  if (missing(of) !== 'undefined') return p.refuse(DUORYN.looseFields(name), at)
+  const none = `${code}.${fieldName(name)} = ${p.none(of)}`
+  return [...lines, none, ...carriedAfter(p, on.code, type, name), ...outer]
+}
+
+/** What the records on the way carry of what they were read from has the new value too, from the inside out. */
+const carriedUp = (p: Printer, levels: readonly Level[]): string[] =>
+  [...levels].reverse().flatMap(({ on, type, name }) => carriedAfter(p, on, type, name))

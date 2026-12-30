@@ -549,6 +549,9 @@ async function stored(store: SessionStore, state: Payload, live: number): Promis
 
 const COOKIE: CookieOptions = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' }
 
+/** What stands in the header of a session's cookie behind its age, for the server in Duoryn that writes it too. */
+export const SESSION_COOKIE_REST = serializeCookie('s', '', COOKIE).slice('s='.length)
+
 /** Keeps `state`, seen now: the `Set-Cookie` value for it. */
 async function setCookie(
   state: Payload,

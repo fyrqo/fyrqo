@@ -93,7 +93,7 @@ export const a = (n: number) => (odd(n) ? 1 : 2)
 export const b = (n: number) => a(n) + 1
 export const c = () => hits
 export const d = () => data.a
-export const e = () => all.rate
+export const e = () => Object.keys(all)
 export const f = () => join('a', 'b')
 export const g = () => plain
 export const h = () => String(Kind.One)
@@ -101,7 +101,7 @@ export const i = () => wrong
 export const ok = () => rate`,
     'src/data.json': '{"a":1}',
     'src/plain.js': 'export const plain = 1',
-    'src/kinds.ts': 'export enum Kind { One }',
+    'src/kinds.ts': "export enum Kind { One = 'one'.length }",
     'src/broken.ts': 'export const wrong = (',
     'src/rates.ts': RATES,
     'tsconfig.json':
@@ -112,7 +112,7 @@ export const ok = () => rate`,
     a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.',
     b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), `Math.cosh()` has no Duoryn form yet.',
     c: '11: A program in Duoryn has no variables outside of its functions.',
-    e: '13: Import the names that you use of `./rates.ts`.',
+    e: '13: This needs all that `./rates.ts` exports at once: import the names that you use of it, or read them as `all.name`.',
     f: '14: This comes from `node:path`, which is no TypeScript file of the app: the compiler has no code of it.',
     g: '15: `./plain.js` is neither TypeScript nor JSON: write what you use of it as a constant.',
   })
@@ -195,6 +195,25 @@ export const f = (r: Runner, by: Record<string, number>, texts: string[][], flag
   expect(await stays('export const f = (row: (string | number)[]) => { row.reverse() }')).toContain(
     'PAIR',
   )
+}, 20_000)
+
+test('what a function changes in an object that it has made reaches no constant', async () => {
+  const code = `import type { Plan } from './app.ts'
+export function f(plans: Plan[]) {
+  const by: Record<string, Plan[]> = {}
+  const texts: Record<string, string[]> = {}
+  const sums = { price: 0, tags: [] as string[] }
+  for (const plan of plans) {
+    ;(by[plan.id] ??= []).push(plan)
+    texts[plan.id] ??= []
+    texts[plan.id]!.push(plan.id)
+    sums.price += plan.price
+    sums.tags.push(plan.id)
+  }
+  return { by, texts, sums }
+}`
+  expect(await reason(code)).toBeUndefined()
+  expect(await reason(code.replace('sums.tags.push', 'plan.tags.push'))).toContain('line 11')
 }, 20_000)
 
 test('changes that cannot reach the constant do not matter', async () => {

@@ -116,7 +116,7 @@ export const BOUNDS: Record<string, Bound> = {
   'server/inventory.ts:reported': limit('SECURITY_REPORT_MAX_ENTRIES'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
   'server/cache.ts:variants': keys("The app's codec types (`codecs` in src/hooks.ts)."),
-  'router/codecs.ts:bodies': emptied(
+  'config/bodies.ts:bodies': emptied(
     'It holds nothing itself: a body is kept on its answer, and goes with it.',
   ),
   'server/outbound.ts:origins': emptied(

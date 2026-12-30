@@ -187,6 +187,15 @@ const getUser = route(
   },
 )
 expectTypeOf(getUser).toExtend<RouteHandler>()
+// Answers of two shapes, with and without `async`.
+const eitherNow = route({}, (ctx) => (ctx.route.id ? json('open') : json({ done: true })))
+const eitherLater = route({}, async (ctx) => (ctx.route.id ? json('open') : json({ done: true })))
+expectTypeOf<NonNullable<(typeof eitherNow)['~types']>['response']>().toEqualTypeOf<
+  string | { done: boolean }
+>()
+expectTypeOf(eitherNow).toEqualTypeOf(eitherLater)
+// @ts-expect-error data itself comes from an async handler
+route({}, () => ({ done: true }))
 // A method's own before hooks get the typed input, and what they return types the handler's ctx.locals.
 route(
   {

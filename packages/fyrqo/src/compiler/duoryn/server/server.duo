@@ -636,22 +636,27 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them. `place`: `ctx.path`, where the route was found. `site`: `ctx.url.origin`, when somebody asks.
-record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
+record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text>, failed: Text }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
+    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>(), failed: "" }
 }
 
-/// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
-record Visit { known: Bool, id: Text, names: List<Text>, values: List<Json>, signedIn: Option<Float> }
+/// What the page of an error is given of it. `failed`: its status and its text, as `404 Not found`.
+fn failedStatus(asked: Asked) -> Int { return parseInt(asked.failed.slice(0, asked.failed.indexOf(" "))).getOr(500) }
+fn failedText(asked: Asked) -> Text { return asked.failed.slice(asked.failed.indexOf(" ") + 1) }
 
-fn newVisit() -> Visit { return Visit { known: false, id: "", names: emptyList<Text>(), values: emptyList<Json>(), signedIn: None } }
+/// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `made`, `signedIn`: when it began, and last got
+/// a new id. `late`: the cookie has to be written again, or the session would end though they are there.
+record Visit { known: Bool, id: Text, names: List<Text>, values: List<Json>, made: Float, signedIn: Option<Float>, late: Bool }
+
+fn newVisit() -> Visit { return Visit { known: false, id: "", names: emptyList<Text>(), values: emptyList<Json>(), made: 0.0, signedIn: None, late: false } }
 
 /// `ctx.session.get(name)`
 fn visitValue(asked: Asked, name: Text) -> Json { return fieldOf(asked.visit.names, asked.visit.values, name) }
 
-/// `ctx.session.id`, of a visitor who has a session.
-fn visitId(asked: Asked) -> Json { return if asked.visit.known { Json.Word(asked.visit.id) } else { Json.Missing } }
+/// `ctx.session.id`, of a session that has one.
+fn visitId(asked: Asked) -> Json { return if asked.visit.id != "" { Json.Word(asked.visit.id) } else { Json.Missing } }
 
 /// `ctx.session.authAge()`
 fn visitAge(asked: Asked) -> Option<Float> uses clock {
@@ -746,6 +751,21 @@ fn askedQueries(name: Text) -> List<Text> uses net {
     return queryPairs(requestQuery()).filter(pair => pair[0] == name).map(pair => pair[1])
 }
 
+/// All names and values of the query.
+fn askedPairs() -> List<List<Text>> uses net { return queryPairs(requestQuery()) }
+
+/// The path as the visitor wrote it, or none for one that `URL` may write in another way.
+fn askedRaw() -> Result<Text> uses net {
+    let target = requestTarget()
+    let path = target.slice(0, target.indexOf("?"))
+    if !path.startsWith("/") || path.contains("//") || path.contains("/.") { return Err("\u0004") }
+    for c in path.asBytes() {
+        let plain = (c >= 97 && c <= 122) || (c >= 64 && c <= 90) || (c >= 38 && c <= 59) || c == 95 || c == 126 || c == 33 || c == 36 || c == 61
+        if !plain { return Err("\u0004") }
+    }
+    return Ok(path)
+}
+
 /// `ctx.url.search`: what a browser leaves as it is stays, and the rest is written as `URL` does it.
 fn askedSearch() -> Text uses net {
     let query = requestQuery()
@@ -795,6 +815,52 @@ fn ownSite() -> Text uses net {
     return if isSite(host) { "http://" + host } else { "" }
 }
 
+/// Whether an answer may be another one for the client router. `other`: the visitor's session ended, or another one began.
+fn mayLead(answer: Answer, other: Bool) -> Bool { return other || (answer.response.status > 299 && answer.response.status < 400) }
+
+/// What the client router has to be told (`navigationRedirect` of `server/responses.ts`), as its `fetch` follows a redirect
+/// without a word: a form that leads to another origin than `site`, and another session. The document goes there then.
+fn ledOn(answer: Answer, method: Text, site: Text, other: Bool) -> Answer uses net {
+    let told = if other { withHeader(answer, "x-fyrqo-nav", "session".asBytes()) } else { answer }
+    let sent = sentHeader(answer, "location").getOr("")
+    let changes = ["POST", "PUT", "PATCH", "DELETE"].contains(method)
+    let leads = [301, 302, 303].contains(answer.response.status) || (!changes && [307, 308].contains(answer.response.status))
+    if requestHeader("x-fyrqo-nav") != "1" || !leads || sent == "" { return told }
+    let from = if site.startsWith("https:") { "https:" } else { "http:" }
+    let to = if sent.startsWith("//") { from + sent } else { sent }
+    let scheme = to.slice(0, min(to.len, to.indexOf(":"))).asciiLower()
+    let isWhole = scheme.len < to.len && !scheme.contains("/") && !scheme.contains("?") && !scheme.contains("#")
+    // The router asks for no address of another kind, such as `mailto:`.
+    if isWhole && scheme != "http" && scheme != "https" { return told }
+    let away = isWhole && originOf(to) != originOf(site)
+    if !other && !(away && (method == "POST" || requestHeader("idempotency-key") != "")) { return told }
+    let named = if away { withHeader(told, "location", withPath(to).asBytes()) } else { told }
+    let kind = if other { "session" } else { "redirect" }
+    var out = withHeader(withHeader(named, "x-fyrqo-nav", kind.asBytes()), "cache-control", "private, no-store".asBytes())
+    out.response = Response { status: 204, contentType: "", body: "" }
+    out.alone = true
+    return out
+}
+
+/// Where the host of a whole address ends.
+private fn hostEnd(address: Text) -> Int {
+    let from = min(address.len, address.indexOf("//") + 2)
+    var end = address.len
+    for mark in ["/", "?", "#"] { end = min(end, address.indexOf(mark, from)) }
+    return end
+}
+
+private fn originOf(address: Text) -> Text {
+    let origin = address.slice(0, hostEnd(address)).asciiLower()
+    let port = if origin.startsWith("https:") { ":443" } else { ":80" }
+    return if origin.endsWith(port) { origin.slice(0, origin.len - port.len) } else { origin }
+}
+
+private fn withPath(address: Text) -> Text {
+    let end = hostEnd(address)
+    return if address.slice(end).startsWith("/") { address } else { address.slice(0, end) + "/" + address.slice(end) }
+}
+
 /// `host` of an origin.
 fn hostIn(site: Text) -> Text { return site.slice(min(site.len, site.indexOf("//") + 2)) }
 
@@ -830,6 +896,29 @@ fn askedHeader(name: Text) -> Option<Text> uses net {
     let all = requestHeaders(name)
     if all.len == 0 { return None }
     return Some(all.map(value => latin(value)).join(", "))
+}
+
+/// Headers that only this server says to the JavaScript beside it. A visitor who sends one says nothing with it.
+private const HIDDEN: List<Text> = ["x-fyrqo-acted", "x-fyrqo-counted", "x-fyrqo-peer"]
+
+/// All headers, those with one name as one. Each line is `name: value`.
+fn askedHeaders() -> List<List<Text>> uses net {
+    var all = emptyList<List<Text>>()
+    var places = emptyMap<Text, Int>()
+    for line in requestHeaderLines() {
+        let end = line.indexOf(58)
+        let name = lossyText(line.slice(0, end))
+        if HIDDEN.contains(name) { continue }
+        let value = latin(line.slice(end + 2, line.len))
+        match places.get(name) {
+            Some(at) { all[at][1] += (if name == "cookie" { "; " } else { ", " }) + value }
+            None {
+                places[name] = all.len
+                all.push([name, value])
+            }
+        }
+    }
+    return all
 }
 
 /// The bytes of a header as JavaScript reads them, each as one character.
@@ -950,8 +1039,9 @@ private fn percent(value: Text) -> Text {
     return lossyText(out.take(size))
 }
 
-/// What an endpoint answers, with the headers that its code names, in small letters.
-record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool }
+/// What an endpoint answers, with the headers that its code names, in small letters. `alone`: it has the cookie of a session,
+/// or is for the client router, so that no rule lets a cache keep it.
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool, alone: Bool = false }
 
 /// What the code of an endpoint has said so far of any answer: the headers of `ctx.setHeader`, and whether the answer is
 /// the visitor's own, as a cookie was read or set.
@@ -1154,7 +1244,9 @@ fn thrownWith(text: Text) -> Thrown {
         let end = rest.indexOf("\n")
         let colon = rest.indexOf(":")
         given.names.push(rest.slice(0, colon))
-        given.values.push(headerBytes(rest.slice(colon + 1, end)).getOr(bytes(0)))
+        let value = rest.slice(colon + 1, end)
+        // A change of the session is no header yet (`sessionChanged`).
+        given.values.push(if value.startsWith("\u0004") { value.asBytes() } else { headerBytes(value).getOr(bytes(0)) })
         rest = rest.slice(end + 1)
     }
     return Thrown { reason: rest.slice(1), given: given }
@@ -1182,9 +1274,12 @@ fn outcomeOf(text: Text) -> Text {
         let end = rest.indexOf(" ")
         return head + ",\"status\":" + rest.slice(0, end) + ",\"error\":" + toJson(rest.slice(end + 1)) + "}"
     }
-    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else { error.reason }
+    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else if error.reason.startsWith("\u0007") { ownMessage(rest) } else { error.reason }
     return head + ",\"error\":" + toJson(why) + "}"
 }
+
+/// The message of an error with a name or fields of its own (`OWN_ERROR` in `errors.ts`), which two lines stand before.
+private fn ownMessage(text: Text) -> Text { return text.slice(text.indexOf("\n", text.indexOf("\n") + 1) + 1, text.len) }
 
 private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
 

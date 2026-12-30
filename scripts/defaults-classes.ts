@@ -337,6 +337,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   BUN_FETCHES_ENV: fixed(
     "Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`.",
   ),
+  FILES_TOUCHED_EVERY: fixed('far below the days after which a system deletes a file'),
   BUN_FETCHES: option('the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS`'),
   LISTEN_BACKLOG: fixed(
     "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",
@@ -615,6 +616,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_BEGUN: fixed('a file that the server and its program know, and nobody else sees'),
   DUORYN_GIVEN: fixed('a file that the server and its program know, and nobody else sees'),
   DUORYN_COPIES: fixed('a folder that the server and its program know, and nobody else sees'),
+  DUORYN_SHELF: fixed('As `DUORYN_COPIES`.'),
+  DUORYN_SHELVED: fixed('As `DUORYN_COPIES`.'),
+  DUORYN_SHELF_KEY: fixed(
+    'a file system takes no longer names. The JavaScript answers a longer address',
+  ),
   DUORYN_FILE_TABLE: fixed(
     'Names a file in the private folder that the server and its Duoryn program share.',
   ),
@@ -669,6 +675,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A place in the memory of the program, away from those that a `.duo` file uses first.',
   ),
   DUORYN_NOTES: fixed('As `DUORYN_SHARED`: what a process knows of its request.'),
+  DUORYN_LINES: fixed('As `DUORYN_SHARED`: what the code of a request writes to the log.'),
+  DUORYN_LINE_PLACES: fixed('64 KB of lines wait for an answer. Longer ones are written at once.'),
+  DUORYN_ZONE: fixed('As `DUORYN_BEHIND`. The time zone is that of the machine.'),
   DUORYN_LOG: fixed('As `DUORYN_BEHIND`. The config has `server.logs`.'),
   DUORYN_COUNTS: fixed('As `DUORYN_SHARED`: where the counts of answers begin.'),
   DUORYN_COUNT_PLACES: fixed(

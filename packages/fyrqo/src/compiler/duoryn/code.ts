@@ -4,10 +4,18 @@ import type { PortableError } from '../targets/errors.ts'
 import type { Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { RecordType, Type } from '../targets/types.ts'
+import type { Blank, Blanks } from './blank.ts'
 import type { Said } from './contexts.ts'
 import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
 import type { Speech } from './speech.ts'
+
+/** A field that is on the way to a part of an object, and the record that has it. */
+export interface Level {
+  readonly on: string
+  readonly type: RecordType
+  readonly name: string
+}
 
 /** An expression in Duoryn and what it always is. */
 export interface Code {
@@ -24,8 +32,15 @@ export interface Code {
   readonly own?: boolean
   /** The items of a list that is taken apart at once, each with a name of its own. */
   readonly each?: readonly Code[]
-  /** What `catch` gave: the text of the error. */
-  readonly error?: true
+  /** Of an element, or those in a list or a table: what an empty text says. `undefined`: nothing (`blank.ts`). */
+  readonly blank?: Blank | undefined
+  /** The address or the query of the request itself, which is read there. */
+  readonly live?: true
+  /** The same as the visitor wrote it: `new URL(request.url)`. */
+  readonly raw?: true
+  /** Of another name for a part of an object: the variable with the object, and the records on the way (`parts.ts`). */
+  readonly root?: string | undefined
+  readonly levels?: readonly Level[] | undefined
   /** A text that has only ASCII. */
   readonly plain?: boolean
   /** What TypeScript knows of an object here: that it is one of several, and so has fields that others are without. */
@@ -59,6 +74,8 @@ export interface Called {
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
   readonly speaks?: boolean
+  /** Of an element that it gives: what it says when it is an empty text. */
+  readonly blank?: Blank | undefined
   /** It gets the request, and what the hooks have added. */
   readonly context?: boolean | undefined
   /** The record of what it gives and of what it says of the answer, for one that says something. */
@@ -102,6 +119,10 @@ export interface Around {
   exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
+  /** What the elements in fields say that are empty texts, and those that functions give. */
+  readonly blanks: Blanks
+  /** Notes that the function gives an element that says `blank`. */
+  blank(blank: Blank | undefined): void
   /** Whether records of this type carry the JSON that they were made of (`carried.ts`). */
   carried(type: RecordType): boolean
   /** Notes that they have to. False where nothing in Duoryn makes them. */
@@ -118,6 +139,8 @@ export interface Around {
   readonly page: boolean
   /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */
   readonly compared: ReadonlySet<string> | undefined
+  /** An event of `ctx.audit()` is a line in the log. */
+  readonly audits: boolean
   /** Where the browser finds the code of the islands of a file. */
   urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */

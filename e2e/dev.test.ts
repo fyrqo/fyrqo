@@ -30,11 +30,17 @@ symlinkSync(
   join(app, 'node_modules', 'typescript'),
   'dir',
 )
-// The browser draws it, so no server in Duoryn does.
+// No compiled target has a form for this one.
 mkdirSync(join(app, 'src', 'routes', 'plain'))
 writeFileSync(
-  join(app, 'src', 'routes', 'plain', '+page.tsx'),
-  'export const ssr = false\nexport default function Plain() {\n  return <p>plain</p>\n}\n',
+  join(app, 'src', 'routes', 'plain', '+server.ts'),
+  "export const GET = () => new Response(eval('1'))\n",
+)
+// The program of a built server gives out the copies of it, so this one is not said to stay JavaScript.
+mkdirSync(join(app, 'src', 'routes', 'kept'))
+writeFileSync(
+  join(app, 'src', 'routes', 'kept', '+page.tsx'),
+  'export const revalidate = 60\nexport default () => <p>kept</p>\n',
 )
 const port = 4996
 const origin = `http://localhost:${port}`
@@ -103,7 +109,8 @@ test('what a compiled target has no form for is said once', async () => {
   const late = join(app, 'src', 'routes', 'late')
   try {
     // `/plain` is what the first check has to say.
-    await until(async () => said.includes('stays JavaScript: 1 on Duoryn (`fyrqo check --targets`'))
+    const first = 'stays JavaScript: 1 on Duoryn, 1 on Rust (`fyrqo check --targets`'
+    await until(async () => said.includes(first))
     expect(said).not.toContain(note)
     writeFileSync(file, good + loader)
     await until(async () => said.includes(note) && said.includes('stays JavaScript on Duoryn: /: '))

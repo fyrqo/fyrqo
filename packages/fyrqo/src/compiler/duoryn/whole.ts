@@ -4,7 +4,8 @@
  * `Int`. It is never `-0`, and always far below 2 ** 53, from where on the two kinds differ.
  */
 
-import type { Comparison, MathOperator, Step, Value } from '../targets/form.ts'
+import type { Step, Value } from '../targets/form.ts'
+import type { Comparison, MathOperator } from '../targets/operators.ts'
 import { NUMBER } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import { number } from './names.ts'
@@ -87,5 +88,22 @@ export function notCounting(form: unknown, out = new Set<string>()): Set<string>
       out.add(place.name)
   }
   for (const part of Object.values(form)) notCounting(part, out)
+  return out
+}
+
+/** Whether a loop counts its items: `forEach` does, whose callback is its body. */
+const hasIndex = (helpers: unknown): boolean =>
+  typeof helpers === 'object' && helpers !== null && Reflect.get(helpers, 'index') !== undefined
+
+/** The variables that the form gives another value inside of a callback. */
+export function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
+  if (typeof form !== 'object' || form === null) return out
+  const op: unknown = Reflect.get(form, 'op')
+  // `op` of a view is that of the step around it.
+  const isChange = op === 'set' || (op === undefined && Reflect.has(form, 'through'))
+  const place: unknown = isChange && inside ? Reflect.get(form, 'place') : undefined
+  if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
+  const calls = op === 'each' || (op === 'loop' && hasIndex(Reflect.get(form, 'helpers')))
+  for (const part of Object.values(form)) changedInside(part, inside || calls, out)
   return out
 }

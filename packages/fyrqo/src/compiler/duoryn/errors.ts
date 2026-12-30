@@ -19,6 +19,12 @@ export const AWAY = '\u0005'
 /** Before the JSON of what the action of a page gives its page, which goes to who draws it. Nothing follows for `undefined`. */
 export const SHOWN = '\u0006'
 
+/**
+ * Before an error of a class of the app (`own-errors.ts`): its `name`, the marks of its class and of those above it, a
+ * line break, its fields as JSON, a line break, and then the message.
+ */
+export const OWN_ERROR = '\u0007'
+
 export type Thrown =
   /** `new Error(message)` */
   | { readonly is: 'error'; readonly message: string }

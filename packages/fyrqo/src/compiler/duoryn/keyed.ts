@@ -9,25 +9,34 @@ import {
   type KeyedType,
   keyedOf,
   listOf,
+  maybe,
   NEVER,
   present,
+  TEXT,
   type Type,
+  tableOf,
   tupleOf,
   typeText,
 } from '../targets/types.ts'
+import { addressChange } from './addresses.ts'
+import { answerChange } from './after.ts'
 import type { Code } from './code.ts'
+import { headerChange, headerRead } from './headers.ts'
 import { iterated } from './items.ts'
+import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
+import { queryChange, searched } from './queries.ts'
 import { fieldName } from './record-types.ts'
-import { posted, searched } from './request.ts'
+import { posted } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { pair, pairType } from './tuples.ts'
+import { nameText } from './tables.ts'
+import { pair, pairType, placeOf } from './tuples.ts'
 import { type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 /** A key as the text that stands for it. */
-function keyText(p: Printer, type: KeyedType, key: Code): string {
+export function keyText(p: Printer, type: KeyedType, key: Code): string {
   const code = p.fit(key, type.key)
   if (type.key.is === 'text') return code
   return p.js(type.key.is === 'number' ? 'js_number' : 'js_flag', code)
@@ -95,17 +104,18 @@ export function keyed(p: Printer, { map, from, at }: Of<'keyed'>, want?: Type): 
     return p.refuse(DUORYN.keyedBy('Map'))
   }
   const key = map ? part(0) : { ...list, code: one, type: item }
-  const value = map ? p.fit(part(1), is.of) : 'true'
+  const value = map ? p.fitted(part(1), is.of) : { code: 'true', type: is.of }
   return {
     code: p.block(
       [
         `var ${made} = ${emptyKeyed(p, is)}`,
-        `for ${one} in ${list.code} { ${made}.put(${keyText(p, is, key)}, ${value}) }`,
+        `for ${one} in ${list.code} { ${made}.put(${keyText(p, is, key)}, ${value.code}) }`,
       ],
       made,
     ),
     type: is,
     ...originOf(list),
+    blank: value.blank,
   }
 }
 
@@ -115,6 +125,7 @@ export function entry(p: Printer, value: Of<'entry'>): Code {
   p.here = at
   const on = there(p, p.value(of))
   if (on.type.is === 'search') return searched(p, on, value)
+  if (on.type.is === 'headers') return headerRead(p, on, value)
   if (on.type.is === 'form') return posted(p, on, value)
   if (on.type.is !== 'keyed' || way === 'getAll') return p.refuse(DUORYN.method(way))
   const type = on.type
@@ -122,11 +133,68 @@ export function entry(p: Printer, value: Of<'entry'>): Code {
   const name = keyText(p, type, there(p, p.value(key, type.key)))
   if (way === 'has') return { code: `${on.code}.has(${name})`, type: FLAG }
   if (!type.map) return p.refuse(DUORYN.method(way))
-  return { ...p.found(`${on.code}.get(${name})`, type.of), ...originOf(on) }
+  return { ...p.found(`${on.code}.get(${name})`, type.of), ...originOf(on), blank: on.blank }
 }
 
 /** `size` */
 export const sizeOf = (on: Code): Code => wholeNumber(`${on.code}.len`)
+
+/** What `map.forEach((value, key) => …)` goes through, and what each turn has. */
+export function keyValues(
+  p: Printer,
+  on: Code,
+): { list: Code; value: (one: Code) => Code; key: (one: Code) => Code } {
+  if (on.type.is === 'search' || on.type.is === 'headers') {
+    const at =
+      (i: number) =>
+      (one: Code): Code => ({ code: `${one.code}[${i}]`, type: TEXT })
+    return { list: iterated(p, on), value: at(1), key: at(0) }
+  }
+  const list = listed(p, on, 'entries')
+  const at =
+    (i: number) =>
+    (one: Code): Code => {
+      if (one.type.is === 'record') return placeOf(p, one, one.type, i)
+      const type = one.type.is === 'list' ? one.type.of : NEVER
+      return { code: `${one.code}[${i}]`, type, ...originOf(one) }
+    }
+  return { list, value: at(1), key: at(0) }
+}
+
+/** `Object.groupBy(list, by)`, a table, and `Map.groupBy(list, by)` */
+export function grouped(
+  p: Printer,
+  { map, of, list, names, at }: Of<'grouped'>,
+  want?: Type,
+): Code {
+  p.here = at
+  const from = iterated(p, p.value(of))
+  if (from.type.is !== 'list') return p.refuse(DUORYN.unfinished())
+  const [all, one] = [p.fresh('all'), p.fresh('name')]
+  p.hold(list, { ...from, code: all })
+  const groups = p.value(names)
+  if (groups.type.is !== 'list') return p.refuse(DUORYN.unfinished())
+  const groupsOf = listOf(from.type.of)
+  p.typed(groupsOf)
+  const key = groups.type.of
+  const type = map ? keyedOf(true, key, groupsOf) : tableOf(groupsOf)
+  const name = { code: one, type: key }
+  const said = type.is === 'keyed' ? keyText(p, type, there(p, name)) : nameText(p, name)
+  const names_ = said === one ? groups.code : `${groups.code}.map(${one} => ${said})`
+  const code = p.block([`let ${all} = ${from.code}`], p.js('js_grouped', names_, all))
+  const fields = !map && want?.is === 'record' && !want.tuple ? [...want.fields] : []
+  if (fields.length === 0 || want?.is !== 'record')
+    return { code, type, ...originOf(from), blank: from.blank }
+  // TypeScript knows the names of all groups. In which order they came, a record does not say.
+  const by = p.fresh('by')
+  const groupOf = maybe(groupsOf, 'undefined')
+  const parts = fields.map(([field, of]) => {
+    const group = { ...from, code: `${by}.get(${text(field)})`, type: groupOf }
+    return `${fieldName(field)}: ${p.fit(group, of)}`
+  })
+  const whole = p.block([`let ${by} = ${code}`], `${p.typed(want)} { ${parts.join(', ')} }`)
+  return { code: whole, type: want, blank: from.blank }
+}
 
 /** What is in it as a list. `way`: what a loop over it reads when nothing else is asked for. */
 export function listed(p: Printer, on: Code, way?: 'keys' | 'values' | 'entries'): Code {
@@ -160,7 +228,13 @@ export function change(
   if (!('name' in place)) return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   const { code: on, type } = held
-  if (type.is !== 'keyed' || (way === 'set') !== (type.map && way !== 'delete' && way !== 'clear'))
+  if (type.is === 'address')
+    return addressChange(p, on, { op: 'enter', place, way, key, value, at })
+  if (type.is === 'answer') return answerChange(p, on, { op: 'enter', place, way, key, value, at })
+  if (type.is === 'headers') return headerChange(p, on, { op: 'enter', place, way, key, value, at })
+  if (type.is === 'search') return queryChange(p, on, { op: 'enter', place, way, key, value, at })
+  const isOfMap = way === 'set' || way === 'grow' || way === 'grow?'
+  if (type.is !== 'keyed' || isOfMap !== (type.map && way !== 'delete' && way !== 'clear'))
     return p.refuse(DUORYN.method(way), at)
   if (way === 'clear') return [`${on} = ${emptyKeyed(p, type)}`]
   if (!key) return p.refuse(DUORYN.method(way), at)
@@ -169,6 +243,15 @@ export function change(
   if (way === 'delete') return [before, `${on}.remove(${name})`]
   if (!type.map) return [`${before}`, `${on}.put(${name}, true)`]
   if (!value) return p.refuse(DUORYN.method(way), at)
+  if (way !== 'set') {
+    if (type.of.is !== 'list') return p.refuse(DUORYN.method('push'), at)
+    const item = p.fitted(p.value(value, type.of.of), type.of.of)
+    p.sets(place.name, item)
+    const grows = `${on}[${name}].push(${item.code})`
+    if (way === 'grow?') return [before, `if ${on}.has(${name}) { ${grows} }`]
+    // JavaScript has an error for a group that is not there.
+    return [before, `let _ = ${p.cut(p.js('js_in', on, name))}`, grows]
+  }
   const code = p.fitted(p.value(value, type.of), type.of)
   p.sets(place.name, code)
   return [before, `${on}.put(${name}, ${code.code})`]

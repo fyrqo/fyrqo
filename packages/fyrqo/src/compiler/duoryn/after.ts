@@ -1,6 +1,7 @@
 /** The `after` hooks of `src/hooks.ts` on their way to Duoryn: each gets the answer and gives the one that goes out. */
 
-import type { Value } from '../targets/form.ts'
+import { ANSWER_INIT, NOT_HERE } from '../rust/request.ts'
+import type { Step, Value } from '../targets/form.ts'
 import { FLAG, maybe, TEXT } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import { text } from './names.ts'
@@ -14,6 +15,13 @@ import { wholeNumber } from './whole.ts'
 /** The variable of a compiled hook with the answer. */
 export const LEAVES = '_answer'
 
+/** `answer.status` and `answer.ok` of the answer in the variable `on`. */
+export function answerPart(on: string, part: 'status' | 'ok'): Code {
+  const status = `${on}.response.status`
+  if (part === 'status') return wholeNumber(status)
+  return { code: `(${status} >= 200 && ${status} < 300)`, type: FLAG }
+}
+
 /** `response`, `response.status`, `response.ok` and `response.headers.get(name)` */
 export function sentPart(
   p: Printer,
@@ -22,12 +30,8 @@ export function sentPart(
 ): Code {
   switch (part) {
     case 'status':
-      return wholeNumber(`${LEAVES}.response.status`)
     case 'ok':
-      return {
-        code: `(${LEAVES}.response.status >= 200 && ${LEAVES}.response.status < 300)`,
-        type: FLAG,
-      }
+      return answerPart(LEAVES, part)
     case 'sent':
       return { code: `sentHeader(${LEAVES}, ${text(name)})`, type: maybe(TEXT, 'null') }
     case 'response':
@@ -41,6 +45,7 @@ export const looksAt = (form: unknown): boolean => {
   const [op, part] = [Reflect.get(form, 'op'), Reflect.get(form, 'part')]
   return (
     op === 'answer' ||
+    op === 'paged' ||
     (op === 'request' && (part === 'sent' || part === 'cookie')) ||
     (op === 'sentHeader' && Reflect.get(form, 'value') === undefined) ||
     Object.values(form).some(looksAt)
@@ -54,19 +59,40 @@ export const isWritten = (value: object | null | undefined): boolean =>
     /^[\x20-\x7e]*$/.test(String(Reflect.get(value, 'value'))))
 
 /** `response.headers.set(name, value)`, `.append(name, value)` and `.delete(name)` */
-export function sentHeaderSet(p: Printer, { how, name, value, at }: Of<'sentHeader'>): string[] {
+export const sentHeaderSet = (p: Printer, value: Of<'sentHeader'>): string[] =>
+  headerChanged(p, LEAVES, value)
+
+/** `answer.headers.set(name, value)` of an answer that the code has made, and `append()` and `delete()` */
+export function answerChange(
+  p: Printer,
+  on: string,
+  { way, key, value, at }: Extract<Step, { op: 'enter' }>,
+): string[] {
+  const how = way === 'set' || way === 'append' || way === 'delete' ? way : undefined
+  const name = key?.op === 'text' ? key.value.toLowerCase() : ''
+  if (!how || (how !== 'delete' && !value)) return p.refuse(DUORYN.method(way), at)
+  if (NOT_HERE.has(name) || !/^[\w-]+$/.test(name)) return p.refuse(ANSWER_INIT(), at)
+  return headerChanged(p, on, { how, name, value: how === 'delete' ? undefined : value, at })
+}
+
+/** Sets, extends or takes away a header of the answer in the variable `on`. */
+function headerChanged(
+  p: Printer,
+  on: string,
+  { how, name, value, at }: Pick<Of<'sentHeader'>, 'how' | 'name' | 'value' | 'at'>,
+): string[] {
   p.here = at
-  if (!value) return [`${LEAVES} = withoutHeader(${LEAVES}, ${text(name)})`]
+  if (!value) return [`${on} = withoutHeader(${on}, ${text(name)})`]
   compared(p, name, value)
   const to = textOf(p, value, 'response.headers.set() of no text')
   const put = how === 'set' ? 'withHeader' : 'withMore'
   if (value.op === 'text' && isWritten(value))
-    return [`${LEAVES} = ${put}(${LEAVES}, ${text(name)}, ${text(value.value.trim())}.asBytes())`]
+    return [`${on} = ${put}(${on}, ${text(name)}, ${text(value.value.trim())}.asBytes())`]
   // A function behind `=>` can't set a variable around it.
-  p.leaves++
+  if (on === LEAVES) p.leaves++
   const kept = p.fresh('header')
   const bytes = p.risky(`headerBytes(${kept})`)
-  return [`let ${kept} = ${to}`, `${LEAVES} = ${put}(${LEAVES}, ${text(name)}, ${bytes})`]
+  return [`let ${kept} = ${to}`, `${on} = ${put}(${on}, ${text(name)}, ${bytes})`]
 }
 
 /** The hook ends with `value`: another answer, the one that it got, or nothing. */

@@ -49,6 +49,7 @@ import {
   DUORYN_WAITING_PROCESSES,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
+  DUORYN_ZONE,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
@@ -63,7 +64,9 @@ import { serveBun, serveOn } from './bun.ts'
 import { type InFront, plan, supervise } from './cluster.ts'
 import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
+import { clearShelf, duorynShelf } from './duoryn-shelf.ts'
 import { frontTelemetry } from './duoryn-traces.ts'
+import { keepFiles } from './kept-files.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
 function publicAddress(opts: Deployed): Address {
@@ -128,6 +131,10 @@ export function frontMetrics(opts: ServeOptions): string {
   return ['1', sent || (on && !path) ? '1' : '', path ?? '', ...bounds].join('\n')
 }
 
+/** The time zone of the machine for the local dates of the program. A name of UTC is `UTC`, for which it needs no file. */
+export const zoneOf = (name: string): string =>
+  /^(Etc\/)?(UTC|UCT|GMT|Universal|Zulu|Greenwich)$/.test(name) ? 'UTC' : name
+
 /** `profile.slow` in nanoseconds, 0 where this stage has none. */
 export const frontSlow = (opts: ServeOptions): number =>
   Math.round((profileOf(opts.profile, stageOf(), undefined)?.slow ?? 0) * 1e6)
@@ -171,6 +178,7 @@ class Program implements InFront {
   private later: ReturnType<typeof setTimeout> | undefined
   /** The folder of the sockets: `mkdtemp` makes it for this user alone. */
   private readonly folder = mkdtempSync(join(tmpdir(), 'fyrqo-'))
+  private readonly cleaned = keepFiles(this.folder)
 
   private readonly telemetry: ReturnType<typeof frontTelemetry>
   private address: Address
@@ -196,6 +204,11 @@ class Program implements InFront {
   /** Where it answers, when that is a socket. */
   get socket(): string {
     return this.address.kind === 'unix' ? this.address.path : ''
+  }
+
+  /** What the worker let the program give out goes with it: nobody else would take it back. */
+  lost(): void {
+    clearShelf(this.folder)
   }
 
   /** Says that `init` of the app has run. */
@@ -234,6 +247,7 @@ class Program implements InFront {
         ...frontGate(this.opts),
         [DUORYN_LOG]: frontLog(this.opts),
         [DUORYN_METRICS]: frontMetrics(this.opts),
+        [DUORYN_ZONE]: zoneOf(new Intl.DateTimeFormat().resolvedOptions().timeZone),
         [DUORYN_SLOW]: String(frontSlow(this.opts)),
         [DUORYN_TRACES]: this.telemetry?.told ?? '',
       },
@@ -305,7 +319,10 @@ class Program implements InFront {
     this.child?.kill('SIGKILL')
   }
 
-  done = (): void => rmSync(this.folder, { recursive: true, force: true })
+  done = (): void => {
+    this.cleaned()
+    rmSync(this.folder, { recursive: true, force: true })
+  }
 }
 
 /** Once `init` of the app has run, the program may answer too: `mark` is there then. */
@@ -325,13 +342,18 @@ export async function serveDuoryn(
   argv: readonly string[],
   file: string,
   languages: readonly string[] = [],
+  /** The program answers every route, so one process has room for what is left: the pages of errors. */
+  whole = false,
 ): Promise<Running> {
-  const opts = withDeployArgs(options, argv)
+  const deployed = withDeployArgs(options, argv)
+  const isSpare = whole && deployed.workers === 'auto' && !listed(deployed)
+  const opts = isSpare ? { ...deployed, workers: 1 } : deployed
   const path = process.env[DUORYN_SOCKET_ENV]
   if (cluster.isWorker && path) {
     const folder = dirname(path)
     tellBegun(app, join(folder, DUORYN_BEGUN))
     tellGiven(folder)
+    app.shelf?.(duorynShelf(folder))
     const { compress } = opts
     const copies = join(folder, DUORYN_COPIES)
     const packs = compress && {

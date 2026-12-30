@@ -15,6 +15,13 @@ export const LOOPS: ReadonlySet<string> = new Set([...COUNTING_LOOPS, 'ForOfStat
 export const isFn = (n: Node): boolean =>
   n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
 
+/** `structuredClone(value)`: nobody else has it, nor anything in it. */
+export function isClone(node: Node): boolean {
+  const e = unwrapTs(node)
+  const callee = e.type === 'CallExpression' ? unwrapTs(e.callee) : undefined
+  return callee?.type === 'Identifier' && callee.name === 'structuredClone'
+}
+
 export function literal(node: Node): { value: string | number | boolean | null } | undefined {
   const e = unwrapTs(node)
   if (e.type === 'Literal' && (typeof e.value !== 'object' || e.value === null) && !e.regex)

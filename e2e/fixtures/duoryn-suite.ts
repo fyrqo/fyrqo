@@ -197,7 +197,7 @@ export const GET: EndpointHandler = async ({ url, setHeader }) => {
 export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) =>
   json(body.name.padEnd(4, '\u{1f389}')),
 )\n`,
-  // More exact than `[id]`, and not compiled: it reads a header list.
+  // More exact than `[id]`.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
   'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }: { request: Request }) => request.headers.get('x-key') === 'open'
@@ -425,6 +425,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           'GET /api/new',
           'GET /api/text',
           'GET /api/users/[id]',
+          'GET /api/users/me',
           'POST /api/cut',
           'POST /api/forever',
           'POST /api/goods',
@@ -439,7 +440,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       )
       for (const [page, why] of Object.entries(server.stays))
         expect(built.split('\n').find((line) => line.startsWith(`  ${page}: `))).toMatch(why)
-      expect(built).toMatch(/\/api\/users\/me: line \d+: /)
+      expect(built).toMatch(/\/api\/who: line \d+: /)
     })
 
     /** What a visitor sees of an answer. */
@@ -651,7 +652,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       try {
         // As a browser asks: `accept` says which answers of an endpoint the JavaScript has to make.
         const headers = { accept: 'text/html,*/*;q=0.8' }
-        for (const page of behind.pages)
+        // `/pages/both (the endpoint)` is how the build calls the other one at an address.
+        for (const page of behind.pages.filter((name) => !name.includes(' ')))
           expect(
             (await fetch(server.url + page.replace('[name]', 'a'), { headers })).status,
             page,
@@ -701,6 +703,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const first = 1_600_000_000
       /** How many files later the bytes are than the date that they came with. */
       const later = new Map<number, number>()
+      let answers = 0
+      let replaced = 0
       let ends = false
       const asks = Array.from({ length: 8 }, async () => {
         while (!ends) {
@@ -708,12 +712,15 @@ export const duorynSuite = (server: Behind, name: string): void =>
           const date = Date.parse(answer.headers.get('last-modified') ?? '') / 1000 - first
           const { length } = await answer.text()
           // The first ones are of the file that was there before.
-          if (!answer.ok || date < 0 || date >= 400) continue
-          const by = (length - 1 - date + 400) % 50
+          if (!answer.ok || date < 0 || date > replaced) continue
+          const by = (((length - 1 - date) % 50) + 50) % 50
           later.set(by, (later.get(by) ?? 0) + 1)
+          answers++
         }
       })
-      for (let i = 0; i < 400; i++) {
+      // A busy machine takes longer to have seen enough.
+      for (let i = 0; i < 400 || answers < 200; i++) {
+        replaced = i
         writeFileSync(`${file}.next`, 'x'.repeat(1 + (i % 50)))
         utimesSync(`${file}.next`, first + i, first + i)
         renameSync(`${file}.next`, file)
@@ -722,7 +729,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ends = true
       await Promise.all(asks)
       writeFileSync(file, before)
-      expect(later.get(0)).toBeGreaterThan(200)
       expect([...later.keys()]).toEqual([0])
     }, 20_000)
 

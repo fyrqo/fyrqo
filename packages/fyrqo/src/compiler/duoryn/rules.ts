@@ -4,7 +4,14 @@
  */
 
 import { GROWING } from '../rust/lists-alone.ts'
-import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
+import {
+  ANSWER_INIT,
+  CONTEXT_PART,
+  CONTEXT_STORE,
+  SET_COOKIE,
+  SET_HEADER,
+  SET_SESSION,
+} from '../rust/request.ts'
 import { OPEN_FORMAT } from '../rust/rules/formats.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import { BODY_READ, FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
@@ -209,7 +216,7 @@ export const DUORYN = {
       "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const first = await ctx.request.text()\n  return json([first, await ctx.request.text()])\n}",
     ),
     () =>
-      'The body can be read once, by the endpoint itself. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
+      'The body can be read once, by the endpoint or a function that gets its `ctx`. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
   ),
   fetchForm: FETCH_FORM,
   fetchAnswer: FETCH_ANSWER,
@@ -242,6 +249,7 @@ export const DUORYN = {
   growing: GROWING,
   storeScope: STORE_SCOPE,
   contextPart: CONTEXT_PART,
+  contextStore: CONTEXT_STORE,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
@@ -313,8 +321,9 @@ export const DUORYN = {
   ),
   finally: refused(
     '`finally`',
-    fn('n: number', 'let a = n; try { a = f(a) } finally { a = 0 } return a'),
-    () => 'Write what `finally` does at the end of `try` and at the end of `catch`.',
+    fn('n: number', 'let a = n; try { if (a > 1) return a } finally { a = 0 } return a'),
+    () =>
+      'It works where no `return`, `break` or `continue` leaves the `try` early. Keep the value in a variable, and return it behind `finally`.',
   ),
   triedRecursion: refused(
     'a recursion inside of `try`',
@@ -326,9 +335,9 @@ export const DUORYN = {
   ),
   sortOrder: refused(
     'a `sort` by something else than numbers or texts',
-    fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
+    fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : 0))'),
     () =>
-      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
   ),
   outsideFields: refused(
     'the fields of an object from outside, as JSON or as a list',
@@ -346,9 +355,18 @@ export const DUORYN = {
       `Whether \`${name}\` is left out or \`undefined\` decides what this gives, and Duoryn has one missing value for both.`,
   ),
   errorValue: refused(
-    'an error as a value',
-    fn('n: number', "return String(new Error('a')) + n"),
-    () => 'An error is no value in Duoryn: throw it where it is made.',
+    'a part of an error that only JavaScript has',
+    fn('n: number', "return (new Error('a').stack ?? '') + n"),
+    () =>
+      'Of an error, Duoryn has the `name`, the `message`, the class and the fields of your own classes.',
+  ),
+  instance: refused(
+    'an object of a class as a whole',
+    inModule(
+      'class Cart { constructor(readonly rows: string[]) {} }\nexport const f = (rows: string[]) => JSON.stringify(new Cart(rows))',
+    ),
+    () =>
+      'Of an object of a class, Duoryn has the fields and the methods by their names. Make an object of what is shown or copied: `{ id: cart.id }`.',
   ),
   thrown: refused(
     'throwing a value that is not made there',
@@ -391,8 +409,11 @@ export const DUORYN = {
   ),
   wholeFile: refused(
     'a whole file as a value, `import * as`',
-    inModule("import * as all from './rates.ts'\nexport const f = (n: number) => all.rate(n)"),
-    (source: string) => `Import the names that you use of \`${source}\`.`,
+    inModule(
+      "import * as all from './rates.ts'\nexport const f = (n: number) => Object.keys(all).length + n",
+    ),
+    (source: string) =>
+      `This needs all that \`${source}\` exports at once: import the names that you use of it, or read them as \`all.name\`.`,
   ),
   noExport: internal(
     'a name that the other file does not export, which TypeScript refuses first',
@@ -508,6 +529,16 @@ export const DUORYN = {
     () =>
       'The answer is made when an `after` hook runs, so its cookies have to be set before, such as in a `before` hook.',
   ),
+  lateSession: refusedElsewhere(
+    'an `after` hook that changes the session',
+    () =>
+      'The answer is made when an `after` hook runs, so the session has to change before, such as in the route.',
+  ),
+  sessionLater: refusedElsewhere(
+    'reading the session after something before it on the way of the request may have changed it',
+    () =>
+      'A hook, a layout or the route may change the session before this reads it, which has no Duoryn form yet. Hand the value on in `ctx.locals`.',
+  ),
   cookieLater: refusedElsewhere(
     'reading a cookie that something before it on the way of the request may have set',
     (name: string) =>
@@ -556,7 +587,9 @@ export const DUORYN = {
     (name: string) =>
       `\`${name}\` is worked out once in JavaScript, in the language of the code. Work it out in a function.`,
   ),
-  unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
+  unfinished: internal('something without a form', (code?: string) =>
+    code ? `\`${code}\` has no Duoryn form yet.` : 'This has no Duoryn form yet.',
+  ),
 } as const
 
 /** What is said of a rule that every target has. A mistake is one on every target, and its text names none. */

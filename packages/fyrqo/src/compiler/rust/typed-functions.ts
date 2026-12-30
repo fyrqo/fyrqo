@@ -2,12 +2,14 @@
 import { unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { PortableError } from '../targets/errors.ts'
-import { held, operatorIn, type Step, type Value } from '../targets/form.ts'
+import { held, type Step, type Value } from '../targets/form.ts'
+import { operatorIn } from '../targets/operators.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { VALUES } from '../targets/rules/values.ts'
 import type { Binding, Emitter, Node, Scope } from './emit.ts'
 import { functionOf } from './functions.ts'
 import { browserOnly, changedAt, changesLater } from './later.ts'
+import { memberFn } from './methods-of.ts'
 import { variable } from './names.ts'
 import { namesIn } from './nodes.ts'
 
@@ -76,10 +78,16 @@ export function failureIn(run: () => unknown): PortableError | undefined {
   return undefined
 }
 
+/** `users.find` in `ids.map(users.find)`. */
+export function memberValue(em: Emitter, e: Node, scope: Scope): Value | undefined {
+  const fn = memberFn(e, scope)
+  return fn && !fn.hasThis ? namedFunction(em, e.property, fn) : undefined
+}
+
 /** `twice` in `apply(twice)`: a function of the app as a value. */
 export function namedFunction(em: Emitter, e: Node, b: Extract<Binding, { kind: 'fn' }>): Value {
   const { start: at, name } = e
-  if (b.context?.size) return em.fail(e, LANGUAGE.functionValue())
+  if (b.context?.size || b.takes?.size) return em.fail(e, LANGUAGE.functionValue())
   if (b.async) {
     // Code for the browser may be all that calls it.
     const error = failureIn(() => em.fail(e, LANGUAGE.functionValue()))
@@ -104,11 +112,11 @@ export function namedCallback(
   const isWaited = node.type === 'AwaitExpression'
   const e: Node = unwrapTs(isWaited ? node.argument : node)
   const at = e.start
-  const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+  const b = e.type === 'Identifier' ? scope.get(e.name) : memberFn(e, scope)
   const make = !b && operatorIn(['String', 'Number', 'Boolean'], e.name)
   if (make) return { op: 'builtin', name: make, args: given.slice(0, 1), known: undefined, at }
   if (b?.kind === 'fn')
-    return (b.async && !isWaited) || b.params > given.length
+    return b.hasThis || b.takes?.size || (b.async && !isWaited) || b.params > given.length
       ? undefined
       : called(em, b, given.slice(0, b.params), at)
   if (!b && e.type !== 'MemberExpression') return undefined
@@ -186,6 +194,7 @@ export function localFunction(
         if (early) em.fail(from, LANGUAGE.functionEarly(id.name))
         const value = functionValue(em, node, scope)
         value.named = true
+        value.rests = node.rests === true
         body.put(id.name, own, reads, { op: 'let', place, changes: false, value, at: id.start })
       } finally {
         state = 'closed'

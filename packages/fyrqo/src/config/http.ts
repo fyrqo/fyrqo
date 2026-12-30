@@ -5,6 +5,7 @@
  */
 
 import type { CookieOptions } from '#router'
+import { buffered } from './bodies.ts'
 import { HEADER_KEY } from './keys-server.ts'
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
@@ -158,7 +159,7 @@ export function methodRefusal(method: string): 405 | 501 | undefined {
 /** An RFC 9457 `application/problem+json` response. */
 export function problemJson(body: object, status: number): Response {
   if (isBodyless(status)) return new Response(null, { status })
-  return new Response(JSON.stringify(body), {
+  return buffered(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/problem+json' },
   })

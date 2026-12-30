@@ -2,10 +2,12 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
+import { NOT_HERE } from '../rust/request.ts'
 import type { Value } from '../targets/form.ts'
 import {
   ANSWER,
   FLAG,
+  HEADERS,
   listOf,
   maybe,
   missing,
@@ -18,18 +20,23 @@ import {
   typeText,
   ADDRESS as URL,
 } from '../targets/types.ts'
+import { askedPart, isAddress } from './addresses.ts'
 import { sentPart } from './after.ts'
 import { type Code, unread } from './code.ts'
+import { isContextCall } from './contexts.ts'
 import { SHOWN } from './errors.ts'
+import { headersGiven } from './headers.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
 import { own } from './origin.ts'
 import type { Printer } from './print.ts'
+import { fieldName, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
 import { braces } from './steps.ts'
 import { numeric, type Of } from './values.ts'
+import { wholeNumber } from './whole.ts'
 
 /** The parameter of a compiled endpoint with its request. */
 export const REQUEST = '_ctx'
@@ -43,27 +50,16 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
-/** What the address of a request is made of besides its path. */
-const ADDRESS = {
-  search: () => 'askedSearch()',
-  href: (of: string) => `askedHref(${of})`,
-  origin: (of: string) => `${of}.site`,
-  protocol: (of: string) => `askedProtocol(${of})`,
-  host: (of: string) => `askedHost(${of})`,
-  hostname: (of: string) => `askedHost(${of}).split(":")[0]`,
-  port: (of: string) => `askedPort(${of})`,
-} as const
-
-/** Whether some code asks where a request was sent: the main has to find that then. */
-export const asksSite = (code: string): boolean =>
-  /\basked(?:Host|Href|Port|Protocol)\(|\.site\b/.test(code)
-
 /** What the record of a request has under the same name. */
 const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
 
 const isField = (part: string): part is keyof typeof FIELDS => Object.hasOwn(FIELDS, part)
 
-const isAddress = (part: string): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
+/** What the page of an error gets of it. */
+export const failure = ({ of }: Of<'failure'>): Code =>
+  of === 'status'
+    ? wholeNumber(`failedStatus(${REQUEST})`)
+    : { code: `failedText(${REQUEST})`, type: TEXT }
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
@@ -72,14 +68,12 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
-  if (part === 'body') {
-    // The code of the route could not read it once more.
-    if (!/^(answer|acted)$/.test(p.gives?.is ?? '')) return p.refuse(DUORYN.bodyAgain(), at)
-    return { code: `askedBody(${REQUEST})`, type: RECEIVED }
-  }
-  if (part === 'url') return { code: REQUEST, type: URL }
-  if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
-  if (isAddress(part)) return { code: ADDRESS[part](REQUEST), type: TEXT }
+  if (part === 'headers') return { code: 'askedHeaders()', type: HEADERS, made: true, own: true }
+  if (part === 'params') return paramsOf(p, at)
+  if (part === 'body') return { code: `askedBody(${REQUEST})`, type: RECEIVED }
+  if (part === 'url') return { code: REQUEST, type: URL, live: true }
+  if (part === 'searchParams') return { code: REQUEST, type: SEARCH, live: true }
+  if (isAddress(part)) return { code: askedPart(part, REQUEST), type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
@@ -96,27 +90,21 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
 }
 
-/** `url.pathname` and `url.searchParams` of an address in a variable. */
-export function addressPart(p: Printer, on: Code, name: string): Code {
-  if (name === 'pathname') return { code: `${on.code}.path`, type: TEXT }
-  if (name === 'searchParams') return { code: on.code, type: SEARCH }
-  if (!isAddress(name)) return p.refuse(DUORYN.method(name))
-  return { code: ADDRESS[name](on.code), type: TEXT }
+/** `ctx.params` as an object. */
+function paramsOf(p: Printer, at: number): Code {
+  const type = p.around.types.at(at)
+  if (type?.is !== 'record')
+    return p.refuse(DUORYN.builtin('`ctx.params` of a route without types'))
+  const fields = [...type.fields].map(([name, of]) => {
+    // `Object.keys()` names one that the path leaves out, or not.
+    if (of.is !== 'text') p.refuse(DUORYN.builtin('`ctx.params` with a part that may be missing'))
+    return `${fieldName(name)}: askedParam(${REQUEST}, ${text(name)}).getOr("")`
+  })
+  const code = `${typeCode(p.around, type)} { ${fields.join(', ')} }`
+  return { code, type, made: true, own: true }
 }
 
-export const hrefOf = ({ code }: Code): string => ADDRESS.href(code)
-
-/** `get()`, `has()` and `getAll()` of a `searchParams` in a variable. */
-export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
-  const name = textOf(p, key, 'a name that is no text')
-  if (way === 'getAll')
-    return { code: p.after(on.code, `${FROM.queryAll}(${name})`), type: listOf(TEXT) }
-  const found = p.after(on.code, `${FROM.query}(${name})`)
-  if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
-  return { code: found, type: maybe(TEXT, 'null') }
-}
-
-/** The same of a form. */
+/** `get()`, `has()` and `getAll()` of a form. */
 export function posted(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
   const name = textOf(p, key, 'a name that is no text')
   if (way === 'getAll') return { code: `formTexts(${on.code}, ${name})`, type: listOf(TEXT) }
@@ -173,13 +161,32 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
   ]
 }
 
-/** Where the form reads the body of the request, with one that does it more than once twice. */
-export function bodyReads(form: unknown, loop = false): number[] {
+/**
+ * Where the form reads the body of the request, with one that may do it more than once twice. `reads`: whether a function
+ * that it gives the context to does so.
+ */
+export function bodyReads(
+  form: unknown,
+  reads: (path: string) => boolean = () => false,
+  loop = false,
+): number[] {
   if (typeof form !== 'object' || form === null) return []
-  const [op, part, at] = ['op', 'part', 'at'].map((name): unknown => Reflect.get(form, name))
-  if (op === 'request' && part === 'body' && typeof at === 'number') return loop ? [at, at] : [at]
-  const inner = loop || op === 'loop' || op === 'while' || op === 'each'
-  return Object.values(form).flatMap((child) => bodyReads(child, inner))
+  const [op, part, at, to] = ['op', 'part', 'at', 'to'].map((name) => Reflect.get(form, name))
+  const again = (place: unknown): number[] => {
+    const one = typeof place === 'number' ? place : 0
+    return loop ? [one, one] : [one]
+  }
+  if (op === 'request' && part === 'body') return again(at)
+  const own = isContextCall(form) && reads(String(to)) ? again(at) : []
+  // Nobody counts how often a function inside of this one runs.
+  const isInner = 'params' in form && 'body' in form
+  const inner = loop || isInner || op === 'loop' || op === 'while' || op === 'each'
+  const within = (of: unknown): number[] => bodyReads(of, reads, inner)
+  if (op !== 'choice') return [...own, ...Object.values(form).flatMap(within)]
+  // Only one side of a choice runs.
+  const { then, otherwise, ...before }: { then?: unknown; otherwise?: unknown } = form
+  const [one, other] = [within(then), within(otherwise)]
+  return [...Object.values(before).flatMap(within), ...(one.length > other.length ? one : other)]
 }
 
 /**
@@ -198,7 +205,7 @@ export function changesAnswers(p: Printer, form: unknown): boolean {
     const known = typeof name === 'string' && typeof at === 'number'
     const part: unknown = op === 'request' ? Reflect.get(of, 'part') : undefined
     if (known && part === 'cookie') read.push({ name, at, loop })
-    if (isSession(part)) session = true
+    if (isSession(part) || op === 'setSession') session = true
     const before = read.length
     const inner = loop || op === 'loop' || op === 'while' || op === 'each'
     for (const child of Object.values(of)) walk(child, inner)
@@ -342,9 +349,12 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
-  if (!value.headers.length) return answer(body)
+  if (!value.headers.length && !value.made) return answer(body)
   for (const { name, value: to } of value.headers) compared(p, name, to)
   const names = value.headers.map(({ name }) => text(name)).join(', ')
   const values = value.headers.map((h) => textOf(p, h.value, 'a header that is not a text'))
-  return answer(p.risky(`withHeaders(${body}, [${names}], [${values.join(', ')}])`))
+  const written = `withHeaders(${body}, [${names}], [${values.join(', ')}])`
+  const own = value.headers.length ? p.risky(written) : body
+  // Those that are put together take the place of what the answer has by itself.
+  return answer(value.made ? headersGiven(p, own, value.made, [...NOT_HERE]) : own)
 }

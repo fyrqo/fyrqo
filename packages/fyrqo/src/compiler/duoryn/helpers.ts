@@ -1,10 +1,13 @@
 /** Functions in Duoryn that do what JavaScript does where Duoryn's own operations do something else. */
 
 import { INHERITED } from '../targets/rules/values.ts'
+import { ADDRESS_HELPERS } from './address-helpers.ts'
 import { BIG_HELPERS } from './big-helpers.ts'
+import { BYTE_HELPERS } from './byte-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
 import { HALF } from './errors.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
+import { HEADER_HELPERS } from './header-helpers.ts'
 import { MATH_HELPERS } from './math-helpers.ts'
 import { MIXED_HELPERS } from './mixed-helpers.ts'
 import { PATTERN_HELPERS } from './pattern-helpers.ts'
@@ -28,7 +31,16 @@ const apart = <A extends object, B extends object>(
 const HELPERS = apart(
   apart(
     apart(
-      apart(apart(apart(TEXT_HELPERS, PATTERN_HELPERS), BIG_HELPERS), DATE_HELPERS),
+      apart(
+        apart(
+          apart(
+            apart(apart(TEXT_HELPERS, BYTE_HELPERS), apart(ADDRESS_HELPERS, HEADER_HELPERS)),
+            PATTERN_HELPERS,
+          ),
+          BIG_HELPERS,
+        ),
+        DATE_HELPERS,
+      ),
       MIXED_HELPERS,
     ),
     apart(apart(FORMAT_HELPERS, SPEECH_HELPERS), MATH_HELPERS),
@@ -71,6 +83,13 @@ const HELPERS = apart(
       code: `private fn js_plainly(_t: Text) -> Result<Text> {
     if _t == "" { return Ok("null") }
     if isPlainJson(_t) { return Ok(_t) }
+    match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(${JSON.stringify(HALF)}) } }
+}`,
+      needs: ['js_written'],
+    },
+    /** What `JSON.parse(text)` gives, as `JSON.stringify` has it. It throws in JavaScript where that is no JSON. */
+    js_parsed: {
+      code: `private fn js_parsed(_t: Text) -> Result<Text> {
     match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(${JSON.stringify(HALF)}) } }
 }`,
       needs: ['js_written'],
@@ -186,6 +205,11 @@ const HELPERS = apart(
     js_in: {
       code: 'private fn js_in<V>(_m: Map<Text, V>, _name: Text) -> Result<Bool> { return if _m.has(_name) { Ok(true) } else { Err("\\u0004") } }',
     },
+    /** The place of an item that is there. */
+    js_spot: {
+      code: 'private fn js_spot(_i: Float, _len: Int) -> Result<Int> { return if js_integer(_i) && _i >= 0.0 && _i < toFloat(_len) { Ok(toInt(_i)) } else { Err("\\u0004") } }',
+      needs: ['js_integer'],
+    },
     /** The place in a list that gets a value: one that has an item, or the next one. */
     js_next: {
       code: 'private fn js_next(_i: Float, _len: Int) -> Result<Int> { return if js_integer(_i) && _i >= 0.0 && _i <= toFloat(_len) { Ok(toInt(_i)) } else { Err("\\u0004") } }',
@@ -198,6 +222,27 @@ const HELPERS = apart(
     /** Lists with a name and a value each. */
     js_pairs: {
       code: `private fn js_pairs<V>(_all: List<List<V>>) -> Result<List<List<V>>> { return if _all.all(_one => _one.len >= 2) { Ok(_all) } else { Err("\\u0004") } }`,
+    },
+    js_without: {
+      code: `private fn js_without<V>(_all: Map<Text, V>, _names: List<Text>) -> Map<Text, V> {
+    var _out = _all
+    for _name in _names { _out.remove(_name) }
+    return _out
+}`,
+    },
+    js_grouped: {
+      code: `private fn js_grouped<V>(_names: List<Text>, _all: List<V>) -> Map<Text, List<V>> {
+    var _out = emptyMap<Text, List<V>>()
+    for _i in 0.._all.len {
+        if !_out.has(_names[_i]) { _out.put(_names[_i], emptyList<V>()) }
+        _out[_names[_i]].push(_all[_i])
+    }
+    return _out
+}`,
+    },
+    /** What `new URLSearchParams()` takes of lists that say nothing of their length. */
+    js_only_pairs: {
+      code: `private fn js_only_pairs(_all: List<List<Text>>) -> Result<List<List<Text>>> { return if _all.all(_one => _one.len == 2) { Ok(_all) } else { Err("\\u0004") } }`,
     },
     js_whole: {
       code: `private fn js_whole(_t: Text) -> Int { return parseInt(_t).getOr(-1) }`,
@@ -629,7 +674,42 @@ const HELPERS = apart(
     },
     /** The message of a caught error, which has a mark before it and maybe a status (`errors.ts`). */
     js_message: {
-      code: `private fn js_message(_t: Text) -> Text { return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len) }`,
+      code: `private fn js_message(_t: Text) -> Text {
+    if _t.startsWith("\\u0007") { return _t.slice(_t.indexOf("\\n", _t.indexOf("\\n") + 1) + 1, _t.len) }
+    return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len)
+}`,
+    },
+    /** `error.name` */
+    js_error_name: {
+      code: `private fn js_error_name(_t: Text) -> Text { return if _t.startsWith("\\u0007") { _t.slice(1, _t.indexOf("|")) } else { "Error" } }`,
+    },
+    /** `String(error)` */
+    js_error_text: {
+      code: `private fn js_error_text(_t: Text) -> Text { let _says = js_message(_t)\n    return js_error_name(_t) + (if _says == "" { "" } else { ": " + _says }) }`,
+      needs: ['js_message', 'js_error_name'],
+    },
+    /** The text of an error of a class with the fields of the one that extends it. */
+    js_error_with: {
+      code: `private fn js_error_with(_t: Text, _more: Text) -> Text { let _at = _t.indexOf("\\n")\n    return _t.slice(0, _at) + _more + _t.slice(_at, _t.len) }`,
+    },
+    /** `error instanceof NotFound`, by the mark of the class. */
+    js_is_own: {
+      code: `private fn js_is_own(_t: Text, _mark: Text) -> Bool { return _t.startsWith("\\u0007") && _t.slice(0, _t.indexOf("\\n")).contains("|" + _mark + "|") }`,
+    },
+    /** The JSON of a field of an error. The last one counts, which is that of its own class. */
+    js_own_field: {
+      code: `private fn js_own_field(_t: Text, _name: Text) -> Text {
+    if _t.startsWith("\\u0001") { return _t.slice(1, _t.indexOf(" ")) }
+    let _from = _t.indexOf("\\n") + 1
+    let _to = _t.indexOf("\\n", _from)
+    if _to <= _from { return "" }
+    match readJson(("{" + _t.slice(_from, _to - 1) + "}").asBytes()) {
+        Ok(_j) { match _j { Fields(_n, _v) { for _i in 0.._n.len { if _n[_n.len - 1 - _i] == _name { return js_written(_v[_n.len - 1 - _i]) } } } else { } } }
+        Err(_why) { }
+    }
+    return ""
+}`,
+      needs: ['js_written'],
     },
     /** A number in JSON. */
     js_json: {

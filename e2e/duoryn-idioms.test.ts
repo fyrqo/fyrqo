@@ -1,0 +1,227 @@
+/**
+ * End-to-end: everyday ways to write server code, in a server in Duoryn. Each has the same answer as from the app on Bun
+ * alone, with the clocks of several places of the world. Skipped without the compiler (`FYRQO_DUORYN`) and where Duoryn has
+ * no program for the system. `e2e/duoryn-zones.test.ts` has a Rust server beside the program.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.ts'
+
+const DATES = `const TIMES = ['2026-03-29T00:59:59Z', '2026-03-29T01:30:00Z', '2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z', '1969-12-31T23:59:59.999Z', '0050-06-01T00:00:00Z', '1890-01-01T00:00:00Z', '2400-02-29T12:00:00Z', 'none']`
+const ROWS = `interface Row { id: number; name: string; kind: string; n: number; note?: string }
+const rows: Row[] = [
+  { id: 1, name: 'pear', kind: 'a', n: 3 }, { id: 2, name: 'Äpfel', kind: 'b', n: 1, note: 'x' },
+  { id: 3, name: 'fig', kind: 'a', n: 2 }, { id: 4, name: '\\u{1f34e}', kind: 'c', n: 2 },
+  { id: 5, name: '\\uffee', kind: 'c', n: 3 }, { id: 6, name: 'fig', kind: 'b', n: 2 },
+]`
+
+/** The body of an endpoint by its path. \`q\` is the query. */
+const COMPILED: Readonly<Record<string, string>> = {
+  'date-parts': `${DATES}
+return json(TIMES.map((t) => { const d = new Date(t); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(), d.getTimezoneOffset()] }))`,
+  'date-made': `const all = [new Date(2026, 2, 29, 2, 30), new Date(2026, 9, 25, 2, 30), new Date(2026, 0), new Date(99, 11, 31), new Date(2026, 13, -5, 30, 61, 61, 1001), new Date(2026, Number.NaN)]
+return json(all.map((d) => d.getTime()))`,
+  'date-set': `${DATES}
+return json(TIMES.map((t) => {
+  const a = new Date(t); a.setDate(a.getDate() + 30)
+  const b = new Date(t); b.setUTCMonth(b.getUTCMonth() + 1, 1); b.setUTCHours(0, 0, 0, 0)
+  const c = new Date(t); c.setHours(2, 30); c.setFullYear(2024)
+  const e = new Date(t); e.setTime(e.getTime() + 1.5); e.setMinutes(-1)
+  return [a.getTime(), b.getTime(), c.getTime(), e.getTime()]
+}))`,
+  sorted: `${ROWS}
+const names = (all: Row[]): number[] => all.map((row) => row.id)
+return json([
+  names([...rows].sort((a, b) => (a.name < b.name ? -1 : 1))), names([...rows].sort((a, b) => (a.name > b.name ? 1 : -1))),
+  names([...rows].sort((a, b) => (a.name < b.name ? 1 : -1))), names([...rows].sort((a, b) => (a.name > b.name ? -1 : 1))),
+  names(rows.toSorted((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0))),
+  names(rows.toSorted((a, b) => (a.kind === b.kind ? b.n - a.n : a.kind < b.kind ? -1 : 1))),
+  names(rows.toSorted((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1))),
+  names(rows.toSorted((a, b) => { if (a.kind < b.kind) return 1; if (a.kind > b.kind) return -1; return 0 })),
+])`,
+  taken: `const list = [1, 2, 3, 4, 5, 6]
+const last = list.pop(); const first = list.shift(); const none: number[] = []; const nothing = none.pop()
+const a = [1, 2, 3, 4]; a.splice(1, 2, 9, 8, 7); const b = [1, 2, 3, 4]; b.splice(-1); const c = [1, 2, 3, 4]; c.splice(1, -2, 5); const e = [1, 2]; e.splice(9, 1, ...a)
+const queue = [3]; const seen: number[] = []; while (queue.length > 0) { const next = queue.shift(); if (next === undefined) break; seen.push(next); if (next > 0) queue.push(next - 1) }
+return json({ last, first, nothing: nothing ?? 'none', list, a, b, c, e, seen })`,
+  spread: `const n = Number(q)
+return json([{ a: 1, ...(n > 1 && { b: n }) }, { a: 1, ...(n > 1 ? { b: 2, c: 'x' } : { c: 'y' }) }, { ...(q ? { q } : {}), z: 1 }, { ...{ a: 1 }, ...(q ? { b: 1 } : {}), c: 2 }])`,
+  groups: `${ROWS}
+const plain = new Map<string, number[]>(); for (const row of rows) { const list = plain.get(row.kind) ?? []; list.push(row.id); plain.set(row.kind, list) }
+const made = new Map<string, number[]>(); for (const row of rows) { let list = made.get(row.kind); if (!list) { list = []; made.set(row.kind, list) } list.push(row.id) }
+const short = new Map<number, string[]>(); for (const row of rows) { let list = short.get(row.n); if (!list) short.set(row.n, (list = [])); list.push(row.name) }
+const either = new Map<string, Row[]>(); for (const row of rows) { const list = either.get(row.name); if (list) list.push(row); else either.set(row.name, [row]) }
+const asked = new Map<string, number[]>(); for (const row of rows) { if (!asked.has(row.kind)) asked.set(row.kind, []); asked.get(row.kind)!.push(row.id) }
+const some = new Map<string, number[]>(); some.set('a', []); for (const row of rows) some.get(row.kind)?.push(row.id)
+return json({ plain: [...plain], made: [...made], short: [...short], either: [...either], asked: [...asked].map(([kind, all]) => kind + all.join()), some: [...some], sizes: [plain.size, short.size] })`,
+  'groups-none': `const by = new Map<string, number[]>(); by.set('2', []); by.get(q)!.push(3); return json([...by])`,
+  cases: `let n = 0; let t = ''
+switch (q) { case '2': n += 1; case 'abc': n += 10; break; case '': n = 5 }
+switch (q) { case '2': t += 'a'; case 'abc': t += 'b'; default: t += 'c'; case '': t += 'd' }
+for (const k of [1, 2, 3]) { switch (k) { case 1: t += 'x'; case 2: t += k; continue; default: t += '-' } t += '.' }
+return json({ n, t })`,
+  numbers: `return json([[...Array(3).keys()], [...Array(3).keys()].map((n) => n * 2), Array.from(Array(2).keys())])`,
+  rest: `${ROWS}
+const { id, kind, ...others } = { id: 1, kind: 'a', name: q, tags: [q] }
+return json({ id, kind, others, names: Object.keys(others) })`,
+  reduced: `${ROWS}
+const sums = rows.reduce<Record<string, number>>((all, row) => { if (row.n === 1) return all; all[row.kind] = (all[row.kind] ?? 0) + row.n; return all }, {})
+const names = rows.reduce<string[]>((all, { name }, i) => { if (i % 2) all.push(name); return all }, [])
+return json({ sums, names, n: rows.length })`,
+  'by-name': `${ROWS}
+const check = (row: Row, at: number): void => { if (row.n > 2 && at > 3 && q === '2') throw new Error(row.name) }
+let said = 'fine'
+try { rows.forEach(check) } catch (e) { said = e instanceof Error ? e.message : '' }
+return json({ said, last: rows.findLast((row) => row.kind === 'a')?.id, none: rows.findLast(({ id }) => id > 9) ?? null })`,
+  enums: `const level = q === 'x' ? Level.High : Level.Low
+const label = (l: Level): string => { switch (l) { case Level.Low: return 'low'; case Level.High: return 'high'; default: return 'none' } }
+const kind: Kind = q === 'a' ? Kind.Open : Kind.Closed
+const row: { kind: Kind; level?: Level } = { kind, level }
+return json({ level, name: label(level), row, is: kind === Kind.Open, all: Object.values(Kind), keys: Object.keys(Kind), levels: Object.keys(Level), Kind, Level, mixed: [Mixed.None, Mixed.One, Mixed['two words']], Same, own: Own.B + Own.A, up: Kind[q === 'a' ? 'Open' : 'Closed'], from: Object.values(Kind).find((k) => k === q) ?? 'none' })`,
+  whole: `const row: shop.Row = { id: q.length, name: q, level: shop.Level.High }
+const all: number[] = [1, 2].map((n) => shop.twice(n)).concat([3].map(shop.twice))
+const shopping = { shop: 1 }
+let said = ''
+try { shop.check(row) } catch (e) { said = e instanceof shop.Wrong ? e.message + e.code : 'other' }
+return json({ total: shop.total([row, row]), all, said, rate: shop.RATE, label: shop.LABELS.high, none: shop.LABELS[q] ?? null, shopping: shopping.shop, high: row.level === shop.Level.High, waited: await shop.later(q), has: shop.KNOWN.has(q) })`,
+  waited: `await Promise.resolve(); const n = await Promise.resolve(q.length); return json(n)`,
+  swapped: `${ROWS}
+let first = q; let second = 'b'; const list = [...rows]
+;[first, second] = [second, first]
+for (let i = list.length - 1; i > 0; i--) { const j = (i * 7) % (i + 1); [list[i], list[j]] = [list[j]!, list[i]!] }
+let [a, b] = [1, 1]; for (let i = 0; i < 20; i++) [a, b] = [b, a + b]
+return json({ first, second, ids: list.map((row) => row.id), a, b, back: rows.reduceRight((all, row) => all + row.id, q) })`,
+  assigned: `${ROWS}
+const base = { page: 1, size: 20, q: 'none' }
+return json([Object.assign({}, base, { q }), Object.assign({ z: 1 }, rows[1]!, { id: 7 }), base])`,
+  finally: `let steps = ''
+try { steps += 'a'; if (q === 'x') throw new Error('no') } catch { steps += 'b' } finally { steps += 'c' }
+for (const n of [1, 2, 3]) { try { for (const m of [1, 2]) { if (m === n) break; steps += m } } finally { steps += n } }
+try { try { if (q === 'x') throw new Error('in'); steps += 'd' } finally { steps += 'e' } } catch (e) { steps += e instanceof Error ? e.message : '' }
+return json(steps)`,
+  base64: `return json([btoa('a' + q.length), btoa('\\u00e4\\u00ff'), atob('aGVsbG8='), atob('5P8'), atob(''), btoa('')])`,
+  uri: `return json([decodeURIComponent('a%20b%C3%A4%F0%9F%8D%8E+c'), decodeURIComponent(q)])`,
+  codes: `const t = 'a\\u00e4\\u{1f34e}'
+return json([0, 1, 2, 3, 4, -1, 1.7, Number.NaN].map((i) => [t.charCodeAt(i), t.codePointAt(i) ?? null]).concat([[q.charCodeAt(0), t.codePointAt(2) ?? 0]]))`,
+  indented: `return new Response([JSON.stringify({ a: [], b: {}, c: [1, [2, { d: 'x"[{,:' }]], e: q, f: null }, null, 2), JSON.stringify([q], null, '--'), JSON.stringify('x', null, 4), JSON.stringify([1], null, 0), JSON.stringify([1], null, 99)].join('\\n'))`,
+  copies: `${ROWS}
+const own = structuredClone({ a: [1, 2], q }); own.a.push(3)
+const waited = await Promise.resolve(own.a.length)
+let keys = ''; for (const key in own) keys += key
+const now = (() => (q ? 'yes' : 'no'))()
+return json({ own, waited, keys, now, filled: new Array(3).fill(0), texts: Array(2).fill('x') })`,
+  parsed: `const v: { a: number; b?: string[] } = JSON.parse('{"b":["x"],"a":1,"c":3}'); const list = JSON.parse('[1,2]') as number[]
+return json({ a: v.a, b: v.b?.length, sum: list.reduce((a, b) => a + b, 0) })`,
+}
+
+/** The same, for which the JavaScript has to take over with some of the queries. */
+const SOMETIMES: Readonly<Record<string, string>> = {
+  'parsed-wrong': `try { const v: { a: number } = JSON.parse(q); return json(v.a + 1) } catch { return json('no JSON') }`,
+  'decoded-wrong': `try { return json(decodeURIComponent(q)) } catch { return json('no text') }`,
+  'atob-wrong': `try { return json(atob(q)) } catch { return json('no base64') }`,
+  'btoa-wrong': `try { return json(btoa(q)) } catch { return json('too large') }`,
+}
+
+/** What each writes to the log, with the same line from both servers. */
+const LOGS: Readonly<Record<string, string>> = {
+  'log-one': `console.log('asked', q, 1.5, true, null, undefined); console.warn('slow'); return json(1)`,
+  'log-places': `console.info('%s took %d ms (100%%), %j', q, 12, { a: [1] }, 'more'); console.debug(); return json(1)`,
+  'log-over': `console.log('before ' + q); return json(q.slice(0, 1))`,
+  'log-long': `for (let i = 0; i < 3; i++) console.log(String(i).repeat(30_000)); return json(1)`,
+  'log-error': `try { if (q) throw new Error('wrong ' + q) } catch (e) { console.error('failed:', e instanceof Error ? e.message : '') } return json(1)`,
+}
+
+const QUERIES = [
+  '',
+  '?q=a',
+  '?q=x',
+  '?q=12',
+  '?q=%7B%22a%22%3A1%7D',
+  '?q=%25E4',
+  '?q=aGk',
+  '?q=%F0%9F%8D%8Eb',
+]
+
+const endpoint = (body: string): string => `import type { EndpointHandler } from 'fyrqo/router'
+import { json } from 'fyrqo/server'
+export const GET: EndpointHandler = async (ctx) => {
+  const q = ctx.url.searchParams.get('q') ?? ''
+  void q
+  ${body.replaceAll('\n', '\n  ')}
+}
+`
+const all = { ...COMPILED, ...SOMETIMES, ...LOGS }
+const ENUMS = `export enum Level { Low, High = 5, Top }
+export enum Kind { Open = 'open', Closed = 'closed' }
+export const enum Mixed { None = '', One = 1, 'two words' = 'x' }
+export enum Same { B = 3, A = 3, C = 1 }
+`
+const FILES: Record<string, string> = Object.fromEntries(
+  Object.entries(all).map(([name, body]) => [`src/routes/${name}/+server.ts`, endpoint(body)]),
+)
+FILES['src/enums.ts'] = ENUMS
+FILES['src/shop.ts'] = `import { Level } from './enums'
+export { Level } from './enums'
+export interface Row { id: number; name: string; level: Level }
+export const RATE = 1.5
+export const LABELS: Record<string, string> = { high: 'High', a: 'A' }
+export const KNOWN = new Set(['a', 'x'])
+export class Wrong extends Error { constructor(message: string, readonly code: number) { super(message) } }
+export const twice = (n: number): number => n * 2
+export const total = (rows: Row[]): number => rows.reduce((sum, row) => sum + row.id * RATE + (row.level === Level.High ? 1 : 0), 0)
+export function check(row: Row): void { if (row.name !== 'a') throw new Wrong('not ' + row.name, 7) }
+export const later = async (text: string): Promise<string> => text + '!'
+`
+FILES['src/routes/whole/+server.ts'] =
+  `import * as shop from '../../shop'\n${endpoint(COMPILED.whole ?? '')}`
+FILES['src/routes/enums/+server.ts'] = `import { Kind, Level, Mixed, Same } from '../../enums'
+enum Own { A = 2, B }
+${endpoint(COMPILED.enums ?? '')}`
+
+for (const zone of ['UTC', 'Europe/Berlin', 'America/St_Johns', 'Asia/Kolkata'])
+  describe.skipIf(!hasDuoryn)(`everyday code in Duoryn, in ${zone}`, () => {
+    let app: ReturnType<typeof bothServers>
+    let both: Both
+    beforeAll(async () => {
+      app = bothServers('duoryn-idioms', FILES)
+      both = await app.serve('idioms', '', { TZ: zone })
+    }, 600_000)
+    afterAll(() => app?.end())
+
+    test('all of it is compiled', () => {
+      expect(both.log.split('JavaScript answers')[1]?.split('packaging')[0] ?? '').toBe('')
+    })
+    for (const name of Object.keys(all))
+      test(`${name}: the same answers`, async () => {
+        for (const query of QUERIES)
+          expect(await got(both.duo, `/${name}${query}`), query).toEqual(
+            await got(both.alone, `/${name}${query}`),
+          )
+      })
+    test('the program answers without the JavaScript', async () => {
+      await both.withoutJavaScript(async () => {
+        for (const name of Object.keys({ ...COMPILED, ...LOGS })) {
+          // Long ago, zones were apart by seconds, and of years far away only the JavaScript knows.
+          // A list that is not there is an error of JavaScript.
+          if (name.startsWith('date-') || name === 'groups-none') continue
+          const init = { signal: AbortSignal.timeout(3000) }
+          expect((await fetch(`${both.duo}/${name}?q=a`, init)).status, name).toBe(200)
+        }
+      })
+    })
+    test('each line is in the log once', async () => {
+      await Bun.sleep(100)
+      const lines = ({ out, err }: { out: string; err: string }): string[] =>
+        [...out.split('\n'), ...err.split('\n')]
+          .filter((line) => !/listen|^\[fyrqo\]|^\s*$|^\s+at /.test(line))
+          .sort()
+      const { alone, duo } = both.written()
+      const extra = lines(duo)
+      // The test before this one asked the program alone.
+      for (const line of lines(alone)) {
+        const at = extra.indexOf(line)
+        if (at < 0) expect(extra.map((one) => one.slice(0, 100))).toContain(line.slice(0, 100))
+        extra.splice(at, 1)
+      }
+      expect(extra.length).toBe(8)
+    })
+  })

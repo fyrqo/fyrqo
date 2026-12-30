@@ -16,7 +16,7 @@ import { isPagePart } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import { FORM } from './search.ts'
+import { FORM, SENT } from './search.ts'
 import type {
   AfterHook,
   Endpoint,
@@ -273,6 +273,7 @@ export class ModuleText {
     return (known?.inputs ?? []).map(({ part, at }, i) => {
       const type = known?.params[i] ?? NEVER
       const named = (of: Type): string => typeCode(this.around(unit), of)
+      if (part === SENT) return { part, taker: '', type, named }
       // It comes as the JSON of what the action gave, which no schema has checked.
       if (part === FORM) {
         if (missing(type) !== 'undefined') unit.refuse(DUORYN.type('this `form`'), at)
@@ -357,6 +358,10 @@ export class ModuleText {
         this.app.loose.add(self)
         return true
       },
+      blanks: this.app.blanks,
+      blank: (blank) => {
+        if (self !== undefined) this.app.blanks.notes(self, blank)
+      },
       carried: (type) => this.carrying.some((one) => same(one, type)),
       carries: (all) => {
         if (this.app.callers !== 'duoryn') return false
@@ -375,6 +380,7 @@ export class ModuleText {
         if (self !== undefined) this.app.locals?.notes(does, self, name)
       },
       compared: this.app.serving?.asks.compared,
+      audits: this.app.serving?.asks.audits === true,
       locals: this.app.locals,
       session: this.app.serving?.session,
       speech: this.app.serving?.asks.speech,
@@ -457,7 +463,8 @@ export class ModuleText {
       const exact = this.app.exact.has(path)
       const loose = this.app.loosens(path) || this.app.asks(path)
       const speaks = !endpoint && this.app.speaks(path)
-      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+      const blank = this.app.blanks.of(path)
+      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks, blank }
       const [once, halves] = [this.app.acts(path), this.app.cuts.has(path)]
       called = { ...is, context, tells, once, halves }
       this.functions.set(key, called)
@@ -493,7 +500,7 @@ export class ModuleText {
     const plain = value.op === 'text' && isPlain(value.value)
     const code = this.app.speaks(path) ? `${name}[${LANGUAGE}]` : name
     const made = !this.app.loosens(path) && !this.isCarrying(known.type)
-    return { code, type: known.type, made, plain }
+    return { code, type: known.type, made, plain, blank: this.app.blanks.of(own) }
   }
 
   /** Writes the constants that were read since the last time. */
@@ -520,6 +527,7 @@ export class ModuleText {
             type,
             at,
             needs,
+            path: own,
             speaks: speaks ? (this.app.serving?.asks.speech?.languages.length ?? 0) : 0,
           }),
         )

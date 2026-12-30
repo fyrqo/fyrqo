@@ -1,4 +1,5 @@
 /** Lists, and the fields and items of a value. */
+
 import type { Item } from '../targets/form.ts'
 import {
   JSON_TEXT,
@@ -10,12 +11,16 @@ import {
   type Type,
   tupleOf,
 } from '../targets/types.ts'
+import { blankAs, blankOfAll } from './blank.ts'
+import { byteList } from './bytes.ts'
 import type { Code } from './code.ts'
+import { headerList } from './headers.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
 import { itemsOf, originOf } from './origin.ts'
 import { letterOf } from './positions.ts'
 import type { Printer } from './print.ts'
+import { pairList } from './queries.ts'
 import { DUORYN } from './rules.ts'
 import { chosen, looked } from './tables.ts'
 import { placeOf, tuple } from './tuples.ts'
@@ -28,6 +33,9 @@ export function iterated(p: Printer, code: Code): Code {
     return { code: `${code.code}.chars()`, type: listOf(TEXT), own: true }
   if (code.type.is === 'list') return code
   if (code.type.is === 'keyed') return listed(p, code)
+  if (code.type.is === 'search') return pairList(p, code)
+  if (code.type.is === 'headers') return headerList(p, code)
+  if (code.type.is === 'bytes') return byteList(p, code)
   if (code.type.is === 'unclear') p.refuse(DUORYN.type(code.type.what))
   return p.refuse(DUORYN.unfinished())
 }
@@ -104,7 +112,35 @@ export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
   if (groups.length === 0) return { code: p.empty(of), type, made: true, own: true }
   const code = groups.length === 1 ? groups.join('') : `(${groups.join(' + ')})`
   const origins = parts.map((part) => (part.spread ? itemsOf(part.code) : originOf(part.code)))
-  return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
+  const blanks = parts.map((part) => blankAs(part.spread ? type : of, part.code))
+  const [made, own] = [origins.every((o) => o.made), origins.every((o) => o.own)]
+  return { code, type, made, own, blank: blankOfAll(...blanks) }
+}
+
+/** What `list.splice(from, skip, ...items)` leaves in the list. */
+export function spliced(p: Printer, { of, from, skip, items, at }: Of<'spliced'>): Code {
+  const on = p.value(of)
+  p.here = at
+  there(p, on)
+  if (on.type.is !== 'list') return p.refuse(DUORYN.method('splice'))
+  const [all, start] = [p.fresh('all'), p.fresh('from')]
+  const lines = [
+    `let ${all} = ${on.code}`,
+    `let ${start} = ${p.js('js_place', numeric(p, p.value(from)), `${all}.len`)}`,
+  ]
+  const end = p.fresh('to')
+  // Without a second argument, all that follows is taken out.
+  const gone = skip && p.js('js_within', numeric(p, p.value(skip)), `${all}.len - ${start}`)
+  lines.push(`let ${end} = ${gone ? `${start} + ${gone}` : `${all}.len`}`)
+  const part = (code: string): Part => ({ spread: true, code: { ...on, code } })
+  const type = on.type.of
+  const added = items.map(({ spread, value }): Part => {
+    const code = spread ? iterated(p, p.value(value, on.type)) : p.value(value, type)
+    return { spread, code }
+  })
+  const parts = [part(`${all}.slice(0, ${start})`), ...added, part(`${all}.slice(${end})`)]
+  const made = joined(p, parts, type)
+  return { ...made, code: p.block(lines, made.code) }
 }
 
 /* ------------------------------------------------------------ members */
@@ -115,13 +151,14 @@ export function at0(p: Printer, on: Code, index: Code): Code {
   const of = type.is === 'list' ? type.of : NEVER
   if (type.is === 'list' && index.whole && Number(index.whole) < (type.places ?? 0)) {
     p.typed(type)
-    return { code: p.js('js_sure', p.js('js_item', code, index.whole)), type: of, ...originOf(on) }
+    const item = p.js('js_sure', p.js('js_item', code, index.whole))
+    return { code: item, type: of, ...originOf(on), blank: on.blank }
   }
   p.typed(type)
   const found = index.whole
     ? p.js('js_item', code, index.whole)
     : p.js('js_at', code, numeric(p, index))
-  return { ...p.found(found, of), ...originOf(on) }
+  return { ...p.found(found, of), ...originOf(on), blank: on.blank }
 }
 
 /** `of[index]`. `compared`: with what is no half of a character (`positions.ts`). */
@@ -139,6 +176,7 @@ export function item(p: Printer, { of, index, at }: Of<'item'>, compared: boolea
   if (on.type.is === 'record' && on.type.tuple)
     return placeOf(p, on, on.type, Number(key.whole ?? Number.NaN))
   if (on.type.is === 'record') return chosen(p, on, on.type, key)
+  if (on.type.is === 'bytes') return at0(p, byteList(p, on), key)
   if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
   return at0(p, on, key)
 }

@@ -15,9 +15,6 @@ export const holdsRecord = (type: Type): boolean =>
 export const holdsNames = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|table|unclear)$/.test(is))
 export const holdsDate = (type: Type): boolean => holds(type, ({ is }) => is === 'date')
-/** Whether the address of the request may be in it. */
-export const holdsAddress = (type: Type): boolean =>
-  holds(type, ({ is }) => is === 'address' || is === 'search')
 const holdsObject = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|list|table|unclear)$/.test(is))
 

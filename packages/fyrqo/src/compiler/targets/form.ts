@@ -6,10 +6,16 @@
 
 import type { KEPT_OUT } from '#config/raw-text'
 import type { Builtin } from './builtins.ts'
-import type { DateMethod } from './dates.ts'
+import type { DateMethod, DateSetter } from './dates.ts'
 import type { PortableError } from './errors.ts'
 import type { DateShape, Format, NumberStyle } from './formats.ts'
+import type { Assignment, Comparison, MathOperator, UnaryOperator } from './operators.ts'
+import type { Bound, Fetch, Received, Together } from './outside.ts'
+import type { Carries, IsOwn, OwnFailure } from './own-errors.ts'
 import type { Refusal } from './rule.ts'
+import type { SortWay } from './sort-way.ts'
+import type { Key, View } from './view.ts'
+import type { WebValue } from './web.ts'
 
 /** A kind of value that has methods. */
 export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
@@ -36,20 +42,6 @@ export type Place =
 /** `copied`: a value of the reader's own. `shared`: one for the whole app. `localized`: one for each language. */
 export type Kept = 'copied' | 'shared' | 'localized'
 
-/** The operators that give a number, or a text for `+`. */
-export const BIT_OPERATORS = ['&', '|', '^', '<<', '>>', '>>>'] as const
-export type BitOperator = (typeof BIT_OPERATORS)[number]
-export const MATH_OPERATORS = ['+', '-', '*', '/', '%', '**', ...BIT_OPERATORS] as const
-export type MathOperator = (typeof MATH_OPERATORS)[number]
-
-/** The operators that give `true` or `false`. */
-export const COMPARISONS = ['===', '!==', '==', '!=', '<', '>', '<=', '>='] as const
-export type Comparison = (typeof COMPARISONS)[number]
-
-/** The operators with one side. */
-export const UNARY_OPERATORS = ['!', '-', '+', 'void', 'typeof'] as const
-export type UnaryOperator = (typeof UNARY_OPERATORS)[number]
-
 /** The methods of a list that call a function for each item. */
 export const WAYS = [
   'every',
@@ -62,12 +54,6 @@ export const WAYS = [
   'some',
 ] as const
 export type Way = (typeof WAYS)[number]
-
-/** `operator` as one of `list`, or `undefined` when it is another one. */
-export const operatorIn = <T extends string>(
-  list: readonly T[],
-  operator: unknown,
-): T | undefined => list.find((known) => known === operator)
 
 /**
  * An expression. Its parts run in the order they are written in here, as in JavaScript.
@@ -176,10 +162,44 @@ export type Value =
   | { op: 'caught'; name: string }
   /** `value instanceof Error` */
   | { op: 'isError'; value: Value; at: number }
+  /** `structuredClone(value)` */
+  | { op: 'clone'; value: Value }
+  | IsOwn
+  | Carries
   /**
    * A list in the order of its `keys`, the first of them first. `text`: it has no comparison, so the texts of the items
    * decide. `undefined`: its comparison is no order of numbers.
    */
+  /** Functions for a text, of a target with types. `indented`: `JSON.stringify(value, null, indent)`. */
+  | {
+      op: 'texts'
+      way:
+        | 'atob'
+        | 'btoa'
+        | 'charCodeAt'
+        | 'codePointAt'
+        | 'decodeURI'
+        | 'decodeURIComponent'
+        | 'encodeURI'
+        | 'fromCharCode'
+        | 'indented'
+        | 'normalize'
+      args: readonly Value[]
+      at: number
+    }
+  /** `date.setDate(day)` and the like, as the date that it is after it. */
+  | { op: 'dateSet'; of: Value; name: DateSetter; args: readonly Value[]; at: number }
+  /** `list.splice(from, skip, ...items)`, as the list that is there after it. */
+  | {
+      op: 'spliced'
+      of: Value
+      from: Value
+      skip: Value | undefined
+      items: readonly Item[]
+      at: number
+    }
+  /** `console.log(…)`, which gives nothing. */
+  | { op: 'log'; to: 'out' | 'err'; args: readonly Value[]; at: number }
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | 'text' | undefined; at: number }
   /**
    * What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. `by`: a name that is
@@ -209,10 +229,9 @@ export type Value =
   /** `1n` and `BigInt(value)`, for a target with types. */
   | { op: 'bigint'; of: string | Value; at: number }
   /** `new Date(value)`, `Date.parse(text)` and `Date.UTC(year, …)`, for a target with types. */
-  | { op: 'date'; way: 'new' | 'parse' | 'UTC'; args: readonly Value[]; at: number }
+  /** `parts`: `new Date(year, month, …)`, in the zone of the server. */
+  | { op: 'date'; way: 'new' | 'parse' | 'UTC' | 'parts'; args: readonly Value[]; at: number }
   | { op: 'dateMethod'; of: Value; name: DateMethod; at: number }
-  /** As many times `undefined`: `Array.from({ length: count })`, for a target with types. */
-  | { op: 'places'; count: Value; at: number }
   /** What stands where no server comes: `typeof window !== 'undefined' ? this : …`. */
   | { op: 'unreached' }
   /** What only a browser has, `localStorage.getItem(key)`: a `try` around it gets the error. */
@@ -221,10 +240,10 @@ export type Value =
   | { op: 'lost'; error: PortableError; at: number }
   /** `key in value`, for a target with types. */
   | { op: 'in'; key: Value; of: Value; at: number }
-  /** `crypto.randomUUID()`, for a target with types. */
-  | { op: 'randomId'; at: number }
   /** `new Map(from)` and `new Set(from)`, for a target with types. */
   | { op: 'keyed'; map: boolean; from: Value | undefined; at: number }
+  /** Objects of the web platform that code makes itself. */
+  | WebValue
   /** `map.get(key)`, `map.has(key)` and `set.has(key)`, and those of `url.searchParams`, with `getAll(key)` */
   | { op: 'entry'; way: 'get' | 'has' | 'getAll'; of: Value; key: Value; at: number }
   /** `Math.max(...list)` */
@@ -248,7 +267,8 @@ export type Value =
   /**
    * A function as a value, for a target with types. It has copies of the variables that it reads. `error`: why it has no
    * form, which matters when code of the server calls it. `named`: it has a name, by which the code around it calls it.
-   * `field`: where the name of the field begins that it is written for.
+   * `field`: where the name of the field begins that it is written for. `rests`: its calls give it a list for its rest
+   * parameter.
    */
   | {
       op: 'function'
@@ -256,6 +276,7 @@ export type Value =
       error?: PortableError | undefined
       named?: true
       field?: number
+      rests?: boolean
       at: number
     }
   /** The call of such a value. `why`: what to say when it is no function. `loose`: it may take fewer values. */
@@ -271,9 +292,12 @@ export type Value =
   | { op: 'stored'; to: string; at: number }
   /** What a reader has chosen of a `preference()`, for a target with types. */
   | { op: 'preference'; name: string; at: number }
+  /** What the page of an error gets of it, for a target with types. */
+  | { op: 'failure'; of: 'status' | 'message' }
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie
+  | SetSession
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
   /** `response.headers.set(name, value)` and its like in an `after` hook. Without a value, the header goes. */
@@ -332,8 +356,11 @@ export type Value =
       loader: { value: Taken; at: number } | undefined
       head: Taken | undefined
       shown: Taken
-      /** The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. */
-      island: { name: string; file: string } | undefined
+      /**
+       * The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. `apart`: only the
+       * browser draws it, and `shown` stands in its place until then. `sent`: the JSON of what the action before it gave.
+       */
+      island: { name: string; file: string; apart: boolean; sent: string | undefined } | undefined
       at: number
     }
   /**
@@ -388,6 +415,9 @@ export type RequestPart =
   /** All values with a name, of which `query` is the first. */
   | 'queryAll'
   | 'header'
+  /** All headers, and all parameters of the route. */
+  | 'headers'
+  | 'params'
   | 'cookie'
   /** A variable of the environment: `ctx.platform.env.NAME`. */
   | 'env'
@@ -424,46 +454,6 @@ export type RequestPart =
   | 'status'
   | 'ok'
   | 'sent'
-
-/** `await Promise.all(of)`, for a target with types. `of`: a list or a call of `map`, with what each of its promises gives. */
-export interface Together {
-  op: 'together'
-  of: Value
-  at: number
-}
-
-/** `await fetch(url, { method, headers, body })`, for a target with types. */
-export interface Fetch {
-  op: 'fetch'
-  method: string
-  url: Value
-  headers: readonly SentHeader[]
-  body: Value | undefined
-  at: number
-}
-
-/**
- * A call on an object that a package has in this target as well: `await env.DB.collection('users').get(id)`. `path`: the
- * names of the methods, and `args` the arguments of each. `says`: where the checker knows what it gives.
- */
-export interface Bound {
-  op: 'bound'
-  /** The package. */
-  to: string
-  path: string
-  args: readonly (readonly Value[])[]
-  /** It changes nothing, so it may be done once more. */
-  asks: boolean
-  says: number
-  at: number
-}
-
-/** A header of a call, with its name in small letters. `sent`: false for one that only the connection has. */
-export interface SentHeader {
-  readonly name: string
-  readonly value: Value
-  readonly sent: boolean
-}
 
 /**
  * What `fyrqo/i18n` gives in the language of the request, for a target with types. `slots`: the values in the message by
@@ -503,15 +493,6 @@ export interface Spoken {
   at: number
 }
 
-/** What is read of the answer to a `fetch`. `name`: of a header. */
-export interface Received {
-  op: 'received'
-  of: Value
-  part: 'ok' | 'status' | 'header' | 'text' | 'json' | 'form'
-  name: string
-  at: number
-}
-
 /** `json(value, init)`, `problem(status, details)`, `new Response(text, init)` or `redirect(to, status)`. */
 export interface Answer {
   op: 'answer'
@@ -521,6 +502,8 @@ export interface Answer {
   status: Value | undefined
   /** The headers that the code names, each once and in small letters. */
   headers: readonly { readonly name: string; readonly value: Value }[]
+  /** `headers: made`, of `new Headers()`, for a target with types. */
+  made?: Value | undefined
   at: number
 }
 
@@ -534,6 +517,17 @@ export interface SetCookie {
   maxAge: Value | undefined
   /** The rest of the header, from its first `;` on. */
   rest: string
+  at: number
+}
+
+/** What changes `ctx.session`, for a target with types. */
+export interface SetSession {
+  op: 'setSession'
+  way: 'set' | 'delete' | 'regenerate' | 'destroy'
+  /** The key of `set` and `delete`. */
+  name: string
+  /** What `set` keeps. */
+  value: Value | undefined
   at: number
 }
 
@@ -567,12 +561,11 @@ export interface EachHelpers {
   total: string | undefined
 }
 
-/** A number of each item that a list is sorted by. `takes`: gives the callback's parameter its value, from `item`. */
-export interface SortedBy {
+/** `SortWay` of each item that a list is sorted by. `takes`: gives the callback's parameter its value, from `item`. */
+export interface SortedBy extends SortWay {
   item: string
   takes: readonly Step[]
   value: Value
-  descending: boolean
 }
 
 /** An item of a list. `spread`: `...value`, all that `value` gives when it is iterated. */
@@ -600,6 +593,7 @@ export type Failure =
   | { is: 'missing'; text: Reason }
   /** `redirect(to, status)` */
   | { is: 'redirect'; to: Value | undefined; status: Value | undefined }
+  | OwnFailure
   /** Any value. */
   | { is: 'value'; value: Value }
   /** What a function of the app gives, or throws itself. */
@@ -611,10 +605,6 @@ export interface Reason {
   sure: boolean
   or: string
 }
-
-/** The operators of an assignment, without its `=`. `++` counts, also when the variable holds text. */
-export const ASSIGNMENTS = [...MATH_OPERATORS, '??', '||', '&&'] as const
-export type Assignment = (typeof ASSIGNMENTS)[number] | '++'
 
 /** What a `return` leaves, and so what becomes of its value. */
 export type Ending =
@@ -644,7 +634,7 @@ export type Step =
       accessor?: true
     }
   /** A new helper variable. `says`: a name whose type tells what `null` or `[]` is. */
-  | { op: 'keep'; name: string; value: Value; says?: number }
+  | { op: 'keep'; name: string; value: Value; says?: number | undefined }
   /** What one statement or pattern comes to: nothing at all for one that only the compiler needs. */
   | { op: 'group'; steps: readonly Step[] }
   /** Without an `operator`, `place = value`. */
@@ -653,7 +643,9 @@ export type Step =
       place: Place
       operator: Assignment | undefined
       /** A field of the object in `place`, or what gives its name: that is what changes. */
-      key?: string | Value
+      key?: Key
+      /** What leads from `place` to that object. */
+      through?: readonly Key[]
       value: Value
       /** `list.push(item)`: `value` is the list of `place` with this behind it. */
       adds?: Value | undefined
@@ -665,11 +657,15 @@ export type Step =
   | {
       op: 'enter'
       place: Place
-      way: 'set' | 'add' | 'delete' | 'clear'
+      way: 'set' | 'add' | 'append' | 'delete' | 'clear' | 'grow' | 'grow?'
+      /** What changes is a header of an answer: `res.headers.set('x-total', total)`. */
+      answers?: true
       key: Value | undefined
       value: Value | undefined
       at: number
     }
+  /** `delete sums[kind]`, for a target with types. */
+  | { op: 'drop'; place: Place; through?: readonly Key[]; key: Key; at: number }
   /** `ctx.locals.name = value`, for a target with types. */
   | { op: 'give'; name: string; value: Value; at: number }
   /** An expression whose value nobody takes. */
@@ -692,8 +688,12 @@ export type Step =
       helpers: { list: string; item: string; index: string | undefined }
       takes: readonly Step[]
       steps: readonly Step[]
+      /** The loop changes its items where they are. */
+      view?: View
       at: number
     }
+  /** `const row = rows[i]`, which the lines behind it change. */
+  | { op: 'view'; view: View; at: number }
   /** `while`, and `for (;;)` in a block with its variables. `update`: runs after each turn, also one that a `next` ends. */
   | {
       op: 'while'

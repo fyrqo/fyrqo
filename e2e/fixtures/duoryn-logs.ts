@@ -18,7 +18,7 @@ export const loader = ({ requestId }: RequestContext<'/about'>) => ({ id: reques
 export default ({ data }: { data: { id: string } }) => <h1>{data.id}</h1>\n`,
   // The JavaScript's: it reads a header list.
   'src/routes/mine/+server.ts': `import type { EndpointHandler } from 'fyrqo/server'
-export const GET: EndpointHandler = ({ request }) => Response.json([...request.headers.keys()].length > 0)\n`,
+export const GET: EndpointHandler = ({ request }) => Response.json(new WeakRef(request).deref() !== undefined)\n`,
 }
 
 /** Hooks around the routes of that app, which leave something for each other. */

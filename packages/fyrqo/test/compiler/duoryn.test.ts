@@ -376,12 +376,28 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   ['export function f(n: number) { let a: number[] = [1]; a = [n]; a.push(1); return a }', GROWS],
   ['export function f(a: number[]) { a.push(1); return a }', GROWS],
+  ...['splice(0, 1)', 'pop()', 'shift()'].map(
+    (way) =>
+      [
+        `export function f(a: number[]) { a.${way}; return a }`,
+        `\`a.${way.split('(')[0]}()\` changes the list for everybody who has it`,
+      ] as const,
+  ),
+  [
+    'export const f = (n: number) => { for (const x of [n]) { try { if (x > 1) continue } finally { n++ } } return n }',
+    'It works where no `return`',
+  ],
+  // What it gives is another object than the one that it began with.
+  [
+    'export const f = (xs: number[]) => xs.reduce<number[]>((all, x) => { all.push(x); return x > 1 ? [x] : all }, [])',
+    '`all.push()` changes the list for everybody who has it',
+  ],
   ['export const f = (a: number[]) => a.includes(1, 2)', '`.includes()` takes one argument here.'],
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
   ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
   [
     'export const f = (o: { a: number }) => { for (const key in o) return key; return "" }',
-    'Duoryn has no form for this: `for … in`.',
+    'JavaScript may pass an object with more fields than its type has',
   ],
   [
     'export const f = (xs: number[]) => { let n = 0; all: for (const x of xs) for (const y of xs) { if (y > x) continue all; n++ } return n }',
@@ -397,7 +413,9 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'a.x - a.y',
     'a.x - a.x',
     'a.x + b.y - (b.x + a.y)',
-    'b.x < a.x ? 1 : -1',
+    'a.x < b.x ? -1 : 0',
+    'a.x < b.x ? 1 : a.y > b.y ? -1 : 1',
+    '(a.x < b.x ? -1 : 1) || a.y - b.y',
     'need(a.x) - need(b.x)',
     'a.x - b.x || 1',
   ].map(
@@ -426,8 +444,8 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'Let the callback give its value outside of the loop',
   ],
   [
-    `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,
-    'An error is no value in Duoryn',
+    `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? (e.stack ?? '') : '' } return '' }`,
+    'Of an error, Duoryn has the `name`',
   ],
   // Only a call that is waited for where it stands is a plain call.
   ...(
@@ -531,7 +549,7 @@ test('what would differ from JavaScript is refused', async () => {
   }
 })
 
-test('a `case` that runs on, in an app whose TypeScript allows it', async () => {
+test('a `case` that runs on has what the next one does, in an app whose TypeScript allows it', async () => {
   const file = join(root, 'example.ts')
   const source = `export function f(n: number): string {
   let t = ''
@@ -542,9 +560,7 @@ test('a `case` that runs on, in an app whose TypeScript allows it', async () => 
   const types = (await askTypes(root, new Map([[file, questionsOf(source, read.scan)]]))).get(file)
   if (!types) throw new Error('The checker gave nothing.')
   const module = writeDuoryn(root, [[read, { ...types, errors: [] }]], [read]).get(file)
-  expect(module && why(module)).toEqual({
-    f: '3: End each `case` that does something with one `break` or `return`.',
-  })
+  expect(module && why(module)).toEqual({})
 })
 
 test('a file that does not parse', async () => {
@@ -617,11 +633,18 @@ const start = (): Sums => ({ n: 0, list: [], by: {} })
       'const by: Record<string, number[]> = {}; for (const x of xs) (by[`k${x}`] ??= []).push(x); return Object.keys(by).length',
     reads: 'const a = { n: 0, m: 1 }; for (const x of xs) { a.n = a.m + x; a.m = a.n }; return a.m',
     later: 'const a = { n: 0 }; a.n = 1; const b = a; return b.n',
+    // Another name for the list means the place that it has in the object.
+    twoLists:
+      'const a: { list: number[] } = { list: [] }; const l = a.list; a.list.push(1); return l.length',
+    deeper: 'const a = { b: { n: 0 } }; a.b.n = 1; return a.b.n',
+    items: 'const a = xs.map((n) => ({ n })); for (const one of a) one.n *= 2; return a.length',
+    copied: 'const a = { b: { n: 0 } }; const c = structuredClone(a); a.b.n = 1; return c.b.n',
   }
   const stays = {
     twoNames: 'const a = { n: 0 }; const b = a; a.n = 1; return b.n',
-    twoLists:
-      'const a: { list: number[] } = { list: [] }; const l = a.list; a.list.push(1); return l.length',
+    moved: 'const a = { b: { n: 0 } }; const b = a.b; a.b = { n: 5 }; b.n = 1; return a.b.n',
+    sameItems: 'const one = { n: 0 }; const a = [one, one]; a[0]!.n = 1; return a[1]!.n',
+    notNew: 'const l = [{ n: 0 }]; const a = l.filter((x) => x.n < 1); a[0]!.n = 1; return l[0]!.n',
     before: 'const l = [1]; const a = { list: l }; a.list.push(2); return l.length',
     given:
       'const x = [1]; const a: Record<string, number[]> = {}; a.x = x; a.x!.push(2); return x.length',
@@ -629,7 +652,6 @@ const start = (): Sums => ({ n: 0, list: [], by: {} })
       'const all: { n: number }[] = []; const a = { n: 0 }; for (const x of xs) { a.n = x; all.push(a) }; return all.length',
     parameter: 'const s = start(); s.n = 1; return s.n',
     kept: 'const a = { n: 0 }; const f = () => a.n; a.n = 1; return f()',
-    deeper: 'const a = { b: { n: 0 } }; a.b.n = 1; return a.b.n',
   }
   const all = Object.entries({ ...works, ...stays })
   const module = await moduleOf(

@@ -68,6 +68,9 @@ fn preloads(all: IslandScripts, html: Text) -> Text {
     return files.map(file => all.links.getOr(file, "")).join("")
 }
 
+/// The JSON of a page's properties with the `form`, that of what its action gave, or nothing.
+fn withForm(props: Text, form: Text) -> Text { return if form == "" { props } else { props.slice(0, props.len - 1) + ",\"form\":" + form + "}" } }
+
 /// What an island with children says of them: `json` for its properties, and `tag` for its element.
 record IslandChildren { json: Text, tag: Text }
 

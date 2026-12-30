@@ -508,20 +508,17 @@ export function route<
   Q extends SchemaSource | undefined = undefined,
   B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Record<never, never>,
-  Res extends Returned = Response,
+  Out extends Promise<Returned> | Response = Response,
   H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
   C extends RequestContext = HookRequestContext,
 >(
   spec: RouteSpec<P, Q, B, Rs, H>,
-  handler: (
-    ctx: C & { locals: HookLocals<H[number]> },
-    input: RouteInput<P, Q, B>,
-  ) => Promise<Res> | (Res & Response),
+  handler: (ctx: C & { locals: HookLocals<H[number]> }, input: RouteInput<P, Q, B>) => Out,
 ): TypedRouteHandler<
   P,
   Q,
   B,
-  [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>,
+  [OkBody<Rs>] extends [undefined] ? ResponseData<Awaited<Out>> : OkBody<Rs>,
   ResponseTypes<Rs>
 >
 // The handler's `ctx.locals` holds what the method's hooks returned once they have run: typed above, plain here.
