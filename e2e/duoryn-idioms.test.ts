@@ -96,6 +96,27 @@ const names: Row = { n: 1, kind: 'k', name: q, id: 2 }
 const all: Record<string, boolean> = {}
 for (const [name, value] of Object.entries(patch)) if (value !== '') all[name] = true
 return json({ patch, read, next: { ...rows[0]!, ...patch }, last: { ...rows[1]!, ...read, name: 'end' }, has: [has(patch), has(read), has(rows[1]!), has(names)], one, keys: Object.keys(one), names, text: JSON.stringify(patch), empty: Object.keys(patch).length === 1, all, own: { all, ...patch } })`,
+  tree: `interface Comment { id: number; text: string; replies: Comment[]; by?: string }
+interface Folder { name: string; files: number[]; folders: Record<string, Folder>; up: { of: Folder | null } }
+const all = [{ id: 1, parent: 0 }, { id: 2, parent: 1 }, { id: 3, parent: 1 }, { id: 4, parent: 3 }, { id: 5, parent: 0 }]
+const under = (parent: number): Comment[] => all.filter((row) => row.parent === parent).map((row) => ({ id: row.id, text: q + row.id, replies: under(row.id), ...(row.id > 3 ? { by: 'x' } : {}) }))
+const count = (list: Comment[]): number => list.reduce((sum, one) => sum + 1 + count(one.replies), 0)
+const deepest = (one: Comment): number => 1 + Math.max(0, ...one.replies.map(deepest))
+const comments = under(0)
+const read = JSON.parse('{"replies":[{"text":"in","id":2,"replies":[],"more":1}],"id":1,"text":"out"}') as Comment
+const folder: Folder = { name: 'a', files: [1], folders: { b: { name: 'b', files: [], folders: {}, up: { of: null } } }, up: { of: { name: 'c', files: [q.length], folders: {}, up: { of: null } } } }
+return json({ comments, count: count(comments), deepest: comments.map(deepest), read, folder, text: JSON.stringify(folder.folders), first: { ...comments[0]!, text: 'new' } })`,
+  chain: `interface A { id: number; next?: A }
+interface B { id: number; next: B | null }
+interface C { id: number; kids: C[] }
+interface D { kids: D[]; id: number }
+const last = (a: A): number => (a.next ? last(a.next) : a.id)
+const a: A = q ? { id: 1, next: { id: 2, next: { id: q.length } } } : { id: 1 }
+let b: B = { id: 1, next: null }
+for (let i = 2; i < 5; i++) b = { id: i, next: b }
+const c: C = { id: 1, kids: [{ id: 2, kids: [] }] }
+const d: D = c
+return json({ last: last(a), a, b, c, d, under: b.next?.next?.id ?? null })`,
   withitem: `${ROWS}
 const at = rows.findIndex((row) => row.name === q)
 const list = at < 0 ? rows : rows.with(at, { ...rows[at]!, name: 'z' })

@@ -339,6 +339,21 @@ export const PATCH = (_ctx: Ctx, { body }: { body: Body }) => json(body)
   expect(made.code).toContain('json_text: js_written(_x)')
 }, 30_000)
 
+test('a tree has a form, and one that would have to be made anew at any depth stays JavaScript', async () => {
+  const types = `interface Tree { id: number; kids: Tree[]; more: string }
+interface Lean { id: number; kids: Lean[] }
+const tree: Tree = { id: 1, kids: [], more: '' }
+`
+  const { code, endpoints, stays } = await compile([
+    `${types}export const GET = () => json(tree)`,
+    `${types}const sum = (from: Lean): number => from.id + from.kids.map(sum).length
+export const GET = () => json(sum(tree))`,
+  ])
+  expect(code).toMatch(/fn (j_\w+)\(_from: \w+\) -> Text \{.*\1\(/)
+  expect(endpoints).toHaveLength(1)
+  expect(stays.map((e) => e.message)).toEqual([expect.stringContaining('`{ id, kids, more }`')])
+}, 30_000)
+
 test('a function that is a value has copies of what it reads, and only works something out', async () => {
   const get = (body: string): string => `export const GET = () => { ${body} }`
   const made = async (sources: readonly string[]) => {

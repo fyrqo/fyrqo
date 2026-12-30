@@ -99,6 +99,8 @@ export interface Around {
   given(path: string, fields: readonly string[], at: number): Code | undefined
   /** The name of a constant of the program with this `code`, which the build has worked out. */
   table(type: string, code: string): string
+  /** The name of a function with the JSON of a `record`, for which `write` has the code of the one in a variable. */
+  jsonBy(record: string, write: (from: string) => string): string
   /** What the function at `path`, which gets the request, reads and says of an answer, also through others. */
   says(path: string): Said
   /** Whether the function at `path` may throw a redirect, also through others. */

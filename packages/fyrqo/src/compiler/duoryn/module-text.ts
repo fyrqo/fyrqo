@@ -40,6 +40,8 @@ export class ModuleText {
   private readonly written = new Set<string>()
   /** The constants that the build has worked out, by their code. */
   private readonly tables = new Map<string, string>()
+  /** The functions with the JSON of records that hold others of their own type, by the name of the record. */
+  private readonly shown = new Map<string, string>()
   /** The records of functions that say something of the answer, by the type of what they give. */
   private readonly tells = new Map<string, string>()
   private readonly helpers = new Set<HelperName>()
@@ -326,6 +328,15 @@ export class ModuleText {
         const name = this.tables.get(code) ?? named('t_', 'form', taken)
         if (!this.tables.has(code)) this.code.push(`private const ${name}: ${type} = ${code}`)
         this.tables.set(code, name)
+        return name
+      },
+      jsonBy: (record, write) => {
+        const known = this.shown.get(record)
+        if (known) return known
+        const name = named('j_', record, taken)
+        // Before it is written: it calls itself.
+        this.shown.set(record, name)
+        this.code.push(`private fn ${name}(_from: ${record}) -> Text { return ${write('_from')} }`)
         return name
       },
       says: (path) => this.app.says(path),

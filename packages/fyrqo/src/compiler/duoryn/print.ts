@@ -47,6 +47,7 @@ import {
   fieldsOf,
   hasNames,
   hasNeeded,
+  holdsItself,
   sameNames,
   typeCode,
   widens,
@@ -534,6 +535,9 @@ export class Printer {
 
   /** A record with the fields of `to` in their order. */
   private reordered(from: Code, type: RecordType, to: RecordType, parts: boolean): string {
+    // Each object in it would have to be turned as well, however deep the tree is.
+    if (holdsItself(type) && holdsItself(to))
+      this.refuse(DUORYN.otherType(fieldsOf(type), fieldsOf(to)))
     const all = this.fresh('all')
     const fields = [...to.fields].map(([name, wants]) => {
       const has = type.fields.get(name)
