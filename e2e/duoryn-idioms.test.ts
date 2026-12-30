@@ -176,6 +176,14 @@ const camel = (_: string, letter: string): string => letter.toUpperCase()
 const plain = (): string => '_'
 return json([fill('{name}, {none} and {two}'), 'a-bc-d'.replace(/-(\\w)/g, camel), ('12px ' + q).replace(/(\\d)(\\d)/, (_, a, b) => b + a), q.replace(/([a-z])/g, (one, same) => one + same), 'x-y'.replace(/-/g, () => '+'), 'x-y'.replace(/-/, plain)])`,
   'replace-by': `return json(['a-bc-d'.replace(/-(\\w)/g, upper), ('12px ' + q).replace(/(\\d)(\\d)/, turned), 'x-y'.replace(/-/, line)])`,
+  // A row that a `Partial` was spread over keeps the order of its fields, and one from outside has more than its type.
+  'rest-of': `type Item = { id: number; name: string; price?: number; tags: string[] }
+const items: Item[] = [{ id: 1, name: 'a', tags: ['x'] }, { id: 2, name: 'b', price: 3, tags: [] }]
+const patch: Partial<Item> = q ? { price: q.length } : {}
+const next = items.map((item) => (item.id === 1 ? { ...item, ...patch } : item))
+const given = JSON.parse('{"secret":"s","x":' + q.length + ',"id":7,"more":[1,2],"in":{"b":[2]}}') as { id: number; secret: string; more: number[] }
+const { secret, ...safe } = given; const { price, ...bare } = next[0] ?? { id: 0, name: '', tags: [] }
+return json({ next: next.map(({ tags, ...rest }) => ({ ...rest, count: tags.length })), left: next.map(({ name, ...rest }) => rest), safe, both: { ...safe, hidden: secret.length }, keys: Object.keys(safe), bare, price: price ?? null })`,
   'same-json': `${ROWS}
 return json([JSON.stringify(rows[0]) === JSON.stringify(rows[1]), JSON.stringify(rows[0]).length])`,
   months: `${ROWS}

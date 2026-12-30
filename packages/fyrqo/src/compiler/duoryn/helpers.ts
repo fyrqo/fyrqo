@@ -144,6 +144,28 @@ const HELPERS = apart(
     return _names
 }`,
     },
+    /** The JSON of an object without the fields of these names, or nothing where there is no JSON. */
+    js_fields_left: {
+      code: `private fn js_fields_left(_t: Text, _names: List<Text>) -> Text {
+    if _t == "" { return "" }
+    match readJson(_t.asBytes()) {
+        Ok(_j) {
+            match _j {
+                Fields(_n, _v) {
+                    var _left = emptyList<Text>()
+                    var _values = emptyList<Json>()
+                    for _i in 0.._n.len { if !_names.contains(_n[_i]) { _left.push(_n[_i]) _values.push(_v[_i]) } }
+                    return js_written(Json.Fields(_left, _values))
+                }
+                else {}
+            }
+        }
+        Err(_why) {}
+    }
+    return ""
+}`,
+      needs: ['js_written'],
+    },
     /** The JSON of an object with the fields of these, one over the other. */
     js_merged: {
       code: `private fn js_merged(_all: List<Text>) -> Text {
