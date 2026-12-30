@@ -1,5 +1,67 @@
 # fyrqo
 
+## 0.37.0
+
+### Minor Changes
+
+- 59fc573: Changes (Languages): an assignment may give a value in code that compiles to Rust and Duoryn, as in `while ((row = next()) !== null)`, `const id = last++` and `return (seed = step(seed))`. Nothing beside it in the expression may read the variable.
+  
+  Changes (Languages): a function inside another one compiles to Rust, and on Duoryn it may change a variable around it: `const add = (n: number) => { total += n }`. Its code is written where it is called.
+- 59fc573: Changes (Servers): `bindings: { DB: './src/db.ts' }` in the config puts an object of a package or of the app into `ctx.platform.env` on every host, typed by `fyrqo sync`. Loaders, endpoints, hooks and jobs get it.
+  
+  A package can bring such an object in Duoryn as well (`fyrqo.native` in its `package.json`). A server in Duoryn then calls it itself, and the routes that use it no longer go to the JavaScript.
+- 59fc573: Changes (Languages): `await Promise.all([…])` compiles to Duoryn. Calls of `fetch()` that stand in the list go out at the same time, and functions of the app that only calculate run one after the other, also with `Promise.all(rows.map((row) => load(row)))`. Two functions that each ask another server stay JavaScript, which does that at once.
+- 59fc573: Changes (Languages): endpoints that work with texts and also change something compile to Duoryn: `const short = title.slice(0, 80)`, then a `POST` to another server, a `.duo` function that writes, or `DB.collection('notes').put(id, { short })`. What may need the JavaScript, such as a text cut through an emoji, only has to come before the change. An answer whose status is one of two written numbers, `{ status: gone ? 204 : 404 }`, may come after it.
+- 59fc573: Changes (Languages): a hook that sets a cookie runs in the Duoryn program, and no longer keeps all routes of the app in JavaScript. A route that reads this cookie again stays JavaScript alone.
+- 59fc573: Changes (Build): `fyrqo dev` runs your app on the runtime that it is built for, from `backend.runtime` or `fyrqo dev --runtime duoryn` and `--runtime rust`. After a save the JavaScript answers at once, and the compiled server from when it is ready until the next save. The header `x-fyrqo-runtime` says who has answered. An app whose config says `runtime: 'rust'` now compiles the Rust server during development too: `fyrqo dev --runtime ts` stays with Bun alone.
+- 59fc573: Changes (Languages): forms compile to Duoryn. An endpoint may read `await request.formData()` with `get`, `getAll` and `has`, and the program runs the `action` of a page. It answers a `redirect()` by itself, and draws the page with the `form` that the action returned. Where the JavaScript has to draw the page, it gets what the action came to when that has changed something, so nothing is done twice. A page that names `props.form?.name` runs in the program, where only `{ form }` did. A form with a file, and an action made with `route()` or `implement()`, are answered by the JavaScript as before.
+- 59fc573: Changes (Languages): in a server in Duoryn, a function of the app may take `ctx`: `const user = await currentUser(ctx)`, from any file, called by endpoints, loaders, guards, `before` hooks and other functions. The headers and cookies that it sets, and that it read a cookie, count for the answer. A function may also throw `redirect()`. Both kept a route in JavaScript before.
+- 59fc573: Changes (Languages): endpoints with hooks of their own, `route({ before, after })`, compile to Duoryn. The hooks run in the program, in the order that they have in JavaScript, and get the checked input.
+- 59fc573: Changes (Languages): pages with an `<Image>` run in the Duoryn program, with the same HTML as on the other runtimes: formats and widths of imported files, `images.public`, loaders, and the one image of a page that loads first.
+- 59fc573: Changes (Languages): in the Duoryn program an island may have a child that is there only sometimes, such as `<Fold>{open && <b>…</b>}</Fold>`, a choice with `null`, or the rows of a list that may be empty.
+- 59fc573: Changes (Languages): functions that give what another server sent, or an object of `bindings`, compile to Duoryn with all of it. `json(await userOf(id))` sends the fields that the type of the object does not name too, also inside of another object, in a list, with `?? null` and from `Promise.all(ids.map(userOf))`. The same holds for such objects after `filter()`, `sort()` and `slice()`, after `user.name = …`, in `{ ...user, seen: true }`, and for one that a page gives to an island. Such routes went to the JavaScript before.
+  
+  A function may also hand on the promise without `async` and `await`: `(id) => DB.collection('users').get(id)`, `return answer.json()`.
+- 59fc573: Changes (Languages): `logs()` and `requestId()` no longer send all routes of an app with a Duoryn server to the JavaScript. The program writes the line of each request that it answers, with the same fields, and gives the answer, `ctx.requestId` and the log one id.
+  
+  `metrics()` neither: the program counts what it answers, and a scrape of the server has the counts of both. With `telemetry()` it also makes the span of each answer, with the same attributes and the caller's `traceparent`, and the server that starts it sends them. `profile.slow` writes its line there as well.
+  
+  On the Rust server a span has the user agent also when that has letters outside of ASCII, and the path of a log line ends without a `?` that has nothing behind it, as in TypeScript.
+  
+  A slow reader of the log no longer lets the memory of a server in Duoryn grow without end, and its last lines arrive when it stops.
+  
+  In a server in Duoryn the text of an error stays one line of the log: a line break in it is written as `\n`.
+- 59fc573: Changes (Languages): `Math.hypot()` compiles to Rust and to Duoryn.
+- 59fc573: Changes (Languages): a list or a choice of objects that have the same fields in another order compiles to Duoryn, such as `[first, ...others.map((one) => ({ ...one, parts: [] }))] as const`.
+- 59fc573: Changes (Languages): pages with a `+loading` page, `<Suspense>` or `<ErrorBoundary>` compile to Duoryn. One with a component that waits in there stays JavaScript, as visitors see something else meanwhile.
+- 59fc573: Changes (Pages): a `+loading` page takes the place of the page on screen after 500 ms, and no longer after the 120 ms of `navigation.showAfter`. On a usual connection it was there for a moment only, which looked like a flicker. The new option `navigation.loadingAfter` sets the time.
+- 59fc573: Changes (Languages): an app with reader preferences (`preference()`) has its pages in the Duoryn program. The program reads the cookie, writes the attributes of `<html>`, and knows the value in components and islands.
+- 59fc573: Changes (Languages): in a server in Duoryn, endpoints and pages call `.duo` functions that take or give records, enums, `Option` and nothing at all in the program itself. Before, only functions with numbers, texts, flags and lists of them ran there, and any other kept its route in JavaScript. A page's `loader` may also hand on the promise of another function: `loader = async () => bill(id)`. An `Int` that is too large for a number of JavaScript is an error there as on the other runtimes, and was rounded.
+- 59fc573: Changes (Languages): pages and endpoints with a `search` schema compile to Duoryn, with `ctx.search` and `props.search`. The program checks the query itself. One that does not fit goes to the JavaScript, for the defaults or the 400.
+- 59fc573: Changes (Languages): an app with `app.trailingSlash` has its routes and its prerendered pages in the Duoryn program. Until now the option, whichever value it had, left all routes to the JavaScript. The same holds for `app.cdn`.
+- 59fc573: Changes (Languages): a server in Duoryn runs one process for each processor, and at least 8, in place of 8 for each. On a machine with 16 threads it gives more than twice as many small answers, the slowest 1% take a fifth of the time, and it needs less memory. `duoryn.workers` still sets another number.
+
+### Patch Changes
+
+- 59fc573: Fixed: behind a proxy that takes HTTPS, code that runs in Duoryn read the address of the proxy's own request.
+  `ctx.url.origin`, `protocol`, `host`, `port` and `href` said `http:` and the inner host, where the JavaScript said what
+  `server.trustProxy`, `server.forwardedHeaders` and `server.forwardedHost` allow the proxy to name. So did the canonical and
+  `hreflang` links of a page without `i18n.site`. All of them follow the proxy now, as on the other runtimes. Where each language has a domain of its own and `server.trustProxy` is set, a page with a link
+  to another language stays JavaScript.
+  
+  Fixed: a server with `telemetry()` no longer ends when its counts can't be read. It says so once, and the spans still go out.
+- 59fc573: Changes (Languages): in an app with a Duoryn server, the default of an element that is not given is shown: `{props.icon ?? <Star />}` and `({ icon = <Star /> }) => …` left its place empty. An element that is looked up in a list, a table or a `Map`, as in `{icons[name]}`, no longer stops the build.
+- 59fc573: Changes (Languages): `parseInt(text, base)` and `number.toString(base)` compile to Duoryn. A number that is too large to be exact, and the digits behind the point in another base, are up to the JavaScript. `Error('…')` without `new` compiles to Rust and Duoryn.
+- 59fc573: `ctx.path` has a form in Duoryn. A hook that reads it no longer keeps all routes of the app in JavaScript.
+- 59fc573: Changes (Servers): on a full machine, a server in Duoryn refused quick requests at once with a 503 while many others waited for the JavaScript. The limit of `server.queue` now counts only the requests that wait for their turn, so these wait for a moment and are answered.
+- 59fc573: Changes (Languages): Duoryn answers with all fields of an object, in their order, also when a function passes it on under a type with fewer fields or another order. The JSON of such an object left those fields out before.
+- 59fc573: A hook written in place in `route({ before: [signedIn, (ctx, { params }) => …] })` has its types also behind one that is written elsewhere. TypeScript said before that its parameters are `any`.
+- 59fc573: Two faults with objects and packages in compiled servers:
+  
+  - Rust: code that stays JavaScript may wait inside of a chain, `(await users.get(id))?.name`. The build stopped with "`await` can only be used inside an `async` function".
+  - Duoryn: a method of a package's object may be called `put`, `all`, `run` or `head`. What it gives was taken for a result of Cloudflare's R2 and D1, so a route that read a field of it stayed JavaScript.
+- 59fc573: `fyrqo build --runtime duoryn` stopped at an app with `ctx.defer()` whose work sets a value of the request, such as `ctx.locals.done = true`. That route now stays JavaScript, as the build says, and the others compile.
+
 ## 0.36.0
 
 ### Minor Changes

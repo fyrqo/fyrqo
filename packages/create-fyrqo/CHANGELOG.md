@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.12.19
+
+### Patch Changes
+
+- 59fc573: The notes for new apps say what Fyrqo does now: `effect()` does not run on the server, an island may hide its children, `prerender.entries` names the pages of a dynamic route, and `bun run dev` of a Rust app also runs the Rust server.
+
 ## 0.12.18
 
 ### Patch Changes
