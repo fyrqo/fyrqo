@@ -50,6 +50,11 @@ impl Apart {
         self.routes().resize(most);
     }
 
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        self.routes().size()
+    }
+
     /// Runs a piece of a route's work. Who waits because nobody knew the route goes on when it is quick.
     pub fn compute(&self, route: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
         let slow = lookout::computes(route);

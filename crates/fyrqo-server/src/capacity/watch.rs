@@ -46,6 +46,8 @@ struct Watch {
     others: f64,
     long: f64,
     apart: Arc<Apart>,
+    /// The part of a place that `apart` did not get yet.
+    owed: f64,
     /// How many requests may start since the last look.
     given: i64,
 }
@@ -91,10 +93,13 @@ impl Watch {
         self.others = f64::midpoint(self.others, (share - own / cores).max(0.0));
     }
 
-    /// Routes that compute for long have the processors that the others leave, and half of the server's part at least.
-    fn places(&self, target: f64, short: f64) {
-        let room = (self.cores * beside(self.others + short, target)).round() as usize;
-        self.apart.room(room.clamp(1, self.apart.most()));
+    /// Routes that compute for long have the processors that the others leave, and half of the server's part at least. Of
+    /// 3.6 processors that is three places at one measurement and four at others, so none of the time is lost.
+    fn places(&mut self, target: f64, short: f64) {
+        self.owed += self.cores * beside(self.others + short, target);
+        let room = self.owed.floor().max(1.0);
+        self.owed = (self.owed - room).max(0.0);
+        self.apart.room(room as usize);
     }
 
     /// The measurement of the time from `last` to `now`.
@@ -188,6 +193,7 @@ pub(crate) fn watch(capacity: &Arc<Capacity>, every: Duration, apart: &Arc<Apart
         others: 0.0,
         long: 0.0,
         apart: apart.clone(),
+        owed: 0.0,
         given: ANY,
     };
     let mut machine = Machine::new();
@@ -247,6 +253,7 @@ mod tests {
             others: 0.0,
             long: 0.0,
             apart: Arc::default(),
+            owed: 0.0,
             given: ANY,
         }
     }
@@ -265,6 +272,21 @@ mod tests {
         let after = Seen { long: 3.9 + 2.0, ..at(start, 2000, 0.1 + 2.0) };
         watch.measured(&c, now, after, second);
         assert!(matches!(watch.keeps, Keeps::Moments { .. }));
+    }
+
+    #[test]
+    fn a_part_of_a_processor_is_a_place_now_and_then() {
+        for (cores, of_twenty) in [(4.0, 72), (2.0, 36), (1.0, 20), (0.5, 20), (16.0, 288)] {
+            let mut watch = Watch { cores, ..watch() };
+            let places: Vec<_> = (0..20)
+                .map(|_| {
+                    watch.places(0.9, 0.0);
+                    watch.apart.size()
+                })
+                .collect();
+            let (least, most) = (places.iter().min().unwrap(), places.iter().max().unwrap());
+            assert!(places.iter().sum::<usize>().abs_diff(of_twenty) <= 1 && most - least <= 1, "{places:?}");
+        }
     }
 
     #[tokio::test]
