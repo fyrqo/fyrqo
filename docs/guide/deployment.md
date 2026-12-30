@@ -374,6 +374,8 @@ such a route, and in that time the others wait as before.
 
 Behind a server in [Duoryn](/docs/duoryn) this holds for the routes that stay JavaScript. Beside 16 connections with such
 calculations in JavaScript it gave 19,300 small JavaScript answers a second (30,600 beside none), and 150,000 compiled ones.
+Beside a [Rust](/docs/rust-backend) server it holds for these and for single functions: with 16 connections that asked
+for 75 ms it gave 20,800 small JavaScript answers a second (66,300 beside none), and 68,800 compiled ones.
 
 `server.aside: false` turns it off. With a single worker, and for a calculation that has to be fast itself, put the work
 into a function in [Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).

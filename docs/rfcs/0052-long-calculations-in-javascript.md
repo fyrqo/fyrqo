@@ -53,7 +53,8 @@ workers, 16 connections that ask for 100 ms each left 169 of 28,000 small JavaSc
 which calls it had when it was held. The server sends the next call of each to a process apart, which measures it alone
 and says what it found. Such processes start and end as above. A call is sent once, so one whose process ends fails, as
 with every process beside the server. An app that says how many processes run its JavaScript (`backend.processes`) gets
-no further ones, and neither does a server with one processor: there the app may keep its state in one process.
+no further ones, and neither does a server with one processor: there the app may keep its state in one process. On four
+processors, 16 connections that ask for 75 ms each left 93 of 69,000 small JavaScript answers a second. Now it is 20,800.
 
 **When such a process ends.** A request whose method is safe is answered by the worker itself. Another one gets a 503
 with `Retry-After`, as nobody knows how far it came.
