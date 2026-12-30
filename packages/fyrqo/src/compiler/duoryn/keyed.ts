@@ -3,14 +3,12 @@
  * its text, for which `-0` is `0` and `NaN` itself, as they are for JavaScript.
  */
 
-import type { Step, Value } from '../targets/form.ts'
+import type { Step } from '../targets/form.ts'
 import {
   FLAG,
   type KeyedType,
   keyedOf,
   listOf,
-  maybe,
-  missing,
   NEVER,
   present,
   type Type,
@@ -22,7 +20,7 @@ import { iterated } from './items.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
-import { searched } from './request.ts'
+import { posted, searched } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { pair, pairType } from './tuples.ts'
 import { type Of, there } from './values.ts'
@@ -117,6 +115,7 @@ export function entry(p: Printer, value: Of<'entry'>): Code {
   p.here = at
   const on = there(p, p.value(of))
   if (on.type.is === 'search') return searched(p, on, value)
+  if (on.type.is === 'form') return posted(p, on, value)
   if (on.type.is !== 'keyed' || way === 'getAll') return p.refuse(DUORYN.method(way))
   const type = on.type
   // Any value may be asked for. One of another kind is not there, and TypeScript lets nobody ask.

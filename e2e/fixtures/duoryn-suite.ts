@@ -433,6 +433,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           'POST /api/jar/set',
           'POST /api/order',
           'POST /api/text',
+          ...server.pages.filter((page) => page === '/pages/form').map((page) => `POST ${page}`),
           'PUT /api/text',
         ].sort(),
       )

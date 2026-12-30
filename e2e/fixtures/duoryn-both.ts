@@ -3,11 +3,22 @@
  * get the same answer. For the tests in `e2e/duoryn-*.test.ts`.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  cpSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
+import { CRATE_VERSION, cargoBin } from '../../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
 
@@ -17,6 +28,12 @@ export const hasDuoryn =
 
 const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
 
+/** The standard streams of a server. */
+interface Written {
+  readonly out: string
+  readonly err: string
+}
+
 /** The two servers of one build. */
 export interface Both {
   readonly alone: string
@@ -25,12 +42,33 @@ export interface Both {
   readonly build: string
   /** What the build for Duoryn has said. */
   readonly log: string
+  /** What the servers have written so far. */
+  written(): { alone: Written; duo: Written }
   /** Runs `ask` while nothing but the program can answer. */
   withoutJavaScript(ask: () => Promise<void>): Promise<void>
 }
 
+/** Rust of the app's own: its server is in Rust then, alone and beside the one in Duoryn. */
+const RUST = {
+  'server/Cargo.toml': `[package]
+name = "shop-server"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+fyrqo = { version = "${CRATE_VERSION}", default-features = false }
+
+[workspace]
+`,
+  'server/src/lib.rs':
+    '#[fyrqo::api(GET, "/api/rust")]\npub fn from_rust() -> String { "Rust".into() }\n',
+}
+
+/** Whether an app can have Rust here. */
+export const hasRust = Bun.which(cargoBin()) !== null
+
 const configured = (options: string): string =>
-  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, profile, rateLimit, securityHeaders, sessions } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
+  `import { defineConfig } from 'fyrqo/config'\nimport { compression, cors, etag, logs, metrics, profile, rateLimit, requestId, securityHeaders, sessions, telemetry } from 'fyrqo/plugins'\nexport default defineConfig({ ${options} })\n`
 
 /** Whether a server listens there. It may not answer yet: `init` of the app comes first. */
 const isUp = (port: number): Promise<boolean> =>
@@ -50,8 +88,13 @@ const below = (pid: number): number[] =>
 const isJavaScript = (pid: number): boolean =>
   !readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app')
 
-/** An app with these files. `name`: of the folder that its builds run in. */
-export function bothServers(name: string, files: Readonly<Record<string, string>>) {
+/** An app with these files. `name`: of the folder that its builds run in. `beside`: what runs what Duoryn does not. */
+export function bothServers(
+  name: string,
+  files: Readonly<Record<string, string | Uint8Array>>,
+  beside: 'ts' | 'rust' = 'ts',
+) {
+  const rust = beside === 'rust'
   const { create, remove } = projects()
   const work = mkdtempSync(join(tmpdir(), `${name}-`))
   const children: ChildProcess[] = []
@@ -59,15 +102,21 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
     'package.json': '{"name":"shop","private":true,"type":"module"}',
     'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
     'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
+    ...(rust ? RUST : {}),
     ...files,
   })
   linkFyrqo(root, { typescript: true })
 
   const start = async (build: string, env: Record<string, string>) => {
     const port = freePort()
-    const child = spawn(process.execPath, [join(build, 'index.js')], {
+    const files = ['out', 'err'].map((name) => `${build}.${name}`)
+    const [out = 0, err = 0] = files.map((file) => openSync(file, 'a'))
+    const [program = '', ...args] = rust
+      ? [join(build, 'server', 'app')]
+      : [process.execPath, join(build, 'index.js')]
+    const child = spawn(program, args, {
       cwd: work,
-      stdio: 'ignore',
+      stdio: ['ignore', out, err],
       env: {
         ...process.env,
         NODE_ENV: 'production',
@@ -78,36 +127,55 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
       },
     })
     children.push(child)
+    for (const file of [out, err]) closeSync(file)
     const url = `http://127.0.0.1:${port}`
     for (let i = 0; !(await isUp(port)); i++) {
       if (i > 200 || child.exitCode !== null) throw new Error(`${build} does not answer`)
       await Bun.sleep(50)
     }
-    return { url, pid: child.pid ?? 0 }
+    const written = (): Written => {
+      const [out = '', err = ''] = files.map((file) => readFileSync(file, 'utf8'))
+      return { out, err }
+    }
+    return { url, pid: child.pid ?? 0, written }
   }
 
   return {
-    /** Builds the app with these options of the config for both, and starts them. `as`: the name of the builds. */
-    async serve(as: string, options: string, env: Record<string, string> = {}): Promise<Both> {
-      writeFileSync(join(root, 'fyrqo.config.ts'), configured(options))
+    /** Builds the app with these options of the config for both, and starts them. `as`: the name of the builds. A function is asked for each. */
+    async serve(
+      as: string,
+      options: string | (() => string),
+      env: Record<string, string> = {},
+    ): Promise<Both> {
       let log = ''
+      // The files of both builds are of one date, which visitors are told.
+      const made = new Date()
       const run = async (runtime: string) => {
-        const made = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+        const config = typeof options === 'string' ? options : options()
+        writeFileSync(
+          join(root, 'fyrqo.config.ts'),
+          configured(rust ? `rust: { release: false }, ${config}` : config),
+        )
+        const built = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
           cwd: root,
         })
-        if (!made.success) throw new Error(`${made.stdout}${made.stderr}`)
-        log = String(made.stdout)
+        if (!built.success) throw new Error(`${built.stdout}${built.stderr}`)
+        log = String(built.stdout)
         const build = join(work, as, runtime)
         cpSync(join(root, 'dist'), build, { recursive: true })
+        const files = join(build, 'client')
+        for (const name of readdirSync(files, { recursive: true, encoding: 'utf8' }))
+          utimesSync(join(files, name), made, made)
         return start(build, env)
       }
-      const alone = await run('ts')
+      const alone = await run(beside)
       const duo = await run('duoryn')
       return {
         alone: alone.url,
         duo: duo.url,
         build: join(work, as, 'duoryn'),
         log,
+        written: () => ({ alone: alone.written(), duo: duo.written() }),
         async withoutJavaScript(ask) {
           const javascript = [duo.pid, ...below(duo.pid)].filter(isJavaScript)
           for (const pid of javascript) process.kill(pid, 'SIGSTOP')
@@ -134,9 +202,10 @@ export function bothServers(name: string, files: Readonly<Record<string, string>
 /** What a visitor gets, without what differs from one moment or address to another. */
 export async function got(url: string, path: string, init: RequestInit = {}) {
   const answer = await fetch(url + path, { redirect: 'manual', ...init })
-  const headers = [...answer.headers].filter(
-    ([name]) => !['date', 'connection', 'keep-alive'].includes(name),
-  )
+  // Servers say differently how long the body is that they leave out for HEAD.
+  const own = ['date', 'connection', 'keep-alive']
+  if (init.method === 'HEAD') own.push('content-length', 'transfer-encoding')
+  const headers = [...answer.headers].filter(([name]) => !own.includes(name))
   const body = (await answer.text()).replaceAll(url, '')
   return { status: answer.status, headers, body }
 }

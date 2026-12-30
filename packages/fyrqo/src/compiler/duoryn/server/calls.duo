@@ -95,56 +95,110 @@ private fn without(lines: List<Text>, names: List<Text>) -> List<Text> {
 }
 
 /// Why no answer came. `untouched`: the other server has seen nothing of the request yet.
-private fn lost(calls: Calls, reason: Text, again: Bool, untouched: Bool) -> Text {
+private fn lost(calls: Calls, reason: Text, again: Bool, untouched: Bool) -> Text uses workspace {
     if reason.startsWith("timed out") { return late(calls) }
     let plain = ["connection refused", "connection lost", "connection closed", "no address for this host", "unknown host", "network unreachable", "host unreachable"]
     if again { return if plain.any(one => reason.startsWith(one)) { PLAIN + "fetch failed" } else { BY_JS } }
     if reason.startsWith("the response is larger than") { return large(calls) }
     // What a handshake ends with, before the request itself is sent.
     let greeting = ["TLS refused by the server: it may not support", "TLS: unknown certificate authority", "TLS: certificate ", "TLS: no trusted authorities"]
-    return if untouched && greeting.any(one => reason.startsWith(one)) { BY_JS } else { PLAIN + "fetch failed" }
+    if untouched && greeting.any(one => reason.startsWith(one)) { return BY_JS }
+    doesOnce()
+    return PLAIN + "fetch failed"
 }
 
 private fn late(calls: Calls) -> Text { return PLAIN + "fetch: no answer within " + intText(calls.timeout) + " ms (server.fetch.timeoutMs)" }
 
 private fn large(calls: Calls) -> Text { return PLAIN + "fetch: the response is over " + intText(calls.most) + " bytes (server.fetch.responseBytes)" }
 
-/// `await fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other
-/// server has seen it.
-fn callOut(calls: Calls, method: Text, href: Text, names: List<Text>, values: List<Text>, body: Option<Text>, again: Bool) -> Result<Received> uses clock, connect, files, random {
-    var to = match address(href) { Some(one) { one } None { return Err(BY_JS) } }
-    var lines = usual(names, calls, body.isSome())
-    for i in 0..names.len {
-        match headerValue(values[i]) { Some(value) { lines.push(names[i] + ": " + value) } None { return Err(BY_JS) } }
+/// `fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other server has
+/// seen it.
+record Asking { method: Text, href: Text, names: List<Text>, values: List<Text>, body: Option<Text>, again: Bool }
+
+/// One that is under way: what goes out next, and how many redirects it has followed.
+private record Way { to: Address, method: Text, lines: List<Text>, sends: Bytes, hops: Int }
+
+private fn wayOf(calls: Calls, one: Asking) -> Result<Way> {
+    let to = match address(one.href) { Some(place) { place } None { return Err(BY_JS) } }
+    var lines = usual(one.names, calls, one.body.isSome())
+    for i in 0..one.names.len {
+        match headerValue(one.values[i]) { Some(value) { lines.push(one.names[i] + ": " + value) } None { return Err(BY_JS) } }
     }
-    let until = monotonicNanos() + calls.timeout * 1000000
-    var way = method
-    var sends = match body { Some(text) { text.asBytes() } None { bytes(0) } }
-    var hops = 0
+    return Ok(Way { to: to, method: one.method, lines: lines, sends: match one.body { Some(text) { text.asBytes() } None { bytes(0) } }, hops: 0 })
+}
+
+/// What `way` sends next, before `until`.
+private fn sending(calls: Calls, way: Way, until: Int) -> Result<FetchRequest> uses clock {
+    if !isAllowed(calls, way.to) { return Err(PLAIN + "fetch: " + way.to.host + " is not in server.fetch.allow") }
+    let left = (until - monotonicNanos()) / 1000000
+    if left < 1 { return Err(late(calls)) }
+    return Ok(FetchRequest { method: way.method, url: origin(way.to) + way.to.target, headers: way.lines, body: way.sends, timeoutMillis: left, maxBytes: calls.most })
+}
+
+/// Where a redirect takes it, or none for an answer that is the last.
+private fn onwards(calls: Calls, one: Asking, way: Way, answer: FetchResponse) -> Result<Option<Way>> {
+    let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
+    if location == "" { return Ok(None) }
+    if way.hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
+    var next = way
+    next.to = match led(way.to, location) { Some(place) { place } None { return Err(if one.again { BY_JS } else { PLAIN + "fetch failed" }) } }
+    if (way.method == "POST" && answer.status < 303) || (answer.status == 303 && way.method != "GET" && way.method != "HEAD") {
+        next.method = "GET"
+        next.sends = bytes(0)
+        next.lines = without(next.lines, OF_BODY)
+    }
+    if origin(next.to) != origin(way.to) { next.lines = without(next.lines, OF_ORIGIN) }
+    next.hops = way.hops + 1
+    return Ok(Some(next))
+}
+
+private fn taken(calls: Calls, one: Asking, answer: FetchResponse) -> Result<Received> {
+    return match decoded(calls, answer) {
+        Ok(data) { Ok(Received { status: answer.status, headers: answer.headers, body: data }) }
+        Err(reason) { Err(if one.again { BY_JS } else { reason }) }
+    }
+}
+
+private fn untilOf(calls: Calls) -> Int uses clock { return monotonicNanos() + calls.timeout * 1000000 }
+
+/// `await fetch(…)`
+fn callOut(calls: Calls, one: Asking) -> Result<Received> uses clock, connect, files, random, workspace {
+    var way = wayOf(calls, one)?
+    let until = untilOf(calls)
     while true {
-        if !isAllowed(calls, to) { return Err(PLAIN + "fetch: " + to.host + " is not in server.fetch.allow") }
-        let left = (until - monotonicNanos()) / 1000000
-        if left < 1 { return Err(late(calls)) }
-        let request = FetchRequest { method: way, url: origin(to) + to.target, headers: lines, body: sends, timeoutMillis: left, maxBytes: calls.most }
-        let answer = match fetch(request) { Ok(one) { one } Err(reason) { return Err(lost(calls, reason, again, hops == 0)) } }
-        let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
-        if location == "" {
-            match decoded(calls, answer) {
-                Ok(data) { return Ok(Received { status: answer.status, headers: answer.headers, body: data }) }
-                Err(reason) { return Err(if again { BY_JS } else { reason }) }
+        let answer = match fetch(sending(calls, way, until)?) { Ok(got) { if !one.again { doesOnce() } got } Err(reason) { return Err(lost(calls, reason, one.again, way.hops == 0)) } }
+        match onwards(calls, one, way, answer)? { Some(next) { way = next } None { return taken(calls, one, answer) } }
+    }
+}
+
+/// `await Promise.all([fetch(…), fetch(…)])`: all are under way at once.
+fn callOutAll(calls: Calls, all: List<Asking>) -> Result<List<Received>> uses clock, connect, files, random, workspace {
+    var ways = emptyList<Way>()
+    var open = emptyList<Int>()
+    var done = emptyList<Received>()
+    for one in all {
+        open.push(ways.len)
+        ways.push(wayOf(calls, one)?)
+        done.push(Received { status: 0, headers: emptyList<Text>(), body: bytes(0) })
+    }
+    let until = untilOf(calls)
+    while open.len > 0 {
+        var requests = emptyList<FetchRequest>()
+        for i in open { requests.push(sending(calls, ways[i], until)?) }
+        let answers = fetchAllWith(requests, requests.len)
+        for n in 0..open.len { if answers[n].isOk() && !all[open[n]].again { doesOnce() } }
+        var more = emptyList<Int>()
+        for n in 0..open.len {
+            let i = open[n]
+            let answer = match answers[n] { Ok(got) { got } Err(reason) { return Err(lost(calls, reason, all[i].again, ways[i].hops == 0)) } }
+            match onwards(calls, all[i], ways[i], answer)? {
+                Some(next) { ways[i] = next more.push(i) }
+                None { done[i] = taken(calls, all[i], answer)? }
             }
         }
-        if hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
-        let next = match led(to, location) { Some(one) { one } None { return Err(if again { BY_JS } else { PLAIN + "fetch failed" }) } }
-        if (way == "POST" && answer.status < 303) || (answer.status == 303 && way != "GET" && way != "HEAD") {
-            way = "GET"
-            sends = bytes(0)
-            lines = without(lines, OF_BODY)
-        }
-        if origin(next) != origin(to) { lines = without(lines, OF_ORIGIN) }
-        to = next
-        hops += 1
+        open = more
     }
+    return Ok(done)
 }
 
 /// The body without its coding.
@@ -177,10 +231,60 @@ fn askedBody(asked: Asked) -> Received {
     return Received { status: 200, headers: emptyList<Text>(), body: if asked.method == "GET" { bytes(0) } else { asked.body } }
 }
 
+/// `await request.formData()`: the names and values of a form without files. All others are for the JavaScript, as are those
+/// that no browser writes.
+fn formOf(sent: Received) -> Result<List<List<Text>>> uses net {
+    let kind = requestHeader("content-type")
+    let type = kind.split(";")[0].trim().asciiLower()
+    let body = match tryText(sent.body) { Ok(text) { text } Err(_wrong) { return Err(BY_JS) } }
+    // A mark of the order of bytes is read by some servers and left out by others.
+    if sent.body.len >= 3 && sent.body[0] == 239 && sent.body[1] == 187 && sent.body[2] == 191 { return Err(BY_JS) }
+    if type == "application/x-www-form-urlencoded" { return Ok(queryPairs(body)) }
+    if type != "multipart/form-data" { return Err(BY_JS) }
+    let at = kind.indexOf("boundary=")
+    let mark = if at < kind.len { kind.slice(at + 9) } else { "" }
+    if mark == "" { return Err(BY_JS) }
+    for c in mark.asBytes() { if !isWordMark(c) { return Err(BY_JS) } }
+    let parts = ("\r\n" + body).split("\r\n--" + mark)
+    let last = parts[parts.len - 1]
+    if parts[0] != "" || parts.len < 2 || (last != "--" && last != "--\r\n") { return Err(BY_JS) }
+    var out = emptyList<List<Text>>()
+    let head = "\r\ncontent-disposition: form-data; name=\""
+    for part in parts.slice(1, parts.len - 1) {
+        let end = part.indexOf("\r\n\r\n")
+        if end < head.len || end == part.len || part.slice(0, head.len).asciiLower() != head { return Err(BY_JS) }
+        let rest = part.slice(head.len, end)
+        let name = rest.slice(0, rest.indexOf("\""))
+        // Not a name alone: a file, or another header.
+        if rest != name + "\"" || name.contains("%") || name.contains("\\") || name.contains("\r") { return Err(BY_JS) }
+        let value = part.slice(end + 4)
+        if value.startsWith("\ufeff") { return Err(BY_JS) }
+        out.push([name, value])
+    }
+    return Ok(out)
+}
+
+/// A letter, a digit, or `-` and `_`: what browsers make the boundary of a form of.
+private fn isWordMark(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95 }
+
+/// `form.get(name)`
+fn formText(form: List<List<Text>>, name: Text) -> Option<Text> {
+    match form.find(pair => pair[0] == name) { Some(pair) { return Some(pair[1]) } None { return None } }
+}
+
+/// `form.getAll(name)`
+fn formTexts(form: List<List<Text>>, name: Text) -> List<Text> { return form.filter(pair => pair[0] == name).map(pair => pair[1]) }
+
 /// `await answer.text()`
 fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.body)) }
 
 /// What the text of a body that is no JSON ends with. The JavaScript has the exact words, when it may ask `again`.
+/// The error of a call on an object of a package: an empty text says that JSON can't hold what it gave.
+fn boundError(reason: Text, again: Bool) -> Text {
+    if reason != "" { return PLAIN + reason }
+    return if again { BY_JS } else { PLAIN + "The call was made, and what it gave can not be read here. What it changes may be done already." }
+}
+
 fn noJson(again: Bool) -> Text { return if again { BY_JS } else { PLAIN + "the answer is no JSON" } }
 
 /// Whether `JSON.stringify(JSON.parse(text))` is surely the same text: JSON without blanks, whose numbers and texts are

@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: definePlugin() adds before and after hooks, typed values on ctx, a key in rules, routes, onStart and onStop, build steps and config checks; plugins listed in fyrqo.config.ts run around the app, on both runtimes.
+description: definePlugin() adds before and after hooks, typed values on ctx, a key in rules, routes, onStart and onStop, build steps and config checks; plugins listed in fyrqo.config.ts run around the app, on every runtime.
 section: Data & server
 order: 16
 ---
@@ -17,7 +17,7 @@ A plugin is a value made with `definePlugin()` and listed in `plugins` in `fyrqo
 - build steps;
 - a check of the config (`validate`).
 
-Nothing runs unless you list it. An app with no plugins runs none of this code. Fyrqo's own CORS, rate limits, response cache, compression, ETags and security headers are [built-in plugins](#built-in-plugins), listed the same way.
+Nothing runs unless you list it. An app with no plugins runs none of this code. Fyrqo's own CORS, rate limits, response cache, compression, ETags, security headers, sessions, idempotency keys, OpenAPI, health checks, metrics, logs, request ids, profiles and telemetry are [built-in plugins](#built-in-plugins), listed the same way.
 
 ```ts title="src/plugins/tenant.ts"
 import { s } from 'fyrqo/openapi'

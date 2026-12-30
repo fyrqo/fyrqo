@@ -72,7 +72,9 @@ fn preloads(all: IslandScripts, html: Text) -> Text {
 record IslandChildren { json: Text, tag: Text }
 
 /// `childrenTag()` of `children-tag.ts`: a tag of the children in the HTML of an island, unless their text is elsewhere too.
-fn islandChildren(html: Text) -> IslandChildren {
+/// `gone`: the JSON of what is there in their place, or an empty text when there are some.
+fn islandChildren(html: Text, gone: Text) -> IslandChildren {
+    if gone != "" { return IslandChildren { json: gone, tag: "" } }
     let open = "<!--{-->"
     let close = "<!--}-->"
     let first = html.indexOf(open)
@@ -90,6 +92,12 @@ fn islandChildren(html: Text) -> IslandChildren {
         }
     }
     return IslandChildren { json: toJson(["W/\"" + bodyTag(html) + "\""]), tag: "" }
+}
+
+/// The children in the properties. JSON leaves out what is `undefined`.
+fn childrenField(kids: IslandChildren) -> Option<Text> {
+    if kids.json == "undefined" { return None }
+    return Some(kids.json)
 }
 
 /// `etag()` of `download.ts` without what stands around it: the length and a hash (FNV-1a) of the units of UTF-16.
@@ -125,9 +133,9 @@ test "the scripts of the islands that start at once, and what they share" {
 test "the tag of an island's children" {
     assert(bodyTag("") == "0-ztntfp" && bodyTag("<b>é☕🎉</b>") == "b-aaxtif")
     let kids = "<!--{--><b>1</b><!--}-->"
-    assert(islandChildren("<p>" + kids + "</p>").tag == " data-k=\"" + bodyTag("<b>1</b>") + "\"")
-    assert(islandChildren("<p>" + kids + "</p>").json == "\"{}\"")
+    assert(islandChildren("<p>" + kids + "</p>", "").tag == " data-k=\"" + bodyTag("<b>1</b>") + "\"")
+    assert(islandChildren("<p>" + kids + "</p>", "").json == "\"{}\"")
     // Their text stands elsewhere too, or the island has not shown them.
-    assert(islandChildren("<b>1</b>" + kids).tag == "")
-    assert(islandChildren("<p></p>").json == "[\"W/\\\"" + bodyTag("<p></p>") + "\\\"\"]")
+    assert(islandChildren("<b>1</b>" + kids, "").tag == "")
+    assert(islandChildren("<p></p>", "").json == "[\"W/\\\"" + bodyTag("<p></p>") + "\\\"\"]")
 }

@@ -57,6 +57,9 @@ export class RequestPlatform implements Platform {
   get counted(): Platform['counted'] {
     return this.arrival.connection?.counted
   }
+  get acted(): Platform['acted'] {
+    return this.arrival.connection?.acted
+  }
   get requestId(): string | undefined {
     return this.arrival.id
   }

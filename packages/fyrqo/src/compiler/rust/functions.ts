@@ -7,6 +7,9 @@ import { type About, type EmitContext, Emitter, type Node, type Scope } from './
 import type { given } from './members.ts'
 import { functionBody } from './print.ts'
 import { boxedName } from './recursion.ts'
+import { bindBehind } from './request.ts'
+
+const NO_CONTEXT: ReadonlySet<number> = new Set()
 
 /** What the runtime gives a function that it calls. */
 type Runs = ReturnType<typeof given>
@@ -67,8 +70,10 @@ export function functionOf(
   waits: boolean,
   runs: Runs,
   island = false,
+  context: ReadonlySet<number> = NO_CONTEXT,
 ): Fn {
-  const list: Node[] = fn.params
+  const all = paramsOf(fn)
+  const list = all.filter((_, i) => !context.has(i))
   // What the runtime gives is a parameter of the Rust function whether the app's takes it or not.
   const params = Array.from({ length: Math.max(list.length, runs ? 1 : 0) }, (_, i) => `p${i}`)
   const async = waits || runs?.ctx !== undefined
@@ -76,9 +81,14 @@ export function functionOf(
   const inner = scope.child()
   if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx', app: runs.ctx === 'app' })
   const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
-  const takes = paramsOf(fn).flatMap((p, i) =>
+  if (context.size) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
+  const first = all.flatMap((p, i) =>
+    context.has(i) ? (bindBehind(em, p.param, '', inner) ?? []) : [],
+  )
+  const others = list.flatMap((p, i) =>
     em.bind(p.param, param(`p${i}`), inner, { ...(i === 0 ? about : {}), ...p.about }),
   )
+  const takes = [...first, ...others]
   return { name, params, body: bodyOf(em, fn, inner, takes), waits: async, at: fn.start }
 }
 
@@ -105,7 +115,7 @@ export function bodyOf(em: Emitter, fn: Node, scope: Scope, takes: readonly Step
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
     em.gives(fn.body)
-    const gives = em.value(fn.body, scope)
+    const gives = em.given(fn.body, scope)
     return { takes, does: { gives, ending: em.ending() }, calls: em.calls }
   }
   const steps = em.steps(fn.body.body, scope)

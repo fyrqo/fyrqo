@@ -108,7 +108,7 @@ export const languageCode = (
 /// What the address of a request and its reader say of its language.
 private fn spokenAt(path: Text) -> Spoken uses net {
     let search = askedSearch()
-    let here = languageNamed(${LANGUAGES}, path, requestHeader("host"), search)
+    let here = languageNamed(${LANGUAGES}, path, ${o.routing === 'domain' ? 'hostIn(askedSite())' : 'requestHeader("host")'}, search)
     if here.how != "" { return here }
     return languageAsked(${LANGUAGES}, here.path, search, askedCookie(${LANGUAGES}.cookie).getOr(""), requestHeader("accept-language"), requestHeader("user-agent"), ${redirectStatus(o)})
 }
@@ -123,15 +123,14 @@ private fn told(route: Int, sent: Asked, spoken: Spoken, request: Request) -> Re
     if leads || (isPage(route) && !isHere(spoken)) { return inTurn(request, "") }
     var asked = sent
     asked.lang = spoken.lang
+    asked.place = spoken.path
     asked.vary = spoken.vary
     return routed(route, asked, request)
 }
 `
 
-/** The way from the address to a route, in an app with languages. */
-export const SPOKEN_ROUTE = `    let path = webPath(sent)
-    if withoutSlash(path).isSome() { return inTurn(request, "") }
-    let spoken = spokenAt(path)
+/** The way from the `path` to a route, in an app with languages. */
+export const SPOKEN_ROUTE = `    let spoken = spokenAt(path)
     let fixed = PLACES.getOr(spoken.path, -1)
     if fixed >= 0 { return told(fixed, askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>()), spoken, request) }
     match matchPath(ROUTES, spoken.path) {

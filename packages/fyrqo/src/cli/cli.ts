@@ -13,6 +13,7 @@ import { deployLists } from '#config/paths'
 import { add, equivalents } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
+import { writeBindingTypes } from './bindings.ts'
 import { channelFiles } from './build.ts'
 import { buildApp, buildServices } from './build-command.ts'
 import { reportMode } from './build-report.ts'
@@ -335,6 +336,7 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
         Object.keys(config.app.api?.security ?? {}),
         config.api.document !== undefined,
       )
+      writeBindingTypes(config)
       writePluginTypes(config.workDir, root, config.plugins)
       if (config.plugins.length > 0)
         console.log(

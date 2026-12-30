@@ -56,7 +56,7 @@ describe.each([...RUNTIMES])('init on %s', (runtime) => {
     expect(await until(() => tries().length >= 3)).toBe(true)
     // The pause doubles.
     expect(tries().slice(0, 3)).toEqual(['0.1', '0.2', '0.4'].map((s) => `trying again in ${s} s`))
-    expect(server.log()).toContain('no database')
+    await server.says('no database')
     expect(await status(`${server.url}/_fyrqo/ready`)).toBe(503)
     expect(await status(`${server.url}/_fyrqo/health`)).toBe(200)
     const refused = await fetch(server.url)

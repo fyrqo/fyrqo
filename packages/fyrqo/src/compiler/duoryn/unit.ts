@@ -16,6 +16,7 @@ import { browserOnly } from '../rust/later.ts'
 import { isMoved, type Written, writtenPattern } from '../rust/matching.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
 import { NotInRust } from '../rust/print.ts'
+import type { EnvBound } from '../rust/typed-bound.ts'
 import { changedCopy } from '../rust/typed-functions.ts'
 import { givenBy, type Stored } from '../rust/typed-stores.ts'
 import type { Types } from '../targets/checker.ts'
@@ -24,25 +25,44 @@ import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import {
+  ACTED,
   ANSWER,
   holdsFunction,
   LEAVING,
   MARKUP,
+  maybe,
   PART,
   PASSED,
   type Type,
 } from '../targets/types.ts'
 import { isWritten } from './after.ts'
-import { CALLS } from './deeds.ts'
-import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
+import { CALLS, preferenceIn } from './deeds.ts'
+import {
+  actionOf,
+  endpointOf,
+  endpointsOf,
+  functionIn,
+  type Input,
+  isFunction,
+} from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
-import { HOOK, type HookOf, hookOf, isLast } from './hooks.ts'
-import { type Found, isFound, linkOf, type Source } from './links.ts'
+import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
+import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
+import { partIn } from './natives.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
-import { PAGE_PART_NAME, type PageFile, partOf, partsIn } from './page-part.ts'
+import {
+  earlierIn,
+  PAGE_AFTER_NAME,
+  PAGE_PART_NAME,
+  type PageFile,
+  partOf,
+  partsIn,
+} from './page-part.ts'
 import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
-import { each, type Item, nameOf, type Scan } from './scan.ts'
+import type { Item, Scan } from './scan.ts'
+import { SEARCH, SEARCH_OF } from './search.ts'
+import type { Natives } from './server-text.ts'
 import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
@@ -69,6 +89,8 @@ export interface Known {
   readonly live?: boolean
   /** Of an endpoint: the checked inputs that it takes. */
   readonly inputs?: readonly Input[]
+  /** It gets the context of the request. */
+  readonly context?: boolean
   /** The type parameters of a function that has some. */
   readonly generic?: readonly Type[] | undefined
 }
@@ -89,12 +111,22 @@ export interface Serving {
   readonly lang?: string | undefined
   /** The build knows what the app says in its languages. */
   readonly speaks?: boolean
+  /** What the app's own `bindings` put into `ctx.platform.env`. */
+  readonly inEnv?: EnvBound | undefined
+  /** What a name that a file imports from a package is, when the program can call it itself. */
+  readonly natives?: Natives | undefined
+  /** The names of the app's reader preferences. */
+  readonly preferences?: readonly string[] | undefined
+  /** The server runs the actions of pages (`Asks`). */
+  readonly actions?: boolean | undefined
   /** What it is to a page, when the server has the page. */
   readonly page?: PageFile | undefined
   /** The functions of the file that are hooks of the app. */
   readonly hooks: readonly HookOf[]
   /** Some file of the app has a component that a browser brings to life. */
   readonly islands: boolean
+  /** What the checker says of another file. */
+  typesOf(source: Source): Types | undefined
   /** The server has pages, whose `head` may ask functions of the app. */
   readonly heads: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
@@ -160,7 +192,7 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
   if (typeof form !== 'object' || form === null) return out
   const op = 'op' in form ? form.op : undefined
   // A header or an address can hold a character that no answer may have.
-  const outside = op === 'fetch' || op === 'received'
+  const outside = op === 'fetch' || op === 'received' || op === 'bound'
   const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
   const headers =
     op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
@@ -257,9 +289,20 @@ export class Unit {
     for (const item of endpoints)
       this.attempt(item.name, () => this.known.set(item.name, this.endpoint(item)))
     const page = serving?.page
+    const action = page && serving?.actions && actionOf(source.scan)
+    if (action) {
+      endpoints.add(action)
+      this.attempt(action.name, () => {
+        if (!isFunction(unwrapTs(action.node)))
+          this.refuse(DUORYN.builtin('action = route(…)'), action.at)
+        this.known.set(action.name, { ...this.endpoint(action), gives: ACTED })
+      })
+    }
     if (page) this.attempt(PAGE_PART_NAME, () => this.known.set(PAGE_PART_NAME, this.part(page)))
+    if (page && action)
+      this.attempt(PAGE_AFTER_NAME, () => this.known.set(PAGE_AFTER_NAME, this.part(page, true)))
     for (const hook of serving?.hooks ?? []) {
-      const name = hook.item.name + HOOK[hook.list]
+      const name = hookName(hook)
       this.attempt(name, () => this.known.set(name, this.hook(hook)))
     }
     for (const item of functions.values())
@@ -389,6 +432,7 @@ export class Unit {
       typed: true,
       built: env && ((e) => builtValue(e, env)),
       lang: this.serving?.lang,
+      bound: this.serving?.inEnv,
       ran: this.serving && [],
       holds: (at) => this.types.holds(at),
       holdsEach: (at) => this.types.holdsEach(at),
@@ -406,6 +450,11 @@ export class Unit {
       const duo = this.serving?.duo(source, imported)
       if (duo) {
         scope.set(name, { kind: 'fn', async: true, ...duo })
+        continue
+      }
+      const of = this.serving?.natives?.taken(source, imported)
+      if (of) {
+        scope.set(name, { kind: 'bound', part: { of, path: '', args: [] } })
         continue
       }
       const own = BUILTIN_FLOW.has(imported) || (this.serving && COMPONENT_CALLS.has(imported))
@@ -426,7 +475,9 @@ export class Unit {
         continue
       }
       const link = linkOf(this.source, name)
-      scope.set(name, link && isFound(link) ? this.binding(link, live) : this.outside(name, link))
+      const is = link && isFound(link) ? this.binding(link, live) : this.outside(name, link)
+      const draws = is.kind === 'fn' && link && isFound(link) && link.in.file === IMAGE_FILE
+      scope.set(name, draws ? { kind: 'image', path: is.path } : is)
     }
     return scope
   }
@@ -445,7 +496,8 @@ export class Unit {
     const { functions, constants, lets } = found.in.scan
     const path = this.pathOf(found)
     const fn = functions.get(name)
-    const drawn = live && fn && drawsHtml(found.in)
+    // An `<Image>` is one place of an island: nothing in it has marks of its own.
+    const drawn = live && fn && found.in.file !== IMAGE_FILE && drawsHtml(found.in)
     const island = found.in.scan.islands.get(name)
     if (island && !drawn)
       return fn
@@ -455,13 +507,18 @@ export class Unit {
       const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
       const stored = this.storedBy(found, path, fn.node)
       const own = { path: drawn ? path + LIVE : path, async: fn.node.async === true }
-      return { kind: 'fn', ...own, params: params.length, stored }
+      const context = this.contexts(found.in, fn.at)
+      return { kind: 'fn', ...own, params: params.length - context.size, context, stored }
     }
     const written = this.serving && patternOf(found.in, name)
     if (written) return { kind: 'pattern', written }
     const node = this.serving && constants.get(name)?.node
     const format = node && writtenFormat(node, namesOf(found.in))
     if (format) return { kind: 'format', format }
+    const part = this.serving?.natives && partIn(this.serving.natives, found)
+    if (part) return { kind: 'bound', part }
+    const chosen = this.serving && this.preference(found)
+    if (chosen) return chosen
     const store = constants.has(name) && this.definedAt(found)
     if (store instanceof PortableError)
       return { kind: 'stays', name, shared: { rule: store.rule, text: store.reason } }
@@ -470,6 +527,28 @@ export class Unit {
     if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
+  }
+
+  /** `const textSize = preference('textSize', …)` of an app whose build knows it. */
+  private preference({ in: { scan }, name }: Found): Binding | undefined {
+    const init = asNode(scan.constants.get(name)?.node)
+    const call: Node | undefined = init && unwrapTs(init)
+    const taken = call?.type === 'CallExpression' && scan.imports.get(call.callee.name)
+    if (!taken || taken.source !== STORES_FROM || taken.imported !== 'preference') return undefined
+    const [first]: Node[] = call.arguments
+    const own = this.serving?.preferences?.find((one) => first && unwrapTs(first).value === one)
+    return own === undefined ? undefined : { kind: 'preference', name: own }
+  }
+
+  /** Refuses a preference that is read in `form`, which runs before the page is drawn or for all requests. */
+  private notChosen(form: unknown): void {
+    const at = preferenceIn(form)
+    if (at !== undefined) this.refuse(DUORYN.preferenceEarly(), at)
+  }
+
+  /** Which parameters of the function at `at` of `source` are the context of a request. */
+  private contexts(source: Source, at: number): ReadonlySet<number> {
+    return this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Set()
   }
 
   /** The function that `const isAddress = validAddress` has another name for. */
@@ -556,13 +635,21 @@ export class Unit {
     this.check(node)
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
+    const context = this.contexts(this.source, at)
     const fn = this.walkedIn(ctx, () =>
-      functionOf(ctx, scope, node, name, node.async === true, undefined, live),
+      functionOf(ctx, scope, node, name, node.async === true, undefined, live, context),
     )
+    const [body] = context.size ? bodyReads(fn.body) : []
+    if (body !== undefined) this.refuse(DUORYN.bodyAgain(), body)
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
-    const params = paramTypes(fn, signature.params)
+    const params = paramTypes(
+      fn,
+      signature.params.filter((_, i) => !context.has(i)),
+    )
+    if (signature.gives.is !== 'markup') this.notChosen(fn.body)
     const generic = signature.generic.length ? signature.generic : undefined
-    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn), generic }
+    const known = { fn, params, gives: signature.gives, uses: ctx.uses, generic }
+    return { ...known, ...risksOf(fn), context: context.size > 0 }
   }
 
   private endpoint({ name, node }: Item): Known {
@@ -570,24 +657,37 @@ export class Unit {
     const of = functionIn(this.source.scan, node, refuse)
     this.check(of)
     const ctx = this.context()
-    const { fn, inputs } = this.walkedIn(ctx, () => endpointOf(ctx, this.scope(), of, name, refuse))
+    const search = this.searched()
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      endpointOf(ctx, this.scope(), of, { name, search: search !== undefined }, refuse),
+    )
     const schemas = this.serving?.schemas?.(this.source.file, name)
     const reads = bodyReads(fn.body)
     const [first, again = schemas?.body === undefined ? undefined : first] = reads
     if (again !== undefined) this.refuse(DUORYN.bodyAgain(), again)
-    const params = inputs.map(({ part, at }) => {
-      const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
-      return inSchemaOrder(type, schemas?.[part])
-    })
+    const params = inputs.map((input) =>
+      inSchemaOrder(this.inputType(input), input.part === SEARCH ? search : schemas?.[input.part]),
+    )
     return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
   }
 
-  private hook({ item: { name, node }, list }: HookOf): Known {
+  /** The schema of the query (`search`) that the route of this file exports. */
+  private searched(): unknown {
+    return this.serving?.schemas?.(this.source.file, SEARCH_OF)?.query
+  }
+
+  private hook({ item: { name, node }, list, method }: HookOf): Known {
     this.check(node)
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const ctx = this.context()
-    const fn = this.walkedIn(ctx, () => hookOf(ctx, this.scope(), node, name, list, refuse))
-    const known = { fn, inputs: [], params: [], uses: ctx.uses, ...risksOf(fn) }
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      hookOf(ctx, this.scope(), node, name, list, refuse),
+    )
+    const schemas = method ? this.serving?.schemas?.(this.source.file, method) : undefined
+    const params = inputs.map(({ part, at }) =>
+      inSchemaOrder(this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at), schemas?.[part]),
+    )
+    const known = { fn, inputs, params, uses: ctx.uses, ...risksOf(fn) }
     // One before the route may always give an error in the place of what it passes on; one after it says so when it can fail.
     return isLast(list) ? { ...known, gives: LEAVING } : { ...known, gives: PASSED, throws: true }
   }
@@ -610,26 +710,58 @@ export class Unit {
     return withElements(node, named, (refusal, at) => this.refuse(refusal, at))
   }
 
-  /** What this file adds to a page. */
-  private part(file: PageFile): Known {
+  /** What this file adds to a page. `after`: to the one behind its action. */
+  private part(file: PageFile, after = false): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const parts = partsIn(this.source.scan, file, refuse)
     const own = this.source.scan.islands.get(parts.shown.name)
     const live = own !== undefined
     if (live && file.kind === 'layout')
       this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
+    if (file.loading && parts.shown.node.async) this.refuse(DUORYN.pageWaits(), parts.shown.at)
     for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
     const ctx = this.context()
     const scope = this.scope(live)
     const { head } = parts
     const drawn = head && { ...head, node: this.headed(head.node, scope) }
     const island = own === undefined ? undefined : { name: own, file: this.source.file }
-    const fn = this.walkedIn(ctx, () =>
-      partOf(ctx, scope, { ...parts, head: drawn }, { kind: file.kind, island }, refuse),
+    const search = this.searched()
+    if (live && after)
+      this.refuse(DUORYN.pagePart('A page that is an island, behind its action,'), parts.shown.at)
+    if (live && search !== undefined)
+      this.refuse(DUORYN.pagePart('A page that is an island and has a `search`'), parts.shown.at)
+    const gives = after ? (at: number) => this.types.at(at)?.is !== 'nothing' : undefined
+    const { fn, inputs } = this.walkedIn(ctx, () =>
+      partOf(
+        ctx,
+        scope,
+        { ...parts, head: drawn },
+        { kind: file.kind, island, search: search !== undefined, after: gives },
+        refuse,
+      ),
     )
-    const params = fn.params.map(() => MARKUP)
-    const known = { fn, inputs: [], params, gives: PART, uses: ctx.uses, live }
+    const params = inputs.length
+      ? inputs.map((input) =>
+          input.part === SEARCH
+            ? inSchemaOrder(this.inputType(input), search)
+            : this.inputType(input),
+        )
+      : fn.params.map(() => MARKUP)
+    this.notChosen(earlierIn(fn))
+    const known = { fn, inputs, params, gives: PART, uses: ctx.uses, live }
     return { ...known, ...risksOf(fn), throws: true }
+  }
+
+  /** The type of a checked input: of all of it, or of the fields that are named. */
+  private inputType({ at, fields }: Input): Type {
+    const typeAt = (place: number): Type =>
+      this.types.at(place) ?? this.refuse(DUORYN.unfinished(), place)
+    if (!fields) return typeAt(at)
+    const read = fields.map((of) => {
+      const type = typeAt(of.at)
+      return [of.name, of.filled ? maybe(type, 'undefined') : type] as const
+    })
+    return { is: 'record', name: undefined, fields: new Map(read) }
   }
 
   private constant({ at, node }: Item, live = false): Constant {
@@ -642,6 +774,7 @@ export class Unit {
         this.scope(live),
       ),
     )
+    this.notChosen(value)
     return { value, type, uses: ctx.uses }
   }
 }

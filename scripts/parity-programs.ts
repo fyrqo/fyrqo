@@ -98,6 +98,13 @@ const STATEMENTS: [code: string, ...declares: Kind[]][] = [
   ['const $1 = await later($a)', 'a'],
   ['let $1 = $a; if ($b) { $1 = $a } else { $1 += $a }', 'a'],
   ['let $1 = $a; $1++; $1 -= $n', 'n'],
+  ['let $1 = $a; const $2 = $1++, $3 = -(--$1)', 'n', 'n', 'n'],
+  ['let $1 = $a; const $2 = [($1 ??= $a), $n], $3 = ($1 = $a) ? $t : $t', 'a', 'l', 't'],
+  ['let $1 = $n; const $2 = () => ($1 += 2) * 3; const $3 = [$2(), $2()]', 'n'],
+  [
+    'let $1 = $t; const $2 = (x, y = $t) => { if (x) return y; $1 += y; return x }; const $3 = $2($b, $a)',
+    't',
+  ],
   ["let $1 = ''; for (const $2 of $i) { if ($b) { $1 += String($2) } }", 't'],
   ['let $1 = 0; for (const [$2, $3] of $l.entries()) $1 += $2 + Number($3)', 'n'],
   ['const { k: $1, x: $2 = $a, ...$3 } = $a', 'a', 'a', 'o'],

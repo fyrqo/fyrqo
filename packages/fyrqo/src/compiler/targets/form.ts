@@ -148,8 +148,11 @@ export type Value =
       start: Value | undefined
       at: number
     }
-  /** The value of a function's body, run where it stands: each `return` in it leaves `label` with a value. */
-  | { op: 'body'; label: string; steps: readonly Step[] }
+  /**
+   * The value of a function's body, run where it stands: each `return` in it leaves `label` with a value. `says`: where
+   * the function has its name, whose type tells what `null` or `[]` in it is.
+   */
+  | { op: 'body'; label: string; steps: readonly Step[]; says?: number }
   /** `Math.floor(x)`, `String(x)`, `Math.PI`: see `builtins.ts`. `known`: of the first argument. */
   | {
       op: 'builtin'
@@ -225,7 +228,7 @@ export type Value =
   /** `map.get(key)`, `map.has(key)` and `set.has(key)`, and those of `url.searchParams`, with `getAll(key)` */
   | { op: 'entry'; way: 'get' | 'has' | 'getAll'; of: Value; key: Value; at: number }
   /** `Math.max(...list)` */
-  | { op: 'mostOf'; way: 'max' | 'min'; of: Value; at: number }
+  | { op: 'mostOf'; way: 'max' | 'min' | 'hypot'; of: Value; at: number }
   /** `value.toLocaleString('en', { … })`: `number` and `date` say how one and the other are written. */
   | {
       op: 'localText'
@@ -266,6 +269,8 @@ export type Value =
     }
   /** The value of a signal of a store, which the function `to` gives, for a target with types. */
   | { op: 'stored'; to: string; at: number }
+  /** What a reader has chosen of a `preference()`, for a target with types. */
+  | { op: 'preference'; name: string; at: number }
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie
@@ -280,12 +285,16 @@ export type Value =
       at: number
     }
   | Fetch
+  | Bound
+  | Together
   | Received
   | Spoken
   /** HTML: an element with all that is in it, or a fragment. */
   | { op: 'markup'; pieces: readonly Piece[]; at: number }
   /** A component of the app with its properties, for a target with types. */
   | { op: 'component'; to: string; props: Value; at: number }
+  /** `<Image>` for a target with types. `src`: a text or what the build knows of the image. */
+  | { op: 'image'; to: string; src: Value; props: readonly Field[]; at: number }
   /** The same for one that the browser brings to life. `name`: as its file exports it. `file`: the path of that file. */
   | {
       op: 'island'
@@ -308,6 +317,11 @@ export type Value =
     }
   /** `<For>` with a fallback, for a target with types: `rows`, or `none` when there are none. */
   | { op: 'rows'; rows: Value; none: Value; at: number }
+  /**
+   * What `<Suspense>` or `<ErrorBoundary>` shows when nothing in it waits or throws, for a target with types. A page that
+   * throws is drawn by the JavaScript, with what stands there instead.
+   */
+  | { op: 'region'; kind: string; value: Value; at: number }
   /**
    * What a page or a layout adds to the page, for a target with types: what its loader gives has the name `data` in
    * `head` and in what it shows. `loader.at`: where the file names it.
@@ -378,6 +392,8 @@ export type RequestPart =
   /** A variable of the environment: `ctx.platform.env.NAME`. */
   | 'env'
   | 'path'
+  /** `ctx.path`: the path that the route was found by. */
+  | 'place'
   /** The address as a whole, and all that it asks for. */
   | 'url'
   | 'searchParams'
@@ -409,6 +425,13 @@ export type RequestPart =
   | 'ok'
   | 'sent'
 
+/** `await Promise.all(of)`, for a target with types. `of`: a list or a call of `map`, with what each of its promises gives. */
+export interface Together {
+  op: 'together'
+  of: Value
+  at: number
+}
+
 /** `await fetch(url, { method, headers, body })`, for a target with types. */
 export interface Fetch {
   op: 'fetch'
@@ -416,6 +439,22 @@ export interface Fetch {
   url: Value
   headers: readonly SentHeader[]
   body: Value | undefined
+  at: number
+}
+
+/**
+ * A call on an object that a package has in this target as well: `await env.DB.collection('users').get(id)`. `path`: the
+ * names of the methods, and `args` the arguments of each. `says`: where the checker knows what it gives.
+ */
+export interface Bound {
+  op: 'bound'
+  /** The package. */
+  to: string
+  path: string
+  args: readonly (readonly Value[])[]
+  /** It changes nothing, so it may be done once more. */
+  asks: boolean
+  says: number
   at: number
 }
 
@@ -468,7 +507,7 @@ export interface Spoken {
 export interface Received {
   op: 'received'
   of: Value
-  part: 'ok' | 'status' | 'header' | 'text' | 'json'
+  part: 'ok' | 'status' | 'header' | 'text' | 'json' | 'form'
   name: string
   at: number
 }
@@ -503,6 +542,8 @@ export interface Call {
   op: 'call'
   to: string
   args: readonly Value[]
+  /** It gets the context of the request as well, which is none of `args`. Only for a target with types. */
+  context?: boolean
   waits: boolean
   at: number
 }
@@ -602,8 +643,8 @@ export type Step =
       /** In the browser it is a function that gives the value: a row of `<For key>`. */
       accessor?: true
     }
-  /** A new helper variable. */
-  | { op: 'keep'; name: string; value: Value }
+  /** A new helper variable. `says`: a name whose type tells what `null` or `[]` is. */
+  | { op: 'keep'; name: string; value: Value; says?: number }
   /** What one statement or pattern comes to: nothing at all for one that only the compiler needs. */
   | { op: 'group'; steps: readonly Step[] }
   /** Without an `operator`, `place = value`. */

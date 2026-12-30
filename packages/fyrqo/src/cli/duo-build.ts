@@ -1,9 +1,10 @@
 /** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
-import { copyFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
-import { BODY_LIMIT, LANG, REQUEST_TIMEOUT } from '#config/defaults'
+import type { Images } from '#compiler/duoryn'
+import { BODY_LIMIT, LANG, REQUEST_TIMEOUT, TRAILING_SLASH } from '#config/defaults'
 import {
   DUORYN_BODY_LIMIT,
   DUORYN_FILE_TABLE,
@@ -17,12 +18,15 @@ import { besideSource, pageAt } from '#i18n/resolve'
 import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
+import type { ImageOptions } from '#spec'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { sayingGiven } from './duo-given.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
+import type { DuoServer } from './duo-server.ts'
 import { speechOf } from './duo-speech.ts'
 import { publicEnv } from './env.ts'
+import { describeImage, IMAGE_FILE } from './images/index.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
@@ -83,6 +87,16 @@ export async function writeFileTable({
 /** What the dev server gives to its bundle, and a built one has in itself. */
 type DevParts = Pick<BuiltRoutes, 'manifest' | 'options' | 'serveOptions'>
 
+/** The images of the app: what an import of one gives is what it gave to the JavaScript. */
+const imagesOf = (config: ResolvedConfig, options: ImageOptions | undefined): Images | undefined =>
+  options && {
+    options,
+    source: (file) =>
+      IMAGE_FILE.test(file)
+        ? describeImage(file, readFileSync(file), config.images).source
+        : undefined,
+  }
+
 /** The server bundle of a build for development, with what it starts with. */
 export interface DevBundle extends Pick<BuiltRoutes, 'manifest' | 'options'> {
   readonly serverEntry: string
@@ -113,9 +127,12 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     lang: config.app?.lang ?? LANG,
     speech: speechOf(config, app.options?.i18n, app.manifest),
     i18n: app.options?.i18n,
+    slashes: app.options?.trailingSlash ?? TRAILING_SLASH,
+    images: imagesOf(config, app.options?.images),
+    preferences: app.options?.preferences?.declared?.length ? app.options.preferences : undefined,
     env: {
       ...publicEnv(config.env, process.env),
-      dev: false,
+      dev: given.options !== undefined,
       form: config.service?.form?.name,
     },
     ...more,
@@ -143,11 +160,35 @@ export async function staysInDuoryn(
     serveOptions: config.server,
   })
   const { checkDuoServer } = await import('./duo-server.ts')
-  const says = await checkDuoServer(config, parts)
+  return staying(around, stays, prerendered, await checkDuoServer(config, parts, () => {}))
+}
+
+/** One line for each part of the app that stays JavaScript. */
+function staying(
+  around: readonly string[],
+  stays: readonly Stay[],
+  prerendered: readonly string[],
+  says: Pick<DuoServer, 'around' | 'stays' | 'losses'>,
+): string[] {
   const all = [...around, ...(says.around ? [says.around] : [])]
   if (all.length) return all.map((why) => `every route: ${why}`)
   const routes = withoutMade([...stays, ...says.stays], prerendered)
   return [...routes.map(({ pattern, why }) => `${pattern}: ${why}`), ...says.losses]
+}
+
+/** The program of the app for `fyrqo dev`, whose JavaScript is in the process of the dev server, and what stays in that. */
+export async function devProgram(
+  config: ResolvedConfig,
+  { serverEntry, ...given }: DevBundle,
+): Promise<{ file: string; stays: string[] }> {
+  await checkDuorynServer(config)
+  const { parts, around, stays, prerendered } = await duorynParts(config, serverEntry, {
+    ...given,
+    serveOptions: config.server,
+  })
+  const { buildDuoServer } = await import('./duo-server.ts')
+  const server = await buildDuoServer(config, parts, () => {})
+  return { file: server.file, stays: staying(around, stays, prerendered, server) }
 }
 
 /**
@@ -168,7 +209,7 @@ export async function buildDuoryn(
   const { parts, around, stays, files, made } = await duorynParts(config, serverEntry)
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
-  const server = await buildDuoServer(config, parts)
+  const server = await buildDuoServer(config, parts, log)
   const to = join(dir, rust ? DUORYN_FRONT : DUORYN_PROGRAM)
   copyFileSync(server.file, to)
   const size = (statSync(to).size / 1024).toFixed(0)

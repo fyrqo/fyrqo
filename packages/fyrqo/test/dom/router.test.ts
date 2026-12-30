@@ -77,7 +77,7 @@ const delays: Record<string, number> = {}
 const maxEntries = 7
 const maxBytes = 80_000
 const doc_ = (title: string, main: string, extraHead = ''): string =>
-  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","prefetchMaxEntries":${maxEntries},"prefetchMaxBytes":${maxBytes},"loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
+  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"loadingAfter":0,"prefetch":"viewport","prefetchMaxEntries":${maxEntries},"prefetchMaxBytes":${maxBytes},"loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
 
 /** What a browser does on submit; happy-dom's requestSubmit() doesn't dispatch the event. */
 const submit = (form: HTMLFormElement): void => {

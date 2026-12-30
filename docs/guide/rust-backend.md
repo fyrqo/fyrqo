@@ -14,6 +14,8 @@ fyrqo build --runtime rust
 ./dist/server/app --port 8080          # --include /api serves the API alone
 ```
 
+[`fyrqo dev --runtime rust`](/docs/cli#development-on-the-runtime-of-the-build) develops on it too.
+
 Pages marked `prerender` are rendered by the binary at build time, the `prerender = { entries }` of dynamic ones included (the build reads them the same way for both runtimes). The binary serves static files, compression (when the `compression()` plugin is listed), health checks, graceful shutdown and the rest of the [server options](/docs/config), like the TS server.
 
 ## Portable TS
@@ -70,6 +72,8 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - arrays: `at`, `slice`, `concat`, `flat` (one level), `includes`, `indexOf`, `lastIndexOf`, `join`, `toReversed`, and `reverse` on an array made in place (`[...xs].reverse()`). A method that changes the array itself stops the build (`push`, `pop`, `shift`, `unshift`, `splice`, `fill`, `sort`, and `reverse` on an array that has a name): everybody who holds the array would see the change. Make a new one: `xs = [...xs, item]`, `xs.slice(1)`
 - strings: `at`, `charAt`, `slice`, `substring`, `concat`, `includes`, `indexOf`, `lastIndexOf`, `split`, `trim`, `trimStart`, `trimEnd`, `replace`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`; `toString` on all of them. A power (`a ** b`, `Math.pow`) has the digits Node gives; on Bun the last one can be another
 - the bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`, `Number.isInteger`, `isSafeInteger`, `isFinite` and `isNaN`, and `Object.keys`, `values`, `entries`, `fromEntries`, `hasOwn` and `freeze`
+- functions inside others: `const add = (n: number) => { total += n }`. The build writes their code where they are called, so they can't call themselves and aren't `async`. Only calling one is portable: it is no value that you hand on
+- assignments that give a value: `while ((row = next()) !== null)`, `const id = last++`. Nothing beside them in the expression may read the variable
 - functions that call themselves, directly or through others, `async` functions and components too. One that goes too deep is a `RangeError`: the request ends with a 500, or your `catch` gets the error, and the server goes on. How deep that is differs between the engines too: the Rust server has room for more than ten thousand calls of a small function, a Rust Worker for more than a thousand. Data can be nested as deep as you build it, but `JSON.parse` reads only what the stack has room for, and a value in the session, the payload of a job or an argument of a `rust:` function may be nested 100 levels deep
 - the fields an object has of its own. JavaScript gives every value some members more, such as `toString`, `constructor` and `hasOwnProperty`. Reading one of them without calling it stops the build, and with a key only known when the code runs (`o[key]`) it is `undefined`. An object that has a field called `toString` or `valueOf` is `[object Object]` as text all the same, where JavaScript throws
 - `split('')` stops the build: it gives the UTF-16 units of the text, and an emoji (any character outside the Basic Multilingual Plane) is two of them, halves a Rust string can't hold. Split into characters with `[...text]`. A separator only known when the code runs that turns out empty throws where JavaScript would give such a half. `text[0]`, `text.slice(0, 1)` and `{ ...text }` count in those units too: a half of an emoji is `�` there
@@ -158,7 +162,7 @@ What compiles to Rust:
 - **the response:** `ok`, `status`, `statusText`, `headers.get(name)` (every value of the name, joined with `, `), `await res.text()` and `await res.json()`.
 - **several at once:** `const [a, b] = await Promise.all([fetch(x), fetch(y)])` sends them together. `Promise.all` takes any awaited calls written in the array (`ctx.kv.get(k)`, an async function of yours).
 
-Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
+Anything else does not compile. An endpoint, a loader or an action with it [stays JavaScript](#npm-packages) where that is possible; elsewhere the build stops and says what to write instead. That is so for a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
 
 **Limits.** Every call has the limits of [`server.fetch`](/docs/config), on both runtimes, with the same errors:
 
@@ -312,7 +316,7 @@ pub async fn order(ctx: &Ctx, body: Order) -> Result<Order> {
 - `ctx.session_regenerate_with(…)`, `ctx.session_destroy_with(…)` and `ctx.end_sessions("7")` take what
   [`regenerate`, `destroy` and `endSessions`](/docs/sessions) take, so a Rust endpoint can end a person's other sessions too.
 
-On the Rust server, `ctx` is the request itself. Behind the TypeScript server (which `fyrqo dev` always is), the crate
+On the Rust server, `ctx` is the request itself. Behind the TypeScript server (also in `fyrqo dev`, until the Rust server is ready), the crate
 is an addon or a Wasm module, and the request is copied to it. Some things do not cross. What the function
 cannot read is an error that says so in the log and answers with a 500, never an empty value:
 

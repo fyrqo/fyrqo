@@ -83,7 +83,7 @@ describe.each([...RUNTIMES])("an endpoint's own stream on %s", (runtime) => {
     visitor.abort()
     expect(await until(() => server.log().includes('the visitor left'), 5000)).toBe(true)
     expect(heard(server)).toEqual([`heard stream 200 /export ${id} Error: the database is gone`])
-    expect(server.log()).toContain(`[fyrqo] an answer broke off half-way (request ${id}): Error: `)
+    await server.says(`[fyrqo] an answer broke off half-way (request ${id}): Error: `)
     // A text says how long it is.
     const text = await fetch(`${server.url}/text`)
     expect(text.headers.get('content-length')).toBe('3')
@@ -134,7 +134,7 @@ describe.each([...RUNTIMES])('what nobody caught on %s', (runtime) => {
     expect(await (await slow).text()).toBe('finished')
     expect([...(await server.pids(1))]).toEqual([pid ?? ''])
     if (!knows(runtime)) return
-    expect(server.log()).toContain(`${what} (request ${id}): Error: the audit service is away`)
+    await server.says(`${what} (request ${id}): Error: the audit service is away`)
     const line = `heard background 200 /audit ${id} Error: the audit service is away`
     expect(heard(server)).toEqual([line])
   }, 30_000)

@@ -1,6 +1,6 @@
 /** The types of a channel: what `src/channels/<name>.ts` exports, and what its functions receive. */
 
-import type { Before, Platform } from '#router'
+import type { AppPlatform, Before } from '#router'
 import type { HttpError } from '#router/answers'
 import type { RateLimitKey } from '#spec'
 import type { Contract, Given, Sent, ServerEvents } from './channel.ts'
@@ -20,7 +20,7 @@ export interface Conn<T = Contract> {
   /** Route-like params: `{ name }` of the channel. */
   readonly url: URL
   /** The host's bindings for the request that opened this connection (`ctx.platform`). */
-  readonly platform: Platform
+  readonly platform: AppPlatform
   /** This connection's presence data (`set()` it; others see it in `presence()`). */
   readonly data: unknown
   /** Sends an event to this connection. */

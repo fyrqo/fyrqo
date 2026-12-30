@@ -16,6 +16,7 @@ import {
   NAV_FOCUS_MAX_ENTRIES,
   NAV_FRAME_TIMEOUT,
   NAV_HEADER,
+  NAV_LOADING_AFTER,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
@@ -56,6 +57,7 @@ interface Config {
   viewTransition?: boolean
   /** Milliseconds before `data-nav` is set, so fast navigations never flash a loader. */
   showAfter?: number
+  loadingAfter?: number
   fetchTimeout?: number
   prefetchTtl?: number
   prefetchMaxEntries?: number
@@ -764,7 +766,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     }
     // Only now may a `+loading` page take the place of what is on screen. Taking a page out disposes its
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
-    if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
+    if (!options.form)
+      skeleton = setTimeout(showLoading, config.loadingAfter ?? NAV_LOADING_AFTER, to)
     const { build } = config
     const page = options.form
       ? load(to, signal, options.form)

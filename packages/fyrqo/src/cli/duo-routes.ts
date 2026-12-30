@@ -5,14 +5,16 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
-import { ETAG, SESSION_STORE } from '#config/defaults'
+import { ETAG, INVALID_SEARCH, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { answersByLibrary } from '#openapi/portable'
 import type { RouteDef } from '#router'
+import { ACTION, ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
 import type { AppHooks } from './duo-hooks.ts'
-import { limitsOf, type ServedLimits } from './duo-limits.ts'
+import { limitsOf, type ServedLimits, type Trusted } from './duo-limits.ts'
+import type { Notes } from './duo-notes.ts'
 import { type Frame, frameOf, islandScripts } from './duo-pages.ts'
 import { type AnswerRules, namedBy, rulesOfRoute } from './duo-rules.ts'
 import { type Packs, servingOf } from './duo-serving.ts'
@@ -30,6 +32,8 @@ export interface BuiltRoutes {
 
 /** An endpoint or a page of the app: its file and the pattern of its route. */
 export interface ServedRoute {
+  /** Its folder in `src/routes`, by which the log names it. */
+  readonly id?: string | undefined
   readonly pattern: string
   readonly file: string
   readonly page?: ServedPage
@@ -37,6 +41,8 @@ export interface ServedRoute {
   readonly asked?: readonly AppHooks[] | undefined
   /** What the rules say of its answers, by the method (`GET` for a page). */
   readonly rules?: ReadonlyMap<string, AnswerRules>
+  /** Of a page: why the rules leave its forms to the JavaScript. */
+  readonly action?: string | undefined
 }
 
 /** What a page has around it. */
@@ -69,6 +75,8 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const QUIET = new Set([
   'builtins',
   'cache',
+  // It tags what `revalidate` keeps, which the JavaScript has.
+  'cdn',
   'cors',
   'csrf',
   'data',
@@ -97,6 +105,8 @@ const QUIET = new Set([
 
 /** What of `route({ … })` only describes the operation, or is checked by the compiled server too. */
 const DESCRIBES = new Set([
+  'after',
+  'before',
   'body',
   // `askedOf` in `duo-rules.ts`.
   'deprecated',
@@ -150,7 +160,7 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   const { api, ...rest } = app.options ?? {}
   const options = others(
     rest,
-    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session']),
+    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session', 'trailingSlash']),
   )
   if (rest.session && !readable(rest.session)) options.push('session.store')
   return [...files, ...own, ...options.map(code)]
@@ -165,6 +175,9 @@ const readable = ({ store = SESSION_STORE }: SessionSettings): boolean => store 
 /** What a layout, a page or an endpoint may have around it, in the order in which it runs. */
 const ASKS = ['guard', 'before', 'after'] as const
 
+/** What `route({ … })` may have around its method. */
+const INNER = ['before', 'after'] as const
+
 /** What of a page's file changes nothing about the answer to a visitor who only looks at it. */
 const OF_PAGE = new Set([
   ...ASKS,
@@ -175,27 +188,27 @@ const OF_PAGE = new Set([
   'loader',
   'rateLimit',
   'rules',
+  'search',
 ])
 
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
 
+/** What `names` ask for that the program does not do. The program sends the files that a build made ahead of requests. */
+const exports = (names: readonly string[]): string =>
+  names.every((name) => name === 'prerender')
+    ? 'only for addresses that `prerender` made no file for'
+    : `it exports ${names.map(code).join(', ')}`
+
 /** Why the page of `route` needs more than its own code and that of its layouts. */
-function pageNeeds({ page, endpoint, layouts, loading }: RouteDef): string | undefined {
+function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
   if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
   const exported = others(page, OF_PAGE)
-  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (exported.length) return exports(exported)
   if (endpoint) return 'a page and an endpoint at one address'
-  if (loading) return 'a page with a `+loading` page'
   for (const layout of layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   return undefined
-}
-
-/** What of the app's options the program can't do for a page. */
-function aroundPages({ preferences, trailingSlash }: AppOptions): string | undefined {
-  if (preferences?.declared?.length) return 'the app has preferences of the reader'
-  return trailingSlash === 'ignore' ? "`trailingSlash: 'ignore'`" : undefined
 }
 
 /** Which of `lists` a file exports. */
@@ -217,7 +230,13 @@ function askedBy(config: ResolvedConfig, route: RouteDef, file: string): AppHook
       return lists.length ? [{ file: from, lists }] : []
     },
   )
-  return all.length ? all : undefined
+  // Those of a method stand in its `route()`.
+  const own = ENDPOINT_METHODS.filter((method) => METHODS.has(method)).flatMap((method) => {
+    const spec: unknown = Reflect.get(Object(route.endpoint?.[method]), 'openapi')
+    const lists = listsIn(isRecord(spec) ? spec : undefined, INNER)
+    return lists.length ? [{ file, lists, method }] : []
+  })
+  return all.length + own.length ? [...all, ...own] : undefined
 }
 
 /** The files of a page, or why it can't be compiled. */
@@ -227,8 +246,6 @@ function servedPage(
   route: RouteDef,
 ): ServedRoute | string {
   const { manifest, options = {} } = app
-  const why = aroundPages(options)
-  if (why) return why
   if (!manifest) return 'a page'
   const { page, layouts, layoutIds = [] } = route
   const frame = frameOf({ manifest, options, routes: [] }, route)
@@ -238,6 +255,7 @@ function servedPage(
     file: join(config.routesDir, `${layoutIds[i] ?? join(route.id, '+page')}.tsx`),
     loader: of.loader !== undefined,
     head: typeof of.head === 'function',
+    ...(of === page && route.loading ? { loading: true } : {}),
   }))
   const file = parts.at(-1)?.file ?? ''
   if (parts.some((part) => !existsSync(part.file))) return 'it is no `.tsx` file'
@@ -251,9 +269,9 @@ function needs(route: RouteDef, checked: boolean): string | undefined {
   if (!isRecord(endpoint)) return 'no endpoint'
   const exported = others(
     endpoint,
-    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules']),
+    new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search']),
   )
-  if (exported.length) return `it exports ${exported.map(code).join(', ')}`
+  if (exported.length) return exports(exported)
   for (const layout of route.ruleLayouts ?? route.layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   for (const method of METHODS) {
@@ -287,6 +305,12 @@ export interface DuoRoutes {
   packs: Packs | undefined
   /** `profile()`: who has its token is told the times of a request. */
   profiled: boolean
+  /** What the program notes of its requests: `requestId()` and `logs()`. */
+  notes: Notes | undefined
+  /** What a proxy is believed. */
+  trust: Trusted
+  /** A query that does not fit the `search` of its route is refused. */
+  refusesSearch: boolean
   /** `api.version`: the rule, and the endpoints that the program may answer by it. */
   versions: Versions | undefined
   /** `etag()`: its answers have a tag. */
@@ -299,7 +323,7 @@ export interface DuoRoutes {
 
 /** Reads the app for a server in Duoryn: `may` compile, and `stays` are the routes that are JavaScript already now. */
 export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
-  const { around: server, packs, profiled } = servingOf(app.serveOptions)
+  const { around: server, packs, profiled, notes, trust } = servingOf(app.serveOptions)
   const around = [...aroundApp(config, app), ...server]
   const limits = around.length ? undefined : limitsOf(config, app.routes, app.options ?? {})
   const may: ServedRoute[] = []
@@ -309,16 +333,29 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
-    const rules = why
-      ? ''
-      : rulesOfRoute(route, app.options ?? {}, packs !== undefined, limits?.routes.has(pattern))
+    const rulesFor = (targets?: readonly string[]) =>
+      rulesOfRoute(
+        route,
+        app.options ?? {},
+        packs !== undefined,
+        limits?.routes.has(pattern),
+        targets,
+      )
+    const rules = why ? '' : rulesFor()
     if (why) stays.push({ pattern, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !existsSync(file)) stays.push({ pattern, why: 'it has no `+server.ts`' })
     else if (typeof rules === 'string') stays.push({ pattern, why: rules })
     else {
       const served = page ?? { pattern, file }
-      may.push({ ...served, rules, asked: askedBy(config, route, served.file) })
+      const posts = route.page?.action ? rulesFor([ACTION]) : undefined
+      may.push({
+        ...served,
+        id: route.id,
+        rules: typeof posts === 'object' ? new Map([...rules, ...posts]) : rules,
+        action: typeof posts === 'string' ? posts : undefined,
+        asked: askedBy(config, route, served.file),
+      })
     }
   }
   const report = app.options?.securityReport
@@ -336,10 +373,14 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     may: around.length ? [] : may,
     stays,
     tags: app.options?.etag ?? ETAG,
-    session: app.options?.session && sessionsCode.config(app.options.session, false),
+    refusesSearch: (app.options?.invalidSearch ?? INVALID_SEARCH) === '400',
+    session:
+      app.options?.session && sessionsCode.config(app.options.session, app.options.dev === true),
     limits,
     packs,
     profiled,
+    notes,
+    trust,
     versions: rule && versionsOf(rule, own, paths),
     files: server.length === 0,
     made: app.options?.i18n?.routing !== 'domain',

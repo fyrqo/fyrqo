@@ -96,9 +96,17 @@ export function speechOf(
       return id === undefined ? undefined : manifest.i18n?.[id]?.[language]
     },
     texts: o.texts ?? {},
-    link: (href, to, language) => {
+    behindProxy: o.routing === 'domain' && Boolean(config.server.trustProxy),
+    link: (href, to, language, secure) => {
       const named = links.codes.find((code) => code === to)
-      return localizeHref(links, href, named ?? language, language, 'http:', !!named)
+      return localizeHref(
+        links,
+        href,
+        named ?? language,
+        language,
+        secure ? 'https:' : 'http:',
+        !!named,
+      )
     },
     plurals,
   }

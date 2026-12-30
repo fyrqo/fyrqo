@@ -38,13 +38,11 @@ export const DUORYN_MARK = '\u0001\n'
 export const DUORYN_MAIN = 'fyrqo-main'
 
 /**
- * `duoryn.workers`: processes of a server in Duoryn that compute at once, so many for each processor of the machine that it
- * runs on, up to `DUORYN_MOST_WORKERS`. Another one stands in for a calculation that takes long, but not at once: with
- * fewer than these, short requests wait beside many long ones. With each one more, the slowest answers under full load
- * take longer, as all of them share the processors.
+ * `duoryn.workers`: processes of a server in Duoryn that compute at once. Without it one for each processor of the machine
+ * that it runs on, up to `DUORYN_MOST_WORKERS`, and at least so many, also in a container with a part of a processor. More of
+ * them only take the processors from each other: with eight for each, a machine with 16 threads gave less than half as many
+ * small answers. Fewer could all be held by the calculations that the gate lets run.
  */
-export const DUORYN_WORKERS_EACH = 8
-/** At least so many, also in a container with a part of a processor. */
 export const DUORYN_WORKERS_LEAST = 8
 /** How the server that starts the program tells it their number, where the config has none. */
 export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
@@ -122,6 +120,8 @@ export const DUORYN_FILE_SETTLED = 3000
 export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
 /** The header with the address of who asks, from the server in front. No visitor can send it: it is not passed on. */
 export const PEER_HEADER = 'x-fyrqo-peer'
+/** The socket of the program itself in the folder of the sockets, when it has no public address. */
+export const DUORYN_OWN_SOCKET = 'front'
 /** What a server in Duoryn writes once it listens, before its port. */
 export const DUORYN_LISTENS = 'fyrqo listens on '
 /**
@@ -149,5 +149,28 @@ export const DUORYN_LIMITS = 6_290_432
 export const DUORYN_LIMIT_PLACES = 1_048_576
 export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
+/** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
+export const DUORYN_NOTES = 6_289_920
+/** How the server that starts the program tells it `profile.slow`, in nanoseconds. */
+export const DUORYN_SLOW = 'FYRQO_FRONT_SLOW'
+/** The same for `server.telemetry`: the part of new traces that is recorded, and what begins the line of a span. */
+export const DUORYN_TRACES = 'FYRQO_FRONT_TRACES'
+/** `telemetry.sample` counts in these parts there. */
+export const DUORYN_SAMPLE_PARTS = 1_000_000
+/** The numbers that its processes share for `server.metrics` (`counts.duo`), and how many different answers have a place. */
+export const DUORYN_COUNTS = 6_158_336
+export const DUORYN_COUNT_PLACES = 65_536
+/** The most buckets that the program counts for `server.metrics.buckets`. */
+export const DUORYN_COUNT_BOUNDS = 500
+/** How the server that starts the program tells it what `server.metrics` says (`frontMetrics`). */
+export const DUORYN_METRICS = 'FYRQO_FRONT_METRICS'
+/** The file with its counts, beside the sockets: this and when it started. */
+export const DUORYN_COUNTED = 'counted.'
+/** The milliseconds between two writes of that file where a scraper asks the server beside (`server.admin`). */
+export const DUORYN_COUNTS_INTERVAL = 1000
+/** How the server that starts the program tells it what `server.logs` says: `json` or `text`, then the names to hide. */
+export const DUORYN_LOG = 'FYRQO_FRONT_LOG'
 /** What the server in front has counted for the rate limits of a request. No visitor can send it, as `PEER_HEADER`. */
 export const COUNTED_HEADER = 'x-fyrqo-counted'
+/** The body is what the action of the page came to, which the server in front has run. No visitor can send it, as `PEER_HEADER`. */
+export const ACTED_HEADER = 'x-fyrqo-acted'

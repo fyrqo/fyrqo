@@ -52,7 +52,7 @@ the page gets:
 - No JavaScript: it is all HTML attributes. The files have hashed names under `/_fyrqo/img/`, so
   every host serves them as immutable ([Caching](/docs/caching)).
 
-The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backend).
+The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backend) and in a server in [Duoryn](/docs/duoryn).
 
 In an island, `<Image>` follows its props as a native `<img>` does: when `src`, `alt` or the size change (another record), the same element is updated, and it becomes a `<picture>` (or back) when the source changes between a plain and a responsive image.
 
@@ -97,8 +97,7 @@ and loads eagerly — a small header logo before it doesn't count.
 - `priority` on an image makes it the priority image, and turns the automatic choice off for the
   images after it.
 - An image with `loading` or `fetchpriority` set is never chosen automatically.
-- Images in an island or in a `<Suspense>` region are never chosen: the region may stream in after
-  the page, and islands render again in the browser.
+- Images in an island or in a `<Suspense>` region are never chosen. Set `priority` on them yourself.
 - `images.priority: false` turns the automatic choice off; then only `priority` does it.
 
 ## Formats

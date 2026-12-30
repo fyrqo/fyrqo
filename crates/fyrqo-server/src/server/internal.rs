@@ -115,7 +115,8 @@ impl Server {
             // Without the scrape itself, which the other counts leave out as well.
             let inflight = self.inflight().saturating_sub(1);
             let dropped = self.telemetry.as_ref().map(|t| t.exporter.dropped());
-            let mut r = Response::new(Body::from(m.text(inflight, dropped, jobs.as_ref())));
+            let front = self.front_counts().await;
+            let mut r = Response::new(Body::from(m.text(inflight, dropped, jobs.as_ref(), &front)));
             r.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
             return Some(uncached(r));

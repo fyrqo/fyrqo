@@ -3,6 +3,7 @@
 import { INHERITED } from '../targets/rules/values.ts'
 import { BIG_HELPERS } from './big-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
+import { HALF } from './errors.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
 import { MATH_HELPERS } from './math-helpers.ts'
 import { MIXED_HELPERS } from './mixed-helpers.ts'
@@ -65,6 +66,21 @@ const HELPERS = apart(
 }`,
       needs: ['js_written'],
     },
+    /** The same of the JSON that an object of `bindings` gave. */
+    js_plainly: {
+      code: `private fn js_plainly(_t: Text) -> Result<Text> {
+    if _t == "" { return Ok("null") }
+    if isPlainJson(_t) { return Ok(_t) }
+    match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(${JSON.stringify(HALF)}) } }
+}`,
+      needs: ['js_written'],
+    },
+    /** What stands for an error that sends a request to the JavaScript, after something that must be done once. */
+    js_done: {
+      code: `private fn js_done<T>(_r: Result<T>) -> Result<T> {
+    match _r { Ok(_v) { return Ok(_v) } Err(_why) { return Err(if _why == ${JSON.stringify(HALF)} { boundError("", false) } else { _why }) } }
+}`,
+    },
     /** `JSON.stringify` of JSON that was read. Names that are positions of a list come first, in their order. */
     js_written: {
       code: `private fn js_written(_j: Json) -> Text {
@@ -87,6 +103,35 @@ const HELPERS = apart(
     }
 }`,
       needs: ['js_flag', 'js_json', 'js_listed'],
+    },
+    /** Goes on when the JSON that a record carries is there, and else leaves the request to the JavaScript. */
+    js_from_json: {
+      code: `private fn js_from_json(_t: Text) -> Result<Bool> { return if _t == "" { Err(${JSON.stringify(HALF)}) } else { Ok(true) } }`,
+    },
+    /** The JSON of an object with the fields of these, one over the other. */
+    js_merged: {
+      code: `private fn js_merged(_all: List<Text>) -> Text {
+    var _names = emptyList<Text>()
+    var _values = emptyList<Json>()
+    for _t in _all {
+        match readJson(_t.asBytes()) {
+            Ok(_j) {
+                match _j {
+                    Fields(_n, _v) {
+                        for _i in 0.._n.len {
+                            let _at = _names.indexOf(_n[_i])
+                            if _at >= _names.len { _names.push(_n[_i]) _values.push(_v[_i]) } else { _values[_at] = _v[_i] }
+                        }
+                    }
+                    else {}
+                }
+            }
+            Err(_why) {}
+        }
+    }
+    return js_written(Json.Fields(_names, _values))
+}`,
+      needs: ['js_written'],
     },
     /** The position that the name of a field is, or -1. */
     js_listed: {
@@ -314,6 +359,18 @@ const HELPERS = apart(
     while _end && _to > _from && _blanks.contains(_all[_to - 1]) { _to -= 1 }
     return _all.slice(_from, _to).join("")
 }`,
+    },
+    /**
+     * A number for the page behind an action, which gets the value itself: JSON has none that is not finite, and
+     * `JSON.stringify` writes a `null`. `server/acted.ts` reads them.
+     */
+    js_kept: {
+      code: `private fn js_kept(_x: Float) -> Text {
+    if _x != _x { return ${JSON.stringify('"\\u0006NaN"')} }
+    if abs(_x) == 1.0 / 0.0 { return if _x > 0.0 { "1e999" } else { "-1e999" } }
+    return if _x == 0.0 && 1.0 / _x < 0.0 { "-0" } else { js_number(_x) }
+}`,
+      needs: ['js_number'],
     },
     /** `toFixed(n)` */
     js_fixed: {

@@ -21,9 +21,9 @@ import { COMPONENTS } from './rules/context.ts'
 
 /** What of a page a target with types has no form for. */
 export const PAGE_PART = refused(
-  'parts of a page such as `<Suspense>`, `<ErrorBoundary>`, islands and elements with spread attributes',
+  'parts of a page such as `<Await>` and elements with spread attributes',
   inComponent(
-    "import { Suspense } from 'fyrqo'\nexport default function Page() { return <Suspense fallback={<i>…</i>}><b>1</b></Suspense> }",
+    "import { Await } from 'fyrqo'\nconst later = async () => 1\nexport default function Page() { return <Await value={later()}>{(n) => <b>{n}</b>}</Await> }",
   ),
   (what: string) => `${what} has no Duoryn form yet.`,
 )
@@ -35,13 +35,10 @@ interface Parts {
   children(em: PageEmitter, node: Node, scope: Scope): Value | undefined
 }
 
+type RecordForm = Extract<Value, { op: 'record' }>
+
 /** The properties of a component, with `children` when something stands between its tags. */
-function propsOf(
-  em: PageEmitter,
-  node: Node,
-  scope: Scope,
-  parts: Parts,
-): Extract<Value, { op: 'record' }> {
+function propsOf(em: PageEmitter, node: Node, scope: Scope, parts: Parts): RecordForm {
   const out: RecordPart[] = []
   let fields: Field[] = []
   const flush = (): void => {
@@ -97,6 +94,7 @@ export function component(
     const props = propsOf(em, node, scope, parts)
     return { op: 'component', to: b.path, props, at: node.start }
   }
+  if (b?.kind === 'image') return image(em, node, b.path, propsOf(em, node, scope, parts))
   if (b?.kind === 'island') return island(em, node, b, propsOf(em, node, scope, parts))
   if (b?.kind === 'stays' && b.shared) return em.fail(node, b.shared)
   if (b?.kind === 'npm') return em.fail(node, PAGE_PART(`\`<${name}>\` of \`${b.source}\``))
@@ -106,6 +104,30 @@ export function component(
   return em.fail(node, COMPONENTS.unknown(name))
 }
 
+/** The fields of a component's properties, when all of them are written out. */
+function fieldsOf(
+  em: PageEmitter,
+  node: Node,
+  { parts }: RecordForm,
+  what: string,
+): readonly Field[] {
+  const [first, ...more] = parts
+  const fields = first && 'fields' in first ? first.fields : []
+  if (more.length || (first && !('fields' in first)))
+    return em.fail(node, PAGE_PART(`${what} with spread attributes`))
+  return fields
+}
+
+/** `<Image>` of `fyrqo/image`. */
+function image(em: PageEmitter, node: Node, to: string, form: RecordForm): Value {
+  const props = fieldsOf(em, node, form, 'An `<Image>`')
+  const src = props.find(({ name }) => name === 'src')?.value
+  if (!src) return em.fail(node, PAGE_PART('An `<Image>` without a `src`'))
+  em.ctx.uses.add(to)
+  em.calls = true
+  return { op: 'image', to, src, props: props.filter(({ name }) => name !== 'src'), at: node.start }
+}
+
 const CLIENT = 'client:'
 
 /** A component that the browser brings to life: it gets its properties as JSON. */
@@ -113,12 +135,10 @@ function island(
   em: PageEmitter,
   node: Node,
   { path, name, file }: Extract<Binding, { kind: 'island' }>,
-  { parts, at }: Extract<Value, { op: 'record' }>,
+  form: RecordForm,
 ): Value {
-  const [first, ...more] = parts
-  const props = first && 'fields' in first ? first.fields : []
-  if (more.length || (first && !('fields' in first)))
-    return em.fail(node, PAGE_PART('An island with spread attributes'))
+  const { at } = form
+  const props = fieldsOf(em, node, form, 'An island')
   if (props.some((prop) => prop.name === 'url'))
     return em.fail(node, PAGE_PART('An island with a `url`'))
   let strategy = 'visible'
@@ -134,7 +154,7 @@ function island(
   return { op: 'island', to: path, props, name, file, strategy, at }
 }
 
-/** `<Show>` and `<For>`. */
+/** `<Show>`, `<For>`, `<Suspense>` and `<ErrorBoundary>`. */
 export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, parts: Parts): Value {
   const fallbackNode = parts.attrOf(node, 'fallback')
   const none = (): Value =>
@@ -157,6 +177,13 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope, pa
     const takes = em.bind(render.params[0], held(name), inner, { known: 'some' })
     const then = em.fnBodyValue(render, inner)
     return { op: 'shown', when: test, name, takes, then, otherwise: none(), at: node.start }
+  }
+  if (kind === 'Suspense' || kind === 'ErrorBoundary') {
+    const render = parts.renderFn(em, node)
+    const value = render
+      ? em.fnBodyValue(render, scope.child())
+      : (parts.children(em, node, scope) ?? { op: 'undefined' })
+    return { op: 'region', kind, value, at: node.start }
   }
   if (kind !== 'For') return em.fail(node, PAGE_PART(`\`<${kind}>\``))
   const each = parts.attrOf(node, 'each')

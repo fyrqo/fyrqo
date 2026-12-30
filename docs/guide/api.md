@@ -3693,8 +3693,8 @@ The functions in an app's own `.duo` files (RFC 0046).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
-| `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 512. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Without it: 8 for each processor of the machine that it runs on, at least 8. |
-| `waiting?` | `number` | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 6371. Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of the memory that the server may use, at least 256. |
+| `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 65536. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Without it: one for each processor of the machine that it runs on, at least 8. |
+| `waiting?` | `number` | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 772000. Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of the memory that the server may use, at least 256. |
 | `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
 | `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 
@@ -3722,6 +3722,7 @@ type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
 | `portable?` | `boolean` | Check that server code translates to Rust. Enabled automatically for the Rust runtime. On the TypeScript runtime, set \`true\` to check compatibility during dev and build. Explicit \`false\` restricts the app to the TypeScript runtime. |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
+| `bindings?` | `Record<string, string>` | Objects in `ctx.platform.env`, by name: each is the export of that name of a package or of a file of the app (`{ DB: './src/db.ts' }`). `fyrqo sync` types them. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `duoryn?` | `DuorynOptions` | Functions in `.duo` files, called with `import { total } from 'duo:lib/prices'` (experimental). |
@@ -3857,6 +3858,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |
 | `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
+| `bindings` | `Record<string, string>` | `bindings`: the module of each, a package or an absolute file. |
 | `rustDrivers?` | `readonly RustDriver[]` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `duoryn?` | `DuorynOptions` |  |
@@ -5761,7 +5763,7 @@ type RoutePaths = {
 | `query?` | `Q` |  |
 | `body?` | `B` |  |
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
-| `before?` | `H` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
+| `before?` | `readonly [...H]` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
 | `after?` | `readonly After[]` | Run on the handler's response, last first. |
 | `rules?` | `Rules` | Route rules for this method alone (RFC 0019 §7), and the plugins' keys (RFC 0031): over the endpoint's, its layouts' and the config's. A page's `action` has them too: a POST to the page. |
 
@@ -6024,7 +6026,7 @@ sends the contract's `server` events only, with their data.
 | `id` | `string` | Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may be shown to others (the SSE transport authorizes its POSTs with a separate token). |
 | `locals` | `Record<string, unknown>` | `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. |
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
-| `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
+| `platform` | `AppPlatform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
 | `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
@@ -6274,7 +6276,7 @@ What a job's `run` receives.
 | --- | --- | --- |
 | `job` | `JobInfo` |  |
 | `requestId` | `string` | The request that sent it, for logs and error reports; the job's id for a scheduled run. |
-| `platform` | `Platform` | Host bindings (Cloudflare `env`, the server's `env`). |
+| `platform` | `AppPlatform` | Host bindings (Cloudflare `env`, the server's `env`). |
 | `kv` | `AppKv` | The stores loaders get (`ctx.kv`, `ctx.db`…), typed as theirs. |
 | `db` | `AppDatabase` |  |
 | `files` | `AppFiles` |  |
@@ -7548,7 +7550,7 @@ function imgTag(img: ImageMarkup['img']): string
 The URL a runtime loader serves `src` at, `w` pixels wide.
 
 ```ts
-function loaderUrl(loader: ImageLoader, src: string, w: number, q: number): string
+const loaderUrl: (loader: ImageLoader, src: string, w: number, q: number) => string
 ```
 
 #### `pictureInner`
@@ -7599,16 +7601,6 @@ What `<Image>` renders: `<picture>` with `sources` when there are any, else the 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `src` | `ImageSource \| string` | An imported image, a path listed in `images.public`, or any URL (through `loader`). |
-| `alt` | `string` | Required: describe the image, or `''` when it is decorative. |
-| `width?` | `number` | Display width in CSS px. Without `sizes`, the srcset uses densities (`1x`, `2x`). |
-| `height?` | `number` | Derived from the aspect ratio when only `width` is given. |
-| `sizes?` | `string` | Layout widths (`(min-width: 60rem) 50vw, 100vw`); enables width descriptors. |
-| `priority?` | `boolean` | The LCP image: `fetchpriority="high"`, loaded eagerly. Turns the automatic choice off. |
-| `loading?` | `'lazy' \| 'eager'` |  |
-| `fetchpriority?` | `'high' \| 'low'` | `low` for images hidden at first (carousels, menus); `high` is the same as `priority`. |
-| `class?` | `string` |  |
-| `style?` | `string` |  |
-| `id?` | `string` |  |
 | `loader?` | `ImageLoader` | Overrides `images.loader` for this image (string sources only). |
 
 #### `ImageSourceTag`
@@ -7619,7 +7611,7 @@ A `<source>` of a `<picture>`.
 | --- | --- | --- |
 | `type` | `string` |  |
 | `srcset` | `string` |  |
-| `sizes?` | `string` |  |
+| `sizes?` | `string \| undefined` |  |
 
 #### `PriorityState`
 
@@ -7912,9 +7904,11 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `AppFiles` | `ctx.files`. |
 | `AppKv` | `ctx.kv`. |
 | `AppKvs` | `ctx.kvs`. |
+| `AppPlatform` | What an app gets as `ctx.platform`. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
+| `BindingRegistry` | What `bindings` in the config puts into `ctx.platform.env`, by name. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `BuiltinRules` | The built-in rule keys. |
 | `CacheDirectives` | `export const cache` as an object. |
@@ -8052,6 +8046,16 @@ type AppKv = Slot<'kv', KvStore>
 type AppKvs = Named<'kvs', KvStore>
 ```
 
+#### `AppPlatform`
+
+What an app gets as `ctx.platform`: the host's part, whose `env` has the app's own `bindings` too.
+
+```ts
+type AppPlatform = keyof BindingRegistry extends never ? Platform : Platform & {
+    env: BindingRegistry;
+}
+```
+
 #### `AuditEvent`
 
 What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
@@ -8083,6 +8087,16 @@ What a `before` hook returns: nothing to go on, a `Response` or `error()` to ans
 ```ts
 type BeforeResult = undefined | Answer | {
     locals: Partial<Locals>;
+}
+```
+
+#### `BindingRegistry`
+
+What `bindings` in the config puts into `ctx.platform.env`, by name. Empty here; `fyrqo sync` fills it in
+(`.fyrqo/types/bindings.d.ts`).
+
+```ts
+interface BindingRegistry {
 }
 ```
 

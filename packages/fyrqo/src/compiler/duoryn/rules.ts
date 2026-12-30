@@ -38,11 +38,14 @@ export const DUORYN = {
   ),
   waits: refused(
     '`await` of something else than a function',
-    inModule(
-      'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
-    ),
+    inModule("export const f = async () => (await fetch('https://a.example/')).status"),
     () =>
-      '`await` has a Duoryn form before a call of a function of the app and, in an endpoint or a page, before `fetch()`. It has none before `Promise.all()` or what the server gives.',
+      '`await` has a Duoryn form before a call of a function of the app, before `Promise.all()` and, in an endpoint or a page, before `fetch()`. It has none before what the server gives.',
+  ),
+  together: refusedElsewhere(
+    'functions in `Promise.all()` that ask other servers',
+    () =>
+      'JavaScript asks the other servers at once here. Duoryn does that for calls of `fetch()` that stand in the list themselves: `Promise.all([fetch(a), fetch(b)])`.',
   ),
   asyncCircle: refused(
     'async functions that call themselves',
@@ -155,12 +158,12 @@ export const DUORYN = {
     () => 'Each item of this list has a type of its own: name the place with a number.',
   ),
   cutAgain: refused(
-    'cutting a text in an endpoint that changes something, on another server or with a `.duo` function',
+    'cutting a text after a change on another server or a `.duo` function with an effect',
     inEndpoint(
-      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
+      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => {\n  await sent(ctx.params.id)\n  return json(ctx.params.id.slice(0, 3))\n}",
     ),
     () =>
-      'A cut through an emoji is for JavaScript, which then runs the endpoint once more: what the `.duo` function or the other server does would happen twice.',
+      'After what is done once, such as a change on another server or in a `.duo` function, the JavaScript can not begin this endpoint again. Something there may need it: a text cut through an emoji, or a line without a form. Put it before the change.',
   ),
   askedAgain: refused(
     'asking another server after something that is done once',
@@ -178,6 +181,11 @@ export const DUORYN = {
     'a value of the session that has no type',
     (name: string) =>
       `Nothing says what \`session.get('${name}')\` is. Say it once for the app: \`declare module 'fyrqo/router' { interface SessionData { ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`}: string } }\`.`,
+  ),
+  linkBehindProxy: refusedElsewhere(
+    'a link to another language that has its own domain, behind a proxy',
+    () =>
+      'Languages have a domain each here, and `server.trustProxy` leaves it to each request whether a link begins with `https:`.',
   ),
   callsPerHost: refusedElsewhere(
     'calls to other servers with `server.fetch.connectionsPerHost`',
@@ -250,7 +258,7 @@ export const DUORYN = {
   ),
   builtin: refused(
     'other functions of JavaScript, `typeof` and `void`',
-    fn('t: string', 'return parseInt(t, 36)'),
+    fn('t: string', 'return Math.cosh(t.length)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
   ),
   numbersOnly: refused(
@@ -367,6 +375,14 @@ export const DUORYN = {
     (source: string) =>
       `This comes from \`${source}\`, which is no TypeScript file of the app: the compiler has no code of it.`,
   ),
+  fromDuoryn: refused(
+    'functions of `.duo` files with other types',
+    inModule(
+      "import { total } from 'duo:lib/prices'\nexport const sum = (cents: number[]) => total(cents)",
+    ),
+    (source: string) =>
+      `This function of \`${source}\` takes or gives a type that the program can't make of one of TypeScript yet: a \`Map\`, an enum whose variants hold values, a type of another file, or an \`Option\` with a default that is a value.`,
+  ),
   fromOther: refused(
     'names from a file that is not TypeScript',
     inModule("import data from './README.md'\nexport const f = (n: number) => data + n"),
@@ -408,7 +424,7 @@ export const DUORYN = {
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
     inModule(
-      'const half = (n: number) => parseInt(String(n), 2)\nexport const f = (n: number) => half(n) + 1',
+      'const half = (n: number) => Math.cosh(n)\nexport const f = (n: number) => half(n) + 1',
     ),
     (name: string, where: string, why?: string) =>
       `\`${name}\` (${where}) stays JavaScript, so what uses it does too${why ? `: ${rootOf(why)}` : '.'}`,
@@ -427,6 +443,11 @@ export const DUORYN = {
       'An element is a text in Duoryn, which does not say whether it was `null`. Ask for the value that it was made from.',
   ),
   pagePart: PAGE_PART,
+  pageWaits: refusedElsewhere(
+    'a component that waits, in a page with a `+loading` page or in a `<Suspense>`',
+    () =>
+      'Visitors see the `+loading` page or the `fallback` of a `<Suspense>` while a component of this page waits, and the program sends a page as a whole. Load the data in the `loader`.',
+  ),
   pageActs: refusedElsewhere(
     'a page that changes something, on another server or with a `.duo` function',
     () =>
@@ -452,6 +473,16 @@ export const DUORYN = {
     () =>
       'A hook returns an answer, nothing, or, in `before`, `{ locals: { user } }` with the names written out.',
   ),
+  afterContext: refusedElsewhere(
+    'an `after` hook of `route()` that looks at headers which its method sets on `ctx`',
+    () =>
+      '`ctx.setHeader()` and `ctx.cookies.set()` come to the answer after the `after` hooks of `route()` have run. Set them on the answer, `json(value, { headers })`, or give the hook in `export const after`.',
+  ),
+  localLate: refusedElsewhere(
+    '`ctx.locals` of `route({ before })` in a hook of its layouts or of the app that runs after the route',
+    (name: string) =>
+      `An \`after\` hook further out reads \`ctx.locals.${name}\`, which this method gives: give it another name, or give it in \`export const before\`.`,
+  ),
   hookActs: refusedElsewhere(
     'a hook that changes something, on another server or with a `.duo` function',
     () =>
@@ -472,10 +503,15 @@ export const DUORYN = {
     () =>
       "The answer is made when an `after` hook runs. Set the header on it: `response.headers.set('x-shop', name)`.",
   ),
-  hookCookie: refusedElsewhere(
-    'a hook that sets a cookie',
+  lateCookie: refusedElsewhere(
+    'an `after` hook that sets a cookie',
     () =>
-      'A cookie that a hook sets is one of the request for all that comes after it, which has no Duoryn form yet.',
+      'The answer is made when an `after` hook runs, so its cookies have to be set before, such as in a `before` hook.',
+  ),
+  cookieLater: refusedElsewhere(
+    'reading a cookie that something before it on the way of the request may have set',
+    (name: string) =>
+      `The cookie \`${name}\` may be set by a hook or the route and read by what runs after it, which has no Duoryn form yet. Hand the value on in \`ctx.locals\`.`,
   ),
   unknownLocal: refusedElsewhere(
     'a field of `ctx.locals` that no compiled hook gives',
@@ -486,6 +522,16 @@ export const DUORYN = {
     'a page, a loader or a `head` that another file or a call gives',
     (name: string) =>
       `\`${name}\` is no function that this file has itself, and a server in Duoryn compiles only those of a page.`,
+  ),
+  imageSource: refusedElsewhere(
+    'an `<Image>` whose `src` may be a text or an imported image',
+    (type: string) =>
+      `The \`src\` of an \`<Image>\` is a text or an imported image here, and not \`${type}\`.`,
+  ),
+  preferenceEarly: refusedElsewhere(
+    'a reader preference outside of a component',
+    () =>
+      'Only what a page draws knows what the reader has chosen: read a `preference()` in a component, and give the value to your functions.',
   ),
   headList: refusedElsewhere(
     '`meta` and `links` of a `head` function that are not written out',

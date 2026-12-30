@@ -54,14 +54,14 @@ private fn headOf(data: Bytes) -> Result<Head> {
 }
 
 /// Headers that stay here: they are about the visitor's connection, or say what only this server may say.
-private const OURS: List<Text> = ["connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "x-fyrqo-counted", "x-fyrqo-peer"]
+private const OURS: List<Text> = ["connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "x-fyrqo-acted", "x-fyrqo-counted", "x-fyrqo-peer"]
 
 /// Whether the visitor asks for a WebSocket. No other protocol goes on.
 fn wantsSocket() -> Bool uses net { return requestHeader("upgrade").asciiLower() == "websocket" }
 
 /// The request as it goes on, with all other headers as they came. The two servers are one to a visitor, so also a header
 /// that `connection` names goes on: the app sees what it would see without this server.
-private fn asked(request: Request, counted: Text) -> Bytes uses net {
+private fn asked(request: Request, counted: Text, acted: Bool) -> Bytes uses net {
     var out = (request.method + " " + requestTarget() + " HTTP/1.1\r\n").asBytes()
     for line in requestHeaderLines() {
         if OURS.contains(lossyText(line.take(line.indexOf(58, 0)))) { continue }
@@ -70,6 +70,7 @@ private fn asked(request: Request, counted: Text) -> Bytes uses net {
     }
     out += ("x-fyrqo-peer: " + requestAddress() + "\r\n").asBytes()
     if counted != "" { out += ("x-fyrqo-counted: " + counted + "\r\n").asBytes() }
+    if acted { out += "x-fyrqo-acted: 1\r\n".asBytes() }
     if wantsSocket() {
         out += "upgrade: websocket\r\n".asBytes()
         // Only where the visitor has it: what a request without it gets is up to the app.
@@ -374,10 +375,10 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
 }
 
 /// Lets the app's JavaScript answer, which listens on the sockets `places`.
-fn passed(request: Request, counted: Text, places: List<Text>, millis: Int) -> Result<Response> uses net, connect, clock {
+fn passed(request: Request, counted: Text, acted: Bool, places: List<Text>, millis: Int) -> Result<Response> uses net, connect, clock {
     let again = ["GET", "HEAD", "OPTIONS", "PUT", "DELETE"].contains(request.method)
     let from = if places.len > 1 { monotonicNanos() / 1000 % places.len } else { 0 }
-    let one = begun(places, from, asked(request, counted), again, millis)?
+    let one = begun(places, from, asked(request, counted, acted), again, millis)?
     match passedOn(request, one, millis) {
         Ok(response) { return Ok(response) }
         Err(reason) {

@@ -18,7 +18,7 @@ const LONGEST = 50_000
 const SHORT = new Set(
   `Ok Err Some None emptyList getOr toFloat toInt floor ceil abs max min floatText intText toJson join
   js_number js_flag js_true js_sure js_either js_never js_fixed js_round js_trunc js_sign js_rest js_max js_min js_integer js_json
-  jsonAnswer textAnswer emptyAnswer redirected failure withHeaders madeFor nothingGiven setHeader setCookie thrownFor
+  jsonAnswer textAnswer emptyAnswer redirected failure withHeaders madeFor nothingGiven setHeader setCookie thrownFor thrownWith givenAfter
   askedParam askedQuery askedQueries askedHeader askedCookie wholeNumber sentHeader withHeader withMore withoutHeader inPlaceOf ownOnly
   headerBytes asBytes unixMillis monotonicNanos`.split(/\s+/),
 )
@@ -36,7 +36,8 @@ function partsOf(code: string): Map<string, string> {
  * function that repeats nothing, does not call itself, and calls only what is short, also through others.
  */
 export function lastingIn(code: string): (name: string) => boolean {
-  const parts = partsOf(code.replace(TEXTS, '""'))
+  // A function of a `.duo` file is none of these, whatever its name is.
+  const parts = partsOf(code.replace(TEXTS, '""').replace(/\bm\d+\./g, 'other_'))
   const known = new Map<string, number>()
   /** How much code runs at most. */
   const size = (name: string): number => {
@@ -61,8 +62,8 @@ export function lastingIn(code: string): (name: string) => boolean {
   return (name) => size(name) > LONGEST
 }
 
-/** What waits while a program goes on: a call to another server, and a function of a `.duo` file (`callables()`). */
-const WAITS = /\b(?:callOut|d\d+_\w+)\(/
+/** What waits while a program goes on: a call to another server, and a function of a `.duo` file (`callables()`, `boundCalls()`). */
+const WAITS = /\b(?:callOut(?:All)?|d\d+_\w+|bound_\d+)\(/
 
 /** Tells whether the function `name` of `code` can come to a place that waits, itself or through others. */
 export function waitingIn(code: string): (name: string) => boolean {

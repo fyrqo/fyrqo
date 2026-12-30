@@ -187,7 +187,8 @@ class Taking {
       return
     }
     if (!later && this.part(at, bound)) return
-    if (at.type === 'AwaitExpression' && !later) this.waits = true
+    // Also in `(await f())?.name`, of which only a part runs each time.
+    if (at.type === 'AwaitExpression' && this.functions === 0) this.waits = true
     if (at.type === 'AssignmentExpression' || at.type === 'UpdateExpression') {
       // Only what its own functions hold: `(sum, x) => { sum.n += x; return sum }`.
       const root = rootOf(asNode(at.left) ?? asNode(at.argument))

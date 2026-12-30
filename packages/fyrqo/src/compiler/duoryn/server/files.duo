@@ -82,6 +82,13 @@ fn base36(number: Int) -> Text {
     return out
 }
 
+/// The address in the table of what `sent` asks for, with `trailingSlash: 'ignore'`: a page has a second one with a slash.
+fn pageAt(table: FileTable, sent: Text) -> Text {
+    if sent.len < 2 || !sent.endsWith("/") { return sent }
+    let page = sent.slice(0, sent.len - 1)
+    return if table.files.get(page).isSome() && !hasEnding(page) { page } else { sent }
+}
+
 /// The type of the file at this address.
 fn typeOf(table: FileTable, path: Text) -> Text { return match table.files.get(path) { Some(file) { table.sets[file.set].kind } None { "" } } }
 

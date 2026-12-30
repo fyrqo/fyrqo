@@ -9,6 +9,7 @@ import type { Received, SentHeader, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { isFetchCall, isResponse } from './fetch.ts'
+import { isFn } from './nodes.ts'
 import { literalOf } from './options.ts'
 import { behindContext } from './request.ts'
 import { FETCH } from './rules/fetch.ts'
@@ -33,9 +34,10 @@ const OF_CONNECTION = new Set([
 export const BODY_READ = refused(
   'other ways to read the body of a request',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const form = await ctx.request.formData()\n  return json(form.has('a'))\n}",
+    "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const blob = await ctx.request.blob()\n  return json(blob.size)\n}",
   ),
-  () => '`await ctx.request.text()` and `await ctx.request.json()` have a form here.',
+  () =>
+    '`await ctx.request.text()`, `await ctx.request.json()` and `await ctx.request.formData()` have a form here.',
 )
 
 /** Calls of `fetch()` that a target with types has no form for. */
@@ -106,16 +108,21 @@ function fetched(em: CallEmitter, call: Node, scope: Scope): Value {
   return { op: 'fetch', method, url: href, headers, body, at: call.start }
 }
 
+const BODY_PARTS: ReadonlyMap<string, Received['part']> = new Map([
+  ['text', 'text'],
+  ['json', 'json'],
+  ['formData', 'form'],
+])
+
 const received = (em: CallEmitter, of: Node, scope: Scope, part: Received['part'], at: number) =>
   ({ op: 'received', of: em.value(of, scope), part, name: '', at }) satisfies Received
 
-/** `ctx.request.text()` and `ctx.request.json()` */
+/** `ctx.request.text()`, `ctx.request.json()` and `ctx.request.formData()` */
 function bodyRead(em: CallEmitter, call: Node, callee: Node): Value {
-  const name: unknown = callee.computed ? undefined : callee.property.name
-  if ((name !== 'text' && name !== 'json') || call.arguments.length)
-    return em.fail(callee.property, BODY_READ())
+  const part = callee.computed ? undefined : BODY_PARTS.get(callee.property.name)
+  if (!part || call.arguments.length) return em.fail(callee.property, BODY_READ())
   const of: Value = { op: 'request', part: 'body', name: '', at: call.start }
-  return { op: 'received', of, part: name, name: '', at: call.start }
+  return { op: 'received', of, part, name: '', at: call.start }
 }
 
 /** What `await arg` waits for: `fetch(url)`, `answer.text()` or `answer.json()`. */
@@ -157,4 +164,35 @@ export function fetchCallOn(em: CallEmitter, e: Node, scope: Scope): Value | und
     ...received(em, headers.object, scope, 'header', e.start),
     name: name.toLowerCase(),
   }
+}
+
+/** `node` as code that waits for it has it. */
+const awaited = (node: Node): Node => ({
+  type: 'AwaitExpression',
+  argument: node,
+  start: node.start,
+  end: node.end,
+})
+
+/** `Promise.all([load(1), fetch(url)])` and `Promise.all(ids.map((id) => load(id)))` behind an `await`. */
+export function together(em: CallEmitter, call: Node, scope: Scope): Value {
+  const [given, more] = call.arguments
+  const of: Node | undefined = given && unwrapTs(given)
+  const wrap = (): Node => {
+    if (more || !of) return em.fail(call, FETCH.allList())
+    if (of.type === 'ArrayExpression') {
+      const elements: (Node | null)[] = of.elements
+      const all = elements.map((el) =>
+        el && el.type !== 'SpreadElement' ? awaited(el) : em.fail(el ?? of, FETCH.allHoles()),
+      )
+      return { ...of, elements: all }
+    }
+    const isMap = of.type === 'CallExpression' && unwrapTs(of.callee).property?.name === 'map'
+    const back: Node | undefined = isMap && of.arguments[0] ? unwrapTs(of.arguments[0]) : undefined
+    if (!back) return em.fail(call, FETCH.allList())
+    if (!isFn(back)) return { ...of, arguments: [awaited(back)] }
+    const body = back.body.type === 'BlockStatement' ? back.body : awaited(back.body)
+    return { ...of, arguments: [{ ...back, async: false, body }] }
+  }
+  return { op: 'together', of: em.value(wrap(), scope), at: call.start }
 }

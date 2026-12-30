@@ -13,14 +13,6 @@ import {
   JOBS_MODE,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
-  OTEL_ENDPOINT_ENV,
-  OTEL_HEADERS_ENV,
-  OTEL_RESOURCE_ATTRIBUTES_ENV,
-  OTEL_SERVICE_NAME_ENV,
-  OTLP_BATCH,
-  OTLP_ENDPOINT,
-  OTLP_INTERVAL,
-  OTLP_QUEUE,
   OTLP_STOP_TIMEOUT,
   PROFILE_TOKEN_ENV,
   READY_PATH,
@@ -28,7 +20,6 @@ import {
   SHUTDOWN_TIMEOUT,
   START_RETRY_AFTER,
   TELEMETRY_SAMPLE,
-  TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId, methodRefusal } from '#config/http'
@@ -44,7 +35,7 @@ import { Arrival } from './arrival.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
 import { busy, type Capacity, clientLeft } from './capacity.ts'
 import { compressor } from './compress.ts'
-import type { Counts } from './counts.ts'
+import { addCounts, type Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
 import { compressorOf, feature, profileOf, stageOf } from './features.ts'
 import { type Files, listed, nodeFiles } from './files.ts'
@@ -55,7 +46,7 @@ import { type CpuClocks, gateOf } from './load.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
-import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
+import { nowNanos } from './otlp.ts'
 import { type HostPart, RequestPlatform } from './platform.ts'
 import { type CpuProfiler, type Memory, profileResponse } from './profile.ts'
 import { clientAddress, readdressed, readForwarded, validHost } from './proxy.ts'
@@ -63,6 +54,7 @@ import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
 import { answerFile } from './static.ts'
+import { exporterOf, type Telemetry } from './telemetry.ts'
 import type { AppLike, JobsRunner, LogEntry, Platform, ServeOptions } from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
 import { restartDelay } from './workers.ts'
@@ -124,6 +116,8 @@ export interface Connection {
   readonly gone?: boolean | undefined
   /** What a server of ours in front has counted for each rate limit of the request. */
   readonly counted?: readonly number[] | undefined
+  /** What the action of the page came to, as JSON, when such a server has run it. */
+  readonly acted?: (() => Promise<unknown>) | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -150,6 +144,8 @@ export interface ServerInternals {
   oneHost?: boolean
   /** This server is one of several workers: its number, and its line to the others. */
   worker?: (ServerLine & { id: number }) | undefined
+  /** What a server of ours in front has counted: the requests that it answers itself. */
+  front?: (() => Counts) | undefined
 }
 
 /** Two lines of `Host` (RFC 9112 §3.2) are one with a comma here. */
@@ -190,8 +186,9 @@ export function serverWith(
   const files = options.static?.dir && !reader.has ? listed(reader, options.static.dir) : reader
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
-  // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
-  const env = { ...processEnv(), ...options.env }
+  // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust, and
+  // over both those of the app's config (RFC 0051).
+  const env = { ...processEnv(), ...options.env, ...app.bindings }
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
   let toldHost = false
@@ -217,18 +214,7 @@ export function serverWith(
       ? feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
       : null
   const telemetry =
-    import.meta.fyrqoHostTelemetry !== false
-      ? feature<{
-          endpoint?: string
-          serviceName?: string
-          headers?: Record<string, string>
-          interval?: number
-          batch?: number
-          queue?: number
-          stopTimeout?: number
-          sample?: number
-        }>(options.telemetry, stage)
-      : null
+    import.meta.fyrqoHostTelemetry !== false ? feature<Telemetry>(options.telemetry, stage) : null
   // Telemetry sends the metrics too, whether or not they are also served to a scraper.
   const metrics =
     (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
@@ -311,28 +297,22 @@ export function serverWith(
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
   }
-  const resource = (name: string): Record<string, string> => {
-    const given = otelPairs(setting(OTEL_RESOURCE_ATTRIBUTES_ENV))
-    const service = setting(OTEL_SERVICE_NAME_ENV) || given['service.name'] || name
-    return resourceOf(service, given, internals.worker?.id)
-  }
   const exporter =
     import.meta.fyrqoHostTelemetry !== false && telemetry
-      ? new Exporter({
-          endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
-          resource: resource(telemetry.serviceName ?? TELEMETRY_SERVICE_NAME),
-          headers: { ...telemetry.headers, ...otelPairs(setting(OTEL_HEADERS_ENV)) },
-          fetch: internals.fetch ?? fetch,
-          interval: telemetry.interval ?? OTLP_INTERVAL,
-          batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
-          queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
-          metrics: metrics
-            ? async () => {
-                const jobs = await jobMetrics?.snapshot()
-                return { snapshot: metrics.snapshot(), inflight, start: metricsSince, jobs }
-              }
-            : undefined,
-        })
+      ? exporterOf(
+          telemetry,
+          setting,
+          {
+            fetch: internals.fetch ?? fetch,
+            metrics: metrics
+              ? async () => {
+                  const jobs = await jobMetrics?.snapshot()
+                  return { snapshot: metrics.snapshot(), inflight, start: metricsSince, jobs }
+                }
+              : undefined,
+          },
+          internals.worker?.id,
+        )
       : null
   /** What this worker has counted. */
   const counts = (own = inflight): Counts => ({
@@ -539,6 +519,7 @@ export function serverWith(
     const all = internals.worker ? await internals.worker.counted(own) : own
     // Those of one worker would look like counters that went back.
     if (!all) return busy(retryAfter)
+    if (internals.front) addCounts(all, internals.front())
     return new Response(metrics.text({ ...all, ...shared }), {
       headers: {
         'content-type': 'text/plain; version=0.0.4; charset=utf-8',

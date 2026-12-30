@@ -3,10 +3,19 @@
  * at build time, with marks for what depends on the request, so a page is the same whichever server answers.
  */
 
-import { type Endpoint, LANGUAGES, tableOf, text } from '#compiler/duoryn'
-import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES } from '#config/defaults'
+import {
+  type Endpoint,
+  type EndpointInput,
+  LANGUAGES,
+  listText,
+  PREFERENCES,
+  tableOf,
+  text,
+} from '#compiler/duoryn'
+import { ISLAND_PRELOAD, ISLAND_SHARED_PRELOAD_BYTES, LANG, TRAILING_SLASH } from '#config/defaults'
+import type { TrailingSlash } from '#config/paths'
 import type { HeadData, RouteDef } from '#router'
-import { type App, type IslandUse, renderToString } from '#server'
+import { type App, escapeHtml, type IslandUse, renderToString } from '#server'
 import {
   clientNavigation,
   document,
@@ -15,6 +24,7 @@ import {
   resourceLink,
 } from '#server/document'
 import { htmlLang, translateHead } from '#server/i18n'
+import type { PreferencesOptions } from '#spec'
 import { givenTo, STATE, takenBy } from './duo-hooks.ts'
 
 /** What stands in a document where the page puts something of its own. No text of an app has these characters. */
@@ -29,6 +39,10 @@ export type Piece =
   | { readonly is: 'preload' }
   /** The links to the page in the other languages. */
   | { readonly is: 'languages' }
+  /** The attributes of `<html>` with what the reader has chosen. */
+  | { readonly is: 'preferences' }
+  /** The link to the one of two addresses that counts. */
+  | { readonly is: 'canonical' }
   /** What the `head` of the part at `from` lists: 0 is the outermost layout, and the last one the page. */
   | { readonly is: 'meta' | 'links'; readonly from: number }
 
@@ -45,6 +59,7 @@ export interface Frame {
   readonly elements: readonly string[]
   /** Client navigation puts the page in an element of its own. */
   readonly outlet: boolean
+  readonly slashes: TrailingSlash
 }
 
 type Heads = readonly (HeadData | undefined)[]
@@ -92,7 +107,15 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     resolveHead({ head }, Object.create(null), undefined, own)
     return own
   })
-  const { i18n } = app.options ?? {}
+  const {
+    i18n,
+    preferences,
+    lang = LANG,
+    trailingSlash: slashes = TRAILING_SLASH,
+  } = app.options ?? {}
+  // `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
+  const twice = slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
+  const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
   const own = app.manifest.routeCss?.[pattern]
@@ -101,9 +124,16 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
       languages.map((language, i) => {
         const more =
           i18n && language !== undefined
-            ? { html: ` ${htmlLang(i18n, language)}`, scripts: '', seo: marked('languages') }
-            : undefined
+            ? {
+                html: ` ${htmlLang(i18n, language)}${chosen}`,
+                scripts: '',
+                seo: marked('languages'),
+              }
+            : chosen
+              ? { html: ` lang="${escapeHtml(lang)}"${chosen}`, scripts: '', seo: '' }
+              : undefined
         const head = headOf(said[i] ?? [])
+        if (twice) head.links = [...(head.links ?? []), { [marked('canonical')]: '' }]
         const html = document(
           app,
           head,
@@ -122,7 +152,15 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
   const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
   const outlet = clientNavigation(app.options ?? {}) !== null
   const elements = languages.map((language) => elementsOf(app, pattern, language))
-  return { pieces, live, heads, said, elements: elements.some(Boolean) ? elements : [], outlet }
+  return {
+    pieces,
+    live,
+    heads,
+    said,
+    elements: elements.some(Boolean) ? elements : [],
+    outlet,
+    slashes,
+  }
 }
 
 /** The documents of all languages as one: they differ in their texts alone. */
@@ -164,7 +202,7 @@ function elementsOf({ manifest }: App, pattern: string, language: string | undef
 }
 
 const PLACES = new RegExp(
-  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages)${MARK}`,
+  `<(?:meta|link) ${MARK}(meta|links)(\\d+)${MARK}="">|<link ${MARK}(canonical)${MARK}="">|<meta name="description" content="${MARK}(description)${MARK}">|<link rel="modulepreload" href="${MARK}(preload)${MARK}">|${MARK}(title|body|languages|preferences)${MARK}`,
   'g',
 )
 
@@ -177,15 +215,26 @@ function piecesOf(html: string): Piece[] {
   for (const found of html.matchAll(PLACES)) {
     add(found.index)
     at = found.index + found[0].length
-    const [, list, from, description, preload, name] = found
+    const [, list, from, address, description, preload, name] = found
     if (list === 'meta' || list === 'links') out.push({ is: list, from: Number(from) })
+    else if (address) out.push({ is: 'canonical' })
     else if (description) out.push({ is: 'description' })
     else if (preload) out.push({ is: 'preload' })
-    else if (name === 'title' || name === 'languages') out.push({ is: name })
+    else if (name === 'title' || name === 'languages' || name === 'preferences')
+      out.push({ is: name })
     else out.push({ is: 'body' })
   }
   add(html.length)
   return out
+}
+
+/** The constant with the app's reader preferences, for `server.duo`. */
+export function preferencesCode({ cookie, declared = [] }: PreferencesOptions): string {
+  const all = declared.map(
+    ({ name, attribute, values, default: usual }) =>
+      `Preference { name: ${text(name)}, attribute: ${text(attribute)}, values: ${listText(values)}, default: ${text(usual)} }`,
+  )
+  return `private const ${PREFERENCES}: Preferences = Preferences { cookie: ${text(cookie)}, all: [${all.join(', ')}] }`
 }
 
 /** The scripts of the app's islands, for `islands.duo`. */
@@ -261,8 +310,11 @@ export class PageTexts {
   }
 }
 
+/** Whether a page may have an `<Image>` that leads. */
+export const hasImages = (code: string): boolean => code.includes('"<fyrqo-image>')
+
 /** Whether a part of the page has a link of its own to say which address counts. */
-const canonical = ({ heads }: Frame): string =>
+const canonical = (heads: Heads): string =>
   heads.some((head) => head?.links?.some(({ rel }) => rel === 'canonical'))
     ? 'true'
     : heads
@@ -278,16 +330,25 @@ export function pageCode(
     cache,
     uses,
     limit,
+    search,
     islands,
     hooks,
     texts,
+    images,
+    after,
   }: {
     cache: string
     uses: string
     limit: string
+    /** `searchCode` of a page with a `search`. */
+    search: { lines: readonly string[]; given: string } | undefined
     islands?: Endpoint['islands']
+    /** The app has an `<Image>`, and the first one that may leads the page. The page is drawn before its layouts. */
+    images: boolean
     hooks: boolean
     texts: PageTexts
+    /** Of the page behind an action: what takes the data of that, where the page names it. */
+    after?: { readonly form: Pick<EndpointInput, 'taker' | 'type' | 'named'> | undefined }
   },
 ): string {
   const last = parts.length - 1
@@ -295,8 +356,14 @@ export function pageCode(
   const inner = frame.outlet ? `"<fyrqo-outlet>" + ${page} + "</fyrqo-outlet>"` : page
   const lines = parts.map((_, n) => {
     const i = last - n
-    const given = i === last ? '' : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
-    return `let p${i} = ${parts[i]}(${givenTo(hooks)}${given})?`
+    const given =
+      i === last
+        ? `${search ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}`
+        : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
+    const drawn = `${parts[i]}(${givenTo(hooks)}${given})?`
+    if (!images) return `let p${i} = ${drawn}`
+    const first = i === last ? 'true' : `led${i + 1}.first`
+    return `var p${i} = ${drawn}\n    let led${i} = firstImage(p${i}.html, ${first})\n    p${i}.html = led${i}.html`
   })
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
@@ -317,7 +384,11 @@ export function pageCode(
       case 'text':
         return kept(piece.text)
       case 'languages':
-        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), "http://" + askedHost(), "http:", ${canonical(frame)})`
+        return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), asked.site, askedProtocol(asked), ${canonical(frame.heads)}, ${frame.slashes === 'always'})`
+      case 'canonical':
+        return `canonicalLink(asked, ${canonical(frame.heads)})`
+      case 'preferences':
+        return `preferenceAttributes(${PREFERENCES})`
       case 'title':
         return `escapeHtml(${lastOf(frame, 'title')})`
       case 'description':
@@ -337,9 +408,16 @@ export function pageCode(
     : islands
       ? `    if hasIsland(body) {\n${added(frame.live, '        ')}    } else {\n${added(frame.pieces, '        ')}    }\n`
       : added(frame.pieces, '    ')
-  const given = [...(hooks ? [`${STATE}.given`] : []), ...parts.map((_, i) => `p${i}.given`)]
-  return `private fn ${name}(${takenBy(hooks, '_request')}) -> Result<Answer> uses ${uses} {
-    ${[...(limit ? [limit] : []), ...lines].join('\n    ')}
+  // What the hooks gave is put on all that an action answers (`callsOf`).
+  const first = after ? ['outcome.given'] : hooks ? [`${STATE}.given`] : []
+  const given = [...first, ...parts.map((_, i) => `p${i}.given`)]
+  const asForm = after?.form
+    ? [
+        `let form: ${after.form.named(after.form.type)} = if outcome.reason.len == 1 { None } else { Some(${after.form.taker}(readJson(outcome.reason.slice(1).asBytes())?)?) }`,
+      ]
+    : []
+  return `private fn ${name}(${takenBy(hooks, '_request')}${after ? ', outcome: Thrown' : ''}) -> Result<Answer> uses ${uses} {
+    ${[...(limit ? [limit] : []), ...(search?.lines ?? []), ...asForm, ...lines].join('\n    ')}
     var html = ""
 ${written}    return Ok(pageAnswer(html, [${given.join(', ')}], ${text(cache)}))
 }`

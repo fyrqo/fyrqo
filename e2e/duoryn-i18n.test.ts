@@ -4,7 +4,7 @@
  */
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import vectors from '../packages/fyrqo/spec/fixtures/i18n.json'
@@ -77,7 +77,7 @@ describe.if(hasDuoryn)('the shared vectors', () => {
   for (const c of vectors.head) {
     const o = optionsOf(c.options)
     const at = o.locales.findIndex((l) => l.code === c.locale)
-    const code = `toJson(languageLinks(${settingsOf(o)}, ${text(c.path)}, ${at}, ${text(c.search)}, "", "https:", false))`
+    const code = `toJson(languageLinks(${settingsOf(o)}, ${text(c.path)}, ${at}, ${text(c.search)}, "", "https:", false, false))`
     cases.push({ name: `head: ${c.name}`, code, wanted: c.expect })
   }
   const main = (): string => `use http

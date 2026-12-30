@@ -3,7 +3,13 @@
  * JavaScript, which gets the counts with the request (`COUNTED_HEADER`) and refuses it when one is over its limit.
  */
 import { text } from '#compiler/duoryn'
-import { KV_DRIVER, RATE_LIMIT_IPV6_PREFIX, RATE_LIMIT_KEY } from '#config/defaults'
+import {
+  FORWARDED_HEADERS,
+  FORWARDED_HOST,
+  KV_DRIVER,
+  RATE_LIMIT_IPV6_PREFIX,
+  RATE_LIMIT_KEY,
+} from '#config/defaults'
 import { DUORYN_LIMIT_MOST } from '#config/defaults-duoryn'
 import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
@@ -18,12 +24,13 @@ type Named = readonly [name: string, rule: RateLimitRule]
 /** What counts for a method of a route. `''`: for every method that the route does not name. */
 type ByMethod = ReadonlyMap<string, readonly Named[]>
 
+/** Whom the server believes who a visitor is and what they asked for. */
+export type Trusted = Pick<ServeOptions, 'trustProxy' | 'forwardedHeaders' | 'forwardedHost'>
+
 /** The limits of the app that the program counts. */
 export interface ServedLimits {
   /** By the pattern of a route, also of those that the JavaScript answers. */
   readonly routes: ReadonlyMap<string, ByMethod>
-  /** How the program finds who asks. */
-  readonly trust: Pick<ServeOptions, 'trustProxy' | 'forwardedHeaders'>
 }
 
 /** What counts for `route`, or the limits among it that only a request can tell. */
@@ -94,14 +101,7 @@ export function limitsOf(
     return names.length && !names.some(([name]) => left.has(name))
   })
   if (!kept.length) return undefined
-  const { trustProxy, forwardedHeaders } = config.server
-  return {
-    routes: new Map(kept.map(({ route, all }) => [route.pattern, all])),
-    trust: {
-      ...(trustProxy === undefined ? {} : { trustProxy }),
-      ...(forwardedHeaders === undefined ? {} : { forwardedHeaders }),
-    },
-  }
+  return { routes: new Map(kept.map(({ route, all }) => [route.pattern, all])) }
 }
 
 const limitCode = ([name, rule]: Named): string => {
@@ -110,8 +110,18 @@ const limitCode = ([name, rule]: Named): string => {
   return `Limit { name: ${text(name)}, most: ${rule.limit}, window: ${window}, each: ${(rule.key ?? RATE_LIMIT_KEY) !== 'global'}, bits: ${bits} }`
 }
 
+/** What a proxy is believed, for the main of the program. */
+export function trustCode({
+  trustProxy = false,
+  forwardedHeaders = FORWARDED_HEADERS,
+  forwardedHost = FORWARDED_HOST,
+}: Trusted): string {
+  const hops = trustProxy === true ? -1 : Number(trustProxy)
+  return `private const TRUST: Trust = Trust { hops: ${hops}, standard: ${forwardedHeaders === 'forwarded'}, named: ${forwardedHost} }\n`
+}
+
 /** The limits of each of the routes `sorted`, for the main of the program. */
-export function limitsCode({ routes, trust }: ServedLimits, sorted: readonly string[]): string {
+export function limitsCode({ routes }: ServedLimits, sorted: readonly string[]): string {
   const lists: string[] = []
   const placeOf = (limits: readonly Named[]): number => {
     const code = `[${limits.map(limitCode).join(', ')}]`
@@ -130,11 +140,8 @@ export function limitsCode({ routes, trust }: ServedLimits, sorted: readonly str
     )
     return [`${i} { match method { ${known.join(' ')} else { ${rest} } } }`]
   })
-  const { trustProxy = false, forwardedHeaders } = trust
-  const hops = trustProxy === true ? -1 : Number(trustProxy)
   return `/// The limits of the app, and those of a route.
 private const LIMITED: List<List<Limit>> = [${lists.join(', ')}]
-private const TRUST: Trust = Trust { hops: ${hops}, standard: ${forwardedHeaders === 'forwarded'} }
 private fn limitsFor(route: Int, method: Text) -> Int { return match route { ${cases.join(' ')} else { -1 } } }
 private fn countedFor(route: Int, method: Text) -> Counted uses clock, net, workspace {
     let place = limitsFor(route, method)

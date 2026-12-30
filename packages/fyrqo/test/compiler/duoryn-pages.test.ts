@@ -50,6 +50,21 @@ async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[
   })
 }
 
+test('whether an element is there is asked of the JavaScript', async () => {
+  const card = (body: string, props = 'props'): string =>
+    page('<Card />', `const Card = (${props}: { icon?: JSX.Element }) => ${body}\n`)
+  const all = await pages([
+    card('<p>{props.icon ?? <i>none</i>}</p>'),
+    card('{ const icon = props.icon ?? <i>none</i>; return <p>{icon}</p> }'),
+    card('<p>{icon}</p>', '{ icon = <i>none</i> }'),
+    card('<p>{props.icon === undefined ? 1 : 2}</p>'),
+    card('<p>{null != props.icon ? 1 : 2}</p>'),
+    card('<p>{props.icon ? 1 : 2}</p>'),
+    card('<p title={`${props.icon ?? 1}`}>a</p>'),
+  ])
+  for (const { why } of all) expect(why).toContain('An element is a text in Duoryn')
+})
+
 const page = (body: string, before = ''): string =>
   `${before}export default function Page({ url }: { url: URL }) { const q = url.searchParams.get('q')
 return ${body} }`
@@ -127,6 +142,10 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
       '"\\u0005307 "',
       'js_uri(',
     ],
+    'an island whose child may be nothing': [
+      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
+      '= "null"',
+    ],
   }
   const made = await pages(Object.values(forms).map(([source]) => source))
   for (const [i, [name, [, ...has]]] of Object.entries(forms).entries()) {
@@ -137,17 +156,25 @@ export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
 
 test('a page that needs more stays JavaScript, with the line and the reason', async () => {
   const forms: Record<string, [source: string, why: RegExp]> = {
-    'an island whose child may be nothing': [
-      `${COUNT}export default ({ url }: { url: URL }) => <Count of={1}>{url.search === '' ? <b>1</b> : null}</Count>`,
-      /^3: An island with children that may be nothing has no Duoryn form yet/,
+    'an island whose child is a component that may draw nothing': [
+      `${COUNT}const Half = ({ on }: { on: boolean }) => on ? <b>1</b> : null\nexport default ({ url }: { url: URL }) => <Count of={1}><Half on={url.search === ''} /></Count>`,
+      /^4: An island with children that may be nothing has no Duoryn form yet/,
     ],
     'an island whose start is worked out': [
       `${COUNT}export default ({ url }: { url: URL }) => <Count of={1} client:load={url.search === ''} />`,
       /^3: `client:load` has no Duoryn form yet/,
     ],
-    Suspense: [
-      "import { Suspense } from 'fyrqo'\nexport default () => <Suspense fallback={<i>…</i>}><b>1</b></Suspense>",
-      /^2: `<Suspense>` has no Duoryn form yet/,
+    Await: [
+      "import { Await } from 'fyrqo'\nconst later = async () => 1\nexport default () => <Await value={later()}>{(n) => <b>{n}</b>}</Await>",
+      /^3: `<Await>` has no Duoryn form yet/,
+    ],
+    'a component that waits in a Suspense': [
+      "import { Suspense } from 'fyrqo'\nconst later = async () => 1\nconst Late = async () => { const n = await later(); return <b>{n}</b> }\nexport default () => <Suspense fallback={<i>…</i>}><p><Late /></p></Suspense>",
+      /^4: Visitors see the `\+loading` page or the `fallback` of a `<Suspense>`/,
+    ],
+    'a Suspense in an island': [
+      'import { Suspense, signal } from \'fyrqo\'\nconst Count = () => { const n = signal(0); return <button onClick={() => n.value++}><Suspense fallback="…">{n.value}</Suspense></button> }\nexport default () => <Count client:load />',
+      /`<Suspense>` in an island has no Duoryn form yet/,
     ],
     'attributes that are spread': [
       page("<b {...{ title: 'a' }}>x</b>"),
@@ -235,3 +262,84 @@ test('a page that is an island stands in one, with what every page is given', as
   expect(unnamed?.code).toContain('data-s=\\"load\\" data-u=\\"1\\"')
   expect(less?.code).toContain('\\"more\\":')
 })
+
+test('the action of a page ends with an answer, or with data for whoever draws the page', async () => {
+  const plain = 'export default function Page() { return <b>in</b> }'
+  const of = async (action: string, asks: Asks = { actions: true }, page = plain) => {
+    const file = join(root, 'src/routes/login/+page.tsx')
+    const text = `${TYPES}import { error, redirect } from 'fyrqo/server'\nimport { route, s } from 'fyrqo/openapi'
+${action}\n${page}`
+    const all = {
+      files: new Map([[file, { kind: 'page' as const, loader: false, head: false, text }]]),
+      routes: [{ page: file, layouts: [] }],
+      urls: () => '',
+    }
+    const made = await duorynServer(root, new Map(), async () => [], all, {
+      speech: oneLanguage,
+      ...asks,
+    })
+    const one = made.endpoints.find((e) => e.action)
+    const code = made.code.split('\n\n').find((part) => part.includes(`fn ${one?.name}(`)) ?? ''
+    // The page is the program's in any case.
+    expect(made.endpoints.some((e) => e.method === 'GET')).toBe(true)
+    const after = made.endpoints.find((e) => e.after)?.inputs.map(({ part }) => part)
+    const drawn = made.drawn?.[0]?.reason
+    return { code, method: one?.method, why: made.stays[0]?.reason, after, drawn }
+  }
+  const action = (body: string): string =>
+    `export const action = async ({ request, params }: RequestContext) => {\n${body}\n}`
+  const form = "const form = await request.formData()\nconst name = form.get('name')"
+
+  const both = await of(
+    action(`${form}\nif (name === 'a') return redirect('/in')\nreturn { name: String(name) }`),
+  )
+  expect(both).toMatchObject({ method: 'POST', why: undefined })
+  expect(both.code).toContain('return Ok((redirected(')
+  expect(both.code).toContain(String.raw`return Err("\u0006" + `)
+  const sides = await of(
+    action(
+      `${form}\nreturn name === 'a' ? redirect('/in') : name === 'b' ? error(403, 'no') : undefined`,
+    ),
+  )
+  expect(sides.why).toBeUndefined()
+
+  // JSON would bring something else to the page.
+  const refused: Record<string, string> = {
+    Date: 'return { at: new Date(0) }',
+    'a list with `undefined`':
+      "return { all: [params.id, 'a'].map((one) => (one === 'a' ? undefined : one)) }",
+  }
+  for (const [what, body] of Object.entries(refused))
+    expect((await of(action(body))).why).toContain(`${what} in what an action gives its page`)
+  const checked =
+    'export const action = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) => ({ hello: body.name }))'
+  expect((await of(checked)).why).toContain('route(…)')
+  // A server that draws the pages itself runs their actions.
+  expect(await of(action('return { a: 1 }'), {})).toEqual({
+    code: '',
+    method: undefined,
+    why: undefined,
+    after: undefined,
+    drawn: undefined,
+  })
+
+  // The page behind it takes what the action gave, where it names that.
+  const gives = action('return { name: params.id }')
+  const shown = (props: string, body: string): Promise<Awaited<ReturnType<typeof of>>> =>
+    of(
+      gives,
+      { actions: true },
+      `export default (${props}: { form?: { name: string | undefined } }) => ${body}`,
+    )
+  expect((await of(gives)).after).toEqual([])
+  expect((await shown('{ form }', '<b>{form?.name}</b>')).after).toEqual(['form'])
+  expect((await shown('props', '<b>{props.form?.name}</b>')).after).toEqual(['form'])
+  // One that it can't take keeps nothing else to the JavaScript.
+  const other = await of(
+    gives,
+    { actions: true },
+    'export default ({ form }: { form?: Date }) => <b>{form?.getTime()}</b>',
+  )
+  expect(other).toMatchObject({ method: 'POST', why: undefined, after: undefined })
+  expect(other.drawn).toBeDefined()
+}, 60_000)

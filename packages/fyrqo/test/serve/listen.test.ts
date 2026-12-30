@@ -389,7 +389,7 @@ describe.if(RUNTIMES.includes('deno'))('server.listen on deno', () => {
     const path = join(dir, 'deno-alone.sock')
     const server = await start(2, [`unix:${path}`])
     expect(await answering(1, { path })).toBe(1)
-    expect(server.log()).toContain('workers: 2 needs')
+    await server.says('workers: 2 needs')
     expect(server.log()).not.toContain('failed')
   }, 20_000)
 })
@@ -445,7 +445,7 @@ test.each(RUNTIMES)(
     const second = await serveProcess(runtime, app, { workers: 2, port: first.port })
     const waited = Bun.sleep(8000).then(() => 'it runs')
     expect(await Promise.race([second.exited, waited])).toBe(1)
-    expect(second.log()).toContain(`can't listen on 127.0.0.1:${first.port}`)
+    await second.says(`can't listen on 127.0.0.1:${first.port}`)
   },
   20_000,
 )

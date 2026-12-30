@@ -7,14 +7,20 @@ import {
   CHANNEL_PREFIX,
   DEV_BATCH_MS,
   DEV_PATH_PREFIX,
-  PREVIEW_HOST,
   PROFILE_TOKEN_ENV,
 } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
-import { isUpgraded, limitBody, nodeFiles, profileOf, profileResponse, serveStatic } from '#serve'
-import { bunMemory, bunProfiler, bunUpgrader, bunWebSocket, withBunFile } from '#serve/bun'
+import {
+  isUpgraded,
+  nodeFiles,
+  type Platform,
+  profileOf,
+  profileResponse,
+  serveStatic,
+} from '#serve'
+import { bunMemory, bunProfiler, bunUpgrader } from '#serve/bun'
 import { decodedOr } from '#server'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
@@ -27,9 +33,11 @@ import {
 import { findCrates } from './crates.ts'
 import { swapStyles } from './css-build.ts'
 import { buildMorph, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
-import { devHosts, refuseHost } from './dev-hosts.ts'
+import { devHosts } from './dev-hosts.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
+import { DevRuntime, withSessionKey } from './dev-runtime.ts'
+import { type DevApp, serveDev, stopOnSignals, withinLimit } from './dev-serve.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
 import { TargetWatch } from './dev-targets.ts'
 import {
@@ -44,7 +52,7 @@ import {
 import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
-import { listen, movedNote } from './listen.ts'
+import { movedNote } from './listen.ts'
 import { servedChannels } from './modules.ts'
 import { publicFiles } from './public-assets.ts'
 import { hookNote } from './reactive-modules.ts'
@@ -61,38 +69,6 @@ type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
 }
 
 export { changeKind, inputWatches, isAppChange } from './dev-watch.ts'
-
-/** What a dev app's requests need of the server they came through: upgrades and per-request timeouts. */
-export interface DevSocketServer {
-  remoteAddress?: string | undefined
-  upgrade(request: Request, options: { data: DevSocket }): boolean
-  timeout(request: Request, seconds: number): void
-}
-
-/** One app being developed (the app, or one service): its builds, watchers and requests. */
-export interface DevApp {
-  /** The service's name, or `''` for the app. */
-  name: string
-  /** `services.<name>.hosts`: on the shared port, requests for these hosts come here. */
-  hosts: string[]
-  /** All host names that it answers for, besides `localhost` and addresses. */
-  readonly names: readonly string[]
-  /** Its route list has `/<name>` in it: its addresses have the prefix without the shared port, too. */
-  readonly prefixed: boolean
-  /** Whether a path is one of its build's files, which pages ask for without the prefix `/<name>`. */
-  built(path: string): boolean
-  /** Its port when it listens on its own (`dev.servicePorts`): its `port`, else the dev port. */
-  port: number
-  portAttempts: number
-  /** The live-update topic its open pages subscribe to. */
-  topic: string
-  /** Answers a request (`undefined`: upgraded to a WebSocket). */
-  fetch(request: Request, srv: DevSocketServer): Promise<Response | undefined>
-  /** Set once it is served: where its live updates go. */
-  publish: (message: string) => void
-  /** `onStop`, the platform, the session folder: what a dev server stops on exit. */
-  stop(): Promise<void>
-}
 
 /** What `devApp` makes an app or a service from. */
 export interface DevAppOptions {
@@ -122,13 +98,16 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const generate = options.generate ?? typeGenerators()
   const say = options.label ? `${options.label}: ` : ''
   const settings = new DevConfig(root, overrides, options.service)
-  const compiled = new TargetWatch(root, options.service, (line) => console.log(`  ${say}${line}`))
+  const tell = (line: string): void => console.log(`  ${say}${line}`)
+  const compiled = new TargetWatch(root, options.service, tell)
   let config = await settings.read(options.initial)
   let assets = publicFiles(config, nodeFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
   // What the app's code sees of the process, as a built server gives it: a service has its own variables only.
-  const variables = (): Record<string, string> =>
-    config.service ? bindingsFor(config.env, process.env) : processEnv()
+  const variables = (): Record<string, string> => {
+    const own = config.service ? bindingsFor(config.env, process.env) : processEnv()
+    return config.backend.runtime === 'ts' ? own : withSessionKey(own, config.app.session, tell)
+  }
   let bindings = variables()
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
@@ -160,6 +139,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const modules = new DevModules(join(session, 'modules'))
   removeStaleSessions(devRoot)
   const cleanup = (): void => rmSync(session, { recursive: true, force: true })
+  const native = new DevRuntime(root, options.service, session, tell, (runtime, stays) =>
+    compiled.tell({ [runtime]: { stays } }),
+  )
   process.once('exit', cleanup)
   const fail = (e: unknown): string => {
     const message = e instanceof Error ? e.message : String(e)
@@ -263,6 +245,34 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
 
+  /** The bundle of the last good build. */
+  let serverEntry = ''
+  /** Has the compiled server made and the compilers asked, neither of which an answer waits for. */
+  const lookAtTargets = (): void => {
+    const [answer, own] = [handler, bindings]
+    if (!styles || !answer) return
+    const bundle = { serverEntry, manifest: styles.manifest, options: styles.options }
+    const { runtime } = config.backend
+    compiled.look(
+      bundle,
+      config.dev.targets.filter((target) => target !== runtime),
+    )
+    if (runtime === 'ts') {
+      native.leave()
+      return
+    }
+    // `given` has what the program says of a request, by getters.
+    const app = (request: Request, given: Platform) =>
+      answer(request, {
+        ...platform?.platform,
+        env: envWith(own),
+        waitUntil,
+        counted: given.counted,
+        acted: given.acted,
+      })
+    void native.follow({ runtime, bundle, app, limits: config.server.limits, env: own })
+  }
+
   /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
   const changed = new Set<string | null>()
   const generatorInput = (file: string) =>
@@ -349,11 +359,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const note of notes) if (hookNotes?.has(note) === false) console.log(`  ${say}${note}`)
       hookNotes = notes
       options.onBuilt?.()
-      const { manifest, options: given } = result.devStyles
-      compiled.look(
-        { serverEntry: result.serverEntry, manifest, options: given },
-        config.dev.targets,
-      )
+      serverEntry = result.serverEntry
+      lookAtTargets()
       console.log(
         `${colour('green', '✓')} ${say}built in ${Math.round(performance.now() - started)} ms`,
       )
@@ -474,12 +481,14 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       return withinLimit(request, limit, say, async (counted) => {
         await platformChain
         // Channels can upgrade to WebSocket in dev too.
-        const response = await answer(counted, {
-          waitUntil,
-          ...platform?.platform,
-          env: envWith(bindings),
-          upgradeWebSocket: bunUpgrader(srv, request),
-        })
+        const response = await native.answer(counted, (asked) =>
+          answer(asked, {
+            waitUntil,
+            ...platform?.platform,
+            env: envWith(bindings),
+            upgradeWebSocket: bunUpgrader(srv, request),
+          }),
+        )
         return isUpgraded(response) ? undefined : response
       })
     },
@@ -494,7 +503,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const watcher of inputWatchers.values()) watcher.close()
       await Promise.allSettled([pending, platformChain])
       for (const watcher of watchedDirs.values()) watcher.close()
-      await jobsRunner?.stop(0)
+      await Promise.all([native.stop(), jobsRunner?.stop(0)])
       images.close()
       modules.invalidate()
       process.off('exit', cleanup)
@@ -601,6 +610,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           swap = swapStyles(current.manifest, sheet)
           current.sheet = sheet
           swaps++
+          lookAtTargets()
           console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)
         } catch (e) {
           buildError = fail(e)
@@ -673,88 +683,6 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   watchInputs()
   if (!buildError) void translations.start(config)
   return app
-}
-
-/** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
-export type DevSocket = { fyrqo?: unknown; reload?: string; error?: string } | undefined
-
-/** `answer` for a request whose body is within the server's limit. The console says which option stopped a larger one. */
-async function withinLimit(
-  request: Request,
-  limit: number,
-  say: string,
-  answer: (request: Request) => Promise<Response | undefined>,
-): Promise<Response | undefined> {
-  const body = limitBody(request, limit)
-  const refuse = (response: Response): Response => {
-    console.warn(
-      `  ${say}${request.method} ${new URL(request.url).pathname}: 413, its body is larger than server.limits.bodyBytes (${limit})`,
-    )
-    return response
-  }
-  if (body instanceof Response) return refuse(body)
-  try {
-    const response = await answer(body.request)
-    const refused = body.refused()
-    return refused ? refuse(refused) : response
-  } catch (e) {
-    const refused = body.refused()
-    if (refused) return refuse(refused)
-    throw e
-  }
-}
-
-/** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
-export function serveDev(
-  pick: (request: Request) => { app: DevApp; request: Request } | undefined,
-  port: number,
-  options: { strict: boolean; attempts: number; host?: string | undefined },
-): { server: ReturnType<typeof Bun.serve<DevSocket>>; port: number; moved: boolean } {
-  return listen(
-    (p) =>
-      Bun.serve<DevSocket>({
-        port: p,
-        hostname: options.host ?? PREVIEW_HOST,
-        // Each app holds its own limit (`withinLimit`).
-        maxRequestBodySize: Number.MAX_SAFE_INTEGER,
-        async fetch(request, srv) {
-          // HTTP/1.0 without a Host header: the request has no address.
-          const to = URL.canParse(request.url) ? pick(request) : undefined
-          if (!to) return new Response('Not found', { status: 404 })
-          const refusal = refuseHost(to.request, to.app.names, options.host ?? PREVIEW_HOST)
-          if (refusal) return refusal
-          srv.timeout(request, 0)
-          // The server upgrades and times out the request it was given, whatever the app was handed.
-          const answer = await to.app.fetch(to.request, {
-            remoteAddress: srv.requestIP(request)?.address,
-            upgrade: (_r, o) => srv.upgrade(request, o),
-            timeout: (_r, s) => srv.timeout(request, s),
-          })
-          return answer && withBunFile(answer)
-        },
-        websocket: {
-          // Those of the app's channels, all of them. They let a page's live updates be.
-          ...bunWebSocket,
-          open(ws) {
-            if (ws.data?.reload === undefined) return bunWebSocket.open(ws)
-            ws.subscribe(ws.data.reload)
-            if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
-          },
-        },
-      }),
-    port,
-    { strict: options.strict, attempts: options.attempts },
-  )
-}
-
-/** Stops the dev apps on SIGINT and SIGTERM, then leaves. */
-export function stopOnSignals(apps: readonly DevApp[]): void {
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, async () => {
-      await Promise.race([Promise.all(apps.map((a) => a.stop())).catch(() => {}), Bun.sleep(5000)])
-      process.exit(0)
-    })
-  }
 }
 
 /** Starts the dev server: rebuilds on change and live-reloads open pages. With `services`, every service. */

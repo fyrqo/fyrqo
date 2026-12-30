@@ -405,9 +405,9 @@ private fn begins() uses files, workspace {
 }
 
 /// Lets a calculation begin once it is the next one and there is room: `Some(true)`. `None` when it has waited for longer
-/// than `patience` milliseconds, or as one of more than `most`. `Some(false)`: the route has answered meanwhile, and is
+/// than `patience` milliseconds, or when more than `most` stand before it. `Some(false)`: the route has answered meanwhile, and is
 /// none that takes long. Its first requests are then no calculations, and need not wait behind those that are.
-fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock, files, net, workspace {
+fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock, files, workspace {
     let number = workAdd(CAME, 1)
     if workAdd(RUNS + route % PLACES, 1) == 1 {
         begins()
@@ -428,7 +428,7 @@ fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock
             workAdd(WENT, 1)
             return Some(false)
         }
-        if (monotonicNanos() - begun) / 1000000 >= patience || waitingRequests() > most {
+        if (monotonicNanos() - begun) / 1000000 >= patience || ahead > most {
             workAdd(WENT, 1)
             return None
         }
@@ -475,8 +475,9 @@ fn hasTaken(route: Int, slow: Bool, begun: Int, since: List<Int>) uses clock, fi
 }
 
 /// Whether this request may start, once it has had its turn. False when it would wait for longer than `patience`
-/// milliseconds, or as one of more than `most`. `slow` says at which gate.
-fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, net, workspace {
+/// milliseconds, or when more than `most` stand before it. Those that have started and wait for the JavaScript are none
+/// of these, however many they are. `slow` says at which gate.
+fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, workspace {
     let gate = if slow { SLOW } else { 0 }
     let number = workAdd(LAST + gate, 1)
     if workGet(RATE + gate) == 0 { return true }
@@ -488,7 +489,7 @@ fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, net, works
         let before = number * 1000 - turnAt(now, rate, gate)
         if before <= 0 { return true }
         let wait = untilTurn(before, rate, (now - workGet(SINCE)) / 1000000)
-        if (now - begun) / 1000000 + wait > patience || waitingRequests() > most {
+        if (now - begun) / 1000000 + wait > patience || before / 1000 > most {
             workAdd(LAST + gate, -1)
             return false
         }

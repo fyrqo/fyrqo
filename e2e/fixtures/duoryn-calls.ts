@@ -49,6 +49,26 @@ export const GET: EndpointHandler = () => {
   'src/routes/out/json/+server.ts': asking(
     'const answer = await fetch(base + path)\n  return json({ of: path, data: await answer.json() })',
   ),
+  // Functions that give what the other server sent, with fields that its type does not have.
+  'src/lib/kept.ts': `import type { User } from './user'
+export const userOf = async (base: string, path: string): Promise<User> => {
+  const answer = await fetch(base + path)
+  return answer.json()
+}
+export const maybeUser = (base: string, path: string) => (path === '/none' ? null : userOf(base, path))
+export async function around(base: string, path: string) {
+  const user = await userOf(base, path)
+  return { user, first: user.tags[0] ?? null, at: [user.age] }
+}
+`,
+  'src/routes/out/kept/+server.ts': asking(
+    'return json(await userOf(base, path))',
+    "import { userOf } from '../../../lib/kept'\n",
+  ),
+  'src/routes/out/around/+server.ts': asking(
+    'const found = await around(base, path)\n  const other = (await maybeUser(base, path)) ?? found.user\n  return json({ found, other, name: found.user.name })',
+    "import { around, maybeUser } from '../../../lib/kept'\n",
+  ),
   'src/routes/out/text/+server.ts': asking(
     "const answer = await fetch(base + path, { headers: { 'X-One': ' a b ', accept: 'text/plain', connection: 'close' } })\n  return json({ status: answer.status, ok: answer.ok, kind: answer.headers.get('Content-Type'), none: answer.headers.get('x-none'), two: answer.headers.get('x-two'), text: await answer.text() })",
   ),
@@ -61,6 +81,19 @@ export const GET: EndpointHandler = () => {
   ),
   'src/routes/out/two/+server.ts': asking(
     "const first = await user(base, path)\n  const second = await user(base, '/user')\n  return json({ names: [first.name, second.name] })",
+    "import { user } from '../../../lib/user'\n",
+  ),
+  // All at once, and what only calculates beside them.
+  'src/routes/out/both/+server.ts': asking(
+    "const [one, two, three] = await Promise.all([\n    fetch(base + path),\n    fetch(`${base}/away`, { headers: { 'x-one': 'b' } }),\n    fetch(`${base}${path}`, { method: 'HEAD' }),\n  ])\n  const user: User = await two.json()\n  return json({ data: await one.json(), status: [one.status, two.status, three.status], name: user.name })",
+    "import type { User } from '../../../lib/user'\n",
+  ),
+  'src/routes/out/mixed/+server.ts': asking(
+    "const [length, answer, words] = await Promise.all([sizeOf(path), fetch(base + path), Promise.all(['a', path].map((word) => upper(word)))])\n  const sizes = await Promise.all(words.map(async (word, i) => {\n    const size = await sizeOf(word)\n    return size + i\n  }))\n  const same = await Promise.all(words.map(sizeOf))\n  return json({ length, status: answer.status, words, sizes, same })",
+    'const sizeOf = async (text: string) => text.length\nconst upper = async (text: string) => text.toUpperCase()\n',
+  ),
+  'src/routes/out/each/+server.ts': asking(
+    "const [one, two] = await Promise.all([user(base, path), user(base, '/user')])\n  return json([one.name, two.name])",
     "import { user } from '../../../lib/user'\n",
   ),
   'src/routes/out/caught/+server.ts': asking(
@@ -112,6 +145,7 @@ export default function Page({ data }: { data: { name: string; tags: string[] } 
 export const CALLS_THAT_STAY = {
   '/out/again': 'has to be the last one',
   '/out/changed': 'changing an object',
+  '/out/each': 'JavaScript asks the other servers at once here',
   '/out/late': 'a rule for `timeout`, and it waits for a call',
 }
 
@@ -225,6 +259,7 @@ export const NARROW_CASES: [string, RequestInit?][] = [
   ]),
   ...paths('/out/caught', ['http://localhost:1/', 'http://example.com/']),
   ...paths('/out/json', ['/long', '/slow', '/away/twice']),
+  ...paths('/out/both', ['/user', '/long', '/slow', '/away/twice']),
   ['/out/send?path=/slow', { method: 'POST' }],
   ['/out/send?path=/long', { method: 'POST' }],
 ]
@@ -240,9 +275,24 @@ export const CALL_CASES: [string, RequestInit?][] = [
   ...paths('/out/text', ['/echo', '/user?a=1&b=%20#c', '/a b/ü', '/./user', '/x/../user']),
   ...paths('/out/typed', [...USERS, '/missing', '/rows', '/broken']),
   ...paths('/out/changed', USERS),
+  ...paths('/out/kept', [...USERS, '/missing', '/broken']),
+  ...paths('/out/around', [...USERS, '/missing', '/broken']),
   ...paths('/out/part', USERS),
   ...paths('/out/cast', ['/rows', '/value', '/user']),
   ...paths('/out/two', USERS),
+  ...paths('/out/both', [
+    ...USERS,
+    ...JSONS,
+    ...CODED,
+    ...LED,
+    '/missing',
+    '/nothing',
+    '/cut',
+    '/slow',
+  ]),
+  ...paths('/out/both', ['/a b/ü', '/echo']),
+  ...paths('/out/mixed', ['/user', '/missing', '/cut']),
+  ...paths('/out/each', ['/user']),
   ...paths('/out/caught', ['/user', '/cut', '/away/loop', '/large', 'http://127.0.0.1:1/']),
   ...paths('/out/caught', ['nowhere', 'ftp://example.com/', 'http://a:b@127.0.0.1/']),
   ...paths('/out/page', ['/user', '/user/more', '/user/wrong', '/broken']),

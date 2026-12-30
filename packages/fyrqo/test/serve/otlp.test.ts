@@ -26,7 +26,7 @@ const span = (): ServerSpan => ({
 type Answer = (signal: AbortSignal, spans: number) => Response | Promise<Response>
 
 /** An exporter to a collector that answers `answer()`: the paths it was asked for, and the spans in each. */
-function exporting(answer: Answer, metrics = false) {
+function exporting(answer: Answer, metrics: boolean | (() => never) = false) {
   const calls: { path: string; spans: number }[] = []
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const spans = String(init?.body).split('"spanId"').length - 1
@@ -41,13 +41,14 @@ function exporting(answer: Answer, metrics = false) {
     interval: 60_000,
     batch: BATCH,
     queue: QUEUE,
-    metrics: metrics
-      ? () => ({
-          snapshot: { buckets: [], cumulative: [], sum: 0, total: 0, requests: [], isr: [] },
-          inflight: 0,
-          start: '1',
-        })
-      : undefined,
+    metrics:
+      metrics === true
+        ? () => ({
+            snapshot: { buckets: [], cumulative: [], sum: 0, total: 0, requests: [], isr: [] },
+            inflight: 0,
+            start: '1',
+          })
+        : metrics || undefined,
   })
   /** `n` finished requests, each in a turn of its own, as a server has them. */
   const record = async (n: number): Promise<void> => {
@@ -90,6 +91,20 @@ const status =
   (code: number, headers: Record<string, string> = {}): Answer =>
   () =>
     new Response('', { status: code, headers })
+
+test('counts that cannot be read are said once, and the spans still go out', async () => {
+  const { exporter, calls, record } = exporting(status(200), () => {
+    throw new Error('the folder is gone')
+  })
+  await record(1)
+  await exporter.flush()
+  await exporter.flush()
+  expect(calls).toEqual([{ path: '/v1/traces', spans: 1 }])
+  expect(said).toEqual([
+    expect.stringContaining('the metrics could not be read: Error: the folder'),
+  ])
+  await exporter.stop(0)
+})
 
 describe('a collector that is away', () => {
   test('is asked once, then after a pause that grows, whatever the traffic', async () => {

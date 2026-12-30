@@ -1,11 +1,13 @@
 /** What a server in Duoryn is compiled from, and what comes out: `duorynServer()` in `module.ts` makes the one of the other. */
 
 import type { EnvOptions } from '../env.ts'
+import type { BoundObject } from '../rust/typed-bound.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Type } from '../targets/types.ts'
 import type { DuoFunction, InputPart } from './endpoint.ts'
 import type { GivenConstant } from './given.ts'
 import type { HookList } from './hooks.ts'
+import type { Images } from './links.ts'
 import type { PageFile } from './page-part.ts'
 import type { Speech } from './speech.ts'
 import type { SchemasOf } from './unit.ts'
@@ -22,6 +24,26 @@ export interface HookFile {
   readonly file: string
   readonly text: string
   readonly lists: readonly HookList[]
+  /** They are those of one method: `export const GET = route({ before, after }, …)`. */
+  readonly method?: string | undefined
+}
+
+/** The packages whose objects the program can call itself (RFC 0051). */
+export interface Natives {
+  /** What the app imports as `imported` from `source`. */
+  taken(source: string, imported: string): BoundObject | undefined
+  /** The name of the function that calls each package's own. */
+  readonly calls: ReadonlyMap<string, string>
+}
+
+/** Where they come from. */
+export interface NativeSource {
+  /** The modules of `bindings` by the names in `ctx.platform.env`: a package, or an absolute file of the app. */
+  readonly env: ReadonlyMap<string, string>
+  /** The text of such a file. */
+  text(file: string): string
+  /** Compiles the forms of those of these packages that have one. */
+  open(packages: readonly string[]): Promise<Natives>
 }
 
 /** What the options of an app mean for its compiled code. */
@@ -44,6 +66,14 @@ export interface Asks {
   readonly lang?: string | undefined
   /** The languages of the app and all that it says in them. */
   readonly speech?: Speech | undefined
+  /** The images that the build knows. */
+  readonly images?: Images | undefined
+  /** The names of the reader preferences that the app declares. */
+  readonly preferences?: readonly string[] | undefined
+  /** The objects of packages that the app calls. */
+  readonly natives?: NativeSource | undefined
+  /** What draws the pages beside the program can take over behind the action of one. */
+  readonly actions?: boolean | undefined
   /** The app has sessions, which the program can read. */
   readonly session?: boolean
   /** The app's `src/hooks.ts`. */
@@ -71,10 +101,18 @@ export interface Endpoint {
   readonly inputs: readonly EndpointInput[]
   /** It changes something outside of the program. */
   readonly acts?: boolean
+  /** It reads the form that was sent. */
+  readonly forms?: boolean
+  /** It is the action of the page in the file. */
+  readonly action?: boolean
+  /** It is the page behind its action, which takes what that gave. */
+  readonly after?: boolean
   /** Of a page, whose function gives a `Shown`: the functions of its layouts, the outermost first. */
   readonly layouts?: readonly string[]
   /** What its layouts and its own file have around it. */
   readonly hooks?: RouteHooks | undefined
+  /** What its own `route({ before, after })` has around it, behind the checks of its input. */
+  readonly own?: MethodHooks | undefined
   /** It may have islands, and some of them start with the page (`client:load`). */
   readonly islands?: 'load' | 'later' | undefined
 }
@@ -105,6 +143,8 @@ export interface ServerText {
   readonly losses: readonly PortableError[]
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
+  /** Why the page behind an action has no form where the page itself may have one. */
+  readonly drawn?: readonly PortableError[]
   /** Why a hook on the way to a route has no form, and with it the route, by the route's file. */
   readonly closed?: ReadonlyMap<string, PortableError>
   /** Why a hook has no form, and with it no endpoint. */
@@ -116,6 +156,14 @@ export interface AfterHook {
   readonly name: string
   /** It gives a `Result`. */
   readonly throws: boolean
+}
+
+/** The functions of the hooks of one method, in the order of their lists. */
+export interface MethodHooks {
+  readonly before: readonly { readonly name: string; readonly inputs: readonly EndpointInput[] }[]
+  readonly after: readonly AfterHook[]
+  /** As in `ServerHooks`. */
+  readonly needed: readonly string[]
 }
 
 /** The functions of the hooks around one route, from the outside in. */

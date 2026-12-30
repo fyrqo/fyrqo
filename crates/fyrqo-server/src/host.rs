@@ -226,7 +226,8 @@ pub(crate) async fn serve_behind(
     if running.started(starting).await? {
         start_init(&server, jobs, jobs_mode);
         if let Some((front, public)) = front {
-            running.started(front.start()).await?;
+            let spans = running.server.telemetry.as_ref().map(|t| t.exporter.clone());
+            running.started(front.start(spans)).await?;
             (running.addr, running.addresses) = seen(public, front.port().unwrap_or(0));
         }
     }

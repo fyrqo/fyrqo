@@ -79,7 +79,7 @@ function serverKey(
   }
 }
 
-const OLD_KEYS: readonly OldKey[] = [
+export const OLD_KEYS: readonly OldKey[] = [
   {
     key: 'app.session',
     plugin: 'sessions',

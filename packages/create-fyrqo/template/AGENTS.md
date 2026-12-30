@@ -74,7 +74,7 @@ exported there can be an island, and then gets all loader data. Everything else 
 - When it loads: `client:visible` (default), `client:idle`, `client:load`, `client:interaction`, e.g. `<Search client:idle />`.
 - Island props are serialized to JSON in the HTML: pass strings, numbers, booleans, null, arrays and plain objects. Functions are dropped and static children stay in the HTML; `Map`/`Set` arrive as `{}`. Never pass secrets.
 - Share state between islands with a store (`defineStore` in `src/stores/`, `useStore` in each island), not callback props.
-- Keep layouts static and use small islands. To wrap server HTML in an island, render `{props.children}` once, unconditionally, in its own JSX expression. Use `hidden` or native controls to reveal it.
+- Keep layouts static and use small islands. To wrap server HTML in an island, render `{props.children}` once, in its own JSX expression. A `<Show>` may hide it later, but the server has to render it.
 
 ## Signals and components
 
@@ -84,7 +84,7 @@ import { computed, effect, onMount, signal } from 'fyrqo'
 export function Ticker() {
   const count = signal(0) // read and write .value
   const double = computed(() => count.value * 2) // derived, cached
-  effect(() => console.log(count.value)) // runs now (on the server too) and after each change
+  effect(() => console.log(count.value)) // runs in the browser: now and after each change
   onMount(() => {
     const id = setInterval(() => count.value++, 1000) // browser only, after mount
     return () => clearInterval(id) // cleanup when the island is removed
@@ -95,7 +95,7 @@ export function Ticker() {
 
 - A component runs **once**; there is no re-render. Reactivity comes from reading `.value` inside JSX, `computed` or `effect`.
 - Inside `effect`, register teardown with `onCleanup(fn)`. Also: `batch`, `untrack`, `sig.peek()`.
-- The component body and `effect` also run during server rendering: touch `window`, `document`, `localStorage` only in `onMount`.
+- The component body also runs during server rendering, `effect` and `onMount` do not: touch `window`, `document`, `localStorage` only in those two.
 - Lists: `<For each={items.value}>{(item) => <li>{item.name}</li>}</For>`: a row follows its object. For data that is fetched again, give the list a key: `<For each={items.value} key={(item) => item.id}>{(item) => <li>{item().name}</li>}</For>`. Conditions: `<Show when={x.value} fallback={…}>` or `{cond && …}`.
 - Do not destructure props if they must stay reactive: read `props.count` where you use it.
 
@@ -116,15 +116,15 @@ export function Ticker() {
 ## Portable server code (Rust subset)
 
 TypeScript allows npm packages and runtime-specific APIs by default. Set `portable: true` to
-check server code for Rust compatibility in `fyrqo dev` and `fyrqo build`. Rust always checks
-loaders, actions, endpoints and server-rendered components. Browser islands are unrestricted.
+check server code for Rust compatibility in `fyrqo dev` and `fyrqo build`. A Rust build
+lists the code that it can't compile and that stays JavaScript. Browser islands are unrestricted.
 Explicit `portable: false` prevents selecting Rust. See https://www.fyrqo.com/docs/rust-backend.
 
 ## Common mistakes
 
 - Writing React: `useState`/`useEffect`, `onChange` for typing, `onDoubleClick`, a `key` on the row, `dangerouslySetInnerHTML`. Prefer `<For>` over `.map` for lists.
-- Reading `window`/`document`/`localStorage` in a component body or `effect`: they run on the server too. Use `onMount`.
-- Passing callbacks, nested islands or conditional child slots into an island.
+- Reading `window`/`document`/`localStorage` in a component body: it runs on the server too. Use `onMount`.
+- Passing callbacks to an island: functions are dropped.
 - Fetching page data in an island with `fetch` + `effect` instead of a `loader` (use `resource()` from `fyrqo/store` for client-side data).
 - Importing server-only modules (DB clients, secrets) into components that become islands: keep them in `loader`/`action`/`+server.ts`.
 - Adding `.js` files, loosening `tsconfig.json`, or editing `.fyrqo/` or `dist/`.

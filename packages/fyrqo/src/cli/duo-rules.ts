@@ -9,7 +9,7 @@ import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
 import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
-import { buildRules, ENDPOINT_METHODS, type ResolvedRules } from '#router/rules'
+import { ACTION, buildRules, ENDPOINT_METHODS, type ResolvedRules } from '#router/rules'
 import type { AppOptions } from '#server'
 import type { ApiOptions, CorsOptions, SecurityCheck } from '#spec'
 
@@ -120,6 +120,10 @@ export function rulesOfRoute(
   packs = false,
   /** The program counts the route's rate limits. */
   counts = false,
+  /** Of what: a page, or the methods of an endpoint. */
+  targets: readonly string[] = route.page
+    ? ['page']
+    : ENDPOINT_METHODS.filter((method) => route.endpoint?.[method] !== undefined),
 ): Map<string, AnswerRules> | string {
   const { pattern, endpoint } = route
   const named = covering(
@@ -135,9 +139,6 @@ export function rulesOfRoute(
     ...(cors ? [{ path: '/', rules: { off: [], from: { cors: 'backend.cors' }, cors } }] : []),
     ...byPath.map((rule) => ({ ...rule, path: '/' })),
   ]
-  const targets = route.page
-    ? ['page']
-    : ENDPOINT_METHODS.filter((method) => endpoint?.[method] !== undefined)
   const out = new Map<string, AnswerRules>()
   for (const target of targets) {
     const all = buildRules(route, target, everywhere)
@@ -148,10 +149,10 @@ export function rulesOfRoute(
     const set = headersBy(named, all, packs)
     if (typeof set === 'string') return set
     const { cache, bodyLimit, timeout } = all
-    const made: unknown = target === 'page' ? undefined : Reflect.get(endpoint ?? {}, target)
+    const made: unknown = route.page ? undefined : Reflect.get(endpoint ?? {}, target)
     const said = saidOf(made, api)
     const removed = new Set(set.flatMap(([name, value]) => (value === null ? [name] : [])))
-    out.set(target === 'page' ? 'GET' : target, {
+    out.set(target === 'page' ? 'GET' : target === ACTION ? 'POST' : target, {
       set: [
         ...set.filter(([name]) => removed.has(name) || !said.headers.has(name)),
         ...[...said.headers].filter(([name]) => !removed.has(name)),

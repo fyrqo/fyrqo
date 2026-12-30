@@ -205,5 +205,6 @@ export function passedOn(
 export function bindingKind(em: BindingEmitter, env: { name: string; at: Node }): string {
   const kind = em.ctx.bindings?.[env.name]
   if (!kind) em.fail(env.at, CONTEXT.unknownBinding(env.name))
+  if (kind === 'package') em.fail(env.at, CONTEXT.packageBinding(env.name))
   return kind
 }

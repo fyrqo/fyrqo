@@ -1,0 +1,34 @@
+// The first image of a page that may lead gets the priority (`image/server.tsx`).
+
+private const IMAGE = "<fyrqo-image>"
+private const IMAGE_END = "</fyrqo-image>"
+private const LATER = "<fyrqo-image-later>"
+private const LATER_END = "</fyrqo-image-later>"
+
+/// HTML, and whether the next image that may lead is the first one.
+record Led { html: Text, first: Bool }
+
+/// Chooses how each image stands in `html`. `first`: none has the priority yet.
+private fn chosen(html: Text, first: Bool) -> Led {
+    var out = ""
+    var left = html
+    var free = first
+    while true {
+        let at = left.indexOf(IMAGE)
+        if at == left.len { return Led { html: out + left, first: free } }
+        let end = left.indexOf(IMAGE_END, at)
+        if end == left.len { return Led { html: out + left, first: free } }
+        let one = left.slice(at + IMAGE.len, end)
+        let later = one.indexOf(LATER)
+        out += left.slice(0, at)
+        if free || later == one.len { out += one.slice(0, later) } else { out += one.slice(later + LATER.len, one.len - LATER_END.len) }
+        free = false
+        left = left.slice(end + IMAGE_END.len)
+    }
+}
+
+/// The images of an island or of a `<Suspense>`: none of them leads, and one that has asked for the priority leaves the others theirs.
+fn laterImages(html: Text) -> Text { return if html.contains(IMAGE) { chosen(html, false).html } else { html } }
+
+/// A part of a page. `first`: no image that was drawn before has the priority.
+fn firstImage(html: Text, first: Bool) -> Led { return if html.contains(IMAGE) { chosen(html, first) } else { Led { html: html, first: first } } }

@@ -11,11 +11,9 @@ import {
   tupleOf,
 } from '../targets/types.ts'
 import type { Code } from './code.ts'
-import { each } from './each.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
-import { part } from './markup.ts'
-import { itemsOf, made, originOf } from './origin.ts'
+import { itemsOf, originOf } from './origin.ts'
 import { letterOf } from './positions.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
@@ -43,14 +41,14 @@ export interface Part {
 export function list(p: Printer, items: readonly Item[], want: Type | undefined): Code {
   // Where only the JSON counts, the items need no type in common.
   if (p.writesJson && !items.some(({ spread }) => spread)) {
-    const each = items.map(({ value }) => jsonOfItem(p, p.inside(value)))
+    const each = items.map(({ value }) => jsonOfItem(p, p.value(value)))
     const code = each.length ? `("[" + ${each.join(' + "," + ')} + "]")` : '"[]"'
     return { code, type: JSON_TEXT, made: true, own: true }
   }
   const wanted = want && present(want)
   if (wanted?.is === 'record' && wanted.tuple && !items.some(({ spread }) => spread)) {
     const wants = [...wanted.fields.values()]
-    const codes = items.map(({ value }, i) => p.inside(value, wants[i]))
+    const codes = items.map(({ value }, i) => p.value(value, wants[i]))
     return tuple(p, codes, wanted)
   }
   const of = wanted?.is === 'list' ? wanted.of : undefined
@@ -59,7 +57,7 @@ export function list(p: Printer, items: readonly Item[], want: Type | undefined)
   const parts = items.map(({ spread, value }): Part => {
     // The objects of a list that has no type may each lack a field that others have.
     const want = value.op === 'record' ? of : like
-    const code = spread ? p.value(value, like && listOf(like)) : p.inside(value, want)
+    const code = spread ? p.value(value, like && listOf(like)) : p.value(value, want)
     const part = { spread, code: spread ? iterated(p, code) : code }
     like ??= itemType(part)
     return part

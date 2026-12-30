@@ -32,9 +32,9 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
 | Browser extension | `fyrqo/extension` | `dist/extension/` | the zip of each browser, to its store ([Browser extensions](/docs/extension)) |
 
-With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
+With `backend: { runtime: 'rust' }` the same app is compiled to native Rust, and with `runtime: 'duoryn'`, which takes no adapter, to a program in Duoryn: see [Runtimes](/docs/runtimes).
 
-The Rust runtime and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are **experimental**: some rare cases still behave differently there, so try your app on the host before you rely on it ([how each host is tested](/docs/support#hosts)).
+The Rust and Duoryn runtimes, browser extensions and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are **experimental**: some rare cases still behave differently there, so try your app on the host before you rely on it ([how each host is tested](/docs/support#hosts)).
 
 Deploy the whole output folder. It holds the npm packages the server uses: most are part of the server's file, and
 [those with a native part or files of their own](/docs/containers#packages-with-files-of-their-own) are in
@@ -306,7 +306,7 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 | `server.limits.connections` | `0` | Connections open at once, on Node and the Rust server. `0`: [no limit](#a-limit-of-your-own) |
 | `server.reserveInterval` | `1000` | Milliseconds between two looks at the CPU and the memory. Near the limit it looks four times as often |
 | `server.retryAfter` | `1` | `Retry-After` seconds of the `503` of a server at its limit |
-| `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again. Both runtimes: the pause before a failed [`init`](/docs/middleware#before-the-first-request-init) is tried again, then twice as long each time, up to 30 seconds |
+| `server.restartDelay` | `1000` | TypeScript and Duoryn: milliseconds before a process that died is started again. All runtimes: the pause before a failed [`init`](/docs/middleware#before-the-first-request-init) is tried again, then twice as long each time, up to 30 seconds |
 
 **Sizing.** One machine, nothing else on it: keep `'auto'`. Several servers or other services on one machine: give
 each a count (`--workers 2`), or a container CPU limit. Processes need memory each (the app is loaded once in every
@@ -733,17 +733,17 @@ Deno's host can't ask for one: `clientCert: 'require'` stops the start, and `'re
 
 ### Access logs
 
-`logs()` from `fyrqo/plugins` writes one JSON line per request, from both the TS server and the Rust binary:
+`logs()` from `fyrqo/plugins` writes one JSON line per request, on every server of Fyrqo's:
 
 ```json
 {"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","route":"/cb","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
 ```
 
 Query parameters that carry secrets (`token`, `access_token`, `code`, `password`, `secret`, `key`, `signature`…) are
-written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
-`id` is the request id when `server.requestId` is on; `route` is the pattern of the route that answered, as its folder
+written as `[redacted]`, in any case. `logs({ redact: […] })` adds more names. Headers and bodies are never logged.
+`id` is the request id when `requestId()` is on; `route` is the pattern of the route that answered, as its folder
 writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `spanId` are there when
-`server.telemetry` is.
+`telemetry()` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
 A log collector that is slow, or stops reading, holds up no visitor: the server keeps up to 16 MB of lines in memory for
@@ -776,7 +776,7 @@ not counted. Two ways of writing are yours to guard:
 
 ### Health, readiness and metrics
 
-`health()` from `fyrqo/plugins` answers two paths, from both the TS server and the Rust binary:
+`health()` from `fyrqo/plugins` answers two paths, on every server of Fyrqo's:
 
 | Path | Answers | Use it as |
 | --- | --- | --- |
@@ -808,14 +808,14 @@ export const ready: Ready = async (ctx) => {
 
 - It gets what `onStart` gets: `env`, `db`, `kv`, `files`, `kvs` and `dbs`. It is not a request, so there is no session.
 - While it throws, the check answers 503 `{"status":"check failed"}`. What it returns counts for nothing.
-- It has 3 seconds (`server.health.timeout`, in milliseconds). After that the answer is the 503. Give the probe more
+- It has 3 seconds (`health({ timeout })`, in milliseconds). After that the answer is the 503. Give the probe more
   time than that (`timeoutSeconds` in Kubernetes, which is 1 unless you set it).
 - One runs at a time in each worker, for all who ask. While one is still at work past its time, a TypeScript server
   answers 503 at once and starts no other. After ten times the timeout that one counts as lost, and a new one may run.
   The Rust server gives a check up at its timeout.
 - The reason is in the server's log, once when it begins to fail and once when it works again. It is never in the
   answer.
-- It is asked after `init`, and only when everything else is ready. Without `server.health` nobody asks it.
+- It is asked after `init`, and only when everything else is ready. Without `health()` nobody asks it.
 
 Ask only what this instance can't do without. When a service that all instances share is down, they are all not ready,
 and visitors get the load balancer's error in place of your pages. Hosts without a server of Fyrqo's (Workers, Vercel,
@@ -826,7 +826,7 @@ Netlify, Lambda) have no readiness check, and never call `ready`.
 | Metric | Type | Labels |
 | --- | --- | --- |
 | `fyrqo_requests_total` | counter | `method` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER), `route`, `status` |
-| `fyrqo_request_duration_seconds` | histogram | buckets `server.metrics.buckets` |
+| `fyrqo_request_duration_seconds` | histogram | buckets: `metrics({ buckets })` |
 | `fyrqo_requests_in_flight` | gauge | |
 | `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
 | `fyrqo_log_lines_lost_total` | counter | |
@@ -864,7 +864,7 @@ scrape_configs:
 
 ### Memory profiles
 
-`server.profile` reads the server's memory while it runs, and takes heap and [CPU profiles](#cpu-profiles) on
+`profile()` reads the server's memory while it runs, and takes heap and [CPU profiles](#cpu-profiles) on
 request, from the TS server, the Rust binary and `fyrqo dev`. It is off by default and opt-in per stage, like
 metrics. Use `profile()` or `profile({ dev: true })` for `fyrqo dev` only.
 
@@ -990,8 +990,8 @@ phase); without it and without the token, nothing is measured. Slow-request logs
 
 ### Tracing (OpenTelemetry)
 
-`server.telemetry` records a server span for every request and sends the spans and the metrics above to an
-OpenTelemetry collector, as OTLP/HTTP JSON, from both the TS server and the Rust binary. No SDK to install:
+`telemetry()` from `fyrqo/plugins` records a server span for every request and sends the spans and the metrics above to an
+OpenTelemetry collector, as OTLP/HTTP JSON, from every server of Fyrqo's. No SDK to install:
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'

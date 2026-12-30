@@ -69,7 +69,11 @@ expectTypeOf<ImageMarkup>().toEqualTypeOf<{
   sources: ImageSourceTag[]
   img: Record<string, string | number>
 }>()
-expectTypeOf<ImageSourceTag>().toEqualTypeOf<{ type: string; srcset: string; sizes?: string }>()
+expectTypeOf<ImageSourceTag>().toEqualTypeOf<{
+  type: string
+  srcset: string
+  sizes?: string | undefined
+}>()
 expectTypeOf(imgTag).toEqualTypeOf<(img: ImageMarkup['img']) => string>()
 expectTypeOf(pictureInner).toEqualTypeOf<(m: ImageMarkup) => string>()
 expectTypeOf(imageHtml).toEqualTypeOf<(m: ImageMarkup) => string>()

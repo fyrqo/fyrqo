@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, STATUS_CODES } from 'node:http'
 import { constants } from 'node:http2'
-import type { Server as NetServer, Socket } from 'node:net'
+import type { Socket } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
 import { isPlain } from '#config/address'
@@ -55,7 +55,6 @@ import {
   destroyFront,
   type Front,
   limitSession,
-  listenOn,
   makeFront,
   openFront,
   refuseTaken,

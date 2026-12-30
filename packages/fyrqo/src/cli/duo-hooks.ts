@@ -1,14 +1,17 @@
 /** What the main of a server in Duoryn does around the code of its routes: the hooks of the app, and `ctx.requestId`. */
 import {
   type AfterHook,
+  asksSite,
+  type EndpointInput,
   HALF,
   type HookList,
+  type MethodHooks,
   type RouteHooks,
   type ServerHooks,
   text,
 } from '#compiler/duoryn'
-import { REQUEST_ID_HEADER } from '#config/defaults'
 import { inLanguage } from './duo-locale.ts'
+import { idCode, type Notes } from './duo-notes.ts'
 
 /** The parameter for what the hooks have left, of the functions that answer a route in an app that has some. */
 export const STATE = 'state'
@@ -17,6 +20,8 @@ export const STATE = 'state'
 export interface AppHooks {
   readonly file: string
   readonly lists: readonly HookList[]
+  /** They stand in `route({ before, after })` of this method. */
+  readonly method?: string | undefined
 }
 
 /** The hooks of the layouts and files of routes, by the place of the route in the program. */
@@ -36,10 +41,44 @@ export const asksFor = (
   body: code.includes('askedBody('),
   id: /\b_ctx\.id\b/.test(code),
   route: /\b_ctx\.route\b/.test(code),
-  site: /\basked(Host|Href|Port)\(/.test(code),
+  site: asksSite(code),
 })
 
 const NONE = 'None<Answer>()'
+
+/** The state behind the hooks of a method. Its `given` is what these have set. */
+const INNER = 'inner'
+
+/** Variables of the hooks of a method in the function that runs it, and what comes before and after its own call. */
+export function innerCode(
+  { before, after, needed }: MethodHooks,
+  taken: (input: EndpointInput) => string,
+): { first: string[]; locals: string; answer: (call: string) => string[] } {
+  const passed = `Passed { answer: ${NONE}, locals: ${STATE}.locals, given: nothingGiven() }`
+  const steps = before.map(({ name, inputs }) => {
+    const given = ['asked', `${INNER}.locals`, ...inputs.map(taken)].join(', ')
+    return `if ${INNER}.answer.isNone() { match ${name}(${given}) { Ok(next) { ${INNER} = Passed { answer: next.answer, locals: next.locals, given: givenAfter(${INNER}.given, next.given) } } Err(reason) { return Err(thrownAfter(reason, ${INNER}.given)) } } }`
+  })
+  const lacks = needed.map((field) => `${INNER}.locals.${field}.isNone()`).join(' || ')
+  const locals = `${INNER}.locals`
+  return {
+    first: [
+      `${before.length ? 'var' : 'let'} ${INNER} = ${passed}`,
+      ...steps,
+      ...(lacks ? [`if ${lacks} { return Err(${text(HALF)}) }`] : []),
+    ],
+    locals,
+    answer: (call) => [
+      `var answer = match ${INNER}.answer { Some(early) { early } None { match ${call} { Ok(own) { own } Err(reason) { return Err(thrownAfter(reason, ${INNER}.given)) } } } }`,
+      ...[...after].reverse().map((hook) => {
+        const next = `${hook.name}(asked, ${locals}, answer)`
+        return `answer = ${next}${hook.throws ? '?' : ''}`
+      }),
+      // What stands on the context comes to the answer once all of them have run.
+      `answer = madeFor(answer, givenAfter(${STATE}.given, ${INNER}.given))`,
+    ],
+  }
+}
 
 /** The functions that get the answer of a route. */
 export const lastOf = (
@@ -224,6 +263,7 @@ export function calledCode({
   ids,
   uses,
   spoken,
+  noted,
   limit,
 }: {
   hooks: ServerHooks
@@ -234,10 +274,12 @@ export function calledCode({
   uses: string
   /** The app has languages. */
   spoken: boolean
+  /** What the program notes of a request. */
+  noted: Notes | undefined
   limit: (hooks: readonly string[]) => string
 }): string {
   const own = [
-    ...(asks.id ? [`asked.id = requestId(${text(REQUEST_ID_HEADER)})`] : []),
+    ...(asks.id ? [`asked.id = ${idCode(noted)}`] : []),
     ...(asks.route ? ['asked.route = ROUTE_IDS[route]'] : []),
     ...(asks.body ? ['asked.body = request.body'] : []),
   ]
@@ -285,7 +327,7 @@ ${about}private fn called(route: Int, ${given}: Asked, request: Request) -> Resu
 ${first.map((line) => `    ${line}\n`).join('')}${begun}    let ${STATE} = before(${byRoute ? 'route, ' : ''}asked${handle ? ', begun' : ''})?
 ${leaves ? `    if !hasAll(route, ${STATE}) { return Ok(${NONE}) }\n` : ''}    match ${STATE}.answer { Some(early) { ${out(`madeFor(early, ${STATE}.given)`)} } None { } }
     match answered(route, asked, ${STATE}, request) {
-        Ok(one) { match one { Some(answer) { ${out(`madeFor(answer, ${STATE}.given)`)} } None { return Ok(${NONE}) } } }
+        Ok(one) { match one { Some(answer) { ${out('answer')} } None { return Ok(${NONE}) } } }
         Err(reason) {
             ${failed}
         }

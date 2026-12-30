@@ -28,6 +28,8 @@ export interface JobsRunner {
  * it again after a failure.
  */
 export interface Starts {
+  /** `bindings` of the config, which join the server's `env`. */
+  bindings?: Readonly<Record<string, unknown>>
   init?(env: Record<string, unknown>): unknown
   /** `ready` in `src/hooks.ts`: rejects while the app is not ready. The readiness check asks it. */
   ready?(env: Record<string, unknown>): Promise<void>
@@ -106,6 +108,8 @@ export interface Platform {
   clientAddress: string | undefined
   /** Between Fyrqo's own parts: what a server of ours in front has counted for each rate limit of the request. */
   counted?: readonly number[] | undefined
+  /** The same of what the action of the page came to, when it has run that. */
+  acted?: (() => Promise<unknown>) | undefined
   /** A mutual-TLS connection's verified client certificate: what `ctx.tls.peer` is. */
   tls?: { peer: Spec.TlsPeer } | undefined
   /** This request's id, when `requestId` is enabled. */

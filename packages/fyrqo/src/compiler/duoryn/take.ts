@@ -1,12 +1,13 @@
 /** Functions that make a value of a type out of JSON that a schema has checked. */
 
 import { isRecord } from '#config/guards'
-import { type Empty, missing, type Type, typeText } from '../targets/types.ts'
+import { type Empty, missing, type RecordType, type Type, typeText } from '../targets/types.ts'
+import { recordsIn } from './carried.ts'
 import { type Around, NOTHING } from './code.ts'
 import { HALF } from './errors.ts'
 import { text } from './names.ts'
 import { holdsRecord } from './origin.ts'
-import { fieldName, typeCode } from './record-types.ts'
+import { CARRIED, fieldName, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 
 /** How many items the lists in the type always have, which their code does not say. */
@@ -107,10 +108,16 @@ export class Takers {
     const name = `read_${this.readers.size}`
     this.readers.set(this.key(type), name)
     const [fits, take] = [this.fits(type, at), this.taker(type, at)]
-    const slowly = `match readJson(_t.asBytes()) { Ok(_j) { return if ${fits}(_j) { Ok(${take}(_j)) } else { Err(${text(HALF)}) } } Err(_why) { return Err(${text(HALF)}) } }`
-    const quick = holdsMissing(type)
-      ? slowly
-      : `match fromJson<${of}>(_t) { Ok(_v) { return Ok(_v) } Err(_other) { ${slowly} } }`
+    // The text is that of `JSON.stringify` already, so it is what a record of it carries.
+    const isCarried = type.is === 'record' && this.around.carried(type)
+    const made = isCarried
+      ? `match _j { Fields(_n, _v) { return if ${fits}(_j) { Ok(${this.record(type, at, '_t')}) } else { Err(${text(HALF)}) } } else { return Err(${text(HALF)}) } }`
+      : `return if ${fits}(_j) { Ok(${take}(_j)) } else { Err(${text(HALF)}) }`
+    const slowly = `match readJson(_t.asBytes()) { Ok(_j) { ${made} } Err(_why) { return Err(${text(HALF)}) } }`
+    const quick =
+      holdsMissing(type) || this.carries(type)
+        ? slowly
+        : `match fromJson<${of}>(_t) { Ok(_v) { return Ok(_v) } Err(_other) { ${slowly} } }`
     this.code.push(`private fn ${name}(_t: Text) -> Result<${of}> { ${quick} }`)
     return name
   }
@@ -124,7 +131,11 @@ export class Takers {
     if (known) return known
     const name = `pick_${this.pickers.size}`
     this.pickers.set(this.key(type), name)
-    const [fits, take, exact] = [this.fits(type, at), this.taker(type, at), this.exact(type)]
+    const [fits, take, exact] = [
+      this.fits(type, at),
+      this.taker(type, at),
+      this.carries(type) ? undefined : this.exact(type),
+    ]
     const is = `${fits}(_x)${exact ? ` && ${exact}(_x)` : ''}`
     this.code.push(
       `private fn ${name}(_x: Json) -> Result<${typeCode(this.around, type)}> { return if ${is} { Ok(${take}(_x)) } else { Err(${text(HALF)}) } }`,
@@ -229,6 +240,20 @@ export class Takers {
     }
   }
 
+  /** Whether a record in the type carries its JSON. */
+  private carries(type: Type): boolean {
+    return recordsIn(type).some((one) => this.around.carried(one))
+  }
+
+  /** The record of the fields `_n` and `_v`, whose JSON is `json`. */
+  private record(type: RecordType, at: number, json: string): string {
+    const fields = [...type.fields].map(
+      ([name, of]) => `${fieldName(name)}: ${this.taker(of, at)}(fieldOf(_n, _v, ${text(name)}))`,
+    )
+    if (this.around.carried(type)) fields.push(`${CARRIED}: ${json}`)
+    return `${typeCode(this.around, type)} { ${fields.join(', ')} }`
+  }
+
   private cases(type: Type, at: number): string[] {
     switch (type.is) {
       case 'text':
@@ -277,11 +302,8 @@ export class Takers {
           )
           return [`Items(_v) { return ${typeCode(this.around, type)} { ${items.join(', ')} } }`]
         }
-        const fields = [...type.fields].map(
-          ([name, of]) =>
-            `${fieldName(name)}: ${this.taker(of, at)}(fieldOf(_n, _v, ${text(name)}))`,
-        )
-        return [`Fields(_n, _v) { return ${typeCode(this.around, type)} { ${fields.join(', ')} } }`]
+        if (this.around.carried(type)) this.around.helpers.add('js_written')
+        return [`Fields(_n, _v) { return ${this.record(type, at, 'js_written(_x)')} }`]
       }
       case 'unclear':
         return this.around.refuse(DUORYN.type(type.what), at)

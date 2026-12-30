@@ -11,7 +11,7 @@ import {
 import { readLate } from '#config/read-late'
 import { SharedRun, shared } from '#config/shared-run'
 import { resolveSchema } from '#openapi'
-import type { Platform } from '#router'
+import type { AppPlatform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import { isReserved } from './channel.ts'
 import type { Comparison } from './check.ts'
@@ -100,7 +100,7 @@ export class Session {
   afterFrame: (() => void) | null = null
   /** Ends the connection from here, as its transport does that. */
   hangUp: (() => void) | null = null
-  readonly platform: Platform
+  readonly platform: AppPlatform
   private out: Pick<Conn, 'to' | 'broadcast'> | undefined
   constructor(
     readonly id: string,
@@ -113,7 +113,7 @@ export class Session {
   ) {
     // Whatever the host passed (or nothing): its shape is the app's generated `Platform`, which Fyrqo can't see.
     // The one place a channel says so, as the request handler does for `ctx.platform`.
-    this.platform = platform as Platform
+    this.platform = platform as AppPlatform
     this.maxQueued = options.maxQueued ?? REALTIME_MAX_QUEUED_BYTES
     this.room = new Room(this.maxQueued / 2)
   }

@@ -27,8 +27,11 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/serve/program.ts':
     "a local socket for the program with the app's Duoryn functions, in a folder that only this user can open",
   // Run time, opt-in
-  'packages/fyrqo/src/serve/server.ts':
+  'packages/fyrqo/src/serve/telemetry.ts':
     'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',
+  'packages/fyrqo/src/serve/server.ts': 'the same exporter gets the `fetch` of the host',
+  'packages/fyrqo/src/serve/hosts/duoryn-traces.ts':
+    'the same exporter, for what a server in Duoryn answers itself',
   'packages/fyrqo/src/server/inventory.ts':
     "`security.report` posts change reports to the URL it names (off unless set), through the app's `fetch`",
   'packages/fyrqo/src/server/outbound.ts':
@@ -63,6 +66,8 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/cli/i18n/drafts.ts':
     'Only explicit i18n translate jobs may POST approved static messages to a configured HTTPS provider. No redirects, dry runs or build requests.',
   'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',
+  'packages/fyrqo/src/cli/dev-runtime.ts':
+    '`fyrqo dev`: asks the compiled server of the app over a socket on this machine',
   'packages/fyrqo/src/adapters/cloudflare/dev.ts':
     '`fyrqo dev` on Cloudflare: cron runs on the local Worker',
   'packages/fyrqo/src/adapters/cloudflare/dev-worker.ts':

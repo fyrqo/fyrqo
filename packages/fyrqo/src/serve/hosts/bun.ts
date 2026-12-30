@@ -3,10 +3,11 @@ import cluster from 'node:cluster'
 import { closeSync, existsSync, fstatSync, statSync } from 'node:fs'
 import { fileAnswers } from '#config/at-once'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
-import { COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duoryn'
+import { ACTED_HEADER, COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import type { Counts } from '../counts.ts'
 import { watchBody } from '../failures.ts'
 import { type FilePart, partOf } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -146,6 +147,19 @@ class EventStreams {
   }
 }
 
+/**
+ * A request as the app sees it, and what its action came to when a server of ours in front has run that: the body has it
+ * in the place of the form, so it is none of the app's and no limit counts it.
+ */
+function besideOutcome(request: Request): Pick<Connection, 'acted'> & { request: Request } {
+  if (!request.headers.has(ACTED_HEADER)) return { request }
+  const { method, url, signal } = request
+  const headers = new Headers(request.headers)
+  headers.delete(ACTED_HEADER)
+  headers.delete('content-length')
+  return { request: new Request(url, { method, headers, signal }), acted: () => request.json() }
+}
+
 /** The connection that a server of ours in front has, which says who asks. */
 function visitorBehind(
   request: Request,
@@ -234,8 +248,11 @@ function openAll(
         let size = spared ? 0 : limit.begin(request, srv)
         try {
           let answered: Maybe<Response>
-          if (behind) answered = server.answer(request, visitorBehind(request, srv, tcp))
-          else {
+          if (behind) {
+            const visitor = visitorBehind(request, srv, tcp)
+            const { request: seen, acted } = besideOutcome(request)
+            answered = server.answer(seen, acted ? { ...visitor, acted } : visitor)
+          } else {
             listener ??= { srv, tcp, eager: false }
             const connection = new BunConnection(listener, request)
             answered = server.answer(request, connection)
@@ -349,10 +366,15 @@ export async function serveBun(
 }
 
 /**
- * Serves on the addresses of `opts` with `Bun.serve`. `behind`: a server of ours in front has the connections of the
- * visitors, and says who asks.
+ * Serves on the addresses of `opts` with `Bun.serve`. `front`: a server of ours in front has the connections of the
+ * visitors, says who asks, and has counted this.
  */
-export async function serveOn(app: AppLike, opts: Deployed, behind = false): Promise<Running> {
+export async function serveOn(
+  app: AppLike,
+  opts: Deployed,
+  front?: () => Counts,
+): Promise<Running> {
+  const behind = front !== undefined
   // Each Bun process binds a Unix socket's path itself, so a second would take it from the first.
   const unix = opts.addresses.some((a) => a.kind === 'unix')
   // QUIC connection IDs need a stable owner even if the client's source address changes.
@@ -396,6 +418,7 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }, behind),
     worker: others,
+    front,
   })
   const streams = new EventStreams()
   const servers = openAll(server, opts, tls, worker, streams, behind)

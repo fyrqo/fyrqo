@@ -8,6 +8,7 @@ import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
+import type { EnvBound } from './typed-bound.ts'
 import { spoken } from './typed-speech.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
@@ -47,13 +48,15 @@ const HOLDERS: ReadonlySet<string> = new Set([
  */
 export function bindBehind(
   em: AnswerEmitter & {
+    readonly ctx: { readonly bound?: EnvBound | undefined }
     bind(pat: Node, value: Value, scope: Scope): Step[]
   },
   pat: Node,
   path: string,
   scope: Scope,
 ): Step[] | undefined {
-  if (path !== '' && !HOLDERS.has(path)) return undefined
+  const isBound = em.ctx.bound?.(/^platform\.env\.([\w$]+)$/.exec(path)?.[1] ?? '') !== undefined
+  if (path !== '' && !HOLDERS.has(path) && !isBound) return undefined
   if (pat.type === 'Identifier') {
     scope.set(pat.name, path ? { kind: 'field', name: path } : { kind: 'ctx', variable: 'ctx' })
     return []
@@ -89,7 +92,7 @@ export function bindBehind(
 export const CONTEXT_PART = refused(
   'other parts of `ctx`',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { path: string }) => json(ctx.path)",
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { nonce: string }) => json(ctx.nonce)",
   ),
   (name: string) => `\`${name}\` has no Duoryn form yet.`,
 )
@@ -106,6 +109,7 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.hostname', 'hostname'],
   ['url.port', 'port'],
   ['request.method', 'method'],
+  ['path', 'place'],
   ['requestId', 'id'],
   ['route.id', 'route'],
   ['session.id', 'sessionId'],
@@ -124,7 +128,7 @@ const PARTS: ReadonlyMap<string, RequestPart> = new Map([
 /** The language of an app that has several, of which each request has one. */
 export const SEVERAL = ''
 
-/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the language of the app. */
+/** `ctx.params.id`, `ctx.platform.env.NAME`, `ctx.locals.user`, `ctx.path`, `ctx.url.pathname` and `ctx.request.method`. `lang`: the language of the app. */
 export function requestPart(e: Node, scope: Scope, lang?: string): Value | undefined {
   const path = behindContext(e, scope)
   if (path === undefined) return undefined

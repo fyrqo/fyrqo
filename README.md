@@ -147,11 +147,11 @@ export default defineConfig({
 | `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
 | `fyrqo/extension` | a folder and a zip for each of Chrome and Firefox (Manifest V3) | Chrome and Firefox |
 
-Every server adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
+Every server adapter runs the same checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
 
 ### Three runtimes: TypeScript, Rust or Duoryn
 
-Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints and pages it can compile, with the rest as JavaScript in Bun beside it. Development always uses TypeScript. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
+Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints and pages it can compile, with the rest as JavaScript in Bun beside it. `fyrqo dev` runs on the runtime you build for. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
 
 You can also import Rust crates and [`.duo` files](https://www.fyrqo.com/docs/duoryn) into TypeScript.
 

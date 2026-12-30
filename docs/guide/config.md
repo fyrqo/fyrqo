@@ -23,7 +23,7 @@ export default defineConfig({
 })
 ```
 
-Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust runtime reads the same options, with the same defaults.
+Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust and Duoryn runtimes read the same options, with the same defaults; [Duoryn](/docs/duoryn) leaves some to the JavaScript beside it.
 
 Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQO_WORKERS`, `--jobs` / `FYRQO_JOBS`, and `--include` / `FYRQO_ROUTES_INCLUDE` with `--exclude` / `FYRQO_ROUTES_EXCLUDE` for the [routes this server serves](/docs/api-mode). At build time: `--runtime` / `FYRQO_RUNTIME`.
 
@@ -84,6 +84,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `app.navigation.loadingAfter` | `number` | `500` | Milliseconds before a `+loading` page takes the place of the page on screen. |
 | `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
@@ -390,7 +391,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
-| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: 8 for each processor of the machine that it runs on, at least 8. |
+| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Default: one for each processor of the machine that it runs on, at least 8. |
 | `duoryn.waiting` | `number` | — | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it. Further ones get a 503 at once. Each takes a process and about 135 KB of memory. Default: as many as fit into a quarter of the memory that the server may use, and into half of the processes that the system allows, at least 256. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
@@ -412,6 +413,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `types.inputs` | `string[]` | — | Input files relative to the root. A change reruns the generators during development. Leave out generated outputs. |
 | `elements` | `object of string \| function \| object` | — | Register custom elements on pages where their tags appear. Give a module path or an object with load and when. Relative imports start at the project root. |
 | `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
+| `bindings` | `object of string` | — | Objects in `ctx.platform.env`, by name (`{ DB: "./src/db.ts" }`): each is the export of that name of a package or of a file of the app. `fyrqo sync` types them. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
 | `api.implements` | `string[]` | — | Contract packages or local OpenAPI files checked at build time, even when the API document is private. A breaking change fails the build. |
@@ -572,6 +574,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `navigation.loadingAfter` | `number` | `500` | Milliseconds before a `+loading` page takes the place of the page on screen. |
 | `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
@@ -872,6 +875,8 @@ These can't be changed, and this is why.
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `DEV_TARGETS_DELAY` | `500` | Joins the edits of one moment into one check, which runs beside the app. |
+| `DUORYN_OWN_SOCKET` | `"front"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `DEV_SOCKET_LOOK` | `10` | A look at a file while a server starts on this machine, not at each request. |
 | `API_WRAPPER_PREFIX` | `"__fyrqo_api_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `NOT_PUBLIC` | `["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","…` | The special-purpose ranges of the IANA registries, which `fetchPublic` refuses. |
 | `NAT64_PREFIX` | `"64:ff9b::/96"` | Where RFC 6052 puts the IPv4 internet for a network without IPv4. |
@@ -966,11 +971,23 @@ These can't be changed, and this is why.
 | `DUORYN_GATE` | `"FYRQO_FRONT_GATE"` | As `DUORYN_BEHIND`. The config has `server.reserve` and the options beside it. |
 | `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
 | `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
+| `DUORYN_NOTES` | `6289920` | As `DUORYN_SHARED`: what a process knows of its request. |
+| `DUORYN_LOG` | `"FYRQO_FRONT_LOG"` | As `DUORYN_BEHIND`. The config has `server.logs`. |
+| `DUORYN_COUNTS` | `6158336` | As `DUORYN_SHARED`: where the counts of answers begin. |
+| `DUORYN_COUNT_PLACES` | `65536` | Far more than an app has routes, methods and statuses together. An answer past that is in the total only. |
+| `DUORYN_COUNT_BOUNDS` | `500` | What fits beside the counts. With more buckets the JavaScript answers all requests. |
+| `DUORYN_METRICS` | `"FYRQO_FRONT_METRICS"` | As `DUORYN_BEHIND`. The config has `server.metrics`. |
+| `DUORYN_SLOW` | `"FYRQO_FRONT_SLOW"` | As `DUORYN_BEHIND`. The config has `server.profile.slow`. |
+| `DUORYN_TRACES` | `"FYRQO_FRONT_TRACES"` | As `DUORYN_BEHIND`. The config has `server.telemetry`. |
+| `DUORYN_SAMPLE_PARTS` | `1000000` | Finer than a share of traces needs to be. |
+| `DUORYN_COUNTED` | `"counted."` | As `DUORYN_COPIES`. |
+| `DUORYN_COUNTS_INTERVAL` | `1000` | Far more often than a scraper asks. |
 | `DUORYN_LIMITS` | `6290432` | As `DUORYN_SHARED`: where the counts of rate limits begin. |
 | `DUORYN_LIMIT_PLACES` | `1048576` | The visitors that the program counts at once: a million, in 16 MB at most. After that a new one takes the place of the count that ends first. |
 | `DUORYN_LIMIT_WAYS` | `8` | How many places a count may take. It decides how evenly they fill up. |
 | `DUORYN_LIMIT_MOST` | `4194304` | How far a count goes: past any limit that an app would set. |
 | `COUNTED_HEADER` | `"x-fyrqo-counted"` | As `PEER_HEADER`. |
+| `ACTED_HEADER` | `"x-fyrqo-acted"` | As `PEER_HEADER`. |
 | `DUORYN_SHARES` | `512` | As `DUORYN_SHARED`: the fewest that Duoryn shares. |
 | `DUORYN_QUICK` | `1000` | Far more than a short answer takes, and so little that thousands of them fit into a second of each processor. |
 | `DUORYN_NAP` | `250` | How soon a waiting request sees another rate. One whose turn comes sooner sleeps shorter. |

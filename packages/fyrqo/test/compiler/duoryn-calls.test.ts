@@ -88,6 +88,10 @@ test('a call, what it sends and what is read of the answer', async () => {
       '"GET"',
     ],
   }
+  const [both] = await made([
+    get('const [a, b] = await Promise.all([fetch(url), fetch(url)]); return json([a.ok, b.ok])'),
+  ])
+  expect(both).toMatch(/callOutAll\(CALLS, \[Asking \{.*\}, Asking \{.*\}\]\)/)
   const codes = await made(Object.values(forms).map(([source]) => source))
   Object.entries(forms).forEach(([name, [, ...has]], i) => {
     for (const part of ['callOut(CALLS', ...has])

@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Expression, TypeNode } from 'typescript/ast'
+import type { Expression, Node, TypeNode } from 'typescript/ast'
 import type {
   Checker,
   Program,
@@ -22,6 +22,7 @@ import {
   BIG,
   DATE,
   FLAG,
+  FORM,
   fixed,
   join,
   keyedOf,
@@ -52,6 +53,8 @@ export interface Questions {
   readonly unnamed?: number | undefined
   /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
   readonly calls?: readonly { readonly at: number; readonly name: number }[]
+  /** Where each `await` begins, and each call that a `Promise.all()` waits for. What it gives is the type at that place. */
+  readonly waits?: readonly number[]
   /** Where the types of `value as Type` begin. */
   readonly claims?: readonly number[]
 }
@@ -73,6 +76,8 @@ export interface Signature {
   readonly gives: Type
   /** Its type parameters. */
   readonly generic: readonly Type[]
+  /** Which of its parameters are the context of a request. */
+  readonly contexts: ReadonlySet<number>
 }
 
 /** What the checker says of a file. */
@@ -135,6 +140,9 @@ async function anyOf(type: TsType, ids: ReadonlySet<number>): Promise<boolean> {
   return (await type.getTypes()).some(({ id }) => ids.has(id))
 }
 
+const isPromise = async (type: TsType): Promise<boolean> =>
+  type.isTypeReference() && (await type.getSymbol())?.name === 'Promise'
+
 /** Turns the checker's types into those of a target. */
 class Reader {
   /** By the checker's number of a type. A record is there before its fields are, which may lead back to it. */
@@ -143,6 +151,8 @@ class Reader {
   private readonly signals = new Set<number>()
   /** Those of the objects, lists and tables that have nothing but signals in them. */
   private readonly ofSignals = new Set<number>()
+  /** Those of the contexts of a request. */
+  private readonly contexts = new Set<number>()
   private node: Promise<number | undefined> | undefined
 
   constructor(
@@ -190,7 +200,7 @@ class Reader {
     if (has(flags.VoidLike)) return nothing('undefined')
     if (has(flags.Null)) return nothing('null')
     if (has(flags.Never)) return NEVER
-    if (type.isUnionType()) return this.union(await type.getTypes(), way)
+    if (type.isUnionType()) return this.union(await this.withoutFiles(await type.getTypes()), way)
     if (type.isTypeParameter())
       return { is: 'param', name: (await type.getSymbol())?.name ?? 'T', id: type.id }
     if (type.isTupleType()) return this.tuple(type, way)
@@ -207,6 +217,26 @@ class Reader {
     }
     if (type.isObjectType() || type.isIntersectionType()) return this.record(type, way)
     return unclear('a type of TypeScript alone')
+  }
+
+  /** `string | File`, what a form has for a field: a program with types reads only forms without files. */
+  private async withoutFiles(parts: readonly TsType[]): Promise<readonly TsType[]> {
+    if (!parts.some((part) => part.flags & this.flags.StringLike)) return parts
+    const left: TsType[] = []
+    for (const part of parts) if (!(await this.isFile(part))) left.push(part)
+    return left
+  }
+
+  /** Whether each value of the type `from` is one of `to`, files aside. */
+  async fitsIn(from: TsType, to: TsType): Promise<boolean> {
+    for (const part of from.isUnionType() ? await this.withoutFiles(await from.getTypes()) : [from])
+      if (!(await this.checker.isTypeAssignableTo(part, to))) return false
+    return true
+  }
+
+  private async isFile(type: TsType): Promise<boolean> {
+    if (!type.isObjectType() || (await type.getSymbol())?.name !== 'File') return false
+    return (await type.getProperties()).some((p) => p.name === 'lastModified')
   }
 
   /** Whether it is made of lists, texts and numbers alone, so that only the length of a list could be wrong. */
@@ -253,11 +283,12 @@ class Reader {
     for (const item of await this.checker.getTypeArguments(type))
       items.push(await this.read(item, way))
     const all = tupleOf(items)
-    if (all.is === 'list') {
-      const list = listOf(all.of, places)
-      return all.of.is === 'unclear' ? unclear('a tuple') : readonly ? fixed(list) : list
-    }
-    return places === items.length ? all : unclear('a tuple')
+    if (all.is === 'record' && places === items.length) return all
+    // Of any length: a list, where objects have the fields of all.
+    const of =
+      all.is === 'list' ? all.of : items.reduce((a: Type | undefined, b) => a && mix(a, b), NEVER)
+    if (!of || of.is === 'unclear') return unclear('a tuple')
+    return readonly ? fixed(listOf(of, places)) : listOf(of, places)
   }
 
   /** A union of texts is a text. One of different kinds is no type of a target. */
@@ -346,8 +377,16 @@ class Reader {
     if (symbol?.name === 'URL' && properties.some((p) => p.name === 'searchParams')) return ADDRESS
     if (symbol?.name === 'URLSearchParams' && properties.some((p) => p.name === 'getAll'))
       return SEARCH
+    if (symbol?.name === 'FormData' && properties.some((p) => p.name === 'getAll')) return FORM
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER
+    if (
+      this.functions &&
+      CONTEXT_MEMBERS.every((name) => properties.some((p) => p.name === name))
+    ) {
+      this.contexts.add(type.id)
+      return unclear('the context of a request')
+    }
     // A list of what was found and of its groups.
     if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
@@ -390,15 +429,27 @@ class Reader {
 
   /** What a promise is of. An async function gives its value to who waits for it. */
   private async awaited(type: TsType): Promise<TsType> {
-    if (!type.isTypeReference() || (await type.getSymbol())?.name !== 'Promise') return type
+    // `id ? DB.get(id) : null` gives a promise or `null`.
+    if (type.isUnionType()) {
+      const parts = await Promise.all((await type.getTypes()).map(isPromise))
+      return (parts.includes(true) && (await this.checker.getAwaitedType(type))) || type
+    }
+    if (!type.isTypeReference() || !(await isPromise(type))) return type
     const [of] = await this.checker.getTypeArguments(type)
     return of ?? type
   }
 
+  /** What whoever waits for a value of `type` gets. */
+  async given(type: TsType): Promise<Type> {
+    return this.read(await this.awaited(type))
+  }
+
   async signature(of: TsSignature): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
+    const read = await Promise.all(params.map((type) => this.read(type)))
     return {
-      params: await Promise.all(params.map((type) => this.read(type))),
+      params: read,
+      contexts: new Set(params.flatMap(({ id }, i) => (this.contexts.has(id) ? [i] : []))),
       gives: await this.read(await this.awaited(await of.getReturnType())),
       generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
@@ -407,6 +458,9 @@ class Reader {
 
 /** What every `Response` has, also one whose type says what is in it. */
 const ANSWER_MEMBERS = ['status', 'ok', 'headers', 'arrayBuffer']
+
+/** What every context of a request has. */
+const CONTEXT_MEMBERS = ['params', 'url', 'request', 'cookies', 'setHeader']
 
 /** What every store has. */
 const STORE_MEMBERS = ['$id', '$snapshot', '$subscribe']
@@ -436,12 +490,18 @@ async function writtenIn(checker: Checker, type: TsType): Promise<readonly (stri
   return written.length === all.length ? written : []
 }
 
+/** Whether `node` is a call of which nothing more is read: `DB.get(id)`, and not `DB.collection('users')` in front of it. */
+const isWholeCall = (is: Compiler['is'], node: Node): boolean =>
+  is.isCallExpression(node) &&
+  !is.isPropertyAccessExpression(node.parent) &&
+  !(is.isCallExpression(node.parent) && node.parent.expression === node)
+
 /** What the checker says of one file. */
 async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions, unnamed, calls = [], claims = [] }: Questions,
+  { names, functions, unnamed, calls = [], claims = [], waits = [] }: Questions,
   is: Compiler['is'],
   tokenAt: Compiler['tokenAt'],
 ): Promise<Types> {
@@ -482,7 +542,8 @@ async function answers(
   }
   const given = new Map<number, readonly Type[]>()
   const asked = calls.filter((_, i) => generic[i])
-  const tree = asked.length || claims.length ? await program.getSourceFile(file) : undefined
+  const tree =
+    asked.length || claims.length || waits.length ? await program.getSourceFile(file) : undefined
   for (const { at, name } of tree ? asked : []) {
     let node = tree && tokenAt(tree, name)
     while (node && !is.isCallExpression(node) && !is.isJsxOpeningLikeElement(node))
@@ -491,6 +552,11 @@ async function answers(
     if (!signature) continue
     const found = await checker.getTypeArgumentsForResolvedSignature(signature)
     given.set(at, await Promise.all(found.map((type) => reader.read(type))))
+  }
+  for (const at of tree ? waits : []) {
+    let node = tree && tokenAt(tree, at)
+    while (node && !is.isAwaitExpression(node) && !isWholeCall(is, node)) node = node.parent
+    if (node) types.set(at, await reader.given(await checker.getTypeAtLocation(node)))
   }
   const claimed = new Map<number, Claimed>()
   for (const at of tree ? claims : []) {
@@ -507,9 +573,7 @@ async function answers(
     const { type, from: expression } = said
     const says = await checker.getTypeFromTypeNode(type)
     const has = await checker.getNonNullableType(await checker.getTypeAtLocation(expression))
-    const only = (await checker.isTypeAssignableTo(has, says))
-      ? undefined
-      : await writtenIn(checker, says)
+    const only = (await reader.fitsIn(has, says)) ? undefined : await writtenIn(checker, says)
     if (only?.length !== 0) claimed.set(at, { type: await reader.read(says), only })
     else if (await reader.isPlain(says))
       claimed.set(at, { type: await reader.read(says), only: undefined, long: true })

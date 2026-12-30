@@ -1,10 +1,8 @@
 /** The statements of the form as Duoryn. */
 
-import { type Failure, held, type Reason, type Step, type Value } from '../targets/form.ts'
+import { type Failure, held, type Step, type Value } from '../targets/form.ts'
 import {
-  type Empty,
   holdsFunction,
-  join,
   listOf,
   missing,
   mix,
@@ -18,21 +16,24 @@ import {
   unclear,
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
+import { boundCall } from './bound.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
-import { ANSWER, AWAY, HALF, PLAIN } from './errors.ts'
+import { callsIn } from './deeds.ts'
+import { AWAY, HALF } from './errors.ts'
+import { failure } from './failures.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
 import { change } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
-import { keptOutside } from './outside.ts'
+import { eachTogether, keptOutside } from './outside.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
-import { cookieSet, headerSet, statusOf, textOf } from './request.ts'
+import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { setPart } from './tables.ts'
-import { asText, equals, math, type Of, truth } from './values.ts'
+import { equals, math, type Of, truth } from './values.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */
@@ -50,14 +51,15 @@ export function statements(p: Printer, steps: readonly Step[]): string[] {
   const out: string[] = []
   for (const step of steps) {
     out.push(...statement(p, step))
-    if (ends([step])) break
+    if (ends([step], p.over)) break
   }
   return out
 }
 
-/** Whether nothing comes after these. */
-export function ends(steps: readonly Step[]): boolean {
+/** Whether nothing comes after these. `over`: the choices that are known to have nothing behind them. */
+export function ends(steps: readonly Step[], over?: ReadonlySet<Step>): boolean {
   return steps.some((step) => {
+    if (over?.has(step)) return true
     switch (step.op) {
       case 'return':
       case 'throw':
@@ -68,17 +70,18 @@ export function ends(steps: readonly Step[]): boolean {
       case 'while':
         return step.test.op === 'boolean' && step.test.value && !stops(step, step.label)
       case 'try':
-        return ends(step.steps) && step.caught !== undefined && ends(step.caught.steps)
+        return ends(step.steps, over) && step.caught !== undefined && ends(step.caught.steps, over)
       case 'block':
       case 'group':
-        return ends(step.steps)
+        return ends(step.steps, over)
       case 'if':
-        return ends(step.then) && step.otherwise !== undefined && ends(step.otherwise)
+        return ends(step.then, over) && step.otherwise !== undefined && ends(step.otherwise, over)
       case 'switch':
         return (
           step.cases.some(({ test }) => !test) &&
           step.cases.every(
-            ({ steps }, i) => ends(steps) || (steps.length === 0 && i < step.cases.length - 1),
+            ({ steps }, i) =>
+              ends(steps, over) || (steps.length === 0 && i < step.cases.length - 1),
           )
         )
       default:
@@ -94,13 +97,24 @@ function stops(steps: unknown, label: string | undefined): boolean {
   return Object.values(steps).some((step) => stops(step, label))
 }
 
+/** Refuses the side of a test that begins with what has no form, so that `sides` knows of it. */
+function begins([first]: readonly Step[]): void {
+  if (first?.op === 'lost') throw first.error
+  if (first?.op === 'group' || first?.op === 'block') begins(first.steps)
+}
+
 function statement(p: Printer, step: Step): string[] {
   if ('at' in step) p.here = step.at
   switch (step.op) {
     case 'let':
       return declared(p, step)
     case 'keep': {
-      const value = p.value(step.value)
+      const each = eachTogether(p, step)
+      if (each) return each
+      const says = step.says === undefined ? undefined : p.around.types.at(step.says)
+      const gives = p.value(step.value, says)
+      const isNone = says?.is === 'maybe' && gives.type.is === 'nothing'
+      const value: Code = isNone ? { code: p.fit(gives, says), type: says, made: true } : gives
       const name = p.fresh('part')
       p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
       return [`let ${name} = ${value.whole ?? value.code}`]
@@ -120,16 +134,31 @@ function statement(p: Printer, step: Step): string[] {
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
       if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
+      if (step.value.op === 'bound') return [`let _ = ${boundCall(p, step.value)}`]
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)
-      const side = (steps: readonly Step[]): string => p.side(() => block(p, steps), braces)
-      const otherwise = step.otherwise?.length ? ` else ${side(step.otherwise)}` : ''
-      return [`if ${test} ${side(step.then)}${otherwise}`]
+      const { done } = p
+      const both = [step.then, step.otherwise ?? []]
+      const [then, otherwise] = p.sides(
+        both.map((steps) => () => {
+          begins(steps)
+          const code = block(p, steps)
+          const left = ends(steps, p.over)
+          // Nothing after it runs when it leaves the function.
+          return { code, left, done: p.done && (p.loops.length > 0 || !left) }
+        }),
+        (lines) => ({ code: braces(lines), left: true, done }),
+      )
+      p.done = done || then?.done === true || otherwise?.done === true
+      if (then?.left && otherwise?.left) p.over.add(step)
+      return [`if ${test} ${then?.code}${step.otherwise?.length ? ` else ${otherwise?.code}` : ''}`]
     }
     case 'loop':
+      p.repeats(step)
       return loopOver(p, step)
     case 'while':
+      p.repeats(step)
       return repeat(p, step)
     case 'stop':
     case 'next':
@@ -207,7 +236,7 @@ function repeat(p: Printer, step: Extract<Step, { op: 'while' }>): string[] {
     const test = p.test(step.test)
     const leaves = p.leaves > before
     const turn = p.scoped(() => statements(p, step.steps))
-    const lines = ends(step.steps) ? turn : [...turn, ...update()]
+    const lines = ends(step.steps, p.over) ? turn : [...turn, ...update()]
     // What leaves the test has to stand in the loop.
     const code = leaves
       ? `while true ${braces([`if !${test} { break }`, ...lines])}`
@@ -237,7 +266,8 @@ function leave(p: Printer, out: Out): string[] {
 }
 
 /** Whether what the function gives may be an answer: that of an endpoint or a hook. */
-const answers = ({ gives }: Printer): boolean => /^(answer|passed|leaving)$/.test(gives?.is ?? '')
+const answers = ({ gives }: Printer): boolean =>
+  /^(answer|acted|passed|leaving)$/.test(gives?.is ?? '')
 
 /** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
 function redirected(p: Printer, error: Failure, at: number): Value | undefined {
@@ -282,15 +312,19 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
   const lines = p.scoped(() => p.within({ tried }, () => statements(p, step.steps)))
   p.leaves = leaves
   p.risks = risks
-  const always = ends(step.steps)
+  const always = ends(step.steps, p.over)
   if (!tried.thrown && tried.outs.length === 0)
-    return always && !ends(caught.steps) ? [`if true ${braces(lines)}`] : lines
+    return always && !ends(caught.steps, p.over) ? [`if true ${braces(lines)}`] : lines
   const handled = p.scoped(() => {
     const code = p.js('js_sure', tried.error)
     p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
     // That is no error of the app: it leaves this `catch` and all others.
     const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
-    return [...half, ...statements(p, caught.takes), ...statements(p, caught.steps)]
+    // JavaScript would have the answer of a redirect here.
+    const away = [...callsIn(step.steps)].some((to) => p.around.leads(to))
+    if (away) p.cuts()
+    const led = away ? [`if ${code}.startsWith(${text(AWAY)}) ${braces(p.thrown(text(HALF)))}`] : []
+    return [...half, ...led, ...statements(p, caught.takes), ...statements(p, caught.steps)]
   })
   const after = !tried.thrown
     ? []
@@ -348,10 +382,8 @@ function declared(
   }
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
   const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
-  if (from.op === 'fetch' || from.op === 'received') {
-    const lines = changes ? undefined : keptOutside(p, place.name, from, says)
-    if (lines) return lines
-  }
+  const lines = changes ? undefined : keptOutside(p, place.name, from, says)
+  if (lines) return lines
   const isEmpty = value.op === 'null' || value.op === 'undefined'
   const isComponent =
     says.is === 'unclear' || (says.is === 'maybe' && present(says).is === 'function')
@@ -366,6 +398,9 @@ function declared(
   }
   if (value.op !== 'caught') p.typed(says, at)
   const word = changes ? 'var' : 'let'
+  // `let row: Row | null`: TypeScript lets nobody read it before it has a value.
+  if (value.op === 'undefined' && missing(says) === 'null')
+    return declared(p, { op: 'let', place, changes, value: { op: 'null' }, at })
   if (value.op === 'undefined' && !missing(says)) {
     const code = unset(p, says)
     return [`${word} ${p.declare(place.name, says)} = ${code}`]
@@ -381,6 +416,12 @@ function declared(
   if (code.error) {
     p.hold(place.name, code)
     return []
+  }
+  if (code.type.is === 'received' && !changes) {
+    // One of several answers, whose type TypeScript has as that of any.
+    const own = p.fresh(place.name)
+    p.hold(place.name, { ...code, code: own })
+    return [`let ${own} = ${code.code}`]
   }
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {
@@ -450,7 +491,7 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   if (step.key !== undefined) return setPart(p, step, step.key, held)
   const assign = (code: string): string => `${held.code} = ${code}`
   if (step.adds && held.type.is === 'list') {
-    const code = p.fitted(p.inside(step.adds, held.type.of), held.type.of)
+    const code = p.fitted(p.value(step.adds, held.type.of), held.type.of)
     p.sets(place.name, code)
     return [`${held.code}.push(${code.code})`]
   }
@@ -560,57 +601,6 @@ function select(p: Printer, step: Extract<Step, { op: 'switch' }>): string[] {
   return [...out, ...(code ? [code] : [])]
 }
 
-/* ------------------------------------------------------------ errors */
-
-/** The text of what is thrown. */
-function failure(p: Printer, error: Failure): string {
-  switch (error.is) {
-    case 'error':
-      return `(${text(PLAIN)} + ${reason(p, error.text)})`
-    case 'missing':
-      return `(${text(`${ANSWER}404 `)} + ${reason(p, error.text)})`
-    case 'answer': {
-      const { status: written } = error
-      if (written?.op === 'number')
-        return `(${text(`${ANSWER}${written.value} `)} + ${reason(p, error.text)})`
-      const status = error.status && p.value(error.status)
-      if (status?.type.is !== 'number') return p.refuse(DUORYN.thrown())
-      return `(${text(ANSWER)} + ${asText(p, status)} + " " + ${reason(p, error.text)})`
-    }
-    case 'value': {
-      const again = p.value(error.value)
-      return again.error ? again.code : p.refuse(DUORYN.thrown())
-    }
-    case 'redirect': {
-      // What catches it would get an answer, which is no value here.
-      if (p.gives?.is !== 'part' || p.tries) return p.refuse(DUORYN.thrown())
-      const { to, status } = error
-      const code = statusOf(p, {
-        op: 'answer',
-        as: 'redirect',
-        value: to,
-        status,
-        headers: [],
-        at: p.here,
-      })
-      if (code === undefined) return p.refuse(DUORYN.builtin('redirect() with this status'))
-      return `(${text(`${AWAY}${code} `)} + ${textOf(p, to, 'redirect() to something other than a text')})`
-    }
-    default:
-      return p.refuse(DUORYN.thrown())
-  }
-}
-
-function reason(p: Printer, { value, or }: Reason): string {
-  if (!value) return text(or)
-  const code = p.value(value)
-  const empty: Empty | undefined = missing(code.type)
-  if (!empty || empty === 'null') return asText(p, code)
-  if (code.type.is === 'maybe') return p.which(code, (some) => asText(p, some), text(or))
-  if (empty === 'either') p.refuse(DUORYN.whichMissing())
-  return p.after(code.code, text(or))
-}
-
 /* ------------------------------------------------------------ the body of a callback */
 
 /** Statements, and the value after them. */
@@ -621,8 +611,10 @@ interface Tail {
 }
 
 /** A function's body where it stands. Each `return` has to be the last thing on its way, as Duoryn has blocks for. */
-export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type): Code {
-  const tail = p.scoped(() => tailOf(p, label, steps, want))
+export function bodyValue(p: Printer, { label, steps, says }: Of<'body'>, want?: Type): Code {
+  const fn = says === undefined ? undefined : p.around.types.at(says)
+  const like = fn?.is === 'function' ? fn.gives : want
+  const tail = p.scoped(() => tailOf(p, label, steps, like))
   const type = typesOf(p, tail)
   const lines = tailCode(p, tail, type)
   const code = p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING)
@@ -688,7 +680,7 @@ function waysOf<T>(
       return ways.behind(lines, ways.value(step.value))
     if (!returns(step, label)) {
       lines.push(...statement(p, step))
-      if (ends([step])) return ways.behind(lines, ways.left())
+      if (ends([step], p.over)) return ways.behind(lines, ways.left())
       continue
     }
     const rest = p.later(() => {
@@ -700,13 +692,14 @@ function waysOf<T>(
     if (step.op === 'block' || step.op === 'group') return ways.behind(lines, inside(step.steps))
     if (step.op !== 'if') return p.refuse(DUORYN.callbackReturn())
     const test = p.test(step.test)
-    const side = (of: readonly Step[]): T =>
-      p.side(
-        () => inside(of),
-        (lost) => ways.behind(lost, ways.left()),
-      )
-    const yes = side(step.then)
-    return ways.behind(lines, ways.choice(test, yes, side(step.otherwise ?? [])))
+    const [yes = ways.left(), no = ways.left()] = p.sides(
+      [step.then, step.otherwise ?? []].map((of) => () => {
+        begins(of)
+        return inside(of)
+      }),
+      (lost) => ways.behind(lost, ways.left()),
+    )
+    return ways.behind(lines, ways.choice(test, yes, no))
   }
   return ways.behind(lines, after())
 }

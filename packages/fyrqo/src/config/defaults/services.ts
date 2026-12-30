@@ -15,6 +15,9 @@ export const DEV_TARGETS = ['duoryn', 'rust'] as const
 
 /** How long `fyrqo dev` waits after a build before it checks them (ms): the next edit ends the wait. */
 export const DEV_TARGETS_DELAY = 500
+
+/** How often `fyrqo dev` looks whether the compiled server listens, in milliseconds. */
+export const DEV_SOCKET_LOOK = 10
 /** What a built service says about itself, in its output folder: what `fyrqo start` and `start()` read. */
 export const SERVICE_FILE = 'service.json'
 /** The OpenAPI document a service's build keeps in its work folder: the other services' reference pages read it. */

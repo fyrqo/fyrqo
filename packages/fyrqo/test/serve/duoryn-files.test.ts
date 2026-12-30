@@ -116,3 +116,13 @@ test('a page has a file for each language that its address does not name', async
 test('no folder, no files', async () => {
   expect(await fileTable({})).toBe('')
 })
+
+test('with `trailingSlash: always` a page is at the address with the slash', async () => {
+  const always = read(await fileTable({ dir, trailingSlash: 'always' }))
+  expect([...always.keys()].filter((name) => name.startsWith('>')).sort()).toEqual([
+    '>/ /index.html',
+    '>/about/ /about.html',
+  ])
+  const ignore = read(await fileTable({ dir, trailingSlash: 'ignore' }))
+  expect(ignore.has('>/about /about.html')).toBe(true)
+})

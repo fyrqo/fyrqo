@@ -12,6 +12,8 @@ export type Type =
   | { readonly is: 'date' }
   /** The address of the request, a `URL`, and its `searchParams`. A program with types has no others. */
   | { readonly is: 'address' | 'search' }
+  /** The fields of a form that was sent, a `FormData`. One with files is the JavaScript's. */
+  | { readonly is: 'form' }
   /** Never anything but missing. */
   | { readonly is: 'nothing'; readonly empty: Empty }
   | ListType
@@ -22,6 +24,8 @@ export type Type =
   | KeyedType
   /** What an endpoint answers. */
   | { readonly is: 'answer' }
+  /** What the action of a page gives: an answer, or data for its page. */
+  | { readonly is: 'acted' }
   /** What a page or a layout adds to a page. */
   | { readonly is: 'part' }
   /** What a hook gives: an answer, or what those after it get. */
@@ -109,7 +113,9 @@ export const BIG: Type = { is: 'big' }
 export const DATE: Type = { is: 'date' }
 export const ADDRESS: Type = { is: 'address' }
 export const SEARCH: Type = { is: 'search' }
+export const FORM: Type = { is: 'form' }
 export const ANSWER: Type = { is: 'answer' }
+export const ACTED: Type = { is: 'acted' }
 export const PART: Type = { is: 'part' }
 export const PASSED: Type = { is: 'passed' }
 export const LEAVING: Type = { is: 'leaving' }
@@ -200,12 +206,11 @@ export function same(a: Type, b: Type, seen: readonly (readonly [Type, Type])[] 
   return a.is === b.is && a.is !== 'unclear'
 }
 
+/** The pairs of types whose fields are being read on the way to these. */
+type Seen = readonly (readonly [Type, Type])[]
+
 /** The type that has the values of both, or `undefined` when no target has one. */
-export function join(
-  a: Type,
-  b: Type,
-  seen: readonly (readonly [Type, Type])[] = [],
-): Type | undefined {
+export function join(a: Type, b: Type, seen: Seen = [], anyOrder = false): Type | undefined {
   if (a.is === 'never') return b
   if (b.is === 'never') return a
   if (a.is === 'markup' || b.is === 'markup')
@@ -214,13 +219,13 @@ export function join(
   const [p, q] = [missing(a), missing(b)]
   const of =
     x.is === 'list' && y.is === 'list'
-      ? lists(x, y, seen)
+      ? lists(x, y, seen, anyOrder)
       : x.is === 'never' || (y.is !== 'never' && same(x, y))
         ? y
         : y.is === 'never'
           ? x
           : x.is === 'record' && y.is === 'record'
-            ? records(x, y, seen)
+            ? records(x, y, seen, anyOrder)
             : undefined
   if (!of) return undefined
   const empty = p && q ? emptyOf(p, q) : (p ?? q)
@@ -233,7 +238,7 @@ export const kindsOf = (type: Type): readonly Kinds[] =>
 
 /** The type of a value that is of one or the other, also where the two have nothing in common. */
 export function mix(a: Type, b: Type): Type | undefined {
-  const both = join(a, b)
+  const both = join(a, b) ?? join(a, b, [], true)
   if (both) return both
   const [x, y] = [present(a), present(b)].map(kindsOf)
   if (!x?.length || !y?.length) return undefined
@@ -278,28 +283,29 @@ const namesOf = ({ fields }: RecordType): string[] =>
 function records(
   a: RecordType,
   b: RecordType,
-  seen: readonly (readonly [Type, Type])[],
+  seen: Seen,
+  anyOrder: boolean,
 ): RecordType | undefined {
   if (unread.has(a) || unread.has(b) || seen.some(([x, y]) => x === a && y === b)) return undefined
   if (a.tuple !== b.tuple || (a.tuple && a.fields.size !== b.fields.size)) return undefined
-  const names = a.tuple ? [...a.fields.keys()] : inOneOrder(namesOf(a), namesOf(b))
+  const [first, second] = [namesOf(a), namesOf(b)]
+  const names = a.tuple
+    ? [...a.fields.keys()]
+    : (inOneOrder(first, second) ?? (anyOrder && [...new Set([...first, ...second])]))
   if (!names) return undefined
   const fields = new Map<string, Type>()
   const none = nothing('undefined')
   for (const name of names) {
-    const both = join(a.fields.get(name) ?? none, b.fields.get(name) ?? none, [...seen, [a, b]])
+    const [x, y] = [a.fields.get(name) ?? none, b.fields.get(name) ?? none]
+    const both = join(x, y, [...seen, [a, b]], anyOrder)
     if (!both) return undefined
     fields.set(name, both)
   }
   return { is: 'record', name: undefined, fields, ...(a.tuple ? { tuple: true } : {}) }
 }
 
-function lists(
-  a: ListType,
-  b: ListType,
-  seen: readonly (readonly [Type, Type])[],
-): Type | undefined {
-  const of = join(a.of, b.of, seen)
+function lists(a: ListType, b: ListType, seen: Seen, anyOrder: boolean): Type | undefined {
+  const of = join(a.of, b.of, seen, anyOrder)
   const both = of && listOf(of, Math.min(a.places ?? 0, b.places ?? 0))
   return a.fixed && b.fixed ? both && fixed(both) : both
 }
@@ -387,6 +393,8 @@ export function typeText(type: Type): string {
       return 'URL'
     case 'search':
       return 'URLSearchParams'
+    case 'form':
+      return 'FormData'
     case 'mixed':
       return type.kinds.map((is) => typeText({ is })).join(' | ')
     case 'nothing':
@@ -409,6 +417,7 @@ export function typeText(type: Type): string {
     case 'json':
       return '`any`'
     case 'answer':
+    case 'acted':
     case 'received':
       return 'Response'
     case 'function':

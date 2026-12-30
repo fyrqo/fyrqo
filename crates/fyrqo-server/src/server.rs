@@ -104,6 +104,8 @@ pub struct Server {
     ready_path: Option<String>,
     /// What the server counts (with `metrics` or `telemetry` on).
     metrics: Option<crate::metrics::Metrics>,
+    /// The folder of a server in front, which has counted the requests that it answers itself.
+    front: Option<std::path::PathBuf>,
     /// `metrics`: where a scraper reads them, and `FYRQO_METRICS_TOKEN` when set.
     metrics_path: Option<(String, Option<String>)>,
     /// The background jobs in them.
@@ -256,7 +258,7 @@ fn too_large(limit: u64) -> Response {
 }
 
 /// The names whose values a log does not show, in lower case: ours, and those of the app.
-fn redacted(options: &ServeOptions) -> Vec<String> {
+pub(crate) fn redacted(options: &ServeOptions) -> Vec<String> {
     let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
     if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
         .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
@@ -267,8 +269,8 @@ fn redacted(options: &ServeOptions) -> Vec<String> {
 }
 
 impl Server {
-    /// Puts the compressed copies of its files where a server in front finds them, to send them itself.
-    #[cfg_attr(not(feature = "compression"), allow(unused_mut, unused_variables))]
+    /// Puts the compressed copies of its files where a server in front finds them, to send them itself, and reads there
+    /// what that has counted.
     pub(crate) fn behind(mut self, front: Option<&crate::beside::front::Front>) -> Server {
         #[cfg(feature = "compression")]
         if let (Some(front), Some(compressor)) = (front, &mut self.compressor)
@@ -276,6 +278,7 @@ impl Server {
         {
             compressor.share(files.into(), front.copies());
         }
+        self.front = front.map(|front| front.folder().to_path_buf());
         self
     }
 
@@ -365,6 +368,7 @@ impl Server {
             health_path,
             ready_path,
             metrics,
+            front: None,
             metrics_path,
             job_metrics,
             ready_check,

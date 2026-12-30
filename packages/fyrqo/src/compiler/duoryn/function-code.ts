@@ -2,11 +2,9 @@
 import type { PortableError } from '../targets/errors.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import { type FunctionType, maybe, missing, NEVER, type Type } from '../targets/types.ts'
-import { leaving } from './after.ts'
 import type { Around, Called } from './code.ts'
-import type { Locals } from './hooks.ts'
+import { saidByCalls } from './contexts.ts'
 import { ENDPOINT_NEEDS } from './names.ts'
-import { made, own } from './origin.ts'
 import { Printer } from './print.ts'
 import { changesAnswers } from './request.ts'
 import { DUORYN } from './rules.ts'
@@ -82,19 +80,16 @@ export function functionOnce(
   if (self) p.itself(self.name, self.type, called)
   // Before the variables of the code, which may have these names.
   const adds = has(fn.body, 'give')
-  const first = called.endpoint
-    ? [
-        `${p.fresh('ctx')}: Asked`,
-        ...(around.locals ? [`${p.fresh(adds ? 'given' : 'locals')}: Locals`] : []),
-      ]
-    : []
+  const asked = called.endpoint || called.context
+  const first = called.speaks ? [`${LANGUAGE}: Int`] : []
+  if (asked) first.push(`${p.fresh('ctx')}: Asked`)
+  if (asked && around.locals) first.push(`${p.fresh(adds ? 'given' : 'locals')}: Locals`)
   const leaves = gives.is === 'leaving'
   if (leaves) first.push(`${p.fresh('response')}: Answer`)
-  if (called.speaks) first.push(`${LANGUAGE}: Int`)
   const speaks = called.speaks || (called.endpoint && isMany(around.speech))
   p.request =
     outer?.request ??
-    (called.endpoint
+    (asked
       ? ['_ctx', ...(around.locals ? ['_locals'] : []), ...(leaves ? ['_answer'] : [])]
       : []
     ).concat(speaks ? [LANGUAGE] : [])
@@ -105,9 +100,13 @@ export function functionOnce(
     p.hold(name, { code, type, made: called.exact === true })
     return `${code}: ${p.typed(type)}`
   })
-  const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
+  p.tells = called.tells
+  const is = called.tells ?? p.typed(gives)
+  const result = throws ? `Result<${is}>` : is
   const { takes, does } = fn.body
-  if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
+  // Both are asked, as each refuses what has no form.
+  const said = asked ? [changesAnswers(p, fn.body), saidByCalls(p, fn.body)] : []
+  if (called.tells || said.includes(true)) p.sent = p.fresh('sent')
   const lines = [
     ...(leaves ? [`var ${p.fresh('answer')} = _response`] : []),
     ...(adds ? [`var ${p.fresh('locals')} = _given`] : []),
@@ -120,12 +119,12 @@ export function functionOnce(
     lines.push(...statements(p, does.steps))
     // The type of what a component shows does not tell that it may be nothing.
     const mayEnd =
-      missing(gives) === 'undefined' || /^(never|passed|leaving|markup)$/.test(gives.is)
-    if (!ends(does.steps))
+      missing(gives) === 'undefined' || /^(never|acted|passed|leaving|markup)$/.test(gives.is)
+    if (!ends(does.steps, p.over))
       lines.push(
         mayEnd
           ? p.returned(undefined)
-          : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
+          : `return ${throws ? `Ok(${p.told(p.never(gives))})` : p.told(p.never(gives))}`,
       )
   }
   if (called.endpoint && speaks && lines.some((line) => READS_LANGUAGE.test(line)))

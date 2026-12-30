@@ -4,9 +4,9 @@ import type { PortableError } from '../targets/errors.ts'
 import type { Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { RecordType, Type } from '../targets/types.ts'
+import type { Said } from './contexts.ts'
 import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
-import { made, own } from './origin.ts'
 import type { Speech } from './speech.ts'
 
 /** An expression in Duoryn and what it always is. */
@@ -22,8 +22,8 @@ export interface Code {
   readonly made?: boolean
   /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
   readonly own?: boolean
-  /** The variable with the JSON that the value was made of, with all that its type says nothing of. */
-  readonly from?: string
+  /** The items of a list that is taken apart at once, each with a name of its own. */
+  readonly each?: readonly Code[]
   /** What `catch` gave: the text of the error. */
   readonly error?: true
   /** A text that has only ASCII. */
@@ -47,14 +47,22 @@ export interface Called {
   readonly own: boolean
   /** An endpoint, which has the request as its first parameter. */
   readonly endpoint?: boolean
+  /** It does something that must be done once. */
+  readonly once?: boolean
+  /** It may leave the request to the JavaScript. */
+  readonly halves?: boolean
   /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
   /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
   readonly exact?: boolean | undefined
-  /** An object that it gives may not have all fields that it has in JavaScript, or in another order. */
+  /** An object that it gives may not have all fields that it has in JavaScript, or in another order, or is from outside. */
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
   readonly speaks?: boolean
+  /** It gets the request, and what the hooks have added. */
+  readonly context?: boolean | undefined
+  /** The record of what it gives and of what it says of the answer, for one that says something. */
+  readonly tells?: string | undefined
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -76,24 +84,36 @@ export interface Around {
   given(path: string, fields: readonly string[], at: number): Code | undefined
   /** The name of a constant of the program with this `code`, which the build has worked out. */
   table(type: string, code: string): string
+  /** What the function at `path`, which gets the request, reads and says of an answer, also through others. */
+  says(path: string): Said
+  /** Whether the function at `path` may throw a redirect, also through others. */
+  leads(path: string): boolean
   /** Whether a call of `to` from here may be part of a recursion. */
   recurses(to: string): boolean
   /** The function gives something that it does not have for itself. */
   shares(): void
   /** The function may cut through a character, which only JavaScript can do. */
   cuts(): void
+  /** Notes that this comes after something that must be done once, so that JavaScript can't take over any more. */
+  tooLate(): void
   /** Notes what the program leaves to the JavaScript, when a request gets there. */
   loses(error: PortableError): void
   /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */
   exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
+  /** Whether records of this type carry the JSON that they were made of (`carried.ts`). */
+  carried(type: RecordType): boolean
+  /** Notes that they have to. False where nothing in Duoryn makes them. */
+  carries(types: Iterable<RecordType>): boolean
   /** The function draws a part of an island (`LIVE`). */
   readonly live: boolean
   /** Whether `value` always shows something. */
   draws(value: Value): boolean
   /** Pages of the app may have islands. */
   readonly islands: boolean
+  /** The app has an `<Image>`. */
+  readonly images: boolean
   /** The function is a page or a layout. */
   readonly page: boolean
   /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */
@@ -105,12 +125,14 @@ export interface Around {
   constant(path: string, at: number): Code
   /** The code is that of `handle`: what it returns itself has no header that was set on the context. */
   readonly handle?: boolean
+  /** The code is that of a hook of one method. */
+  readonly ofMethod?: boolean
   /** The code is that of a guard. */
   readonly guard?: boolean
   /** What the hooks of the app add to `ctx.locals`, in an app that has some. */
   readonly locals?: Locals | undefined
-  /** Notes that the code reads this field of them as given. */
-  needs?(name: string): void
+  /** Notes that the code reads or gives this field of them. `needed`: it reads it as given. */
+  local?(does: 'needed' | 'read' | 'given', name: string): void
   /** The languages of the app, for code of a server. */
   readonly speech?: Speech | undefined
   /** The values of `ctx.session`, in an app with sessions (`SessionData`). */
@@ -122,8 +144,14 @@ export interface Around {
 export interface Outside {
   /** Whether `form` does something that other servers have to do with. */
   actsIn(form: unknown): boolean
+  /** Whether it does something that must be done once. */
+  changesIn(form: unknown): boolean
+  /** Whether it waits for a call that others of a `Promise.all()` could be made beside. */
+  waitsIn(form: unknown): boolean
   /** Whether the place `at` comes after something that must not be done twice, so that JavaScript can't take over. */
   late(at: number): boolean
+  /** The function that calls the one of a package whose object `bindings` or an import names. */
+  bound(to: string): string | undefined
   /** The function that makes a `type` of the text of JSON, or an error where it is another one. */
   reader(type: Type, at: number): string
   /** The same of JSON that was read. */

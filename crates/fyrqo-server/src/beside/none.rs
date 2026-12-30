@@ -83,6 +83,9 @@ pub(crate) mod front {
                 "[fyrqo] This build has a server in Duoryn in front, and this one was built without the feature `beside`. `fyrqo build` turns it on.",
             ))
         }
+        pub fn folder(&self) -> &Path {
+            match *self {}
+        }
         #[cfg(feature = "compression")]
         pub fn copies(&self) -> PathBuf {
             match *self {}
@@ -93,12 +96,16 @@ pub(crate) mod front {
         pub fn port(&self) -> Option<u16> {
             match *self {}
         }
-        pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        pub async fn start(self: &Arc<Self>, _spans: Option<Arc<crate::otlp::Exporter>>) -> Result<(), String> {
             match **self {}
         }
         pub async fn stop(&self, _deadline: Instant) {
             match *self {}
         }
+    }
+
+    pub(crate) async fn counts(_folder: &Path) -> crate::metrics::Counts {
+        crate::metrics::Counts::default()
     }
 
     pub(crate) fn public_address(list: &[Address], _tls: bool, _proxied: bool) -> Result<Address, String> {

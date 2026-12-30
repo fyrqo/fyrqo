@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { allNotes, newNotes, targetLines } from '../../src/cli/dev-targets.ts'
 
-const PRERENDERED = '/blog/[slug]: it exports `prerender`'
+const PRERENDERED = '/blog/[slug]: only for addresses that `prerender` made no file for'
 const IMAGE = '/: line 17: <Image> has no form'
 
 test('a line that only moved is not new', () => {

@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
+import type { ImageOptions, ImageSource } from '#spec'
 import { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { Changes } from './changes.ts'
@@ -34,7 +35,19 @@ const ENDS = ['', '.tsx', '.ts', '/index.tsx', '/index.ts']
 /** What an app takes from Fyrqo and compiles like a file of its own: plain functions, without anything of a server. */
 const OWN: ReadonlyMap<string, string> = new Map([
   ['fyrqo/fmt', resolve(import.meta.dir, '../../fmt/index.ts')],
+  ['fyrqo/image', resolve(import.meta.dir, '../../image/server.tsx')],
 ])
+
+/** What draws an `<Image>`, and the file with the options of all of them, which the build knows. */
+export const IMAGE_FILE = OWN.get('fyrqo/image')
+const IMAGE_OPTIONS = resolve(import.meta.dir, '../../image/options.ts')
+
+/** The images of an app. */
+export interface Images {
+  readonly options: ImageOptions
+  /** What an import of the file gives, when it is one of an image. */
+  source(file: string): ImageSource | undefined
+}
 
 const CODE = /\.[cm]?[jt]sx?$/
 
@@ -49,9 +62,16 @@ function sourceOf(file: string, text: string): Source {
   }
 }
 
+const IMAGE_TYPE = ["import type { ImageSource } from 'fyrqo/image'\n", ': ImageSource']
+
+const optionsText = (options: ImageOptions): string =>
+  `import type { ImageOptions } from '#spec'\nexport const IMAGES: ImageOptions = ${JSON.stringify(options)}\n`
+
 /** Reads files, and the ones that they import. */
 export class Files {
   private readonly known = new Map<string, Source | Refusal>()
+  /** The files of Fyrqo that are compiled with the app. */
+  private readonly library = new Set(OWN.values())
 
   /** The folder of the app, also by the name that a link to it stands for. */
   private readonly roots: readonly string[]
@@ -62,6 +82,7 @@ export class Files {
     private readonly given: ReadonlyMap<string, string>,
     /** Writes the texts of a file as calls for their translations. */
     private readonly localized: (file: string, text: string) => string = (_, text) => text,
+    private readonly images?: Images,
   ) {
     const real = existsSync(root) ? realpathSync(root) : root
     this.roots = [root, real].map((folder) => `${resolve(folder)}${sep}`)
@@ -72,7 +93,7 @@ export class Files {
     // An import of another file may have led here.
     const before = this.known.get(file)
     if (before && 'scan' in before) return before
-    const source = sourceOf(file, this.localized(file, text))
+    const source = sourceOf(file, this.library.has(file) ? text : this.localized(file, text))
     this.known.set(file, source)
     const { imports, passed, all } = source.scan
     const from = [...imports.values(), ...passed.values()].map((taken) => taken.source)
@@ -98,17 +119,22 @@ export class Files {
   }
 
   private load(from: string, spec: string): Source | Refusal {
-    const own = OWN.get(spec)
-    const file = own ?? this.fileOf(from, spec)
+    const file = OWN.get(spec) ?? this.fileOf(from, spec)
+    const own = !!file && (OWN.has(spec) || this.library.has(from))
+    if (own) this.library.add(file)
     if (
       !file ||
       (!own && (!this.roots.some((root) => file.startsWith(root)) || PACKAGE.test(file)))
     )
-      return DUORYN.fromPackage(spec)
+      return spec.startsWith('duo:') ? DUORYN.fromDuoryn(spec) : DUORYN.fromPackage(spec)
     const isJson = file.endsWith('.json')
-    const known = this.known.get(isJson ? `${file}.ts` : file)
+    const image = this.images?.source(file)
+    const known = this.known.get(isJson || image ? `${file}.ts` : file)
     if (known) return known
-    if (isJson) return this.json(file, spec)
+    if (isJson) return this.data(file, spec, this.given.get(file) ?? readFileSync(file, 'utf8'))
+    if (image) return this.data(file, spec, JSON.stringify(image), IMAGE_TYPE)
+    if (file === IMAGE_OPTIONS && this.images)
+      return this.read(file, optionsText(this.images.options))
     if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return DUORYN.fromOther(spec)
     try {
       return this.read(file, this.given.get(file) ?? readFileSync(file, 'utf8'))
@@ -120,11 +146,17 @@ export class Files {
     }
   }
 
-  /** A JSON file as the constant that an import of it is. TypeScript finds the same type for both. */
-  private json(file: string, spec: string): Source | Refusal {
-    const text = this.given.get(file) ?? readFileSync(file, 'utf8')
+  /**
+   * A file of data as the constant that an import of it is, with this `json`. TypeScript finds the same type for a JSON
+   * file. `type`: the one of others, with its import.
+   */
+  private data(file: string, spec: string, json: string, type = ['', '']): Source | Refusal {
+    const [taken, name] = type
     try {
-      return this.read(`${file}.ts`, `const data = ${text.trim()}\nexport { data as default }\n`)
+      return this.read(
+        `${file}.ts`,
+        `${taken}const data${name} = ${json.trim()}\nexport { data as default }\n`,
+      )
     } catch (error) {
       if (error instanceof PortableError) return DUORYN.fromBroken(spec, error.reason)
       throw error

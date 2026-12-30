@@ -11,6 +11,7 @@ import {
   FLAG,
   JSON_TEXT,
   MARKUP,
+  maybe,
   missing,
   PART,
   present,
@@ -20,6 +21,7 @@ import {
 } from '../targets/types.ts'
 import { type Code, unread } from './code.ts'
 import { rowsWritten } from './each.ts'
+import { type Children, islandChildren } from './island-children.ts'
 import { json, jsonOfFields } from './json.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -29,7 +31,7 @@ import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { chunkOf, headText, passed, saidLines } from './speech.ts'
 import { bodyWritten, braces, statements } from './steps.ts'
-import { asText, isMissing, literal, type Of, truth } from './values.ts'
+import { asText, isMissing, literal, type Of, told, truth } from './values.ts'
 
 /** How a value is written that stands between two tags, or in a list there. */
 type Inside = Extract<Piece, { value: Value }>['is']
@@ -67,11 +69,15 @@ function written(p: Printer, piece: Piece, to: string): string[] {
     }
     case 'raw': {
       const code = p.value(piece.value)
-      // The islands of a page are found in its HTML, so there may be no other text that looks like one.
+      // The islands and the images of a page are found in its HTML, so there may be no other text that looks like one.
       const cut = (when: unknown, name: 'js_raw' | 'js_raw_script', html: string): string =>
         when ? p.cut(p.js(name, html)) : html
       const raw = (html: string): string =>
-        cut(p.around.compared, 'js_raw_script', cut(p.around.islands, 'js_raw', html))
+        cut(
+          p.around.compared,
+          'js_raw_script',
+          cut(p.around.islands || p.around.images, 'js_raw', html),
+        )
       const { inside } = piece
       const held = (html: string): string =>
         raw(
@@ -240,7 +246,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
     )
   switch (value.op) {
     case 'lost':
-      return p.lost(value.error)
+      throw value.error
     case 'undefined':
     case 'null':
     case 'boolean':
@@ -258,7 +264,7 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
       if (isMissing(p, value.test)) return part(value.otherwise)
       const test = p.test(value.test)
       if (value.test.op === 'isError') return part(value.then)
-      return either(test, side(value.then), side(value.otherwise))
+      return choice(p, test, [() => part(value.then), () => part(value.otherwise)])
     }
     case 'logical':
       return logical(p, value, side, to)
@@ -274,7 +280,13 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
       return rowsWritten(p, value.rows, (gives) => child(p, gives, is, to), none)
     }
     case 'shown':
-      return shown(p, value, side)
+      return shown(p, value, part)
+    case 'region': {
+      if (!isLater(p, value)) return region(p, value, () => child(p, value.value, is, to))
+      const own = p.fresh('html')
+      const lines = region(p, value, () => child(p, value.value, is, own))
+      return lines.length ? [`var ${own} = ""`, ...lines, ...add(to, later(p, own))] : lines
+    }
     case 'body': {
       const written = bodyWritten(p, value, part)
       if (!written) break
@@ -286,9 +298,19 @@ export function child(p: Printer, value: Value, is: Inside, to: string): string[
 }
 
 /** `if test`, without the sides that write nothing. */
-function either(test: string, yes: readonly string[], no: readonly string[]): string[] {
+export function either(test: string, yes: readonly string[], no: readonly string[]): string[] {
   if (yes.length) return [`if ${test} ${braces(yes)}${no.length ? ` else ${braces(no)}` : ''}`]
   return no.length ? [`if !${test} ${braces(no)}`] : unread(test)
+}
+
+/** `if test`, whose sides may have no form. */
+export function choice(
+  p: Printer,
+  test: string,
+  writes: readonly [yes: () => string[], no: () => string[]],
+): string[] {
+  const [yes = [], no = []] = p.sides(writes, (lines) => lines)
+  return either(test, yes, no)
 }
 
 /** `a && <b/>`, `a || <b/>` and `a ?? <b/>`. */
@@ -300,7 +322,7 @@ function logical(
 ): string[] {
   const first = p.value(left)
   if (operator === '??') {
-    if (!missing(first.type)) return added(p, first, to)
+    if (!missing(told(p, first).type)) return added(p, first, to)
     if (first.type.is === 'nothing') return [...unread(first.code), ...part(right)]
     const name = p.fresh('some')
     const there = added(p, { ...first, code: name, type: present(first.type) }, to)
@@ -330,13 +352,13 @@ function shown(
   if (code.type.is === 'nothing') return [...unread(code.code), ...part(otherwise)]
   const kept = p.fresh('when')
   const test = truth(p, { ...code, code: kept, whole: undefined })
-  const none = part(otherwise)
-  const yes = p.scoped(() => {
-    const sure = p.sure({ code: kept, type: code.type })
-    p.hold(name, { ...code, code: sure, whole: undefined, type: present(code.type) })
-    return [...statements(p, takes), ...part(then)]
-  })
-  return [`let ${kept} = ${code.code}`, ...either(test, yes, none)]
+  const yes = (): string[] =>
+    p.scoped(() => {
+      const sure = p.sure({ code: kept, type: code.type })
+      p.hold(name, { ...code, code: sure, whole: undefined, type: present(code.type) })
+      return [...statements(p, takes), ...part(then)]
+    })
+  return [`let ${kept} = ${code.code}`, ...choice(p, test, [yes, () => part(otherwise)])]
 }
 
 /** Statements that add a value to the page as `esc()` does: `null`, `undefined` and flags show nothing. */
@@ -424,6 +446,7 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
     `var ${to} = ${open}`,
     ...p.scoped(() => [...statements(p, shown.takes), ...child(p, shown.gives, 'inside', to)]),
     ...close.map((html) => `${to} += ${html}`),
+    ...(island && p.around.images ? [`${to} = ${later(p, to)}`] : []),
   )
   const given = p.sent ?? 'nothingGiven()'
   return {
@@ -478,6 +501,24 @@ function headField(p: Printer, code: Code, text: boolean): string {
 }
 
 /** Any of the values whose HTML has another form than a text. */
+/** Whether the images in a region wait for others, as it may come after the rest of the page. */
+const isLater = (p: Printer, { kind }: Of<'region'>): boolean =>
+  p.around.images && kind === 'Suspense'
+
+/** A region as a value. */
+export function regionValue(p: Printer, value: Of<'region'>, want: Type | undefined): Code {
+  const code = region(p, value, () => p.value(value.value, want))
+  return isLater(p, value) ? { code: later(p, asMarkup(p, code)), type: MARKUP } : code
+}
+
+/** HTML whose images do not lead the page: those of islands and of a `<Suspense>`. */
+const later = (p: Printer, html: string): string =>
+  p.around.images ? `laterImages(${html})` : html
+
+/** What stands in a region. The browser finds one of an island by marks around it, which nothing writes here yet. */
+export const region = <T>(p: Printer, { kind, at }: Of<'region'>, write: () => T): T =>
+  p.around.live ? p.refuse(DUORYN.pagePart(`\`<${kind}>\` in an island`), at) : write()
+
 export function flow(p: Printer, value: Of<'rows' | 'shown'>): Code {
   const to = p.fresh('html')
   const lines = p.scoped(() => child(p, value, 'inside', to))
@@ -513,16 +554,29 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   return { code: throws ? p.risky(code) : code, type: gives }
 }
 
-/** The children of an island between the marks that the browser, which has no code of them, finds them by. */
-const marked = (children: Value, at: number): Value => ({
-  op: 'markup',
-  pieces: [
-    { is: 'html', html: '<!--{-->' },
-    { is: 'inside', value: children },
-    { is: 'html', html: '<!--}-->' },
-  ],
-  at,
-})
+/** `<Image>`: its function takes a path and what the build knows of an image, as one type for both is none here. */
+export function image(p: Printer, { to, src, props, at }: Of<'image'>): Code {
+  const code = p.value(src)
+  const known = code.type.is === 'record'
+  if (!known && code.type.is !== 'text')
+    return p.refuse(DUORYN.imageSource(typeText(code.type)), at)
+  return p.scoped(() => {
+    const own = p.fresh('src')
+    p.hold(own, { ...code, code: own, whole: undefined })
+    const fields: Field[] = [
+      ...props,
+      { name: 'path', value: known ? { op: 'text', value: '' } : held(own) },
+      { name: 'source', value: known ? held(own) : { op: 'undefined' } },
+    ]
+    const drawn = component(p, {
+      op: 'component',
+      to,
+      props: { op: 'record', parts: [{ fields }], at },
+      at,
+    })
+    return { ...drawn, code: p.block([p.bound(own, code)], drawn.code) }
+  })
+}
 
 /** A component that the browser brings to life, in the element that has its code and its properties. */
 export function island(p: Printer, value: Of<'island'>): Code {
@@ -533,32 +587,35 @@ export function island(p: Printer, value: Of<'island'>): Code {
   return p.scoped(() => {
     const before: string[] = []
     const shown: [string, Code][] = []
-    let children = false
+    let children: Children | undefined
     // The component and the JSON both have each value, which is made once.
     const fields = value.props.map((field): Field => {
       if (typeof field.name !== 'string') return p.refuse(DUORYN.computedField(), at)
-      const isChildren = field.name === 'children'
-      if (isChildren && !p.around.draws(field.value))
-        p.refuse(DUORYN.pagePart('An island with children that may be nothing'), at)
-      children ||= isChildren
-      const code = p.value(
-        isChildren ? marked(field.value, at) : field.value,
-        type?.fields.get(field.name),
-      )
       const kept = p.fresh('prop')
+      if (field.name === 'children') {
+        children = islandChildren(p, field.value, kept, at)
+        before.push(...children.lines)
+        p.hold(kept, children.code)
+        return { name: field.name, value: held(kept) }
+      }
+      const code = p.value(field.value, type?.fields.get(field.name))
       before.push(p.bound(kept, code))
       const own = { ...code, code: kept, whole: undefined }
       p.hold(kept, own)
       // JSON has nothing for a function, and the browser makes its own.
-      if (!isChildren && present(own.type).is !== 'function') shown.push([field.name, own])
+      if (present(own.type).is !== 'function') shown.push([field.name, own])
       return { name: field.name, value: held(kept) }
     })
     const props: Of<'record'> = { op: 'record', parts: [{ fields }], at }
     const drawn = asMarkup(p, component(p, { op: 'component', to, props, at }))
     const [html, kids] = [p.fresh('drawn'), p.fresh('kids')]
-    before.push(`let ${html} = ${drawn}`)
-    if (children) before.push(`let ${kids} = islandChildren(${html})`)
-    const last: Code = { code: `${kids}.json`, type: JSON_TEXT, made: true }
+    before.push(`let ${html} = ${later(p, drawn)}`)
+    const gone = children?.gone
+    if (children) before.push(`let ${kids} = islandChildren(${html}${gone ? `, ${gone}` : ', ""'})`)
+    // One that is not there at all has no field.
+    const last: Code = gone
+      ? { code: `childrenField(${kids})`, type: maybe(JSON_TEXT, 'undefined'), made: true }
+      : { code: `${kids}.json`, type: JSON_TEXT, made: true }
     const data = jsonOfFields(p, children ? [...shown, ['children', last]] : shown)
     const close = strategy === 'visible' ? '' : ` data-s="${strategy}"`
     const parts = [literal(p, opening(url, name)), p.js('js_html', data), ...closing(p, url)]

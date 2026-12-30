@@ -1,12 +1,14 @@
 /** Functions of the app where a value is wanted: given, called through a name, and called by their own. */
 import type { PortableError } from '../targets/errors.ts'
 import { missing, nothing, present, same, type Type, typeText } from '../targets/types.ts'
+import { recordsIn } from './carried.ts'
 import { type Code, NOTHING } from './code.ts'
-import { made } from './origin.ts'
+import { contextGiven, told } from './contexts.ts'
+import { holdsRecord, made } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
 import { passed } from './speech.ts'
-import { field, given, name, type Of } from './values.ts'
+import type { Of } from './values.ts'
 
 /** A function where a value of the type `want` is wanted. */
 export function lifted(
@@ -57,22 +59,31 @@ export function apply(p: Printer, { fn, args, loose, why, at }: Of<'apply'>): Co
   return { code: p.risky(`${code}(${given.join(', ')})`), type: type.gives }
 }
 
-export function call(p: Printer, { to, args, at }: Of<'call'>): Code {
-  const { name, params, gives, throws, own, loose, speaks } = p.around.called(to, at)
+export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
+  const called = p.around.called(to, at)
+  const { name, params, gives, throws, own, loose, speaks, tells } = called
   // What a function gives is made of its arguments, of constants and of what it makes itself.
   let isMade = !loose
   const given = params.map((type, i) => {
     const arg = args[i]
     if (arg) {
       const value = p.value(arg, type)
-      // One that loses fields on the way is no longer all that JavaScript has.
-      isMade &&= made(value) && same(value.type, type)
+      isMade &&= made(value)
+      if (!same(value.type, type)) {
+        // One that loses fields on the way is no longer all that JavaScript has, also for who calls this function.
+        isMade = false
+        if (holdsRecord(gives) && recordsIn(type).some((one) => !p.around.carried(one))) p.loosens()
+      }
       return p.fit(value, type, true)
     }
     return missing(type) ? p.none(type) : p.refuse(DUORYN.mayBeMissing(typeText(type)), at)
   })
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
-  const code = `${name}(${passed(speaks, given)})`
-  return { code: throws ? p.risky(code) : code, type: gives, made: isMade, own }
+  if (called.halves && (p.done || (called.once && p.around.recurses(to)))) p.around.tooLate()
+  p.done ||= called.once === true
+  const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
+  const is = { type: gives, made: isMade, own }
+  if (tells) return { ...told(p, code, throws), ...is }
+  return { code: throws ? p.risky(code) : code, ...is }
 }

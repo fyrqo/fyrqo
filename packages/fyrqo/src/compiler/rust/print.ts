@@ -82,12 +82,66 @@ type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 export class NotInRust extends Error {
   override name = 'NotInRust'
   constructor(
-    what: string,
+    readonly what: string,
     readonly at?: number,
   ) {
     super(`The walk refuses \`${what}\` for Rust.`)
   }
+
+  /** Runs `walk`, and says that the place is `at` where the value itself does not know it. */
+  static placed<T>(at: number, walk: () => T): T {
+    try {
+      return walk()
+    } catch (error) {
+      if (!(error instanceof NotInRust) || error.at !== undefined) throw error
+      throw new NotInRust(error.what, at)
+    }
+  }
 }
+
+/** What only a target with types has. */
+type TypedOnly =
+  | 'component'
+  | 'image'
+  | 'island'
+  | 'part'
+  | 'shown'
+  | 'rows'
+  | 'region'
+  | 'isError'
+  | 'sort'
+  | 'request'
+  | 'stored'
+  | 'preference'
+  | 'refused'
+  | 'function'
+  | 'apply'
+  | 'bigint'
+  | 'date'
+  | 'dateMethod'
+  | 'localText'
+  | 'formatted'
+  | 'keyed'
+  | 'places'
+  | 'browser'
+  | 'lost'
+  | 'in'
+  | 'randomId'
+  | 'entry'
+  | 'mostOf'
+  | 'sure'
+  | 'claimed'
+  | 'holds'
+  | 'matching'
+  | 'answer'
+  | 'setCookie'
+  | 'setHeader'
+  | 'sentHeader'
+  | 'together'
+  | 'fetch'
+  | 'bound'
+  | 'received'
+  | 'spoken'
 
 /** An expression that gives a `fyrqo::Value`. */
 export function rust(value: Value): string {
@@ -168,43 +222,10 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${value.name})`
     case 'markup':
       return markup(value.pieces)
-    case 'component':
-    case 'island':
-    case 'part':
-    case 'shown':
-    case 'rows':
-    case 'isError':
-    case 'sort':
-    case 'request':
-    case 'stored':
-    case 'refused':
-    case 'function':
-    case 'apply':
-    case 'bigint':
-    case 'date':
-    case 'dateMethod':
-    case 'localText':
-    case 'formatted':
-    case 'keyed':
-    case 'places':
-    case 'browser':
-    case 'lost':
-    case 'in':
-    case 'randomId':
-    case 'entry':
-    case 'mostOf':
-    case 'sure':
-    case 'claimed':
-    case 'holds':
-    case 'matching':
-    case 'answer':
-    case 'setCookie':
-    case 'setHeader':
-    case 'sentHeader':
-    case 'fetch':
-    case 'received':
-    case 'spoken':
-      throw new NotInRust(value.op, 'at' in value ? value.at : undefined)
+    default: {
+      const op: TypedOnly = value.op
+      throw new NotInRust(op, 'at' in value ? value.at : undefined)
+    }
   }
 }
 
@@ -602,7 +623,7 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
-      throw new NotInRust(of.op)
+      throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {

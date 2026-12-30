@@ -9,6 +9,7 @@ import {
   mistake,
   type Refusal,
   refused,
+  refusedElsewhere,
 } from '../../targets/rule.ts'
 import { NPM } from '../../targets/rules/language.ts'
 
@@ -29,6 +30,7 @@ export const KIND_NAMES: Record<string, string> = {
   assets: 'static assets',
   var: 'a var',
   secret: 'a secret',
+  package: 'an object of `bindings`',
   other: 'a binding',
 }
 
@@ -216,6 +218,11 @@ export const CONTEXT = {
     (known: string) =>
       `Only \`${known}\` is portable here: call the binding from a \`rust:\` function.`,
   ),
+  packageBinding: refusedElsewhere(
+    'an object of the `bindings` option',
+    (name: string) =>
+      `\`platform.env.${name}\` comes from \`bindings\`, and the object is JavaScript.`,
+  ),
   unknownBinding: mistake(
     'a binding that wrangler.jsonc does not have',
     "const a = await ctx.platform.env.OTHER.get('a')",
@@ -401,6 +408,7 @@ export const CONTEXT = {
 
 /** The rule for `platform.env.NAME` that can't be compiled to Rust as used. */
 export function notPortableBinding(name: string, kind: string): Refusal {
+  if (kind === 'package') return CONTEXT.packageBinding(name)
   const what = KIND_NAMES[kind] ?? 'a binding'
   return kind === 'kv' || kind === 'd1' || kind === 'r2' || kind === 'queue'
     ? CONTEXT.binding(name, what)

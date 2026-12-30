@@ -11,6 +11,9 @@ export type Counts = Record<string, number>
 /** The requests that are answered now. A worker that has ended has none. */
 export const IN_FLIGHT = 'in flight'
 
+/** Spans that never reached the collector. */
+export const SPANS_DROPPED = 'spans dropped'
+
 /** Names that begin so are what a worker has now: they go with it. */
 export const GAUGE = 'now '
 /** Names that begin so are times: the sum of several workers has the latest one. */
@@ -25,7 +28,7 @@ export function readCounts(text: string): Counts {
   return counts
 }
 
-function add(sum: Counts, counts: Counts): void {
+export function addCounts(sum: Counts, counts: Counts): void {
   for (const [name, n] of Object.entries(counts))
     sum[name] = name.startsWith(LATEST) ? Math.max(sum[name] ?? 0, n) : (sum[name] ?? 0) + n
 }
@@ -45,12 +48,12 @@ export class Tally<P> {
     if (!counts) return
     this.latest.delete(worker)
     const left = Object.entries(counts).filter(([name]) => !name.startsWith(GAUGE))
-    add(this.ended, { ...Object.fromEntries(left), [IN_FLIGHT]: 0 })
+    addCounts(this.ended, { ...Object.fromEntries(left), [IN_FLIGHT]: 0 })
   }
 
   sum(): string {
     const all = { ...this.ended }
-    for (const counts of this.latest.values()) add(all, counts)
+    for (const counts of this.latest.values()) addCounts(all, counts)
     return JSON.stringify(all)
   }
 }

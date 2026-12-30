@@ -307,6 +307,29 @@ fn withoutSlash(path: Text) -> Option<Text> {
     return Some(to)
 }
 
+/// The path that routes see, with `trailingSlash: 'always'` or `'ignore'`.
+fn barePath(path: Text) -> Text { return withoutSlash(path).getOr(path) }
+
+/// Whether the last part of a path has an ending, as a file has.
+fn hasEnding(path: Text) -> Bool { return path.split("/").reversed()[0].contains(".") }
+
+/// Whether `path` is as `trailingSlash: 'always'` has it: files have no slash.
+fn hasItsSlash(path: Text) -> Bool { return path.endsWith("/") || hasEnding(path) }
+
+/// `slashHref()` of `config/paths.ts` with `always`: a link to a page as it is answered without a redirect.
+fn slashHref(link: Text) -> Text {
+    let scheme = link.indexOf("://")
+    let from = if link.startsWith("http") && scheme < link.len { scheme + 3 + link.slice(scheme + 3).indexOf("/") } else { 0 }
+    let to = min(link.indexOf("?"), link.indexOf("#"))
+    let path = if from < to { link.slice(from, to) } else { "/" }
+    return if path == "/" || hasItsSlash(path) { link } else { link.slice(0, to) + "/" + link.slice(to) }
+}
+
+/// The link of a page that says which of its two addresses counts. `own`: the page has one itself.
+fn canonicalLink(asked: Asked, own: Bool) -> Text uses net {
+    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(asked.site + asked.path + askedSearch()) + "\">" }
+}
+
 // Routes
 
 /// A part of a route's pattern: `users`, `[id]`, `[[lang]]` or `[...path]`.
@@ -612,11 +635,11 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 // Requests and answers
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
-/// when the app asks for them.
-record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
+/// when the app asks for them. `place`: `ctx.path`, where the route was found. `site`: `ctx.url.origin`, when somebody asks.
+record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
+    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
 }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
@@ -638,9 +661,36 @@ fn visitAge(asked: Asked) -> Option<Float> uses clock {
 /// `ctx.requestId`: a valid id that the header `name` brings, the trace of `traceparent`, or a new one.
 fn requestId(name: Text) -> Text uses net, random {
     let sent = askedHeader(name).getOr("")
-    if sent != "" && sent.len <= 128 && every(sent, c => isWord(c) || c == 45 || c == 46 || c == 58) { return sent }
+    if isId(sent) { return sent }
     return traceOf(askedHeader("traceparent").getOr("")).getOr(newId())
 }
+
+/// `text` with its line breaks and other control characters written out: a visitor's text never begins a line of the log.
+fn oneLine(text: Text) -> Text {
+    if every(text, c => c >= 32 && c != 127 && c != 194 && c != 226) { return text }
+    let data = text.asBytes()
+    let hexes = "0123456789abcdef"
+    var out = ""
+    var from = 0
+    var at = 0
+    while at < data.len {
+        let c = data[at]
+        let next = if at + 1 < data.len { data[at + 1] } else { 0 }
+        // U+0080 to U+009F, and U+2028 and U+2029.
+        let far = c == 226 && next == 128 && at + 2 < data.len && (data[at + 2] == 168 || data[at + 2] == 169)
+        let size = if c < 32 || c == 127 { 1 } else { if c == 194 && next < 160 { 2 } else { if far { 3 } else { 0 } } }
+        if size == 0 { at += 1 continue }
+        let code = if size == 1 { c } else { if size == 2 { next } else { 8232 + data[at + 2] - 168 } }
+        let short = match code { 10 { "\\n" } 13 { "\\r" } 9 { "\\t" } else { "" } }
+        out += lossyText(data.slice(from, at)) + (if short != "" { short } else { "\\u" + (if size == 3 { "20" } else { "00" }) + hexes.slice(code / 16 % 16, code / 16 % 16 + 1) + hexes.slice(code % 16, code % 16 + 1) })
+        at += size
+        from = at
+    }
+    return out + lossyText(data.slice(from, data.len))
+}
+
+/// `isRequestId` of `config/http.ts`.
+fn isId(sent: Text) -> Bool { return sent != "" && sent.len <= 128 && every(sent, c => isWord(c) || c == 45 || c == 46 || c == 58) }
 
 /// Whether each byte of the text is one that `is` takes.
 fn every(text: Text, is: fn(Int) -> Bool) -> Bool {
@@ -652,17 +702,23 @@ private fn isWord(c: Int) -> Bool { return (c >= 97 && c <= 122) || (c >= 65 && 
 
 /// The trace that `traceparent` names. Version 00 has four parts, and a later one may have more.
 private fn traceOf(header: Text) -> Option<Text> {
-    if header == "" { return None }
+    let parts = traceParts(header)
+    return if parts.len > 0 { Some(parts[1]) } else { None }
+}
+
+/// The version, the trace, the caller's span and the flags in `traceparent`, or nothing.
+fn traceParts(header: Text) -> List<Text> {
+    if header == "" { return [] }
     let parts = header.trim().split("-")
-    if parts.len < 4 || (parts[0] == "00" && parts.len > 4) || parts[0] == "ff" { return None }
-    if parts[0].len != 2 || parts[1].len != 32 || parts[2].len != 16 || parts[3].len != 2 { return None }
-    if !every(parts.slice(0, 4).join(""), c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return None }
+    if parts.len < 4 || (parts[0] == "00" && parts.len > 4) || parts[0] == "ff" { return [] }
+    if parts[0].len != 2 || parts[1].len != 32 || parts[2].len != 16 || parts[3].len != 2 { return [] }
+    if !every(parts.slice(0, 4).join(""), c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return [] }
     let none = every(parts[1], c => c == 48) || every(parts[2], c => c == 48)
-    return if none { None<Text>() } else { Some(parts[1]) }
+    return if none { emptyList<Text>() } else { parts }
 }
 
 /// A UUID of random bytes, as `crypto.randomUUID()` makes it.
-private fn newId() -> Text uses random {
+fn newId() -> Text uses random {
     var data = randomBytes(16).getOr(bytes(16))
     data[6] = 64 + data[6] % 16
     data[8] = 128 + data[8] % 64
@@ -733,12 +789,24 @@ fn isSite(host: Text) -> Bool {
     return isHost(host.slice(0, colon)) && isNumber(port, 65535) && port != "80"
 }
 
+/// Where a request without a proxy was sent, or "" where only the JavaScript can say it.
+fn ownSite() -> Text uses net {
+    let host = requestHeader("host")
+    return if isSite(host) { "http://" + host } else { "" }
+}
+
+/// `host` of an origin.
+fn hostIn(site: Text) -> Text { return site.slice(min(site.len, site.indexOf("//") + 2)) }
+
 /// `ctx.url.host`
-fn askedHost() -> Text uses net { return requestHeader("host") }
+fn askedHost(asked: Asked) -> Text { return hostIn(asked.site) }
+
+/// `ctx.url.protocol`
+fn askedProtocol(asked: Asked) -> Text { return if asked.site.startsWith("https:") { "https:" } else { "http:" } }
 
 /// `ctx.url.port`
-fn askedPort() -> Text uses net {
-    let host = askedHost()
+fn askedPort(asked: Asked) -> Text {
+    let host = askedHost(asked)
     let colon = host.indexOf(":")
     return if colon == host.len { "" } else { host.slice(colon + 1) }
 }
@@ -746,7 +814,7 @@ fn askedPort() -> Text uses net {
 /// `ctx.url.href`
 fn askedHref(asked: Asked) -> Text uses net {
     let search = askedSearch()
-    return "http://" + askedHost() + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
+    return asked.site + asked.path + (if search == "" && requestTarget().contains("?") { "?" } else { search })
 }
 
 /// `ctx.params` as JSON.
@@ -830,6 +898,31 @@ fn askedCookie(name: Text) -> Option<Text> uses net {
     return None
 }
 
+/// A reader preference: its name, the attribute of `<html>` with it, and what it may be.
+record Preference { name: Text, attribute: Text, values: List<Text>, default: Text }
+
+/// The app's reader preferences, and the cookie that keeps them.
+record Preferences { cookie: Text, all: List<Preference> }
+
+private fn chosenIn(saved: List<List<Text>>, one: Preference) -> Text {
+    let said = match saved.find(pair => pair[0] == one.name) { Some(pair) { pair[1] } None { one.default } }
+    return if one.values.contains(said) { said } else { one.default }
+}
+
+/// What the reader has chosen, as the cookie of the request says.
+private fn savedPreferences(of: Preferences) -> List<List<Text>> uses net { return queryPairs(askedCookie(of.cookie).getOr("")) }
+
+/// The value of the preference `name`.
+fn preferenceAsked(of: Preferences, name: Text) -> Text uses net {
+    return match of.all.find(one => one.name == name) { Some(one) { chosenIn(savedPreferences(of), one) } None { "" } }
+}
+
+/// The attributes of `<html>` with all of them, each after a space.
+fn preferenceAttributes(of: Preferences) -> Text uses net {
+    let saved = savedPreferences(of)
+    return of.all.map(one => " " + one.attribute + "=\"" + escapeHtml(chosenIn(saved, one)) + "\"").join("")
+}
+
 /// Whether `Authorization` has something of the scheme `name`, which is in small letters.
 fn hasScheme(name: Text) -> Bool uses net {
     let value = headerList("authorization").trim()
@@ -890,19 +983,29 @@ fn setCookie(given: Given, name: Text, value: Text, rest: Text) -> Given {
     return out
 }
 
-/// `answer` with what was given for any. A header that the answer has itself stays.
+/// `answer` with what was given for any before it was made. A header that the answer has itself stays, and of the cookies
+/// those that were given go first: of two with one name the browser keeps the last one.
 fn madeFor(answer: Answer, given: Given) -> Answer {
     var out = answer
     out.own = answer.own || given.own
+    let more = given.names.contains("set-cookie") && answer.names.contains("set-cookie")
+    if more { out = withoutHeader(out, "set-cookie") }
     for i in 0..given.names.len {
         let name = given.names[i]
         if name == "content-type" {
             if out.response.contentType == "" { out.response.contentType = tryText(given.values[i]).getOr("application/octet-stream") }
         } else {
-            if !answer.names.contains(name) {
+            if name == "set-cookie" || !answer.names.contains(name) {
                 out.names.push(name)
                 out.values.push(given.values[i])
             }
+        }
+    }
+    if !more { return out }
+    for i in 0..answer.names.len {
+        if answer.names[i] == "set-cookie" {
+            out.names.push(answer.names[i])
+            out.values.push(answer.values[i])
         }
     }
     return out
@@ -1063,6 +1166,26 @@ fn thrownAfter(text: Text, given: Given) -> Text {
     return thrownFor(error.reason, givenAfter(given, error.given))
 }
 
+/// Whether a text is what `outcomeOf` gives.
+fn isOutcome(text: Text) -> Bool { return text.startsWith("\u0006") }
+
+/// What the action of a page came to when it ended with the error `text`, as JSON for the JavaScript that draws the page
+/// (`server/acted.ts`): the headers that it has set, and its data or its error.
+fn outcomeOf(text: Text) -> Text {
+    let error = thrownWith(text)
+    var set = emptyList<Text>()
+    for i in 0..error.given.names.len { set.push("[" + toJson(error.given.names[i]) + "," + toJson(latin(error.given.values[i])) + "]") }
+    let head = "\u0006{\"set\":[" + set.join(",") + "]"
+    let rest = if error.reason == "" { "" } else { error.reason.slice(1) }
+    if error.reason.startsWith("\u0006") { return head + (if rest == "" { "}" } else { ",\"form\":" + rest + "}" }) }
+    if error.reason.startsWith("\u0001") {
+        let end = rest.indexOf(" ")
+        return head + ",\"status\":" + rest.slice(0, end) + ",\"error\":" + toJson(rest.slice(end + 1)) + "}"
+    }
+    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else { error.reason }
+    return head + ",\"error\":" + toJson(why) + "}"
+}
+
 private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
 
 /// One whose body Fyrqo has written.
@@ -1129,7 +1252,7 @@ fn redirected(status: Int, to: Text) -> Result<Answer> {
     return withHeaders(emptyAnswer(status), ["location"], [place])
 }
 
-/// Where a page sends its visitor, when that is what it threw: its status and the address stand behind the mark.
+/// Where a page or a function sends the visitor, when that is what it threw: its status and the address stand behind the mark.
 fn ledAway(text: Text) -> Option<Answer> {
     let error = thrownWith(text)
     if !error.reason.startsWith("\u0005") { return None<Answer>() }
@@ -1189,8 +1312,31 @@ fn mayCross() -> Bool uses net {
     return if site == "" { requestHeader("origin") != "" } else { site != "same-origin" && site != "none" }
 }
 
+/// Numbers of the process that has the request, as in `logs.duo`.
+private const DUORYN_NOTES = 6289920
+/// 1: something was done for the request that must be done once, so that the JavaScript can't begin again.
+private const DONE = DUORYN_NOTES + 511
+
+fn beginsOnce() uses workspace { workSet(DONE, 0) }
+
+fn doesOnce() uses workspace { workSet(DONE, 1) }
+
+fn hasDone() -> Bool uses workspace { return workGet(DONE) == 1 }
+
 /// A number of JavaScript for a function of the app's `.duo` files that takes an `Int`.
 fn wholeNumber(value: Float, name: Text) -> Result<Int> {
     if value - value == 0.0 && floor(value) == value && abs(value) <= 9007199254740991.0 { return Ok(value.toInt()) }
     return Err("\u0002" + name + ": no whole number")
+}
+
+/// The same for a `Float`, which JSON has no infinity for, and no -0.
+fn realNumber(value: Float, name: Text) -> Result<Float> {
+    if value - value == 0.0 { return Ok(value + 0.0) }
+    return Err("\u0002" + name + ": expected Float, found null")
+}
+
+/// The other way. JavaScript has no exact form for larger ones.
+fn safeNumber(value: Int) -> Result<Float> {
+    if value <= 9007199254740991 && value >= -9007199254740991 { return Ok(toFloat(value)) }
+    return Err("\u0002the Int " + intText(value) + " does not fit into a number of JavaScript, let the function return it as a Text")
 }

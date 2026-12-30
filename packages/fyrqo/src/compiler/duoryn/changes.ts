@@ -8,7 +8,7 @@ import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { scopeNames } from '../routes.ts'
 import { insideAlone } from '../rust/lists-alone.ts'
 import type { Types } from '../targets/checker.ts'
-import { kindsOf, type RecordType, type Type } from '../targets/types.ts'
+import { kindsOf, type Type } from '../targets/types.ts'
 import { nameOf, type Scan } from './scan.ts'
 
 /** What a place changes: this field, the items of a list, what is in a `Map` or a `Set`, or something of any name. */

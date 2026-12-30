@@ -4,7 +4,7 @@
  * must be done once.
  */
 
-import { type Deed, deedOf, isOutside } from './outside.ts'
+import { type Deed, deedOf, isOnce, isOutside } from './outside.ts'
 
 /** A place in the function with this path. */
 export interface Place {
@@ -23,7 +23,13 @@ export interface Order {
 }
 
 /** The operations that call a function of the form. */
-export const CALLS: ReadonlySet<unknown> = new Set(['call', 'component', 'island', 'stored'])
+export const CALLS: ReadonlySet<unknown> = new Set([
+  'call',
+  'component',
+  'image',
+  'island',
+  'stored',
+])
 
 const REPEATS: ReadonlySet<unknown> = new Set(['loop', 'while', 'each'])
 
@@ -36,6 +42,12 @@ export function deedsIn(form: unknown, out = new Set<Deed>()): ReadonlySet<Deed>
   return out
 }
 
+/** Whether `form` throws `redirect(…)`. */
+export const throwsRedirect = (form: unknown): boolean =>
+  typeof form === 'object' &&
+  form !== null &&
+  (Reflect.get(form, 'is') === 'redirect' || Object.values(form).some(throwsRedirect))
+
 /** The paths of the functions that `form` calls. */
 export function callsIn(form: unknown, out = new Set<string>()): ReadonlySet<string> {
   if (typeof form !== 'object' || form === null) return out
@@ -43,6 +55,13 @@ export function callsIn(form: unknown, out = new Set<string>()): ReadonlySet<str
   if (typeof to === 'string') out.add(to)
   for (const part of Object.values(form)) callsIn(part, out)
   return out
+}
+
+/** The functions that `form` calls inside of a `<Suspense>` or an `<ErrorBoundary>`. */
+export function regionsIn(form: unknown): string[] {
+  if (typeof form !== 'object' || form === null) return []
+  if (Reflect.get(form, 'op') === 'region') return [...callsIn(form)]
+  return Object.values(form).flatMap(regionsIn)
 }
 
 /** The paths of the constants that `form` reads. */
@@ -75,10 +94,22 @@ export function orderOf(start: string, doing: (path: string) => Doing): Order {
     const deed = deedOf(of)
     if (!deed || !isOutside(deed)) return
     const place = { path, at: Number(Reflect.get(of, 'at')) }
-    if (done && deed === 'reads') late.push(place)
+    // A call on an object of `bindings` says itself what went wrong, where nobody can do it again.
+    if (done && (deed === 'reads' || deed === 'gets' || deed === 'changes')) late.push(place)
     else if (done) again ??= place
-    if (deed === 'sends') done = true
+    if (isOnce(deed)) done = true
   }
   follow(start, [])
   return { again, late }
+}
+
+/** Where `form` reads a reader preference. */
+export function preferenceIn(form: unknown): number | undefined {
+  if (typeof form !== 'object' || form === null) return undefined
+  if (Reflect.get(form, 'op') === 'preference') return Number(Reflect.get(form, 'at'))
+  for (const child of form instanceof Map ? form.values() : Object.values(form)) {
+    const at = preferenceIn(child)
+    if (at !== undefined) return at
+  }
+  return undefined
 }

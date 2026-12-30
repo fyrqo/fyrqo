@@ -273,8 +273,8 @@ export function match(fn: number, record: string, ümlaut: string, $a: number) {
 test('a function stays JavaScript with what it calls, and the others do not', async () => {
   const module = await moduleOf(`
 import { rate } from './rates.ts'
-const LIMIT = parseInt('11', 2)
-const odd = (n: number) => parseInt(String(n), 2) === 1
+const LIMIT = Math.cosh(11)
+const odd = (n: number) => Math.cosh(n) === 1
 export const a = (n: number) => (odd(n) ? 1 : 2)
 export const b = (n: number) => a(n) + 1
 export const c = (n: number) => n + 1
@@ -284,11 +284,11 @@ export function* f(n: number) { yield n }`)
   expect([...module.functions.keys()]).toEqual(['c'])
   expect(module.code).toBe('fn f_c(_n: Float) -> Float {\n    return (_n + 1.0)\n}\n')
   expect(why(module)).toMatchObject({
-    a: '5: `odd` (line 4) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
-    b: '6: `a` (line 5) stays JavaScript, so what uses it does too: in `odd` (line 4), `parseInt() with a base other than 10` has no Duoryn form yet.',
-    d: '8: `LIMIT` (line 3) stays JavaScript, so what uses it does too: `parseInt() with a base other than 10` has no Duoryn form yet.',
+    a: '5: `odd` (line 4) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.',
+    b: '6: `a` (line 5) stays JavaScript, so what uses it does too: in `odd` (line 4), `Math.cosh()` has no Duoryn form yet.',
+    d: '8: `LIMIT` (line 3) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.',
     f: '10: A generator stops between its values, and a function in Duoryn runs to its end.',
-    odd: '4: `parseInt() with a base other than 10` has no Duoryn form yet.',
+    odd: '4: `Math.cosh()` has no Duoryn form yet.',
   })
   // Where the file is not there, TypeScript has said so already.
   expect(why(module).e).toStartWith('9: ')
@@ -439,10 +439,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'a call of an async function that nothing waits',
       ],
       ['return await load(n).then((x) => x + 1)', '`.then()`'],
-      [
-        'return (await Promise.all([load(1), load(2)]))[0]',
-        '`await` has a Duoryn form before a call',
-      ],
+      ['return await Promise.race([load(1), load(2)])', 'other globals of a JavaScript engine'],
       [
         'return (await fetch("https://a.example/")).status',
         '`await` has a Duoryn form before a call',

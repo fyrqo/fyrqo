@@ -205,6 +205,8 @@ export interface ClientNavigation {
   viewTransition?: boolean
   /** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120. */
   showAfter?: number
+  /** Milliseconds before a `+loading` page takes the place of the page on screen. Default 500. */
+  loadingAfter?: number
   /** Maximum prefetched pages, including in-flight requests. Zero disables prefetch. */
   prefetchMaxEntries?: number
   /** Maximum retained prefetched HTML in bytes. Zero disables prefetch. */

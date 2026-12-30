@@ -2,28 +2,33 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
-import type { RequestPart, Value } from '../targets/form.ts'
+import type { Value } from '../targets/form.ts'
 import {
   ANSWER,
   FLAG,
   listOf,
   maybe,
+  missing,
   NEVER,
   present,
   RECEIVED,
   SEARCH,
   TEXT,
   type Type,
+  typeText,
   ADDRESS as URL,
 } from '../targets/types.ts'
 import { sentPart } from './after.ts'
-import type { Code } from './code.ts'
+import { type Code, unread } from './code.ts'
+import { SHOWN } from './errors.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
+import { own } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
+import { braces } from './steps.ts'
 import { numeric, type Of } from './values.ts'
 
 /** The parameter of a compiled endpoint with its request. */
@@ -38,35 +43,43 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
-/** What the address of a request is made of besides its path. The server takes no HTTPS itself. */
+/** What the address of a request is made of besides its path. */
 const ADDRESS = {
-  search: 'askedSearch()',
-  href: `askedHref(${REQUEST})`,
-  origin: '("http://" + askedHost())',
-  protocol: '"http:"',
-  host: 'askedHost()',
-  hostname: 'askedHost().split(":")[0]',
-  port: 'askedPort()',
+  search: () => 'askedSearch()',
+  href: (of: string) => `askedHref(${of})`,
+  origin: (of: string) => `${of}.site`,
+  protocol: (of: string) => `askedProtocol(${of})`,
+  host: (of: string) => `askedHost(${of})`,
+  hostname: (of: string) => `askedHost(${of}).split(":")[0]`,
+  port: (of: string) => `askedPort(${of})`,
 } as const
+
+/** Whether some code asks where a request was sent: the main has to find that then. */
+export const asksSite = (code: string): boolean =>
+  /\basked(?:Host|Href|Port|Protocol)\(|\.site\b/.test(code)
+
+/** What the record of a request has under the same name. */
+const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
+
+const isField = (part: string): part is keyof typeof FIELDS => Object.hasOwn(FIELDS, part)
 
 const isAddress = (part: string): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
-  if (part === 'path' || part === 'method' || part === 'id' || part === 'route')
-    return { code: `${REQUEST}.${part}`, type: TEXT }
+  if (isField(part)) return { code: `${REQUEST}.${part}`, type: TEXT }
   if (part === 'local') return localRead(p, name, at)
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
   if (part === 'body') {
     // The code of the route could not read it once more.
-    if (p.gives?.is !== 'answer') return p.refuse(DUORYN.bodyAgain(), at)
+    if (!/^(answer|acted)$/.test(p.gives?.is ?? '')) return p.refuse(DUORYN.bodyAgain(), at)
     return { code: `askedBody(${REQUEST})`, type: RECEIVED }
   }
   if (part === 'url') return { code: REQUEST, type: URL }
   if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
-  if (isAddress(part)) return { code: ADDRESS[part], type: TEXT }
+  if (isAddress(part)) return { code: ADDRESS[part](REQUEST), type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
@@ -87,12 +100,11 @@ export function requested(p: Printer, of: Of<'request'>): Code {
 export function addressPart(p: Printer, on: Code, name: string): Code {
   if (name === 'pathname') return { code: `${on.code}.path`, type: TEXT }
   if (name === 'searchParams') return { code: on.code, type: SEARCH }
-  if (name === 'href') return { code: hrefOf(on), type: TEXT }
   if (!isAddress(name)) return p.refuse(DUORYN.method(name))
-  return { code: p.after(on.code, ADDRESS[name]), type: TEXT }
+  return { code: ADDRESS[name](on.code), type: TEXT }
 }
 
-export const hrefOf = ({ code }: Code): string => `askedHref(${code})`
+export const hrefOf = ({ code }: Code): string => ADDRESS.href(code)
 
 /** `get()`, `has()` and `getAll()` of a `searchParams` in a variable. */
 export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
@@ -100,6 +112,15 @@ export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code 
   if (way === 'getAll')
     return { code: p.after(on.code, `${FROM.queryAll}(${name})`), type: listOf(TEXT) }
   const found = p.after(on.code, `${FROM.query}(${name})`)
+  if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
+  return { code: found, type: maybe(TEXT, 'null') }
+}
+
+/** The same of a form. */
+export function posted(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
+  const name = textOf(p, key, 'a name that is no text')
+  if (way === 'getAll') return { code: `formTexts(${on.code}, ${name})`, type: listOf(TEXT) }
+  const found = `formText(${on.code}, ${name})`
   if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
   return { code: found, type: maybe(TEXT, 'null') }
 }
@@ -116,8 +137,7 @@ function noted(p: Printer, asked: string): string {
 /** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
 export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
   p.here = cookie.at
-  // What comes after the hook would have to see it among the cookies of the request.
-  if (p.gives?.is === 'passed' || p.gives?.is === 'leaving') p.refuse(DUORYN.hookCookie())
+  if (p.gives?.is === 'leaving') p.refuse(DUORYN.lateCookie())
   const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
   const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
   const rest = text(cookie.rest)
@@ -198,15 +218,23 @@ const EMPTY = new Set([204, 205, 304])
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
+/** Whether an answer may have the status `code`. */
+function mayHave({ as, value }: Pick<Of<'answer'>, 'as' | 'value'>, code: number): boolean {
+  if (as === 'redirect') return REDIRECTS.has(code)
+  return Number.isInteger(code) && code >= 200 && code <= 599 && !(value && EMPTY.has(code))
+}
+
+/** Whether `status` is one of some written numbers, which an answer may all have. */
+const isSure = (answer: Of<'answer'>, status: Value): boolean =>
+  status.op === 'choice'
+    ? isSure(answer, status.then) && isSure(answer, status.otherwise)
+    : status.op === 'number' && mayHave(answer, status.value)
+
 /** The status that the code writes for an answer, or `undefined` for one that is worked out. */
 export function statusOf(p: Printer, { as, status, value }: Of<'answer'>): number | undefined {
   if (status && status.op !== 'number') return undefined
   const written = status?.value ?? (as === 'redirect' ? REDIRECT_STATUS : 200)
-  const mayBe =
-    as === 'redirect'
-      ? REDIRECTS.has(written)
-      : Number.isInteger(written) && written >= 200 && written <= 599
-  if (mayBe && !(as !== 'redirect' && value && EMPTY.has(written))) return written
+  if (mayHave({ as, value }, written)) return written
   const call = as === 'text' ? 'new Response()' : `${as}()`
   return p.refuse(DUORYN.builtin(`${call} with this status`))
 }
@@ -217,6 +245,7 @@ function statusCode(p: Printer, answer: Of<'answer'>): string {
   if (written !== undefined || !answer.status) return String(written)
   const { as, value } = answer
   const code = numeric(p, p.value(answer.status))
+  if (isSure(answer, answer.status)) return `toInt(${code})`
   const allowed = as === 'redirect' ? [...REDIRECTS] : []
   const refused = as !== 'redirect' && value ? [...EMPTY] : []
   const list = (all: readonly number[]): string =>
@@ -227,6 +256,77 @@ function statusCode(p: Printer, answer: Of<'answer'>): string {
 export function textOf(p: Printer, value: Value | undefined, what: string): string {
   const code = value && p.value(value)
   return code?.type.is === 'text' ? code.code : p.refuse(DUORYN.builtin(what))
+}
+
+/** What JSON does not bring back as it was, of what an action gives its page. */
+function changedByJson(type: Type, seen = new Set<Type>()): string | undefined {
+  if (seen.has(type)) return undefined
+  seen.add(type)
+  const inside = (types: Iterable<Type>): string | undefined => {
+    for (const one of types) {
+      const what = changedByJson(one, seen)
+      if (what) return what
+    }
+    return undefined
+  }
+  switch (type.is) {
+    case 'text':
+    case 'number':
+    case 'flag':
+    case 'json':
+    case 'mixed':
+    case 'nothing':
+      return undefined
+    case 'maybe':
+    case 'table':
+      return inside([type.of])
+    case 'list':
+      return missing(type.of) === 'undefined' ? 'a list with `undefined`' : inside([type.of])
+    case 'record':
+      return inside(type.fields.values())
+    default:
+      return typeText(type)
+  }
+}
+
+/**
+ * The action of a page ends with `value`: an answer, or data for its page. Data leaves as an error (`SHOWN`), as the
+ * main hands the request on with it.
+ */
+export function acted(p: Printer, value: Value | undefined): string[] {
+  const shown = (data: string): string[] => {
+    const all = data ? `${text(SHOWN)} + ${data}` : text(SHOWN)
+    return [`return Err(${p.sent ? `thrownFor(${all}, ${p.sent})` : all})`]
+  }
+  if (!value || value.op === 'undefined') return shown('')
+  if (value.op === 'choice') {
+    const test = p.test(value.test)
+    const [then, otherwise] = [value.then, value.otherwise].map((side) =>
+      braces(p.scoped(() => acted(p, side))),
+    )
+    return [`if ${test} ${then} else ${otherwise}`]
+  }
+  const code = p.shown(value)
+  const { type } = code
+  if (type.is === 'answer' || type.is === 'received') {
+    if (!own(code)) p.around.shares()
+    const answer = p.fit(code, ANSWER)
+    return [`return Ok(${p.sent ? `madeFor(${answer}, ${p.sent})` : answer})`]
+  }
+  if (type.is === 'nothing' && type.empty === 'undefined')
+    return [...unread(code.code), ...shown('')]
+  const what = changedByJson(type)
+  if (what) p.refuse(DUORYN.builtin(`${what} in what an action gives its page`))
+  const kept = (of: Code): string => {
+    p.keeps = true
+    const said = json(p, of).code
+    p.keeps = false
+    return said
+  }
+  if (missing(type) !== 'undefined') return shown(kept(code))
+  const [all, one] = [p.fresh('all'), p.fresh('one')]
+  const some = kept({ ...code, code: one, type: present(type) })
+  return [`let ${all} = match ${code.code} { Some(${one}) { ${some} } None { "" } }`, ...shown(all)]
 }
 
 export function answered(p: Printer, value: Of<'answer'>): Code {

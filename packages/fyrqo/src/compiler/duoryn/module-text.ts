@@ -1,24 +1,35 @@
 /** The text of a module or of a server in Duoryn, which is written until all is known that it needs. */
 import type { PortableError } from '../targets/errors.ts'
-import { NEVER, type Type } from '../targets/types.ts'
+import { missing, NEVER, present, type RecordType, same, type Type } from '../targets/types.ts'
+import { NO_MORE, recordsIn } from './carried.ts'
 import type { Around, Called, Code, RecordName } from './code.ts'
+import { saysSome } from './contexts.ts'
 import { draws } from './draws.ts'
 import { constantCode, functionCode } from './function-code.ts'
 import { Givens } from './given.ts'
 import { type HelperName, helperCode, modulesOf } from './helpers.ts'
-import { HOOK, type HookList, isLast, localsCode } from './hooks.ts'
+import { HOOK, isLast, localsCode, OF_METHOD } from './hooks.ts'
 import { type Instance, Instances, instanceOf, pathIn, typesFor } from './instances.ts'
 import type { App, DuorynModule } from './module.ts'
 import { ENDPOINT_NEEDS, named } from './names.ts'
-import { PAGE_PART_NAME } from './page-part.ts'
+import { isPagePart } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import type { AfterHook, Endpoint, RouteHooks, ServerHooks, ServerText } from './server-text.ts'
+import { FORM } from './search.ts'
+import type {
+  AfterHook,
+  Endpoint,
+  EndpointInput,
+  MethodHooks,
+  RouteHooks,
+  ServerHooks,
+  ServerText,
+} from './server-text.ts'
 import { LANGUAGE } from './speech.ts'
 import { Takers } from './take.ts'
 import { LIVE, type Unit } from './unit.ts'
-import type { Wanted } from './wanted.ts'
+import { filesOf, type Wanted } from './wanted.ts'
 
 /** One try at the text of a module. */
 export class ModuleText {
@@ -29,6 +40,8 @@ export class ModuleText {
   private readonly written = new Set<string>()
   /** The constants that the build has worked out, by their code. */
   private readonly tables = new Map<string, string>()
+  /** The records of functions that say something of the answer, by the type of what they give. */
+  private readonly tells = new Map<string, string>()
   private readonly helpers = new Set<HelperName>()
   /** What the program leaves to the JavaScript when a request gets there, by its place. */
   private readonly losses = new Map<string, PortableError>()
@@ -37,11 +50,14 @@ export class ModuleText {
   private readonly takers: Takers
   private readonly givens = new Givens(this.taken)
   private readonly instances = new Instances()
+  /** The records that carry their JSON in this try: more that turn out to are for the next one. */
+  private readonly carrying: readonly RecordType[]
 
   constructor(
     private readonly app: App,
     private readonly unit: Unit,
   ) {
+    this.carrying = [...app.carrying]
     this.takers = new Takers(this.around(unit))
   }
 
@@ -128,6 +144,8 @@ export class ModuleText {
     }
     const { learned } = this.app
     whole = this.bodies(open) && whole
+    for (const [route] of made)
+      whole = route.unit.attempt(route.name, () => this.apart(route, hooks)) && whole
     if (!whole || this.app.learned > learned) return undefined
     const own = this.around(this.unit)
     const modules = modulesOf(this.helpers)
@@ -147,8 +165,19 @@ export class ModuleText {
       losses: [...this.losses.values()],
       // What hooks read as given is known now that they are written.
       endpoints: made.map(([route, endpoint]) => {
-        const own = asks.get(route)
-        return own ? { ...endpoint, hooks: { ...own, needed: this.needed(route.asked) } } : endpoint
+        const around = asks.get(route)
+        if (!around) return endpoint
+        const [inner, outer] = [true, false].map((is) =>
+          this.needed(route.asked?.filter((hook) => !!hook.inner === is)),
+        )
+        const { own, ...rest } = around
+        return {
+          ...endpoint,
+          ...(rest.before.length + rest.after.length && {
+            hooks: { ...rest, needed: outer ?? [] },
+          }),
+          ...(own && { own: { ...own, needed: inner ?? [] } }),
+        }
       }),
       hooks: {
         locals: this.app.locals !== undefined,
@@ -180,49 +209,101 @@ export class ModuleText {
   private asks(
     routes: readonly Wanted[],
     open: Set<string>,
-  ): Map<Wanted, Omit<RouteHooks, 'needed'>> {
+  ): Map<Wanted, Omit<RouteHooks, 'needed'> & { own: Omit<MethodHooks, 'needed'> | undefined }> {
     const some = routes.filter(({ asked }) => asked?.length)
-    const called = (route: Wanted, last: boolean): (Called & { hook: HookList | undefined })[] =>
+    const called = (route: Wanted, last: boolean): { to: Called; of: Wanted }[] =>
       (route.asked ?? [])
         .filter(({ hook }) => isLast(hook) === last)
-        .flatMap((one) => {
-          const to = this.hook(one, open)
-          return to ? [{ ...to, hook: one.hook }] : []
+        .flatMap((of) => {
+          const to = this.hook(of, open)
+          return to ? [{ to, of }] : []
         })
-    const before = some.map((route) => called(route, false))
+    const first = some.map((route) => called(route, false))
     return new Map(
-      some.map((route, i) => [
-        route,
-        {
-          before: (before[i] ?? []).map(({ name, hook }) => ({ name, guard: hook === 'guard' })),
-          after: called(route, true).map(hookNamed),
-        },
-      ]),
+      some.map((route, i) => {
+        const last = called(route, true)
+        const [before, after] = [first[i] ?? [], last].map((all) => ({
+          outer: all.filter(({ of }) => !of.inner),
+          inner: all.filter(({ of }) => of.inner),
+        }))
+        const own = {
+          before: (before?.inner ?? []).map(({ to, of }) => ({
+            name: to.name,
+            inputs: this.inputs(of, of.unit.source === route.unit.source),
+          })),
+          after: (after?.inner ?? []).map(({ to }) => hookNamed(to)),
+        }
+        const around = {
+          before: (before?.outer ?? []).map(({ to, of }) => ({
+            name: to.name,
+            guard: of.hook === 'guard',
+          })),
+          after: (after?.outer ?? []).map(({ to }) => hookNamed(to)),
+        }
+        return [
+          route,
+          { ...around, own: own.before.length + own.after.length ? own : undefined },
+        ] as const
+      }),
     )
   }
 
-  /** An endpoint or a page with what takes its checked input. */
-  private endpoint({ unit, method, name, layouts }: Wanted, open: Set<string>): Endpoint {
+  /** Refuses hooks of a method that give what one further out reads after them: that gets what there was before the method. */
+  private apart({ asked = [], unit, name }: Wanted, hooks: readonly Wanted[]): void {
+    const { given, read } = this.app.locals ?? {}
+    const named = (all: readonly Wanted[], of: typeof given): string[] =>
+      all.flatMap((hook) => [...(of?.get(hook.unit.path(hook.name)) ?? [])])
+    const gives = named(
+      asked.filter(({ inner }) => inner),
+      given,
+    )
+    const outer = [...hooks, ...asked.filter(({ inner }) => !inner)]
+    const reads = named(
+      outer.filter(({ hook }) => isLast(hook)),
+      read,
+    )
+    const both = gives.find((one) => reads.includes(one))
+    if (both) unit.refuse(DUORYN.localLate(both), unit.known.get(name)?.fn.at ?? 0)
+  }
+
+  /** What takes the checked input that `of` has. `ordered`: the order of its fields is that of the schema. */
+  private inputs({ unit, name }: Wanted, ordered = true): EndpointInput[] {
     const { takers } = this
     const known = unit.known.get(name)
-    const inputs = (known?.inputs ?? []).map(({ part, at }, i) => {
+    return (known?.inputs ?? []).map(({ part, at }, i) => {
       const type = known?.params[i] ?? NEVER
-      const taker = takers.taker(type, at)
-      const exact = this.app.exact.has(unit.path(name)) ? takers.exact(type) : undefined
       const named = (of: Type): string => typeCode(this.around(unit), of)
+      // It comes as the JSON of what the action gave, which no schema has checked.
+      if (part === FORM) {
+        if (missing(type) !== 'undefined') unit.refuse(DUORYN.type('this `form`'), at)
+        return { part, taker: takers.picker(present(type), at), type, named }
+      }
+      const taker = takers.taker(type, at)
+      const shown = this.app.exact.has(unit.path(name))
+      if (shown && !ordered) unit.refuse(DUORYN.builtin('all of an input, in another file'), at)
+      const exact = shown ? takers.exact(type) : undefined
       return { part, taker, exact, type, named }
     })
-    const files = [unit, ...(layouts ?? [])]
+  }
+
+  /** An endpoint or a page with what takes its checked input. */
+  private endpoint(route: Wanted, open: Set<string>): Endpoint {
+    const { unit, method, name, layouts, after } = route
+    const known = unit.known.get(name)
+    const inputs = this.inputs(route)
+    const files = filesOf(route)
     const [own = '', ...around] = files.map((of) => {
-      open.add(of.path(name))
-      return this.around(of).called(of.path(name), known?.fn.at ?? 0).name
+      const path = of.unit.path(of.name)
+      open.add(path)
+      return this.around(of.unit).called(path, known?.fn.at ?? 0).name
     })
     const acts = this.app.acts(unit.path(name))
-    const made = { file: unit.source.file, method, name: own, inputs, acts }
-    if (!layouts) return made
-    const drawn = files.flatMap((from) => this.app.islands(from.path(name)))
+    const forms = this.app.does(unit.path(name), (deed) => deed === 'forms')
+    const made = { file: unit.source.file, method, name: own, inputs, acts, forms }
+    if (!layouts) return route.action ? { ...made, action: true } : made
+    const drawn = files.flatMap((of) => this.app.islands(of.unit.path(of.name)))
     const islands = drawn.length ? (drawn.includes('load') ? 'load' : 'later') : undefined
-    return { ...made, layouts: around, islands }
+    return { ...made, layouts: around, islands, ...(after && { after }) }
   }
 
   /**
@@ -249,6 +330,8 @@ export class ModuleText {
         this.tables.set(code, name)
         return name
       },
+      says: (path) => this.app.says(path),
+      leads: (path) => this.app.leads(path),
       recurses: (path) =>
         this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
       loses: (error) => {
@@ -257,6 +340,9 @@ export class ModuleText {
       },
       cuts: () => {
         if (self !== undefined) this.app.cut(self)
+      },
+      tooLate: () => {
+        if (self !== undefined) this.app.tooLate.add(self)
       },
       exact: () => {
         const inputs = self === undefined ? undefined : this.app.knownOf(self)?.inputs
@@ -271,13 +357,22 @@ export class ModuleText {
         this.app.loose.add(self)
         return true
       },
+      carried: (type) => this.carrying.some((one) => same(one, type)),
+      carries: (all) => {
+        if (this.app.callers !== 'duoryn') return false
+        const { carrying } = this.app
+        for (const type of all) if (!carrying.some((one) => same(one, type))) carrying.push(type)
+        return true
+      },
       live: isLive,
       islands: this.app.hasIslands,
-      page: self?.endsWith(` ${PAGE_PART_NAME}`) === true,
+      images: this.app.hasImages,
+      page: self !== undefined && isPagePart(self),
       handle: self?.endsWith(HOOK.handle) === true,
       guard: self?.endsWith(HOOK.guard) === true,
-      needs: (name) => {
-        if (self !== undefined) this.app.locals?.needs(self, name)
+      ofMethod: self?.endsWith(OF_METHOD) === true,
+      local: (does, name) => {
+        if (self !== undefined) this.app.locals?.notes(does, self, name)
       },
       compared: this.app.serving?.asks.compared,
       locals: this.app.locals,
@@ -288,7 +383,10 @@ export class ModuleText {
       halves: self !== undefined && (this.app.cuts.has(self) || this.app.asks(self)),
       outside: this.app.serving && {
         actsIn: (form) => this.app.actsIn(form),
+        changesIn: (form) => this.app.changesIn(form),
+        waitsIn: (form) => this.app.waitsIn(form),
         late: (at) => this.app.late.get(unit)?.has(at) ?? false,
+        bound: (to) => this.app.serving?.natives?.calls.get(to),
         reader: (type, at) => this.takers.reader(type, at),
         picker: (type, at) => this.takers.picker(type, at),
       },
@@ -296,32 +394,7 @@ export class ModuleText {
         const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
         if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
       },
-      called: (path, at) => {
-        const duo = this.app.duo.get(path)
-        if (duo) return { ...duo, throws: true, own: true }
-        const [to, known] = [this.app.at(path), this.app.knownOf(path)]
-        if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
-        const { generic, throws } = known
-        const key = generic
-          ? this.instances.key(path, generic, types.given(at) ?? [], instance)
-          : path
-        if (key === undefined) return unit.refuse(DUORYN.generic(), at)
-        let called = functions.get(key)
-        if (!called) {
-          const one = this.instances.at(key)
-          const { params, gives } = one ? instanceOf(known, one) : known
-          const own = !this.app.shared.has(path)
-          const endpoint = known.inputs !== undefined
-          const acts = endpoint || this.app.acts(path) || this.app.does(path)
-          const name = named('f_', to.name, taken)
-          const exact = this.app.exact.has(path)
-          const loose = this.app.loosens(path)
-          const speaks = !endpoint && this.app.speaks(path)
-          called = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
-          functions.set(key, called)
-        }
-        return called
-      },
+      called: (path, at) => this.calledAt(unit, path, at, types.given(at) ?? [], instance),
       given: (path, fields, at) => {
         const to = this.app.given(path, fields, fields.length ? types.at(at) : undefined)
         if (!to) return undefined
@@ -337,10 +410,73 @@ export class ModuleText {
           code,
           ENDPOINT_NEEDS,
         )
-        return { code: name, type, made: true }
+        return { code: name, type, made: !this.isCarrying(type) }
       },
       constant: (path, at) => this.constantOf(unit, path, at, isLive),
     }
+  }
+
+  /** The function at `path` as a call in `unit` has it. `given`: the types that the call gives a generic one. */
+  private calledAt(
+    unit: Unit,
+    path: string,
+    at: number,
+    given: readonly Type[],
+    instance: Instance | undefined,
+  ): Called {
+    const duo = this.app.duo.get(path)
+    if (duo) {
+      const around = this.around(unit)
+      const records = {
+        named: (type: Type) => typeCode(around, type),
+        more: (type: RecordType) => (around.carried(type) ? [NO_MORE] : []),
+      }
+      for (const code of duo.code?.(records) ?? [])
+        if (!this.written.has(code)) {
+          this.written.add(code)
+          this.code.push(code)
+        }
+      const { name, params, gives } = duo
+      return { name, params, gives, throws: true, own: true, once: duo.effects === true }
+    }
+    const [to, known] = [this.app.at(path), this.app.knownOf(path)]
+    if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
+    const { generic, throws } = known
+    const key = generic ? this.instances.key(path, generic, given, instance) : path
+    if (key === undefined) return unit.refuse(DUORYN.generic(), at)
+    let called = this.functions.get(key)
+    if (!called) {
+      const one = this.instances.at(key)
+      const { params, gives } = one ? instanceOf(known, one) : known
+      const own = !this.app.shared.has(path)
+      const endpoint = known.inputs !== undefined
+      const { context } = known
+      const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
+      const tells = context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
+      const name = named('f_', to.name, this.taken)
+      const exact = this.app.exact.has(path)
+      const loose = this.app.loosens(path) || this.app.asks(path)
+      const speaks = !endpoint && this.app.speaks(path)
+      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+      const [once, halves] = [this.app.acts(path), this.app.cuts.has(path)]
+      called = { ...is, context, tells, once, halves }
+      this.functions.set(key, called)
+    }
+    return called
+  }
+
+  /** Whether a value of this type may have more in the JSON that it carries than in its fields. */
+  private isCarrying(type: Type): boolean {
+    return recordsIn(type).some((of) => this.carrying.some((one) => same(one, of)))
+  }
+
+  /** The record of a value that a function gives with what it says of the answer. */
+  private told(unit: Unit, gives: Type): string {
+    const type = typeCode(this.around(unit), gives)
+    const name = this.tells.get(type) ?? `Told${this.tells.size}`
+    if (!this.tells.has(type)) this.code.push(`record ${name} { value: ${type}, given: Given }`)
+    this.tells.set(type, name)
+    return name
   }
 
   /** The constant at `path` as code of `unit` reads it. `isLive`: that code is for islands. */
@@ -356,7 +492,8 @@ export class ModuleText {
     const { value } = known
     const plain = value.op === 'text' && isPlain(value.value)
     const code = this.app.speaks(path) ? `${name}[${LANGUAGE}]` : name
-    return { code, type: known.type, made: !this.app.loosens(path), plain }
+    const made = !this.app.loosens(path) && !this.isCarrying(known.type)
+    return { code, type: known.type, made, plain }
   }
 
   /** Writes the constants that were read since the last time. */

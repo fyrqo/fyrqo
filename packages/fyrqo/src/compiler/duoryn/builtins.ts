@@ -1,7 +1,7 @@
 /** Functions that JavaScript has itself: `Math.max()`, `Number()`, `JSON.stringify()`. */
 import type { Builtin } from '../targets/builtins.ts'
 import type { Value } from '../targets/form.ts'
-import { NUMBER, same, TEXT, typeText } from '../targets/types.ts'
+import { NUMBER, TEXT, typeText } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'
 import { entries, hasName, json, keysOf, valuesOf } from './json.ts'
@@ -13,8 +13,6 @@ import {
   asText,
   eitherWay,
   flag,
-  given,
-  name,
   numeric,
   type Of,
   power,
@@ -96,7 +94,7 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
   const from = asText(p, value)
   if (name.endsWith('Float')) return p.js('js_parse_float', from)
   const ten = radix?.op === 'number' && radix.value === 10
-  if (radix && !ten) return p.refuse(DUORYN.builtin(`${name}() with a base other than 10`))
+  if (radix && !ten) return p.cut(p.js('js_parse_based', from, numeric(p, p.value(radix))))
   return p.js('js_parse_int', from, String(ten))
 }
 

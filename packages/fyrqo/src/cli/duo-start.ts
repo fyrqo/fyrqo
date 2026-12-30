@@ -1,11 +1,10 @@
-/** The parts of the generated main around its routes: how it starts, passes requests on and sends its answers. */
-import { join } from 'node:path'
-import { ANSWER, HALF, number, text } from '#compiler/duoryn'
+import { ANSWER, HALF, PLAIN, text } from '#compiler/duoryn'
 import {
   CACHE_GUARDED,
   CACHE_PAGE,
   CAPACITY_RETRY_AFTER,
   CLEAR_PAGES_AHEAD,
+  REQUEST_ID_HEADER,
   SERVER_HOST,
   SERVER_PORT,
   SERVER_QUEUE_TIME,
@@ -24,6 +23,7 @@ import {
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
+import { notesStart } from './duo-notes.ts'
 import type { Behind, MainParts } from './duo-server.ts'
 import { packedCode } from './duo-serving.ts'
 
@@ -37,7 +37,11 @@ function crossed({ tags, versions }: MainParts): string {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 export function helpers(parts: MainParts, uses: string): string {
-  const { timeout, waiting, paged, ahead, behind, told, packs } = parts
+  const { timeout, waiting, paged, ahead, behind, told, packs, notes } = parts
+  const reports = notes?.lines ? uses : 'console, net, workspace'
+  const report = notes?.lines
+    ? `loggedError(LOG[0], FOLDERS[route], PATTERNS[route], reason.slice(1), 500, ${text(REQUEST_ID_HEADER)})`
+    : 'eprint("[fyrqo] route " + FOLDERS[route] + ": Error: " + oneLine(reason.slice(1)))'
   return `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
 
@@ -73,14 +77,17 @@ private fn full() -> Response uses env, net {
 
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
-private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
+private fn beside(request: Request, counted: Text) -> Response uses ${uses} { return passedBeside(request, counted, false) }
+
+/// The same. With acted, the body is what the action of the page came to.
+private fn passedBeside(request: Request, counted: Text, acted: Bool) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
-    match passed(request, counted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
-        Ok(response) { return response }
+${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+        Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
-            if isFull(reason) { return full() }
+${notes?.counts ? '            if COUNTED[0] != "" { countRunning(1) }\n' : ''}            if isFull(reason) { return full() }
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
             return refused(502, title(502))
         }
@@ -88,7 +95,7 @@ private fn beside(request: Request, counted: Text) -> Response uses ${uses} {
 }
 
 /// What an endpoint threw, as an answer. The text of other errors is for the log alone.
-private fn thrown(route: Int, text: Text) -> Answer uses console, net {
+private fn thrown(route: Int, text: Text) -> Answer uses ${reports} {
     let error = thrownWith(text)
     let reason = error.reason
     if reason.startsWith(${text(ANSWER)}) {
@@ -96,21 +103,23 @@ private fn thrown(route: Int, text: Text) -> Answer uses console, net {
         let status = parseInt(reason.slice(1, end)).getOr(500)
         return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(status, title(status), reason.slice(end + 1)), error.given))
     }
-    eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
+    ${report}
     return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
 /// The answer of this program for what a route threw, or none where the JavaScript makes it.
-private fn failed(route: Int, reason: Text) -> Option<Answer> uses console, net {
+private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
     // The page of an error is made by the JavaScript, which knows all of the app's.
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
+    match ledAway(reason) { Some(answer) { return Some(answer) } None { } }
     let why = thrownWith(reason).reason
+    if why == ${text(HALF)} && hasDone() { return Some(thrown(route, ${text(`${PLAIN}Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time.`)})) }
     // A cut may go through a character, and only the JavaScript has halves of one.
     return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }
 }
 
 /// Whether a request has had its turn. False: the machine is full and too many wait.
-private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
+private fn hasTurn(slow: Bool) -> Bool uses clock, env, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
 
 /// Lets the JavaScript answer once the request has had its turn.
 private fn inTurn(request: Request, counted: Text) -> Response uses ${uses} { return if hasTurn(true) { beside(request, counted) } else { full() } }
@@ -157,7 +166,7 @@ export const start = (
   uses: string,
   /** Constants that the workers share, as each makes those of its own that are not there when it starts. */
   shared: readonly string[],
-  { begins, limits }: Pick<MainParts, 'begins' | 'limits'>,
+  { begins, limits, notes }: Pick<MainParts, 'begins' | 'limits' | 'notes'>,
 ): string => `fn main() uses ${uses} {
     assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
@@ -168,7 +177,7 @@ export const start = (
     // Each worker may be past the look at the limit with a request that does not wait yet.
     let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
     waitLimit(WAITING + BESIDE + 2 * workers)
-${limits ? '    openLimits()\n' : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
+${limits ? '    openLimits()\n' : ''}${notes?.counts ? notesStart : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
 ${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`

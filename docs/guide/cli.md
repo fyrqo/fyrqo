@@ -21,12 +21,12 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo generate <kind> <name>` | [Generate files](#generate-files) for routes, contracts, islands, stores and channels. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
 | `fyrqo dev [name]` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. See [app selection](/docs/services#selecting-apps) for named services |
 | `fyrqo build` | Production build with a [route report](#build-reports), server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each selected app into `dist/<name>/`; `fyrqo build billing` builds that one |
-| `fyrqo preview [name]` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |
+| `fyrqo preview [name]` | Serves the production build: the server bundle, or the Rust binary or the server in Duoryn that it was built for. A static build is served as a static host serves it: compressed, with the settings of `compression()` where the app lists it, so a local Lighthouse run measures what visitors download |
 | `fyrqo config show [name]` | Inspect effective options and their sources with private values redacted. Use `fyrqo config diff first second` to compare apps |
 | `fyrqo resources [name]` | Inspect enclosing CPU, memory and filesystem capacity, requested limits and utilization targets |
 | `fyrqo deploy proxy <name>` | Serve the [built-in TCP proxy](/docs/blue-green#built-in-tcp-proxy) independently of the two application slots |
 | `fyrqo deploy plan [name]` | Resolve [deployment plans](/docs/blue-green). Use `fyrqo deploy apply name --release <revision>` with a prepared target |
-| `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, each with a process and [a port of its own](/docs/services#fyrqo-build-and-fyrqo-start) |
+| `fyrqo start` | Runs the build as production does: the TypeScript server, the Rust binary or the server in Duoryn, whichever it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, each with a process and [a port of its own](/docs/services#fyrqo-build-and-fyrqo-start) |
 | `fyrqo routes [service]` | Lists every route (page, endpoint or both) and realtime channel, whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, the layouts that cover each endpoint, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from. It says why [only the server caches](/docs/rendering#behind-a-guard-or-a-hook) a route with `revalidate`, and warns about a path that matches no route |
 | `fyrqo jobs [list] [--service name]` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
@@ -59,7 +59,7 @@ loading project configuration. Arguments after `--` do not request help.
 
 | Option | What it does |
 | --- | --- |
-| `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
+| `--runtime <ts\|rust\|duoryn>` | Build for this runtime, or [develop on it](#development-on-the-runtime-of-the-build) (env `FYRQO_RUNTIME`; default `backend.runtime`) |
 | `--system <name>` | Build for a server on this [system](/docs/deployment#build-for-another-system), such as `linux-arm64` (default `backend.system`, else this machine) |
 | `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
 | `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
@@ -386,6 +386,31 @@ Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+
+## Development on the runtime of the build
+
+`fyrqo dev` runs your app on the runtime that you build it for: `backend.runtime` in the config, or
+`fyrqo dev --runtime duoryn` and `--runtime rust` for one start. Without a choice that is TypeScript on Bun.
+
+After a save the JavaScript of your app answers at once, so you never wait for a compiler. The compiled server is made
+beside it, and answers from when it is ready until the next save:
+
+```
+✓ built in 41 ms
+✓ the server in Duoryn answers, after 690 ms
+```
+
+The page is the same from both. The header `x-fyrqo-runtime` in the network panel of your browser says who has answered
+a request: `duoryn`, `rust`, or `bun` for what a program in Duoryn has passed on. It is missing while the compiled server
+is being made.
+
+- Error pages come from the JavaScript, which knows the line in your source. When the compiled server fails where the
+  JavaScript does not, the terminal says so.
+- WebSockets, live updates and the files of the app are always the dev server's.
+- With Rust, the first start compiles all crates, which takes a while. Later saves compile only your app. It is a
+  debug build, so measure speed with `fyrqo build`.
+- A system without the compiler, or an app that has no form there, runs on Bun, and the terminal gives the reason.
+- `fyrqo dev --runtime ts` leaves the runtime of the config aside.
 
 ## What stays JavaScript on Duoryn and Rust
 

@@ -47,5 +47,5 @@ test('every rule is about something else', () => {
 /** Rules without an example: what code of an app can't meet by itself. One more has to be a decision. */
 test('few rules have no example', () => {
   const without = RUST_RULES.flatMap(({ rules }) => rules.filter(({ example }) => !example))
-  expect(without.length).toBe(20)
+  expect(without.length).toBe(21)
 })

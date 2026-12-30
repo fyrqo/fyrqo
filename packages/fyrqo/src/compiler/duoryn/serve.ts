@@ -6,6 +6,8 @@ import { PortableError } from '../targets/errors.ts'
 import { askedOf, hooksOf } from './asked.ts'
 import { Files } from './links.ts'
 import { App, type Typed, UNKNOWN } from './module.ts'
+import { openNatives } from './natives.ts'
+import { markPromises } from './promises.ts'
 import { questionsOf } from './scan.ts'
 import {
   type Asks,
@@ -32,13 +34,15 @@ export async function duorynServer(
   asks: Asks = {},
 ): Promise<ServerText> {
   const texts = [...pages.files].map(([file, { text }]) => [file, text] as const)
-  const all = new Files(root, new Map([...files, ...texts]), asks.speech?.localized)
+  const all = new Files(root, new Map([...files, ...texts]), asks.speech?.localized, asks.images)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
   const hooks = asks.hooks ? hooksOf(all, asks.hooks) : []
   if (hooks instanceof PortableError) return { ...NO_SERVER, around: [hooks] }
   const { asked, closed } = askedOf(all, asks.asked)
   const shown = new Map(texts.map(([file, text]) => [file, all.read(file, text)]))
+  const bound = asks.natives && (await openNatives(all, asks.natives))
   const sources = all.sources()
+  markPromises(sources, bound?.natives, bound?.inEnv)
   const probe = join(root, SESSION_PROBE)
   const types = await askTypes(
     root,
@@ -65,6 +69,7 @@ export async function duorynServer(
     hooks,
     urls: pages.urls ?? (() => undefined),
     asks,
+    ...bound,
     session: types.get(probe)?.at(0),
     duo: (from, name) => {
       const path = pathOf(from, name)

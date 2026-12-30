@@ -47,7 +47,7 @@ private fn isVersioned(route: Int) -> Bool { return match route { ${known.join('
  */
 export const versionRoute = (
   spoken: boolean,
-): string => `    let version = versionedPath(VERSIONS, webPath(sent))
+): string => `    let version = versionedPath(VERSIONS, path)
     if version != "" {
 ${spoken ? '        return inTurn(request, "")\n    }\n' : VERSIONED}`
 
@@ -57,7 +57,7 @@ const VERSIONED = `        if withoutSlash(version).isSome() { return inTurn(req
             Ok(found) {
                 match found {
                     None { }
-                    Some(at) { return if isVersioned(at.route) { routed(at.route, askedFor(webPath(sent), request.method, NAMES[at.route], at.params), request) } else { inTurn(request, "") } }
+                    Some(at) { return if isVersioned(at.route) { routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) } else { inTurn(request, "") } }
                 }
             }
         }

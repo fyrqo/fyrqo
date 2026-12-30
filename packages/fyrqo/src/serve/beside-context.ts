@@ -1,9 +1,3 @@
-/**
- * `ctx` of a route that is JavaScript beside a Rust server. The context itself is the server's own
- * (`#server/context`). What it stands on is here: the stores, the jobs and the channels are the program's, which is
- * asked, and what the route does to its request is told to it (`crates/fyrqo/src/beside/state.rs`).
- */
-import process from 'node:process'
 import { hasMethods } from '#config/guards'
 import { readLate } from '#config/read-late'
 import type { Jobs } from '#jobs'
@@ -25,6 +19,8 @@ import { Refused, Writer } from './beside-values.ts'
 
 /** The program, for one request. */
 export interface Program {
+  /** What `ctx.platform.env` has. */
+  readonly env: object
   /** Asks for something that takes a while. */
   ask(what: string, ...args: unknown[]): Promise<unknown>
   /** Tells what the route does to its request. The program does it in this order. */
@@ -292,10 +288,10 @@ function headersOf({ tell }: Program): Pick<Headers, 'append' | 'set'> {
 }
 
 /** The host's platform as the TypeScript server passes it, as far as there is one here. */
-function platformOf(head: Head, { keep }: Program): object {
+function platformOf(head: Head, { env, keep }: Program): object {
   const waitUntil = (work: Promise<unknown>): void => keep(Promise.resolve(work))
   return {
-    env: process.env,
+    env,
     host: 'bun',
     ctx: { waitUntil, passThroughOnException() {} },
     waitUntil,

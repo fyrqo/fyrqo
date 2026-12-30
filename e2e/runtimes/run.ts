@@ -7,7 +7,7 @@
  *   bun run e2e:runtimes            # all
  *   bun run e2e:runtimes deno node  # some
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { Subprocess } from 'bun'
 import { build } from '../../packages/fyrqo/src/cli/build.ts'

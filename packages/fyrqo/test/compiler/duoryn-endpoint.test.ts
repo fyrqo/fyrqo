@@ -108,6 +108,37 @@ test('a file with one endpoint that has no form stays JavaScript as a whole, and
   expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['0'])
 }, 30_000)
 
+test('work after the answer that sets a local of the request stays JavaScript, and stops no build', async () => {
+  const { stays } = await compile([
+    "export const GET = async (ctx: Ctx & { defer(work: () => Promise<void>): void; locals: { after: string } }) => {\n  ctx.defer(async () => {\n    ctx.locals.after = 'it'\n  })\n  return json({ at: 1 })\n}",
+  ])
+  expect(stays.map(({ message }) => message)).toEqual([
+    expect.stringContaining('This has no Duoryn form yet.'),
+  ])
+}, 30_000)
+
+/** Something that has no form, in each place where a request may be left to the JavaScript. */
+const LOST = "new Intl.ListFormat('en').format(['a'])"
+
+test('a choice whose sides all have no form has none itself, and nothing stands behind one that leaves', async () => {
+  const get = (body: string) =>
+    `export const GET = (ctx: Ctx) => {\n  const q = ctx.url.searchParams.get('q')\n  let a = ''\n${body}\n  return json({ a })\n}`
+  const { code, stays } = await compile([
+    get(
+      `  if (q === 'a') a = ${LOST}\n  else if (q === 'b') a = ${LOST} + 'b'\n  else a = ${LOST} + 'c'`,
+    ),
+    get(`  if (q === 'a') return json({ a: 1 })\n  else a = ${LOST}`),
+    get(`  if (q !== 'z') {\n    if (q === 'a') a = ${LOST}\n    else a = ${LOST} + 'b'\n  }`),
+  ])
+  // The first one would reach the JavaScript whatever it is asked.
+  expect(stays.map(({ file, line }) => [file.match(/api\/(\d)/)?.[1], line])).toEqual([
+    ['0', expect.any(Number)],
+  ])
+  const second = code.slice(code.indexOf('Some("a")'))
+  // Nothing after the test: Duoryn refuses code that never runs.
+  expect(second.slice(0, second.indexOf('\n}\n'))).not.toMatch(/\n {4}return/)
+}, 30_000)
+
 test('an endpoint names headers, answers with a text, redirects and reads a cookie', async () => {
   const { code, stays } = await compile([
     `export const GET = (ctx: Ctx) => {
@@ -227,11 +258,72 @@ test('every rule about endpoints has an example, which it refuses', async () => 
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)
 
+test('what may need the JavaScript stands before what is done once', async () => {
+  const of = async (body: string, helpers = ''): Promise<string | undefined> => {
+    const source = `import { sent } from 'duo:mail'\n${helpers}
+export const POST = async ({ params }: Ctx) => {\n${body}\n}`
+    const file = join(root, 'src/routes/api/order/+server.ts')
+    const files = new Map([[file, TYPES + SERVER + source]])
+    const made = await duorynServer(root, files, async () => [SENT])
+    return made.stays[0]?.rule?.about
+  }
+  const refused =
+    'cutting a text after a change on another server or a `.duo` function with an effect'
+  const cut = 'params.id.slice(0, 3)'
+  // Before it, also in a function, a loop and on the way out of a side.
+  expect(await of(`return json(await sent(${cut}))`)).toBeUndefined()
+  expect(
+    await of(`const short = ${cut}\n  await sent(short)\n  return json(short)`),
+  ).toBeUndefined()
+  expect(
+    await of(
+      'return json(await mail(params.id))',
+      `const mail = async (id: string): Promise<string> => sent(id.slice(0, 3))`,
+    ),
+  ).toBeUndefined()
+  expect(
+    await of(
+      `const parts: string[] = []\n  for (const n of [1, 2]) parts.push(params.id.slice(0, n))\n  return json(await sent(parts.join()))`,
+    ),
+  ).toBeUndefined()
+  expect(
+    await of(
+      `if (params.id === 'a') {\n    return json(await sent('a'))\n  }\n  return json(${cut})`,
+    ),
+  ).toBeUndefined()
+  // Statuses that stand in the code need nobody.
+  expect(
+    await of(
+      `const done: string = await sent(params.id)\n  return new Response(null, { status: done ? 204 : 404 })`,
+    ),
+  ).toBeUndefined()
+  // Behind it, or behind one of its sides.
+  expect(await of(`await sent(params.id)\n  return json(${cut})`)).toBe(refused)
+  expect(await of(`if (params.id === 'a') await sent('a')\n  return json(${cut})`)).toBe(refused)
+  expect(
+    await of(
+      `await mail(params.id)\n  return json(${cut})`,
+      'const mail = async (id: string) => { await sent(id) }',
+    ),
+  ).toBe(refused)
+  expect(
+    await of(
+      `await sent(params.id)\n  return json(short(params.id))`,
+      'const short = (id: string) => id.slice(0, 3)',
+    ),
+  ).toBe(refused)
+  // The second time round, it comes after the first.
+  expect(
+    await of(`for (const n of [1, 2]) await sent(params.id.slice(0, n))\n  return json('ok')`),
+  ).toBe(refused)
+}, 60_000)
+
 test('input that an endpoint shows has the order of its schema and nothing more', async () => {
   const file = join(root, 'src/routes/api/echo/+server.ts')
   const source = `type Body = { [K in 'id' | 'at' | 'name']: K extends 'at' ? { y: number; x: number } : string }
-export const POST = (_ctx: Ctx, { body }: { body: Body }) => json(body)
+export const POST = (_ctx: Ctx, { body }: { body: Body }) => json(Object.keys(body))
 export const PUT = (_ctx: Ctx, { body }: { body: Body }) => json({ id: body.id })
+export const PATCH = (_ctx: Ctx, { body }: { body: Body }) => json(body)
 `
   const at = { type: 'object', properties: { y: {}, x: {} } }
   const body = { type: 'object', properties: { name: {}, id: {}, at } }
@@ -240,7 +332,7 @@ export const PUT = (_ctx: Ctx, { body }: { body: Body }) => json({ id: body.id }
     schemas: (of, method) => (of === file && method !== 'GET' ? { body } : undefined),
   })
   expect(made.stays).toEqual([])
-  const [post, put] = ['POST', 'PUT'].map(
+  const [post, put, patch] = ['POST', 'PUT', 'PATCH'].map(
     (method) => made.endpoints.find((e) => e.method === method)?.inputs[0],
   )
   const [type] = [post?.type]
@@ -249,6 +341,9 @@ export const PUT = (_ctx: Ctx, { body }: { body: Body }) => json({ id: body.id }
   expect(made.code).toContain('inOrder(_n, ["name", "id", "at"])')
   // One that shows a field alone takes whatever else is sent.
   expect(put?.exact).toBeUndefined()
+  // One that shows all of it has the JSON itself.
+  expect(patch?.exact).toBeUndefined()
+  expect(made.code).toContain('json_text: js_written(_x)')
 }, 30_000)
 
 test('a function that is a value has copies of what it reads, and only works something out', async () => {
@@ -266,13 +361,29 @@ test('a function that is a value has copies of what it reads, and only works som
     get('const f = (g: () => number) => g() + 1; return json(f(() => 2))'),
     get('const f = (n: number): number => n ? f(n - 1) : 0; return json(f(2))'),
     get('const f = () => m + 1; const m = 2; return json(f())'),
+    // One that changes a variable is written where it is called.
+    get('let n = 1; const f = () => { n++ }; f(); return json(n)'),
+    get('let n = 1; const f = (by = 2) => (n += by); return json([f(), f(3)])'),
   ]
   const good = await made(fine)
   expect(good.stays).toEqual([])
   expect(good.endpoints).toHaveLength(fine.length)
   const bad: [string, RegExp][] = [
     [get('let n = 1; const f = () => n; n = 2; return json(f())'), /`n` changes after this/],
-    [get('let n = 1; const f = () => { n++ }; f(); return json(n)'), /`n` changes after this/],
+    [
+      get('let n = 1; const f = (x: number) => { n += x }; [1].map(f); return json(n)'),
+      /`n` changes after this/,
+    ],
+    [
+      get('let n = 1; const f = () => (n += 1); return json(n + f())'),
+      /reads the variable elsewhere/,
+    ],
+    [
+      get(
+        'let n = 9; const f = (): number => { n--; const m: number = f(); return m }; return json(f())',
+      ),
+      /calling a value that is not a function/,
+    ],
     [
       get('const all: number[] = []; const f = () => all.length; all.push(1); return json(f())'),
       /`all.push\(\)` changes the list/,
@@ -336,3 +447,26 @@ const CHAIN: Chain = [made()].reduce((a) => a)
       )
     }
 }, 60_000)
+
+test('a function that takes the context gets the request, and tells what it says of the answer', async () => {
+  const made = await compile([
+    `const visitor = (ctx: Ctx, or: string): string => {
+  const name = ctx.cookies.get('name')
+  if (name === 'none') throw error(403, 'No')
+  ctx.setHeader('x-known', name ? 'yes' : 'no')
+  return name ?? or
+}
+const idOf = ({ params }: Ctx) => params.id
+export const GET = (ctx: Ctx) => json({ id: idOf(ctx), name: visitor(ctx, 'nobody') })`,
+    `const first = (ctx: Ctx) => ctx.cookies.get('a') ?? ''
+export const GET = (ctx: Ctx) => {
+  ctx.cookies.set('a', '1')
+  return json(first(ctx))
+}`,
+  ])
+  expect(made.code).toContain('f_idOf(_ctx: Asked) -> Text')
+  expect(made.code).toMatch(/f_visitor\(_ctx: Asked, _or: Text\) -> Result<Told0>/)
+  expect(made.stays.map((s) => s.message)).toEqual([
+    expect.stringContaining('The cookie `a` may have been set before it is read here'),
+  ])
+})

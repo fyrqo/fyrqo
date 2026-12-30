@@ -119,6 +119,12 @@
     },
     "0049": {
       "adds": "Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build"
+    },
+    "0050": {
+      "adds": "A placeholder takes the place of a page only when the next one is slow"
+    },
+    "0051": {
+      "adds": "A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself"
     }
   },
   "features": [
@@ -1516,12 +1522,26 @@
       "rfc": "0049",
       "id": "dev-targets",
       "feature": "fyrqo dev and fyrqo check --targets say what of an app stays JavaScript on Duoryn and on Rust, with place and reason",
-      "status": "todo"
+      "status": "done",
+      "commit": "dff7d2d",
+      "date": "2026-12-30"
     },
     {
       "rfc": "0049",
       "id": "dev-runtime",
       "feature": "fyrqo dev runs the app on the runtime that it is built for",
+      "status": "todo"
+    },
+    {
+      "rfc": "0050",
+      "id": "loading-after",
+      "feature": "A +loading page shows only when the next page is slow: navigation.loadingAfter",
+      "status": "todo"
+    },
+    {
+      "rfc": "0051",
+      "id": "package-bindings",
+      "feature": "Bindings of packages: `bindings` in the config, and a package's own form in Duoryn",
       "status": "todo"
     }
   ]

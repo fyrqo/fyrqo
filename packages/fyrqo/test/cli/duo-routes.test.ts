@@ -61,11 +61,19 @@ describe('the routes that a server in Duoryn may answer', () => {
       session: undefined,
       limits: undefined,
       tags: false,
+      refusesSearch: false,
       packs: undefined,
       profiled: false,
+      notes: undefined,
+      trust: {},
       versions: undefined,
       asked: [[]],
     })
+  })
+
+  test('a query that does not fit is refused only where the app says so', async () => {
+    expect((await said({ options: { invalidSearch: '400' } })).refusesSearch).toBe(true)
+    expect((await said({ options: { invalidSearch: 'defaults' } })).refusesSearch).toBe(false)
   })
 
   test('sessions in their cookies, with the defaults, and none with a store', async () => {
@@ -84,14 +92,41 @@ describe('the routes that a server in Duoryn may answer', () => {
     expect(hooks.around).toEqual(['`hooks.ts`'])
     expect(hooks.may).toEqual([])
     const options = await said({
-      options: { trailingSlash: 'ignore', lang: 'de', prerender: false },
+      options: {
+        cdn: { host: 'cloudflare' },
+        trailingSlash: 'ignore',
+        lang: 'de',
+        prerender: false,
+      },
     })
-    expect(options.around).toEqual(['`trailingSlash`'])
+    expect(options.around).toEqual([])
     // A file is sent before any of these run.
     expect([hooks.files, options.files]).toEqual([true, true])
-    const server = await said({ serveOptions: { port: 1, logs: true, reserve: 0.2 } })
-    expect(server.around).toEqual(['`server.logs`'])
+    const server = await said({ serveOptions: { port: 1, tls: {}, reserve: 0.2 } })
+    expect(server.around).toEqual(['`server.tls`'])
     expect(server.files).toBe(false)
+  })
+
+  test('the log and the ids of requests', async () => {
+    const all = {
+      logs: { format: 'text' },
+      requestId: { header: 'X-Trace' },
+      metrics: true,
+      profile: { slow: 100 },
+      telemetry: { sample: 0.1 },
+      trustProxy: 2,
+    }
+    const kinds = { lines: true, counts: true, slow: true, traces: true }
+    const told = { notes: { id: 'x-trace', ...kinds }, trust: { trustProxy: 2 } }
+    expect(await said({ serveOptions: all })).toMatchObject({ around: [], ...told, files: true })
+    // The collector gets the counts too.
+    const traced = await said({ serveOptions: { telemetry: true } })
+    expect(traced.notes).toMatchObject({ lines: false, counts: true, slow: false, traces: true })
+    // What the app does with a line, only its JavaScript can.
+    const own = await said({ serveOptions: { logs: { write: () => {} } } })
+    expect(own.around).toEqual(['`server.logs.write`'])
+    const many = await said({ serveOptions: { metrics: { buckets: Array(501).fill(1) } } })
+    expect(many.around).toEqual(['`server.metrics.buckets`'])
   })
 
   test('tags, compression and profiles, but for settings that only the JavaScript can follow', async () => {
@@ -114,7 +149,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       'compression.encodings': { compression: { encodings: ['gzip'] } },
       'compression.types': { compression: { types: /^text/i } },
       'compression.brotliQuality.dynamic': { compression: { brotliQuality: { dynamic: 1 } } },
-      'profile.slow': { profile: { slow: 100 } },
     }))
       expect((await said({ serveOptions: options })).around).toEqual([`\`server.${name}\``])
   })
@@ -233,9 +267,8 @@ describe('the routes that a server in Duoryn may answer', () => {
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
       page('f', { page: { ...shown, ssr: false } }),
-      page('g', { page: { ...shown, search: {} } }),
+      page('g', { page: { ...shown, prerender: true } }),
       page('h', { layouts: [timed] }),
-      page('i', { loading: shown }),
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
@@ -244,9 +277,8 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
       { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
-      { pattern: '/g', why: 'it exports `search`' },
+      { pattern: '/g', why: 'only for addresses that `prerender` made no file for' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/i', why: 'a page with a `+loading` page' },
     ])
   })
 

@@ -15,32 +15,31 @@ import {
 } from '#config/defaults-media'
 import { escapeHtml } from '#config/text'
 import type { ImageOptions, ImageSource } from '#spec'
+import {
+  drawn,
+  type ImageLook,
+  type ImageSourceTag,
+  isUrgent,
+  knownSource,
+  loaderUrl as loadedFrom,
+  mayLead,
+  sizeOf,
+} from './markup.ts'
 
 export { Image } from './image.tsx'
+export type { ImageSourceTag } from './markup.ts'
 export type { ImageOptions, ImageSource }
 
 /** `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. */
 export type ImageLoader = 'none' | 'vercel' | 'netlify' | 'cloudflare' | (string & {})
 
-export interface ImageProps {
+/** The URL a runtime loader serves `src` at, `w` pixels wide. */
+export const loaderUrl: (loader: ImageLoader, src: string, w: number, q: number) => string =
+  loadedFrom
+
+export interface ImageProps extends ImageLook {
   /** An imported image, a path listed in `images.public`, or any URL (through `loader`). */
   src: ImageSource | string
-  /** Required: describe the image, or `''` when it is decorative. */
-  alt: string
-  /** Display width in CSS px. Without `sizes`, the srcset uses densities (`1x`, `2x`). */
-  width?: number
-  /** Derived from the aspect ratio when only `width` is given. */
-  height?: number
-  /** Layout widths (`(min-width: 60rem) 50vw, 100vw`); enables width descriptors. */
-  sizes?: string
-  /** The LCP image: `fetchpriority="high"`, loaded eagerly. Turns the automatic choice off. */
-  priority?: boolean
-  loading?: 'lazy' | 'eager'
-  /** `low` for images hidden at first (carousels, menus); `high` is the same as `priority`. */
-  fetchpriority?: 'high' | 'low'
-  class?: string
-  style?: string
-  id?: string
   /** Overrides `images.loader` for this image (string sources only). */
   loader?: ImageLoader
 }
@@ -48,13 +47,6 @@ export interface ImageProps {
 /** The automatic priority choice of one document: `auto` until an image takes it or turns it off. */
 export interface PriorityState {
   auto: boolean
-}
-
-/** A `<source>` of a `<picture>`. */
-export interface ImageSourceTag {
-  type: string
-  srcset: string
-  sizes?: string
 }
 
 /** What `<Image>` renders: `<picture>` with `sources` when there are any, else the bare `<img>`. */
@@ -77,6 +69,7 @@ export const DEFAULT_IMAGE_OPTIONS: ImageOptions = {
   public: {},
 }
 
+declare const __FYRQO_BROWSER__: true | undefined
 // The build defines this (server and client bundles alike), so islands render what the server did.
 declare const __FYRQO_IMAGES__: ImageOptions
 let built = DEFAULT_IMAGE_OPTIONS
@@ -89,37 +82,6 @@ export function imageOptions(): ImageOptions {
   return built
 }
 
-/** The URL a runtime loader serves `src` at, `w` pixels wide. */
-export function loaderUrl(loader: ImageLoader, src: string, w: number, q: number): string {
-  if (loader === 'vercel' || loader === 'netlify') {
-    const path = loader === 'vercel' ? '_vercel/image' : '.netlify/images'
-    return `/${path}?url=${encodeURIComponent(src)}&w=${w}&q=${q}`
-  }
-  if (loader === 'cloudflare') {
-    // The source is a path, not a query parameter. Preserve remote URLs and existing escapes.
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: controls and spaces must be escaped in srcset
-    const source = src.replace(/^\/+/, '').replace(/[\u0000-\u0020,]/g, encodeURIComponent)
-    return `/cdn-cgi/image/width=${w},quality=${q},format=auto/${source}`
-  }
-  return loader.replaceAll('{src}', src).replaceAll('{w}', String(w)).replaceAll('{q}', String(q))
-}
-
-/** `[width, url]` candidates per format (`''`: the one format a loader negotiates). */
-type Candidates = [format: string, files: [number, string][]][]
-
-function candidates(src: ImageSource | string, loader: ImageLoader, o: ImageOptions): Candidates {
-  if (typeof src === 'string')
-    return loader === 'none'
-      ? []
-      : [['', o.widths.map((w): [number, string] => [w, loaderUrl(loader, src, w, o.quality)])]]
-  return Object.entries(src.files ?? {}).map(([format, files]) => [
-    format,
-    Object.entries(files)
-      .map(([w, url]): [number, string] => [Number(w), url])
-      .sort((a, b) => a[0] - b[0]),
-  ])
-}
-
 /**
  * The markup of one `<Image>`. `state` is the document's automatic priority choice (server
  * rendering only); an image that takes it sets `state.auto` to false.
@@ -129,74 +91,28 @@ export function imageMarkup(
   options: ImageOptions = imageOptions(),
   state?: PriorityState,
 ): ImageMarkup {
-  const src = (typeof props.src === 'string' && options.public?.[props.src]) || props.src
-  let width = props.width
-  let height = props.height
-  if (typeof src !== 'string' && src.width > 0 && src.height > 0) {
-    width ??= height === undefined ? src.width : Math.round((height * src.width) / src.height)
-    height ??= Math.round((width * src.height) / src.width)
+  const path = typeof props.src === 'string' ? props.src : ''
+  const source = knownSource(path, typeof props.src === 'string' ? undefined : props.src, options)
+  let high = isUrgent(props)
+  // Only a server chooses which image leads: a browser's bundle has none of this.
+  if (typeof __FYRQO_BROWSER__ === 'undefined' && state) {
+    high ||= state.auto && mayLead(props, sizeOf(props, source).width, options)
+    if (high) state.auto = false
   }
-  const high =
-    props.priority === true ||
-    props.fetchpriority === 'high' ||
-    (state?.auto &&
-      options.autoPriority &&
-      props.loading === undefined &&
-      props.fetchpriority === undefined &&
-      width !== undefined &&
-      width >= options.priorityMinWidth)
-  if (high && state) state.auto = false
-  const lazy = !high && props.loading !== 'eager'
-  const fallback = typeof src === 'string' ? '' : src.format
-  const sets = candidates(src, props.loader ?? options.loader, options)
-  // With `sizes`, or no display width: width descriptors. Else densities of the display width.
-  const bySize = props.sizes !== undefined || props.width === undefined
-  const sizes = bySize
-    ? (lazy && options.sizesAuto ? 'auto, ' : '') + (props.sizes ?? options.sizes)
-    : undefined
-  const srcset = (files: [number, string][]): [string, string] => {
-    const last = files[files.length - 1] as [number, string]
-    if (bySize) return [files.map(([w, url]) => `${url} ${w}w`).join(', '), last[1]]
-    const picked: string[] = []
-    const parts: string[] = []
-    for (const d of options.densities) {
-      const want = (width as number) * d
-      const file = files.find(([w]) => w >= want) ?? last
-      if (picked.includes(file[1])) continue
-      picked.push(file[1])
-      parts.push(`${file[1]} ${d}x`)
-    }
-    return [parts.join(', '), picked[0] as string]
-  }
-  const sources: ImageSourceTag[] = []
-  const img: Record<string, string | number> = {
-    src: typeof src === 'string' ? src : src.src,
-  }
-  for (const [format, files] of sets) {
-    if (!files.length) continue
-    const [set, first] = srcset(files)
-    if (!format || format === fallback) {
-      img.src = first
-      img.srcset = set
-      if (sizes !== undefined) img.sizes = sizes
-    } else {
-      const source: ImageSourceTag = { type: `image/${format}`, srcset: set }
-      if (sizes !== undefined) source.sizes = sizes
-      sources.push(source)
-    }
-  }
-  if (width !== undefined) img.width = width
-  if (height !== undefined) img.height = height
-  img.alt = props.alt ?? ''
-  for (const key of ['id', 'class', 'style'] as const) {
-    if (props[key] !== undefined) img[key] = props[key]
-  }
-  if (high) img.fetchpriority = 'high'
-  else if (lazy) {
-    img.loading = 'lazy'
-    img.decoding = 'async'
-  } else img.loading = 'eager'
-  if (!high && props.fetchpriority === 'low') img.fetchpriority = 'low'
+  const { sources, ...shown } = drawn(path, source, props, options, high)
+  const eager = props.loading === 'eager'
+  const img: Record<string, string | number> = {}
+  for (const [name, value] of Object.entries({
+    ...shown,
+    alt: props.alt ?? '',
+    id: props.id,
+    class: props.class,
+    style: props.style,
+    loading: high ? undefined : eager ? 'eager' : 'lazy',
+    decoding: high || eager ? undefined : 'async',
+    fetchpriority: high ? 'high' : props.fetchpriority === 'low' ? 'low' : undefined,
+  }))
+    if (value !== undefined) img[name] = value
   return { sources, img }
 }
 

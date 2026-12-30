@@ -12,7 +12,9 @@ import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { join, maybe, missing, present, type Type, typeText } from '../targets/types.ts'
 import { type Around, type Code, unread } from './code.ts'
+import { endpointsOf, type Input, inputsIn, listIn } from './endpoint.ts'
 import { HALF } from './errors.ts'
+import { failure } from './failures.ts'
 import { halvesOf, KEPT } from './handle.ts'
 import { exportedAs, isFound, linkOf, type Source } from './links.ts'
 import { text } from './names.ts'
@@ -37,6 +39,13 @@ export const HOOK = {
 
 export type HookList = keyof typeof HOOK
 
+/** The end of the name of a hook of one method. What it throws passes nothing that runs after the method. */
+export const OF_METHOD = '+own'
+
+/** The name of a hook among the functions of its file. */
+export const hookName = ({ item, list, method }: HookOf): string =>
+  item.name + HOOK[list] + (method ? OF_METHOD : '')
+
 /** The parameter of a compiled function with what the hooks before it have added. */
 export const LOCALS = '_locals'
 
@@ -58,10 +67,13 @@ export class Locals {
   learned = 0
   /** Those that an `after` hook reads as given, whatever happened before it, by the path of the hook. */
   readonly needed = new Map<string, Set<string>>()
+  /** Those that a hook reads, and those that it gives, by its path. */
+  readonly read = new Map<string, Set<string>>()
+  readonly given = new Map<string, Set<string>>()
 
-  /** Notes that the hook at `path` reads `name` as given. */
-  needs(path: string, name: string): void {
-    this.needed.set(path, (this.needed.get(path) ?? new Set()).add(name))
+  /** Notes in `of` what the hook at `path` does with `name`. */
+  notes(of: 'needed' | 'read' | 'given', path: string, name: string): void {
+    this[of].set(path, (this[of].get(path) ?? new Set()).add(name))
   }
 
   /** Notes that a hook gives `name` this value, or says what does not fit. */
@@ -82,6 +94,8 @@ export interface HookOf {
   readonly list: HookList
   readonly in: Source
   readonly item: Item
+  /** Of `route({ before, after })`: the method. */
+  readonly method?: string | undefined
 }
 
 const FUNCTION = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
@@ -97,7 +111,7 @@ export function hooksIn(
   // Where the bundler finds one and this does not, it is of a package.
   if (!isFound(found)) return refuse(found, 0, file)
   const { in: source, name: exported } = found
-  const { constants, functions, imports } = source.scan
+  const { constants, functions } = source.scan
   const own = functions.get(exported)
   const item = constants.get(exported)
   const refused = (refusal: Refusal, at: number): never => refuse(refusal, at, source)
@@ -109,11 +123,44 @@ export function hooksIn(
       ...(after ? [{ list: 'handled', in: source, item: after } as const] : []),
     ]
   }
+  if (list === 'guard' && own) return [{ list, in: source, item: own }]
+  if (!item) return refused(DUORYN.hookFunction(), 0)
+  return listed(source, item.node, list, list, refused)
+}
+
+/** The hooks that one method of `file` lists: `export const GET = route({ before: […] }, …)`. */
+export function methodHooks(
+  file: Source,
+  list: HookList,
+  method: string,
+  refuse: (refusal: Refusal, at: number, of: Source) => never,
+): readonly HookOf[] {
+  const item = endpointsOf(file.scan).get(method)
+  const node = item && listIn(item.node, list)
+  const refused = (refusal: Refusal, at: number): never => refuse(refusal, at, file)
+  if (!node) return refused(DUORYN.hookFunction(), item?.at ?? 0)
+  const named: Node = unwrapTs(node)
+  const elsewhere =
+    named.type === 'Identifier' ? file.scan.constants.get(named.name)?.node : undefined
+  const all = listed(file, elsewhere ?? named, list, `${method}.${list}`, refused)
+  return all.map((hook) => ({ ...hook, method }))
+}
+
+/** The hooks in `node`: a list, or the one function of a guard. `prefix`: names those that have no name. */
+function listed(
+  source: Source,
+  node: Node,
+  list: HookList,
+  prefix: string,
+  refused: (refusal: Refusal, at: number) => never,
+): HookOf[] {
+  const { functions, imports } = source.scan
   const all: HookOf[] = []
   const add = (node: Node): void => {
     const of: Node = unwrapTs(node)
     if (FUNCTION.test(of.type)) {
-      all.push({ list, in: source, item: { name: `${list}${all.length}`, at: of.start, node: of } })
+      const item = { name: `${prefix}${all.length}`, at: of.start, node: of }
+      all.push({ list, in: source, item })
       return
     }
     const taken = of.type === 'CallExpression' ? imports.get(of.callee.name) : undefined
@@ -135,15 +182,10 @@ export function hooksIn(
         : undefined
     return fn ? { list, in: from, item: fn } : refused(DUORYN.hookFunction(), of.start)
   }
-  if (list === 'guard') {
-    if (own) return [{ list, in: source, item: own }]
-    if (!item) return refused(DUORYN.hookFunction(), 0)
-    add(item.node)
-    return all
-  }
-  const listed: Node | undefined = item && unwrapTs(item.node)
-  if (listed?.type !== 'ArrayExpression') return refused(DUORYN.hookFunction(), item?.at ?? 0)
-  for (const node of listed.elements) add(node)
+  const whole: Node = unwrapTs(node)
+  if (list === 'guard') add(whole)
+  else if (whole.type !== 'ArrayExpression') return refused(DUORYN.hookFunction(), node.start)
+  else for (const one of whole.elements) add(one ?? whole)
   return all
 }
 
@@ -155,13 +197,14 @@ export function hookOf(
   name: string,
   list: HookList,
   refuse: (refusal: Refusal, at: number) => never,
-): Fn {
+): { fn: Fn; inputs: Input[] } {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: false })
   const inner = scope.child()
   // What a name of `({ params }) => …` stands for is read from this one.
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
-  const [context, more] = fn.params
-  if (more) refuse(DUORYN.builtin('this form of the context'), more.start)
+  const [context, input, more] = fn.params
+  const extra = more ?? (list === 'before' ? undefined : input)
+  if (extra) refuse(DUORYN.builtin('this form of the context'), extra.start)
   const takes = isLast(list)
     ? taken(em, context, inner, refuse)
     : context
@@ -173,7 +216,11 @@ export function hookOf(
   const at = { start: body.start, end: body.end }
   const statement = { type: 'ExpressionStatement', expression: body, ...at }
   const whole = sets ? { ...fn, body: { type: 'BlockStatement', body: [statement], ...at } } : fn
-  return { name, params: [], body: bodyOf(em, whole, inner, takes), waits: false, at: fn.start }
+  // The hook of a method gets its checked input too.
+  const taking = inputsIn(em, input, inner, refuse)
+  const params = taking.inputs.map((_, i) => `p${i}`)
+  const does = bodyOf(em, whole, inner, [...takes, ...taking.takes])
+  return { fn: { name, params, body: does, waits: false, at: fn.start }, inputs: taking.inputs }
 }
 
 /** The names that an `after` hook has for `{ ctx, response }`. */
@@ -206,13 +253,14 @@ function given(p: Printer, name: string, at: number): Local & { readonly field: 
 /** `ctx.locals.name` */
 export function localRead(p: Printer, name: string, at: number): Code {
   const { field, ...known } = given(p, name, at)
+  p.around.local?.('read', name)
   const { type } = known
   const says = p.around.types.at(at)
   const code = { type, made: known.made, own: false }
   if (p.gives?.is === 'leaving') {
     // The program looks for them before the route runs, as the JavaScript could not do the route's work again. What the
     // first half of `handle` keeps is always there where the second one reads it.
-    if (!name.startsWith(KEPT)) p.around.needs?.(name)
+    if (!name.startsWith(KEPT)) p.around.local?.('needed', name)
     return p.narrowed({ ...code, code: p.js('js_sure', field) }, at, false)
   }
   if (says && missing(says) && !missing(type))
@@ -228,6 +276,7 @@ export function localRead(p: Printer, name: string, at: number): Code {
 export function perhaps(p: Printer, value: Value, want?: Type): Code {
   if (value.op !== 'request' || value.part !== 'local') return p.value(value, want)
   const { field, type, made } = given(p, value.name, value.at)
+  p.around.local?.('read', value.name)
   return { ...p.found(field, type), made, own: false }
 }
 
@@ -237,6 +286,7 @@ export function localSet(p: Printer, { name, value, at }: Extract<Step, { op: 'g
   if (p.gives?.is !== 'passed') return p.refuse(DUORYN.localSet(), at)
   const code = p.value(value, p.around.locals?.fields.get(name)?.type)
   const known = p.around.locals?.put(name, code)
+  p.around.local?.('given', name)
   if (!known || 'rule' in known) return p.refuse(known ?? DUORYN.unfinished(), at)
   // A function behind `=>` can't set a variable around it.
   p.leaves++
@@ -253,6 +303,11 @@ export function goesOn(p: Printer, value: Value | undefined, isThrown = false): 
     case 'undefined':
       return [on(LOCALS)]
     case 'answer': {
+      if (isThrown && p.around.ofMethod) {
+        if (value.as !== 'redirect' || !value.value) return p.refuse(DUORYN.thrown(), value.at)
+        const away = { is: 'redirect', to: value.value, status: value.status } as const
+        return p.thrown(failure(p, away))
+      }
       const { code } = p.value(value)
       const alone = p.around.handle && !isThrown && p.sent
       return [on(LOCALS, `Some(${code})`, alone ? `ownOnly(${p.sent})` : p.sent)]
@@ -313,6 +368,7 @@ function added(p: Printer, record: Of<'record'>, on: (locals: string) => string)
   const next = p.fresh('next')
   const give = (name: string, code: Code): string => {
     const known = p.around.locals?.put(name, code)
+    p.around.local?.('given', name)
     if (!known || 'rule' in known) return p.refuse(known ?? DUORYN.unfinished())
     return `${next}.${fieldName(name)} = Some(${p.fit(code, known.type)})`
   }

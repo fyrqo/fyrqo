@@ -24,6 +24,7 @@ import {
   typeText,
 } from '../targets/types.ts'
 import { bigLiteral, bigMath, bigOf, bigOrder } from './big.ts'
+import { boundValue } from './bound.ts'
 import { builtin } from './builtins.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
@@ -35,12 +36,12 @@ import type { HelperName } from './helpers.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list } from './items.ts'
 import { entry, keyed, sizeOf } from './keyed.ts'
-import { component, flow, island, markup, part } from './markup.ts'
+import { component, flow, image, island, markup, part, regionValue } from './markup.ts'
 import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
-import { number, text } from './names.ts'
-import { itemsOf, made, originOf } from './origin.ts'
-import { fetched, received } from './outside.ts'
+import { PREFERENCES, text } from './names.ts'
+import { itemsOf, originOf } from './origin.ts'
+import { fetched, received, together } from './outside.ts'
 import { matching } from './patterns.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import type { Printer } from './print.ts'
@@ -132,6 +133,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return there(p, p.value(value.value))
     case 'markup':
       return markup(p, value)
+    case 'image':
+      return image(p, value)
     case 'component':
       return component(p, value)
     case 'island':
@@ -141,6 +144,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'shown':
     case 'rows':
       return flow(p, value)
+    case 'region':
+      return regionValue(p, value, want)
     case 'items': {
       const code = p.value(value.value)
       // Each place of it is a field.
@@ -195,8 +200,11 @@ function worked(
     | 'function'
     | 'apply'
     | 'stored'
+    | 'preference'
     | 'answer'
     | 'fetch'
+    | 'bound'
+    | 'together'
     | 'received'
     | 'spoken'
     | 'setCookie'
@@ -237,7 +245,7 @@ function worked(
       return entry(p, value)
     case 'mostOf': {
       const all = p.as(value.of, listOf(NUMBER))
-      return { code: p.js(value.way === 'max' ? 'js_max_of' : 'js_min_of', all), type: NUMBER }
+      return { code: p.js(`js_${value.way}_of`, all), type: NUMBER }
     }
     case 'localText':
       return localText(p, value)
@@ -254,6 +262,8 @@ function worked(
       return lifted(p, value, want)
     case 'apply':
       return apply(p, value)
+    case 'preference':
+      return { code: `preferenceAsked(${PREFERENCES}, ${text(value.name)})`, type: TEXT }
     case 'stored': {
       const { name, gives, throws, speaks } = p.around.called(value.to, value.at)
       const call = `${name}(${passed(speaks, [])})`
@@ -262,8 +272,12 @@ function worked(
     }
     case 'answer':
       return answered(p, value)
+    case 'together':
+      return together(p, value, want)
     case 'fetch':
       return fetched(p, value)
+    case 'bound':
+      return boundValue(p, value, want)
     case 'received':
       return received(p, value, want)
     case 'spoken':
@@ -411,7 +425,7 @@ export function eitherWay(p: Printer, value: Value, made: (code: Code) => string
     return `(if ${test} { ${side(value.then)} } else { ${side(value.otherwise)} })`
   }
   if (value.op !== 'logical' || value.operator !== '??') return made(p.value(value))
-  const first = p.value(value.left)
+  const first = told(p, p.value(value.left))
   if (!missing(first.type)) return made(first)
   const second = eitherWay(p, value.right, made)
   if (first.type.is === 'nothing') return p.after(first.code, second)
@@ -508,7 +522,7 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
     return x === y
   }
   if (a.type.is === 'nothing' || b.type.is === 'nothing') {
-    const [value, other] = b.type.is === 'nothing' ? [a, b] : [b, a]
+    const [value, other] = b.type.is === 'nothing' ? [told(p, a), b] : [told(p, b), a]
     if (value.type.is === 'maybe' && value.type.of.is === 'maybe' && !loose) {
       const empty = missing(other.type)
       if (empty === 'either') p.refuse(DUORYN.whichMissing())
@@ -617,7 +631,7 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
   const first = perhaps(p, left, want)
   const side = (like: Type | undefined): Code => p.side(() => p.value(right, like), p.lostValue)
   if (operator === '??') {
-    if (!missing(first.type)) return first
+    if (!missing(told(p, first).type)) return first
     return orElse(p, first, side(want ?? present(first.type)))
   }
   // An object on the left of `&&` never gives itself, so it says nothing of the right.
@@ -653,6 +667,10 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
   return { code, type, ...originOf(first, second) }
 }
 
+/** `code` where something asks whether it is missing. An element does not say it. */
+export const told = (p: Printer, code: Code): Code =>
+  code.type.is === 'markup' ? p.refuse(DUORYN.shownTruth()) : code
+
 /** `first`, or `second` where it is missing. */
 function orElse(p: Printer, first: Code, second: Code): Code {
   if (first.type.is === 'nothing') return { ...second, code: p.after(first.code, second.code) }
@@ -664,7 +682,7 @@ function orElse(p: Printer, first: Code, second: Code): Code {
 /** `value`, and `or` in place of `undefined`, but not of `null`. */
 function withDefault(p: Printer, { value, or }: Of<'default'>, want?: Type): Code {
   const first = perhaps(p, value, want)
-  const empty = missing(first.type)
+  const empty = missing(told(p, first).type)
   if (!empty || empty === 'null') return first
   const other = p.value(or, want ?? present(first.type))
   if (first.type.is !== 'maybe' || empty !== 'either') return orElse(p, first, other)
@@ -681,6 +699,8 @@ export function field(p: Printer, value: Of<'field'>): Code {
   const { of, name, at } = value
   const on = p.value(of)
   p.here = at
+  const place = on.each?.[Number(name)]
+  if (place) return place
   there(p, on)
   const { code, type } = on
   // The text of a caught error is all that there is of it.

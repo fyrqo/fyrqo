@@ -152,7 +152,7 @@ without importing the selected provider.
 - Document navigation is the default. For client routing without speculative requests use `app.navigation: { mode: 'client', prefetch: 'none' }`. Island preload hints are independent.
 - Import section styles from a nested layout and use [`css: { split: 'layout' }`](/docs/styling#reusing-layout-styles) to reuse them across pages with different CSS.
 - The nonnegative JavaScript budget covers the entire emitted graph, including lazy chunks. The CSS budget covers the shared sheet plus the largest route sheet. Raising a budget changes the check without reducing traffic.
-- Island loading is independent of portability. Set `portable: true` on the TypeScript runtime to check server code for Rust compatibility. Rust builds always check it.
+- Island loading is independent of portability. Set `portable: true` on the TypeScript runtime to check server code for Rust compatibility. A Rust build lists the code that it can't compile and that stays JavaScript.
 
 Compare [build reports](/docs/cli#build-reports) with cold visits and deep links. A version upgrade
 preserves your explicit directives. Test with a saved preference as well as a fresh session.

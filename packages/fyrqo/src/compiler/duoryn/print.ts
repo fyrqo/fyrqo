@@ -1,13 +1,12 @@
 /** Writes the form between TypeScript and a target (`targets/form.ts`) as Duoryn, which has a type for every value. */
 
 import { PortableError } from '../targets/errors.ts'
-import type { Fn, Value } from '../targets/form.ts'
+import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import {
   FLAG,
   type FunctionType,
   holdsFunction,
-  JSON_TEXT,
   maybe,
   missing,
   mix,
@@ -21,16 +20,10 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import { leaving } from './after.ts'
+import { handedOver, recordsIn } from './carried.ts'
 import { type Around, type Called, type Code, type Loop, NOTHING, unread } from './code.ts'
 import { HALF } from './errors.ts'
-import {
-  functionOnce,
-  givesNothing,
-  has,
-  type Mixed,
-  OWN_TAKES,
-  paramTypes,
-} from './function-code.ts'
+import { functionOnce, givesNothing, type Mixed, OWN_TAKES, paramTypes } from './function-code.ts'
 import type { HelperName } from './helpers.ts'
 import { goesOn } from './hooks.ts'
 import { item } from './items.ts'
@@ -48,6 +41,7 @@ import {
   typeCode,
   widens,
 } from './record-types.ts'
+import { acted } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { LANGUAGE } from './speech.ts'
 import { asTable } from './tables.ts'
@@ -107,14 +101,22 @@ export class Printer {
   private readonly uneven: ReadonlySet<string>
   /** The variables whose units are counted where they get their value. */
   private readonly counted: ReadonlySet<string>
-  /** It does more than work something out. */
-  private readonly acts: boolean
+  /** It does something that must be done once, somewhere. */
+  private readonly changes: boolean
+  /** What is written so far may have done that. */
+  done: boolean
+  /** The choices with nothing behind them, as each side leaves the function or the request (`ends`). */
+  readonly over = new Set<Step>()
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
   risks = 0
   /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
   sent: string | undefined
+  /** The record that the function gives, with that for its caller (`Told`). */
+  tells: string | undefined
+  /** The JSON that is written now is read by our own server, which gets each number as it is. */
+  keeps = false
   /** Whether what may change in the HTML has marks for the browser. */
   marks: boolean
   /** What the `<select>` around what is written has selected: a list of texts, or an `Option` of one. */
@@ -149,7 +151,9 @@ export class Printer {
     this.changed = changedInside(form)
     this.uneven = notCounting(form)
     this.counted = countedOnce(form)
-    this.acts = outer?.acts === true || around.outside?.actsIn(form) === true
+    this.changes = outer?.changes === true || around.outside?.changesIn(form) === true
+    // Nobody knows when a function in another one is called.
+    this.done = outer?.changes === true
   }
 
   /** What `code` of a function in this one reads of the request, by the names that it has here. */
@@ -176,6 +180,12 @@ export class Printer {
    */
   needsExact(): void {
     if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
+  }
+
+  /** What is written shows all of the JSON of a `type` that may have come from outside: its records carry that. */
+  showsAll(type: Type): void {
+    const open = [...recordsIn(type)].filter((one) => !this.around.carried(one))
+    if (open.length && !this.around.carries(open)) this.refuse(DUORYN.outsideFields())
   }
 
   /** Whether an object may have fewer fields than in JavaScript, or in another order: what holds it is not `made`. */
@@ -424,7 +434,8 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    this.showing = showing && (value.op === 'record' || value.op === 'list')
+    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
+    if (value.op === 'each') this.repeats(value)
     try {
       const before = this.loose
       const found = written(this, value, want)
@@ -445,20 +456,18 @@ export class Printer {
 
   /** What `value` means where nothing but its JSON counts. */
   shown(value: Value): Code {
-    const { showing } = this
-    this.showing = true
-    try {
-      return this.value(value)
-    } finally {
-      this.showing = showing
-    }
+    return this.shows(true, () => this.value(value))
   }
 
-  /** A part of an object or a list that is written out: its JSON, when only that counts and the program has it. */
-  inside(value: Value, want?: Type): Code {
-    const { showing } = this
-    const code = this.value(value, want)
-    return showing && code.from ? { code: code.from, type: JSON_TEXT, made: true, own: true } : code
+  /** `write`, in which only the JSON of an object or a list counts, or all of it. */
+  shows<T>(showing: boolean, write: () => T): T {
+    const before = this.showing
+    this.showing = showing
+    try {
+      return write()
+    } finally {
+      this.showing = before
+    }
   }
 
   /** `text[index]` that is compared with what is no half of a character. */
@@ -499,9 +508,15 @@ export class Printer {
     if (type.is === 'record' && to.is === 'record') {
       if (widens(type, to)) return this.reordered(from, type, to, parts)
       // Nobody sees the order of one from outside: it has no JSON.
-      if (parts ? hasNames(type, to) : !made(from) && sameNames(type, to))
+      if (parts && hasNames(type, to)) return this.reordered(from, type, to, parts)
+      const carries = this.around.carried(to)
+      if (!made(from) && sameNames(type, to)) {
+        // Whoever gets it from this function would take it for one that was made there.
+        if (!carries) this.loosens()
         return this.reordered(from, type, to, parts)
-      if (hasNeeded(type, to) && this.loosens()) return this.reordered(from, type, to, true)
+      }
+      if (hasNeeded(type, to) && (carries || this.loosens()))
+        return this.reordered(from, type, to, true)
       this.refuse(
         sameNames(type, to)
           ? DUORYN.fieldOrder(fieldsOf(to))
@@ -532,6 +547,9 @@ export class Printer {
       const one = isThere ? { ...code, code: this.sure(code), type: present(has) } : code
       return `${fieldName(name)}: ${this.fit({ ...one, known: known?.is === 'record' ? known : undefined }, wants, parts)}`
     })
+    // What it carries is lost, as fields are that `to` does not have.
+    if (this.around.carried(type) && !this.around.carried(to)) this.loosens()
+    fields.push(...handedOver(this, { ...from, code: all }, type, to))
     return this.block([`let ${all} = ${from.code}`], `${this.typed(to)} { ${fields.join(', ')} }`)
   }
 
@@ -574,6 +592,8 @@ export class Printer {
 
   /** `found`, an `Option` of a value of the type `of`: what is not found is `undefined`. */
   found(found: string, of: Type): Code {
+    // Nothing is drawn for a missing element, and none says that it is one (`told`).
+    if (of.is === 'markup') return { code: `${found}.getOr("")`, type: of }
     const type = maybe(of, 'undefined')
     this.typed(type)
     // `undefined` for one that is there, and for one that is not.
@@ -619,12 +639,21 @@ export class Printer {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
     if (gives.is === 'passed') return goesOn(this, value, isThrown).join('\n')
     if (gives.is === 'leaving') return leaving(this, value).join('\n')
+    if (gives.is === 'acted') return acted(this, value).join('\n')
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
     const fits = isNothing ? this.nothing(code) : this.fit(code, gives)
-    const given = this.sent && gives.is === 'answer' ? `madeFor(${fits}, ${this.sent})` : fits
+    const given =
+      this.sent && gives.is === 'answer' && !this.tells
+        ? `madeFor(${fits}, ${this.sent})`
+        : this.told(fits)
     return `return ${this.throws ? `Ok(${given})` : given}`
+  }
+
+  /** What the function gives, with what it says of the answer when it tells its caller. */
+  told(value: string): string {
+    return this.tells ? `${this.tells} { value: ${value}, given: ${this.answers()} }` : value
   }
 
   private nothing({ code, type }: Code): string {
@@ -665,11 +694,22 @@ export class Printer {
     return `(match ${code} { Ok(${value}) { ${value} } Err(${reason}) { ${other} } })`
   }
 
+  /** Notes that the request may be left to the JavaScript here. */
+  cuts(): void {
+    this.around.cuts()
+    if (this.done) this.around.tooLate()
+  }
+
+  /** Notes that `form` is about to be written, which may run more than once: what it does at its end is done before it. */
+  repeats(form: unknown): void {
+    this.done ||= this.around.outside?.changesIn(form) === true
+  }
+
   /** What `code` gives, which is the error of a cut through a character in its place (`HALF`). */
   cut(code: string): string {
     // The JavaScript would do the work of the route once more.
     if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
-    this.around.cuts()
+    this.cuts()
     if (this.throws || !this.gives) return this.risky(code)
     // It is written once more, as one that throws.
     this.risks++
@@ -690,11 +730,32 @@ export class Printer {
     }
   }
 
+  /**
+   * All sides of a test, as `side` writes one. When none has a form, the test has none itself: code behind it would never
+   * run, and the JavaScript gets the request where the choice around it is made, or at once.
+   */
+  sides<T>(writes: readonly (() => T)[], lost: (lines: string[]) => T): T[] {
+    const { done } = this
+    const written = writes.map((write) => {
+      this.done = done
+      try {
+        return { side: write() }
+      } catch (error) {
+        if (!(error instanceof PortableError)) throw error
+        this.done = done
+        return { error }
+      }
+    })
+    if (written.every((one) => 'error' in one)) throw written[0]?.error
+    this.done = done
+    return written.map((one) => ('error' in one ? lost(this.lost(one.error)) : one.side))
+  }
+
   /** The statements that leave the request to the JavaScript. */
   lost(error: PortableError): string[] {
-    if (!this.gives || this.gives.is === 'leaving' || !this.around.outside || this.acts) throw error
+    if (!this.gives || this.gives.is === 'leaving' || !this.around.outside || this.done) throw error
     this.around.loses(error)
-    this.around.cuts()
+    this.cuts()
     if (this.throws) return this.thrown(text(HALF))
     // It is written once more, as one that throws.
     this.risks++
@@ -711,7 +772,7 @@ export class Printer {
   /** A function of this type with which the program can't go on (`HALF`). */
   half({ params }: FunctionType): string {
     if (this.gives?.is === 'leaving') this.refuse(DUORYN.cutAgain())
-    this.around.cuts()
+    this.cuts()
     const names = params.map((_, i) => this.fresh(`a${i}`))
     return `${names.length === 1 ? names.join('') : `(${names.join(', ')})`} => Err(${text(HALF)})`
   }

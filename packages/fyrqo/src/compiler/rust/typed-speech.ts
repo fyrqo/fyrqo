@@ -59,8 +59,9 @@ export function spokenCall(em: SpeechEmitter, name: string, e: Node, scope: Scop
   const at = e.start
   const args: Node[] = e.arguments
   const [first, second, third, fourth, fifth] = args.map(given)
+  /** With what the code says of it: `resolveMessage(views[at]!)`. */
   const value = (node: Node | undefined): Value =>
-    node ? em.value(node, scope) : { op: 'undefined' }
+    node ? em.value(args.find((arg) => unwrapTs(arg) === node) ?? node, scope) : { op: 'undefined' }
 
   const literal = (node: Node | undefined): string | undefined => {
     if (!node) return undefined

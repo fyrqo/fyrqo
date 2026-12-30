@@ -36,6 +36,18 @@ interface ServerPlatform {
 export interface Platform extends ServerPlatform {}
 
 /**
+ * What `bindings` in the config puts into `ctx.platform.env`, by name. Empty here; `fyrqo sync` fills it in
+ * (`.fyrqo/types/bindings.d.ts`).
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface BindingRegistry {}
+
+/** What an app gets as `ctx.platform`: the host's part, whose `env` has the app's own `bindings` too. */
+export type AppPlatform = keyof BindingRegistry extends never
+  ? Platform
+  : Platform & { env: BindingRegistry }
+
+/**
  * The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. Empty here;
  * `fyrqo sync` fills it in from `drivers` in `src/hooks.ts` and the `data` options (`.fyrqo/types/data.d.ts`), so
  * a driver's own methods are there without a cast.
@@ -360,7 +372,7 @@ interface ContextBase<P, S, R = unknown> {
    */
   search: S
   /** Host bindings from the adapter: Cloudflare `env`, Vercel context, and so on (typed by `fyrqo sync`). */
-  platform: Platform
+  platform: AppPlatform
   /**
    * This request's id: the host's (`serve`'s `requestId`), else a valid `X-Request-Id`, else the trace id of
    * `traceparent`, else a new one. For logs and error reports; error pages show it.

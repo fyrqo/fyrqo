@@ -400,5 +400,5 @@ test('Bun does not tell of its connections: the server says that the limit does 
     shutdown: { timeout: 200 },
   })
   expect(await until(async () => (await get(dial(server.port), '/')).includes('200 OK'))).toBe(true)
-  expect(server.log()).toContain('server.limits.connections does nothing on Bun')
+  await server.says('server.limits.connections does nothing on Bun')
 }, 30_000)

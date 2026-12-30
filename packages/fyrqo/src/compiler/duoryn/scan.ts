@@ -12,6 +12,7 @@ import {
 } from '../ast.ts'
 import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
+import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { DUORYN } from './rules.ts'
@@ -224,6 +225,27 @@ function islandsIn(
 export const isUnnamed = ({ name, at, node }: Item): boolean =>
   name === 'default' && at === node.start
 
+/** Where the calls begin that `Promise.all()` waits for: in its list, or in the function that `map` calls. */
+function waitedIn(part: Node): number[] {
+  const callee = part.type === 'CallExpression' ? unwrapTs(part.callee) : undefined
+  if (callee?.type !== 'MemberExpression' || callee.property.name !== 'all') return []
+  if (callee.object.type !== 'Identifier' || callee.object.name !== 'Promise') return []
+  const of = asNode(part.arguments[0])
+  const list: Node | undefined = of && unwrapTs(of)
+  const all: (Node | null)[] =
+    list?.type === 'ArrayExpression' ? list.elements : [list?.arguments?.[0]?.body]
+  return all.flatMap((one) => (one ? [unwrapTs(one).start] : []))
+}
+
+/** Where the calls end whose promise a function hands on: `return DB.get(id)`. */
+const handedOn = (part: AnyNode): number[] => {
+  const given = part.type === 'ReturnStatement' ? part.argument : part.expression && part.body
+  const calls = given ? callsGiven(given) : []
+  return calls.flatMap(({ callee, end }) =>
+    asNode(callee)?.type === 'MemberExpression' ? [end - 1] : [],
+  )
+}
+
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
   source: string,
@@ -233,11 +255,15 @@ export function questionsOf(
   const names = new Set(more)
   const calls: { at: number; name: number }[] = []
   const claims: number[] = []
+  const waits: number[] = []
   for (const { at } of imports.values()) if (at !== undefined) names.add(at)
   for (const { at, node } of [...functions.values(), ...constants.values()]) {
     names.add(at)
     each(node, (part) => {
       if (part.type === 'Identifier') names.add(part.start)
+      // What a call gives that has no name to ask for.
+      if (part.type === 'AwaitExpression') waits.push(part.start)
+      waits.push(...waitedIn(part), ...handedOn(part))
       const type = part.type === 'TSAsExpression' ? asNode(part.typeAnnotation) : undefined
       if (type && !isSafeClaim(part)) claims.push(type.start)
       const says = part.type === 'VariableDeclarator' ? patternType(part) : undefined
@@ -259,5 +285,6 @@ export function questionsOf(
     unnamed: all.find(isUnnamed)?.at,
     calls,
     claims,
+    waits,
   }
 }

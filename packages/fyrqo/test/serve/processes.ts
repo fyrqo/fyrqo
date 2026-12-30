@@ -82,6 +82,8 @@ export interface CommandProcess {
   pid: number
   /** What its processes have printed so far. */
   log(): string
+  /** Waits until it has printed `text`: a line comes through a pipe, and may be later than the answer. */
+  says(text: string): Promise<void>
   /** Sends `signal` to all its processes at once. */
   signalAll(signal: NodeJS.Signals): void
   /** Ctrl+C, typed at its terminal (`terminal: true`). */
@@ -131,6 +133,10 @@ export function runCommand(
   return {
     pid: proc.pid,
     log: () => printed,
+    async says(text) {
+      if (!(await until(() => printed.includes(text), 5000)))
+        throw new Error(`no ${text} in ${printed}`)
+    },
     signalAll: (signal) => killAll(proc.pid, signal),
     ctrlC: () => void proc.terminal?.write('\x03'),
     exited: proc.exited,
