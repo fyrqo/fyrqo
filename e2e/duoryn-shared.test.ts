@@ -21,6 +21,9 @@ const plain = (
 ${more}
 `
 
+/** A page with a schema for its query. */
+const SEARCHED = `import { s } from 'fyrqo/openapi'
+${page('search', 'export const search = s.object({ n: s.integer() })')}`
 const FILES = {
   // An endpoint without GET: the page is the one answer to a reader.
   'src/routes/orders/+page.tsx': page('orders'),
@@ -81,20 +84,14 @@ const SETTLED = {
   'src/routes/kept/both/+page.tsx': page('kept too', 'export const revalidate = 60'),
   'src/routes/kept/both/+server.ts': plain(`export const revalidate = 60
 export const GET = () => json('kept')`),
-  'src/routes/search/+page.tsx': page(
-    'search',
-    `export const search = s.object({ n: s.integer() })`,
-  ).replace('\n', "\nimport { s } from 'fyrqo/openapi'\n"),
+  'src/routes/search/+page.tsx': SEARCHED,
   'src/routes/search/+server.ts': plain(
     'export const GET = (ctx: RequestContext) => json(ctx.url.search)',
   ),
   'src/routes/both/alone/away/+server.ts': plain(
     `export const GET = () => { throw redirect('/orders') }`,
   ),
-  'src/routes/alone/+page.tsx': page(
-    'search',
-    `export const search = s.object({ n: s.integer() })`,
-  ).replace('\n', "\nimport { s } from 'fyrqo/openapi'\n"),
+  'src/routes/alone/+page.tsx': SEARCHED,
   'src/routes/checked/+page.tsx': page('checked'),
   'src/routes/checked/+server.ts': `import { route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'

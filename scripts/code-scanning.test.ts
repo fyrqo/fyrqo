@@ -56,11 +56,11 @@ function textOf(node: unknown): string | undefined {
 }
 
 /**
- * One character that is not a letter or a digit (`*`, `>`, `"`, `/`): what escaping and sanitizing replace, and
+ * One character that is not a letter or a digit (`*`, `>`, `"`, `/`, a line break): what escaping and sanitizing replace, and
  * what the scanner reports. A longer text (`'__ENTRY__'`, a line of a fixture) names one known place.
  */
 const isMark = (text: string | undefined): boolean =>
-  text !== undefined && /^[^\p{L}\p{N}\s]$/u.test(text)
+  text !== undefined && /^([^\p{L}\p{N}\s]|\n)$/u.test(text)
 
 /** Whether `replace` with this pattern changes the first of such marks only: `'>'`, `/>/`, not `/>/g`. */
 function firstMark(node: unknown): boolean {
@@ -71,7 +71,7 @@ function firstMark(node: unknown): boolean {
   if (typeof pattern !== 'string' || typeof flags !== 'string' || flags.includes('g')) return false
   // Escaped, or with no meaning of its own in a pattern.
   return pattern.startsWith('\\')
-    ? isMark(pattern.slice(1))
+    ? pattern === '\\n' || isMark(pattern.slice(1))
     : isMark(pattern) && !/[.^$|]/.test(pattern)
 }
 
@@ -186,7 +186,7 @@ test('the check sees what it is for', () => {
   // A longer text names one known place: that is a replacement of that place, not an escape.
   expect(kinds("export const a = (s: string) => s.replace('__ENTRY__', 'x')")).toEqual([])
   // A regular expression without `g` is read like the string.
-  for (const first of ['/\\*/', '/>/', '/"/i'])
+  for (const first of ['/\\*/', '/>/', '/"/i', '/\\n/', '"\\n"'])
     expect(kinds(`export const a = (s: string) => s.replace(${first}, 'x')`)).toEqual([
       'replace of one mark, first occurrence only',
     ])
