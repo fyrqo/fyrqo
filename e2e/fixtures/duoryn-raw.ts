@@ -257,7 +257,14 @@ export function rawTests(servers: () => { duo: Server; alone: Server }, lanes: b
     const ask = async ({ url }: Server, method: string, search: string) => {
       const answer = await fetch(`${url}/api/long?size=${search}`, { method })
       const { status, headers } = answer
-      return [method, search, status, headers.get('content-length'), (await answer.bytes()).length]
+      const said = headers.get('content-length')
+      const { length } = await answer.bytes()
+      // Bun sees the blob behind this stream and names its size. A server that gets only the stream sends it in chunks.
+      if (method === 'GET' && search === '9000000&parts') {
+        expect([null, `${length}`]).toContain(said)
+        return [method, search, status, length]
+      }
+      return [method, search, status, said, length]
     }
     const whole = 4 * 1024 * 1024
     for (const size of [
