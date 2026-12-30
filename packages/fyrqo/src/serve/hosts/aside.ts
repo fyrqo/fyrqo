@@ -139,6 +139,11 @@ export class KnownAsides implements Asides {
     this.#want = want
   }
 
+  /** Whether there is one. */
+  get any(): boolean {
+    return this.#running.size > 0
+  }
+
   /** `first`: where this worker begins, so that all workers do not begin with the same one. */
   are(paths: readonly string[], first = 0): void {
     this.#first = first

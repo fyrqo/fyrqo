@@ -400,6 +400,15 @@ describe('admission (RFC 0026)', () => {
     expect(await beside(undefined)).toBe(true)
   })
 
+  test('threads for long calculations in the same process are not the load of its workers', async () => {
+    const beside = (apart: boolean, sum: number) =>
+      holds({ threads: { apart: () => apart, used: async () => sum } })
+    expect(await beside(true, 0.2)).toBe(false)
+    expect(await beside(true, 0.95)).toBe(true)
+    // Without such threads, all that the process uses is.
+    expect(await beside(false, 0.2)).toBe(true)
+  })
+
   test('it goes by the whole machine: a busy program beside it counts, and so does the memory', async () => {
     // Half of two processors is its own.
     const one = { cores: 2 }

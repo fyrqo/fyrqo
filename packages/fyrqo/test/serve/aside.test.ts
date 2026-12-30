@@ -151,6 +151,35 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
     for (let i = 0; i < 3; i++) expect(workers.has(await meOf(`${server.url}/waits`))).toBe(true)
   }, 60_000)
 
+  test.skipIf(!Bun.which('taskset'))(
+    'on a full machine quick answers do not wait for long ones',
+    async () => {
+      const command = { bun: 'bun', node: 'node', deno: 'deno run -A --unstable-net' }[runtime]
+      const run = ['taskset', '-c', '0,1', ...command.split(' ')]
+      const server = await serveProcess(runtime, APP, OPTIONS, { run })
+      await workersOf(server)
+      let open = true
+      const long = Array.from({ length: 8 }, async () => {
+        while (open) await meOf(`${server.url}/long/80`)
+      })
+      const quick = async (): Promise<number> => {
+        const from = performance.now()
+        await meOf(`${server.url}/quick`)
+        return performance.now() - from
+      }
+      // Half of them at least: the system may give both processors to the calculations for a moment.
+      const answered = await until(async () => {
+        const times: number[] = []
+        for (let i = 0; i < 20; i++) times.push(await quick())
+        return times.filter((ms) => ms < 20).length > 10
+      })
+      open = false
+      await Promise.all(long)
+      expect(answered).toBe(true)
+    },
+    60_000,
+  )
+
   test('a visitor who leaves ends the request there too', async () => {
     const server = await serveProcess(runtime, APP, OPTIONS)
     await movedAway(server, await workersOf(server), '/leaves')
@@ -160,6 +189,7 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
     visitor.abort()
     await asked
     await server.says('left ')
+    expect(server.log()).not.toContain('error')
   }, 60_000)
 
   // A thread can't be killed from outside: on Deno the whole process would go.

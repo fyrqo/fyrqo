@@ -34,6 +34,11 @@ export interface CpuClocks {
   thread: CpuClock
   /** Where each worker is a process of its own: how many they are, and what all of them use. */
   workers?: { count: number; used: ShareSum } | undefined
+  /**
+   * Where the workers are threads of one process: while `apart()`, it has threads for long calculations too, whose time
+   * is not that of the workers. Then only their own counts, and `used` gives what all of them use of `cores`.
+   */
+  threads?: { apart(): boolean; used: ShareSum } | undefined
   /** The whole machine, other programs included. Without it the server knows its own use only. */
   machine?: Machine | undefined
 }
@@ -86,7 +91,9 @@ export function watchLoad(
     const now = read()
     const load = clocks.machine?.()
     const wall = now.wall - last.wall
-    const share = (now.process - last.process) / (wall * Math.max(clocks.cores, 0.01))
+    const threads = clocks.threads?.apart() ? clocks.threads : undefined
+    const time = threads ? now.thread - last.thread : now.process - last.process
+    const share = time / (wall * Math.max(clocks.cores, 0.01))
     const thread = (now.thread - last.thread) / wall
     const late = wall / 1000 - asked
     last = now
@@ -110,10 +117,10 @@ export function watchLoad(
       every = near ? interval / CAPACITY_NEAR : interval
       capacity.adjust(seen, thread, late)
     }
-    const sum = workers?.used(share)
+    const sum = threads ? threads.used(share) : workers?.used(share)
     // A thread that is late waits for no answer.
     if (!sum || late > CAPACITY_LATE) measured(share)
-    else void sum.then((all) => measured(all === undefined ? share : all / count))
+    else void sum.then((all) => measured(all === undefined ? share : all / (threads ? 1 : count)))
     if (!stopped) again()
   }
   const again = (): void => {

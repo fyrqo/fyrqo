@@ -105,10 +105,11 @@ function timed(server: FyrqoServer, clock: () => number, busy: () => void): Fyrq
     const alone = turns.running === 1
     const { begun } = turns
     if (!alone) busy()
-    const from = clock()
+    const [from, since] = [clock(), performance.now()]
     try {
       const answer = await server.fetch(request, connection)
-      const took = (clock() - from) / 1000
+      // Deno's clock counts in steps of ten milliseconds.
+      const took = Math.min((clock() - from) / 1000, performance.now() - since)
       if (took >= ASIDE_LONG && !(alone && turns.begun === begun)) return answer
       return withTook(answer, took)
     } finally {

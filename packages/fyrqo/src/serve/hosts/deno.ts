@@ -471,11 +471,15 @@ export async function serveDeno(
   const others = inThread || count < 2 ? undefined : new Others(opts, count)
   const line = count > 1 ? await joinThreads(app, inThread?.id ?? 1, others) : undefined
   if (inThread?.aside) return serveAsideThread(app, opts, inThread.aside, cores / count, deno)
+  const clocks = cpuClocks(opts, cores)
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: cpuClocks(opts, cores),
+    cpu: clocks && {
+      ...clocks,
+      threads: line && { apart: () => line.asides.any, used: line.used },
+    },
     worker: line,
     asides: line?.asides,
   })

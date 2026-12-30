@@ -580,7 +580,13 @@ export function serverWith(
     if (!away) return askedHere(a, body)
     return away.then(
       (made) => body.refused() ?? made ?? askedHere(a, body),
-      (e) => body.refused() ?? (e instanceof AsideError ? busy(retryAfter) : unhandled(e)),
+      (e) => {
+        const refused = body.refused()
+        if (refused) return refused
+        // Some hosts end the request with a reason of their own.
+        if (body.request.signal.aborted) return clientLeft()
+        return e instanceof AsideError ? busy(retryAfter) : unhandled(e)
+      },
     )
   }
 
