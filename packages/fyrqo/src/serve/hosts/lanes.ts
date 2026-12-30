@@ -2,6 +2,7 @@
  * Requests from a server in Duoryn that waits for none of them (`compiler/duoryn/server/lanes.duo`). Its workers write
  * them to a socket of this process, many on one connection, and other processes of it read the answers. A frame begins
  * with the size of its rest in 4 bytes, the number of the request in 8 and its place in 4, all with the lowest byte first.
+ * One of a request also has the milliseconds until its turn.
  */
 
 import { bodies } from '#config/bodies'
@@ -74,7 +75,7 @@ interface Call {
   readonly place: number
   readonly isHead: boolean
   /** Its header `range`, when no `if-range` stands beside it. */
-  range: string | undefined
+  readonly range: string | null
   readonly since: number
   readonly leaves: AbortController
   /** Its answer is a stream of events, which may never end. */
@@ -232,19 +233,31 @@ export class Lanes {
   }
 
   private begin(all: Buffer, at: number, end: number): void {
+    const leaves = new AbortController()
+    const request = requestOf(all, at + 16, end, leaves.signal)
+    const isHead = request.method === 'HEAD'
+    const range = isHead || request.headers.has('if-range') ? null : request.headers.get('range')
     const call: Call = {
       id: Buffer.from(all.subarray(at, at + 12)),
       place: all.readUInt32LE(at + 8),
-      isHead: all.toString('latin1', at + 12, at + 17) === 'HEAD ',
-      range: undefined,
+      isHead,
+      range,
       since: performance.now(),
-      leaves: new AbortController(),
+      leaves,
       isEvents: false,
       given: 0,
       sent: 0,
     }
     this.calls.set(call.place, call)
     this.asking ??= setInterval(() => this.asks(), DUORYN_LANE_ASK)
+    // On a full machine its turn comes later (`gate.duo`).
+    const wait = all.readUInt32LE(at + 12)
+    if (wait === 0) this.starts(call, request)
+    else setTimeout(() => this.starts(call, request), wait)
+  }
+
+  private starts(call: Call, request: Request): void {
+    if (call.leaves.signal.aborted) return
     const broken = (error: unknown): void => {
       if (call.leaves.signal.aborted) return
       console.error('[fyrqo]', error)
@@ -252,9 +265,6 @@ export class Lanes {
       else this.whole(call, aboutOf(new Response(null, { status: 500 })), EMPTY)
     }
     try {
-      const request = requestOf(all, at + 12, end, call.leaves.signal)
-      if (!call.isHead && !request.headers.has('if-range'))
-        call.range = request.headers.get('range') ?? undefined
       const answered = this.answer(request)
       const sending =
         answered instanceof Promise

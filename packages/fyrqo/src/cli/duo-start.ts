@@ -50,7 +50,7 @@ const handedOver = (
   limit: number,
   notes: MainParts['notes'],
 ): string => `    if isPlainCall(request) {
-        match handedOn(asked(request, counted, acted), BEHIND, ${Math.ceil(limit / 1000)}) {
+        match handedOn(asked(request, counted, acted), BEHIND, ${Math.ceil(limit / 1000)}, wait) {
             Some(later) {${notes?.counts ? ' if COUNTED[0] != "" { countRunning(-1) }' : ''}${notes ? ' answeredElsewhere()' : ''} return later }
             None { }
         }
@@ -105,14 +105,15 @@ private fn full() -> Response uses env, net {
 
 /// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
 /// free: past the last one no request is answered at all, one for this program neither.
-private fn beside(request: Request, counted: Text) -> Response uses ${uses} { return passedBeside(request, counted, false) }
+private fn beside(request: Request, counted: Text) -> Response uses ${uses} { return passedBeside(request, counted, false, 0) }
 
-/// The same. With acted, the body is what the action of the page came to.
-private fn passedBeside(request: Request, counted: Text, acted: Bool) -> Response uses ${uses} {
+/// The same. With acted, the body is what the action of the page came to. \`wait\`: the milliseconds until its turn.
+private fn passedBeside(request: Request, counted: Text, acted: Bool, wait: Int) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
     if waitingRequests()${behind.lanes ? ' + runningCalls()' : ''} >= most || (wantsSocket() && !roomForSocket()) { return full() }
-${behind.lanes ? handedOver(limit, notes) : ''}${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${limit}) {
+${behind.lanes ? handedOver(limit, notes) : ''}    if wait > 0 { sleepMillis(wait) }
+${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${limit}) {
         Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
 ${notes?.counts ? '            if COUNTED[0] != "" { countRunning(1) }\n' : ''}            if isFull(reason) { return full() }
@@ -150,7 +151,10 @@ ${paged ? '    if !hasDone() && requestHeader("accept").contains("text/html") { 
 private fn hasTurn(slow: Bool) -> Bool uses clock, env, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
 
 /// Lets the JavaScript answer once the request has had its turn.
-private fn inTurn(request: Request, counted: Text) -> Response uses ${uses} { return if hasTurn(true) { beside(request, counted) } else { full() } }
+private fn inTurn(request: Request, counted: Text) -> Response uses ${uses} {
+    let wait = if TARGET == 0 { 0 } else { startsIn(PATIENCE, MOST, true, ${behind.lanes ? 'isPlainCall(request)' : 'false'}) }
+    return if wait < 0 { full() } else { passedBeside(request, counted, false, wait) }
+}
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
 private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console {

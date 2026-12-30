@@ -128,8 +128,8 @@ private fn taken(place: Int, number: Int) -> Bool uses workspace {
 }
 
 /// Gives the request to the JavaScript on the sockets `places`, whose answer a reader sends within `seconds`. None: no lane
-/// takes it, and nobody has begun with it.
-fn handedOn(message: Bytes, places: List<Text>, seconds: Int) -> Option<Response> uses net, connect, workspace {
+/// takes it, and nobody has begun with it. The JavaScript begins in `wait` milliseconds.
+fn handedOn(message: Bytes, places: List<Text>, seconds: Int, wait: Int) -> Option<Response> uses net, connect, workspace {
     let number = requestNumber()
     let turn = workAdd(HAVE_COME, 1)
     let lane = freest(min(places.len, DUORYN_LANES), turn)
@@ -142,10 +142,11 @@ fn handedOn(message: Bytes, places: List<Text>, seconds: Int) -> Option<Response
     var isSent = false
     // Whoever takes a lane away does that before looking for what is out on it: so one of the two sees the other.
     if place >= 0 && isOpen(lane) {
-        var frame = bytes(16)
-        frame.putNumber(0, 4, 12 + message.len)
+        var frame = bytes(20)
+        frame.putNumber(0, 4, 16 + message.len)
         frame.putInt(4, number)
         frame.putNumber(12, 4, place)
+        frame.putNumber(16, 4, wait)
         isSent = sendData(id, frame + message, DUORYN_LOOK).isOk()
     }
     let _ = if isSent || place < 0 { keepConnection(id) } else { closeConnection(id) }

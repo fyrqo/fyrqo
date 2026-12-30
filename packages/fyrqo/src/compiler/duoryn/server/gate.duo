@@ -474,25 +474,30 @@ fn hasTaken(route: Int, slow: Bool, begun: Int, since: List<Int>) uses clock, fi
     if before <= 0 || max(before, micros) > DUORYN_QUICK / 4 { workSet(place, usual(before, micros, now.len > 0)) }
 }
 
-/// Whether this request may start, once it has had its turn. False when it would wait for longer than `patience`
-/// milliseconds, or when more than `most` stand before it. Those that have started and wait for the JavaScript are none
-/// of these, however many they are. `slow` says at which gate.
-fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, workspace {
+/// Whether this request may start, once it has had its turn.
+fn mayStart(patience: Int, most: Int, slow: Bool) -> Bool uses clock, workspace { return startsIn(patience, most, slow, false) >= 0 }
+
+/// In how many milliseconds this request may start. -1 when it would wait for longer than `patience` milliseconds, or when
+/// more than `most` stand before it. Those that have started and wait for the JavaScript are none of these, however many
+/// they are. `slow` says at which gate. It sleeps here until then. With `elsewhere` somebody else can wait for the last
+/// `DUORYN_NAP` of it, without a process.
+fn startsIn(patience: Int, most: Int, slow: Bool, elsewhere: Bool) -> Int uses clock, workspace {
     let gate = if slow { SLOW } else { 0 }
     let number = workAdd(LAST + gate, 1)
-    if workGet(RATE + gate) == 0 { return true }
+    if workGet(RATE + gate) == 0 { return 0 }
     let begun = monotonicNanos()
     while true {
         let rate = workGet(RATE + gate)
         let now = monotonicNanos()
-        if rate == 0 { return true }
+        if rate == 0 { return 0 }
         let before = number * 1000 - turnAt(now, rate, gate)
-        if before <= 0 { return true }
+        if before <= 0 { return 0 }
         let wait = untilTurn(before, rate, (now - workGet(SINCE)) / 1000000)
         if (now - begun) / 1000000 + wait > patience || before / 1000 > most {
             workAdd(LAST + gate, -1)
-            return false
+            return -1
         }
+        if elsewhere && wait <= DUORYN_NAP { return wait }
         sleepMillis(max(1, min(wait, DUORYN_NAP)))
     }
 }
