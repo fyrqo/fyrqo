@@ -20,7 +20,8 @@ export function lifted(
   const { fn, error, named, field, at } = value
   // Without a type for the object around it, TypeScript has worked one out for the field.
   const wanted = want ?? (field === undefined ? undefined : p.around.types.at(field))
-  const type = wanted && present(wanted)
+  const says = wanted && present(wanted)
+  const type = says?.is === 'function' && value.rests ? (says.rests ?? says) : says
   if (type?.is !== 'function') {
     if (error) throw error
     return p.refuse(DUORYN.functionType(), at)

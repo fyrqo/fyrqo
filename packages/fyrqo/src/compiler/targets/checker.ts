@@ -20,11 +20,13 @@ import {
   ADDRESS,
   ANSWER,
   BIG,
+  BYTES,
   DATE,
   FLAG,
   FORM,
   fixed,
   join,
+  KEY,
   keyedOf,
   listOf,
   MARKUP,
@@ -325,7 +327,7 @@ class Reader {
     const closed: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
     // What it is while its own types are read, which may lead back to it.
     this.known.set(type.id, closed)
-    if (more || of.typeParameters?.length || of.hasRestParameter) return closed
+    if (more || of.typeParameters?.length) return closed
     const params = await of.getParameters()
     const types = await this.checker.getTypeOfSymbol(params)
     const gives = await this.read(await of.getReturnType())
@@ -336,7 +338,8 @@ class Reader {
         return mayLack ? (join(read, nothing('undefined')) ?? read) : read
       }),
     )
-    return openOrClosed(takes, gives)
+    const open = openOrClosed(takes, gives)
+    return of.hasRestParameter ? { ...closed, rests: open } : open
   }
 
   /** Whether a call may leave the parameter out: the type of one with a default does not say so. */
@@ -373,10 +376,14 @@ class Reader {
       properties.some((p) => p.name === 'has')
     )
       return this.keyed(type, kept === 'Map', way)
+    const has = (name: string): boolean => properties.some((p) => p.name === name)
     if (symbol?.name === 'Date' && properties.some((p) => p.name === 'getUTCDay')) return DATE
     if (symbol?.name === 'URL' && properties.some((p) => p.name === 'searchParams')) return ADDRESS
     if (symbol?.name === 'URLSearchParams' && properties.some((p) => p.name === 'getAll'))
       return SEARCH
+    if (/^(Uint8Array|ArrayBuffer|Buffer)$/.test(symbol?.name ?? '') && has('byteLength'))
+      return BYTES
+    if (symbol?.name === 'CryptoKey' && has('extractable')) return KEY
     if (symbol?.name === 'FormData' && properties.some((p) => p.name === 'getAll')) return FORM
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER

@@ -12,12 +12,14 @@ import {
   tupleOf,
 } from '../targets/types.ts'
 import { blankAs, blankOfAll } from './blank.ts'
+import { byteList } from './bytes.ts'
 import type { Code } from './code.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
 import { itemsOf, originOf } from './origin.ts'
 import { letterOf } from './positions.ts'
 import type { Printer } from './print.ts'
+import { pairList } from './queries.ts'
 import { DUORYN } from './rules.ts'
 import { chosen, looked } from './tables.ts'
 import { placeOf, tuple } from './tuples.ts'
@@ -30,6 +32,8 @@ export function iterated(p: Printer, code: Code): Code {
     return { code: `${code.code}.chars()`, type: listOf(TEXT), own: true }
   if (code.type.is === 'list') return code
   if (code.type.is === 'keyed') return listed(p, code)
+  if (code.type.is === 'search') return pairList(p, code)
+  if (code.type.is === 'bytes') return byteList(p, code)
   if (code.type.is === 'unclear') p.refuse(DUORYN.type(code.type.what))
   return p.refuse(DUORYN.unfinished())
 }

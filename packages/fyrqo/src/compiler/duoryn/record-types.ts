@@ -39,6 +39,11 @@ export function typeCode(around: Around, type: Type): string {
       return 'Float'
     case 'date':
       return 'Float'
+    case 'bytes':
+      return 'Bytes'
+    case 'key':
+      around.helpers.add('js_key')
+      return 'JsKey'
     case 'mixed':
       around.helpers.add('js_mixed')
       return 'JsMixed'
@@ -54,8 +59,9 @@ export function typeCode(around: Around, type: Type): string {
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
     case 'address':
+      around.helpers.add('js_address')
+      return 'JsAddress'
     case 'search':
-      return 'Asked'
     case 'form':
       return 'List<List<Text>>'
     case 'answer':

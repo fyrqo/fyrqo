@@ -8,11 +8,14 @@ type Texts = Extract<Value, { op: 'texts' }>
 const FUNCTIONS: ReadonlyMap<string, Texts['way']> = new Map([
   ['atob', 'atob'],
   ['btoa', 'btoa'],
+  ['decodeURI', 'decodeURI'],
   ['decodeURIComponent', 'decodeURIComponent'],
+  ['encodeURI', 'encodeURI'],
 ])
 const METHODS: ReadonlyMap<string, Texts['way']> = new Map([
   ['charCodeAt', 'charCodeAt'],
   ['codePointAt', 'codePointAt'],
+  ['normalize', 'normalize'],
 ])
 
 interface TextEmitter {
@@ -32,6 +35,12 @@ export function textFunction(
   return { op: 'texts', way, args: em.args(e, scope), at: e.start }
 }
 
+/** `String.fromCharCode(97, 98)`, whose numbers are a list here. */
+export function textOfUnits(em: TextEmitter, e: Node, scope: Scope): Texts {
+  const units = em.value({ ...e, type: 'ArrayExpression', elements: e.arguments }, scope)
+  return { op: 'texts', way: 'fromCharCode', args: [units], at: e.start }
+}
+
 /** `text.charCodeAt(0)`, where `on` is the text. */
 export function textMethod(
   em: TextEmitter,
@@ -42,6 +51,9 @@ export function textMethod(
 ): Texts | undefined {
   const way = METHODS.get(name)
   if (!way || e.arguments.length > 1) return undefined
+  // Another name than one of these is an error of JavaScript.
+  const form = way === 'normalize' && e.arguments[0] ? literal(e.arguments[0])?.value : 'NFC'
+  if (!/^NFK?[CD]$/.test(String(form))) return undefined
   return { op: 'texts', way, args: [on(), ...em.args(e, scope)], at: e.start }
 }
 

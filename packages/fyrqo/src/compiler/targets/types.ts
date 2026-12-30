@@ -10,6 +10,10 @@ export type Type =
   | MixedType
   /** A `Date`. */
   | { readonly is: 'date' }
+  /** `Uint8Array` and `ArrayBuffer` */
+  | { readonly is: 'bytes' }
+  /** `CryptoKey` */
+  | { readonly is: 'key' }
   /** The address of the request, a `URL`, and its `searchParams`. A program with types has no others. */
   | { readonly is: 'address' | 'search' }
   /** The fields of a form that was sent, a `FormData`. One with files is the JavaScript's. */
@@ -84,6 +88,8 @@ export interface FunctionType {
   readonly params: readonly Type[]
   readonly gives: Type
   readonly closed?: true
+  /** What it is when code gives it a list for its rest parameter, which a call itself does not. */
+  readonly rests?: FunctionType
 }
 
 /** `T` in a function that has it as a type parameter. `sure`: it is not missing there. */
@@ -111,6 +117,8 @@ export const NUMBER: Type = { is: 'number' }
 export const FLAG: Type = { is: 'flag' }
 export const BIG: Type = { is: 'big' }
 export const DATE: Type = { is: 'date' }
+export const BYTES: Type = { is: 'bytes' }
+export const KEY: Type = { is: 'key' }
 export const ADDRESS: Type = { is: 'address' }
 export const SEARCH: Type = { is: 'search' }
 export const FORM: Type = { is: 'form' }
@@ -389,6 +397,10 @@ export function typeText(type: Type): string {
       return 'bigint'
     case 'date':
       return 'Date'
+    case 'bytes':
+      return 'Uint8Array'
+    case 'key':
+      return 'CryptoKey'
     case 'address':
       return 'URL'
     case 'search':

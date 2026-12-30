@@ -4,6 +4,7 @@ import { held, type RecordPart, type Value } from '../targets/form.ts'
 import { FLAG, mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
 import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
+import { text } from './names.ts'
 import { made as isMade, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName, fieldsOf, hasNames } from './record-types.ts'
@@ -75,6 +76,10 @@ export function restOf(p: Printer, { name, names, at }: Of<'rest'>): Code {
   const from = p.held(name)
   p.here = at
   const { type } = from
+  if (type.is === 'table') {
+    const without = `[${names.map(text).join(', ')}]`
+    return { ...from, code: p.js('js_without', from.code, without) }
+  }
   if (type.is !== 'record' || type.tuple || p.around.carried(type)) return p.refuse(DUORYN.rest())
   // An object from outside may have fields that its type does not say, and they would be in it.
   if (!isMade(from)) return p.refuse(DUORYN.rest())

@@ -46,6 +46,7 @@ import type { Key, View } from '../targets/view.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
+import { bytesCall } from './bytes.ts'
 import {
   collectionCall,
   collectionMember,
@@ -74,7 +75,7 @@ import {
 } from './given.ts'
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
-import { changesAround, Inlines, type Inner } from './inlined.ts'
+import { Inlines, type Inner } from './inlined.ts'
 import { isFresh, isNewDate, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
 import {
@@ -176,7 +177,8 @@ import { typedMatch } from './typed-matching.ts'
 import { waitedFor } from './typed-promises.ts'
 import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
-import { indentedJson, textFunction, textMethod } from './typed-texts.ts'
+import { indentedJson, textFunction, textMethod, textOfUnits } from './typed-texts.ts'
+import { address, ENTERS, isEntering, isNewQuery, webObject } from './web-objects.ts'
 
 export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
@@ -269,7 +271,7 @@ export type Binding =
       inner?: Inner | undefined
     }
   /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
-  | { kind: 'npm'; source: string; whole?: true }
+  | { kind: 'npm'; source: string; name?: string; whole?: true }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
@@ -882,6 +884,8 @@ export class Emitter {
           const [from] = this.args(e, scope)
           return { op: 'keyed', map: keyed === 'Map', from, at: e.start }
         }
+        const web = this.ctx.typed ? webObject(this, e, scope) : undefined
+        if (web) return web
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date' && !scope.get('Date'))
           return this.newDate(e, scope)
         if (!this.ctx.typed && e.callee.name === 'RegExp' && !scope.get('RegExp'))
@@ -1190,7 +1194,10 @@ export class Emitter {
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
-      (requestCall(this, e, scope) ?? cookieCall(this, e, scope) ?? fetchCallOn(this, e, scope))
+      (bytesCall(this, e, scope) ??
+        requestCall(this, e, scope) ??
+        cookieCall(this, e, scope) ??
+        fetchCallOn(this, e, scope))
     if (part) return part
     const match = this.ctx.ran && typedMatch(this, e, scope)
     if (match) return match
@@ -1346,6 +1353,13 @@ export class Emitter {
       return { op: 'randomId', at: e.start }
     }
     if (global === 'Array.from' && this.ctx.typed) return this.listFrom(e, scope)
+    if (global === 'String.fromCharCode' && this.ctx.typed) return textOfUnits(this, e, scope)
+    if (global === 'URL.canParse' && this.ctx.typed) {
+      const asked = address(this, e, true, scope)
+      if (asked) return asked
+    }
+    if (method === 'groupBy' && this.ctx.typed && (obj === 'Object' || obj === 'Map'))
+      return this.grouped(e, obj === 'Map', scope)
     if (global === 'Response.json' && this.ctx.typed) return standardJson(this, e, scope)
     const shown =
       this.ctx.typed && global === 'JSON.stringify' ? indentedJson(this, e, scope) : undefined
@@ -1395,6 +1409,29 @@ export class Emitter {
     const property = { type: 'Identifier', name: 'map', start: e.callee.start, end }
     const callee = { type: 'MemberExpression', object: list, property, computed: false, start, end }
     return this.methodCall({ ...e, callee, arguments: [by] }, callee, 'map', scope)
+  }
+
+  /** `Object.groupBy(list, by)` and `Map.groupBy(list, by)` */
+  private grouped(e: Node, map: boolean, scope: Scope): Value {
+    this.arity(e, 2, `${map ? 'Map' : 'Object'}.groupBy()`)
+    const [object, by]: Node[] = e.arguments
+    if (!object || !by || object.type === 'SpreadElement')
+      return this.fail(e, LANGUAGE.spreadArguments())
+    const { start, end } = e
+    const property = { type: 'Identifier', name: 'map', start: e.callee.start, end }
+    const callee = { type: 'MemberExpression', object, property, computed: false, start, end }
+    const names = this.methodCall({ ...e, callee, arguments: [by] }, callee, 'map', scope)
+    if (names.op !== 'each') return this.fail(e, LANGUAGE.spreadArguments())
+    const list = this.uid('__all')
+    const on = { ...names.on, value: held(list) }
+    return {
+      op: 'grouped',
+      map,
+      of: names.on.value,
+      list,
+      names: { ...names, on },
+      at: start,
+    }
   }
 
   private globalCall(name: string, e: Node, scope: Scope): Value {
@@ -2072,8 +2109,8 @@ export class Emitter {
   /** A function in this one, which is made where it stands when code of the server uses it. */
   private local(node: Node, id: Node, own: number, body: Body, scope: Scope): void {
     const use = localFunction(this, { node, id, name: ident(id.name), own }, body, scope)
-    // One that changes nothing around it is a function there as well.
-    const inner = changesAround(node).length > 0 ? this.innerOf(node, scope) : undefined
+    // One that changes nothing around it is a function there as well: see `isInPlace`.
+    const inner = this.innerOf(node, scope)
     scope.set(id.name, { kind: 'closure', node, use, inner })
   }
 
@@ -2193,7 +2230,7 @@ export class Emitter {
     if (counts) return [this.countedNumber(d.id, init, scope, kind !== 'const', counts.whole)]
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
-    const isKeyed = this.ctx.typed && madeBy(init, scope) !== undefined
+    const isKeyed = this.ctx.typed && (madeBy(init, scope) !== undefined || isNewQuery(init))
     const isMade = isNewDate(init) || isWhole(init) || unwrapTs(init).type === 'ObjectExpression'
     const isAlone = isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
     const view = this.views.has(d) ? this.viewed(d.id, d.init, scope, scope) : undefined
@@ -2648,13 +2685,17 @@ export class Emitter {
   /** `map.set(key, value)`, `set.add(key)`, `delete(key)` and `clear()`. */
   private enter(e: Node, scope: Scope): Step | undefined {
     const way = calledMethod(e)
-    if (way !== 'set' && way !== 'add' && way !== 'delete' && way !== 'clear') return undefined
+    if (!isEntering(way)) return undefined
     const callee = unwrapTs(e.callee)
-    const on = unwrapTs(callee.object)
+    const of = unwrapTs(callee.object)
+    // `next.searchParams.set('page', '2')` changes the address.
+    const isQuery = of.type === 'MemberExpression' && of.property.name === 'searchParams'
+    const on = isQuery ? unwrapTs(of.object) : of
     const b = on.type === 'Identifier' ? scope.get(on.name) : undefined
-    if (b?.kind !== 'value' || !b.keyed) return undefined
+    if (b?.kind !== 'value' || !(b.keyed || (isQuery && b.grows))) return undefined
     if (!b.grows) this.fail(callee.property, ENTERING(on.name, way))
-    this.arity(e, way === 'set' ? 2 : way === 'clear' ? 0 : 1, `.${way}()`)
+    if (way !== 'delete' || e.arguments.length !== 2)
+      this.arity(e, ENTERS.get(way) ?? 1, `.${way}()`)
     const [key, value] = this.args(e, scope)
     return { op: 'enter', place: b.at, way, key, value, at: e.start }
   }
@@ -2779,7 +2820,12 @@ export class Emitter {
         if (!this.ctx.typed) break
         return this.growGroup(e.expression, scope) ?? { op: 'do', value: this.value(e, scope) }
       case 'UnaryExpression':
-        if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
+        if (e.operator === 'delete') {
+          const drops = this.ctx.typed ? this.partOf(e.argument, scope) : undefined
+          return drops
+            ? { op: 'drop', ...drops.part, at: e.start }
+            : { op: 'do', value: this.unary(e, scope) }
+        }
         // `void name`, which says that nobody needs it.
         if (e.operator === 'void' && this.ctx.typed && isPlain(e.argument, scope)) return NOTHING
         if (e.operator === 'void') return this.exprStmt(e.argument, scope)

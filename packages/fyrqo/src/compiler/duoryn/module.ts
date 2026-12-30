@@ -22,7 +22,6 @@ import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
-import { holdsAddress } from './origin.ts'
 import { type Deed, isOnce, isOutside } from './outside.ts'
 import { HEAD } from './page-head.ts'
 import { PAGE_AFTER_NAME, PAGE_PART_NAME, type PageFile } from './page-part.ts'
@@ -285,9 +284,7 @@ export class App {
     if (this.mayGive?.read.has(path)) return new Set<Deed>(['given'])
     const known = this.done.get(path)
     if (known) return known
-    // It may read an address that it is given, which the request has.
-    const reads: Deed[] = this.knownOf(path)?.params.some(holdsAddress) ? ['looks'] : []
-    const deeds = new Set([...reads, ...deedsIn(this.formOf(path))])
+    const deeds = deedsIn(this.formOf(path))
     this.done.set(path, deeds)
     return deeds
   }

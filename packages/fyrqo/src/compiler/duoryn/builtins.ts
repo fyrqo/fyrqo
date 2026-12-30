@@ -4,23 +4,15 @@ import type { Value } from '../targets/form.ts'
 import { NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'
+import { iterated } from './items.ts'
 import { entries, hasName, json, keysOf, valuesOf } from './json.ts'
 import { number } from './names.ts'
 import { parsedJson } from './outside.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
+import { power } from './sums.ts'
 import { fromEntries } from './tables.ts'
-import {
-  asText,
-  eitherWay,
-  flag,
-  numeric,
-  type Of,
-  power,
-  shownText,
-  there,
-  truth,
-} from './values.ts'
+import { asText, eitherWay, flag, numeric, type Of, shownText, there, truth } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 const NUMBERS: Partial<Record<Builtin, number>> = {
@@ -132,7 +124,7 @@ export function builtin(p: Printer, { name, args, at }: Of<'builtin'>, want?: Ty
   if (name === 'Object.entries') return entries(p, there(p, first))
   if (name === 'Object.freeze') return first
   if (name === 'Object.hasOwn') return hasName(p, there(p, first), given[1])
-  if (name === 'Object.fromEntries') return fromEntries(p, there(p, first))
+  if (name === 'Object.fromEntries') return fromEntries(p, iterated(p, first))
   if (name === 'Object.values') return valuesOf(p, there(p, first))
   const [same, own] = [SAME[name], OWN[name]]
   if (same) return { code: `${same}(${numeric(p, first)})`, type: NUMBER }

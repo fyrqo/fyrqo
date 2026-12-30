@@ -3,6 +3,7 @@
 import type { Step, Value } from '../targets/form.ts'
 import { FLAG, listOf, MARKUP, maybe, missing, present, type Type } from '../targets/types.ts'
 import { blankAs } from './blank.ts'
+import { byteList } from './bytes.ts'
 import type { Code, Loop } from './code.ts'
 import { iterated } from './items.ts'
 import { itemsOf, originOf } from './origin.ts'
@@ -232,8 +233,11 @@ export function rowsWritten(
 
 /** The value as a list, which no other kind of value is taken for. */
 function listed(p: Printer, code: Code, way: string, at: number): Code & { type: ListType } {
-  const list = there(p, code)
+  const from = there(p, code)
   p.here = at
+  // Each of these gives bytes again.
+  const isBytes = from.type.is === 'bytes' && !/^(map|filter)$/.test(way)
+  const list = isBytes ? byteList(p, from) : from
   const { type } = list
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
   if (type.is !== 'list') return p.refuse(DUORYN.method(way))

@@ -27,6 +27,7 @@ import {
   partOf,
   usesOf,
 } from './uses.ts'
+import { isEntering, isNewQuery } from './web-objects.ts'
 
 /** What adds to a list, and where. */
 export const GROWS: ReadonlySet<string> = new Set(['push', 'unshift'])
@@ -63,6 +64,13 @@ export const ENTERING = refused(
     `\`${name}.${method}()\` changes what is in it for everybody who has it, and here each one has a copy. It works on one that is made in the same block with \`new\`, as a statement of its own, and before it is given to something else.`,
 )
 
+/** Whether a method of this name changes what it is called on. */
+export const isChanging = (name: string | undefined): boolean =>
+  name !== undefined &&
+  (name === 'append' || [GROWS, CHANGES, CHANGING, DATE_SETS].some((ways) => ways.has(name)))
+
+type Functions = ReadonlySet<AnyNode>
+
 /** Whether `code` runs once each time that what is around it runs. */
 const runsAgain = (node: AnyNode): boolean => LOOPS.has(node.type) || /Function/.test(node.type)
 
@@ -93,7 +101,10 @@ function assigned(path: Path, { names, at }: Part): Change | undefined {
   const [node, on] = [path[outer], path[at]]
   if (!node || !on || names.length === 0) return undefined
   const sets = node.type === 'AssignmentExpression' && isIn(node, 'left', on)
-  if (!sets && !(node.type === 'UpdateExpression' && isIn(node, 'argument', on))) return undefined
+  const isOne =
+    node.type === 'UpdateExpression' ||
+    (node.type === 'UnaryExpression' && node.operator === 'delete')
+  if (!sets && !(isOne && isIn(node, 'argument', on))) return undefined
   const right = sets ? asNode(node.right) : undefined
   const gives = right ? [{ to: names, value: right }] : []
   // `(byKind[kind] ??= []).push(row)`: the list grows behind what may have made it.
@@ -124,11 +135,14 @@ function changeOf(path: Path, isKeyed: boolean): Change | undefined {
   const values = asNodes(call.arguments)
   const change = { node: call, at: called.at, on, part: undefined, gives: [] }
   if (isKeyed && on.length === 0) {
-    if (!CHANGING.has(method)) return undefined
+    if (!CHANGING.has(method) && method !== 'append') return undefined
     const [, value] = values
     const key = keyOf(call)
     return value ? { ...change, part: key, gives: [{ to: [key], value }] } : change
   }
+  // `next.searchParams.set('page', '2')` changes the address.
+  if (on.length === 1 && on[0] === 'searchParams' && isEntering(method))
+    return { ...change, on: [], part: on[0] }
   if (ORDERS.has(method)) return { ...change, last: ends(path) }
   if (!GROWS.has(method) && !TAKES.has(method) && !DATE_SETS.has(method)) return undefined
   const items = method === 'splice' ? values.slice(2) : GROWS.has(method) ? values : []
@@ -148,21 +162,28 @@ const calledFor = (call: AnyNode | undefined): string | undefined =>
     ? nameOf(asNode(unwrapTs(asNode(call.callee) ?? call).property))
     : undefined
 
-/** Whether the function around the use, if there is one, runs right where it is: `rows.map((row) => list.length)`. */
-const runsHere = (path: Path): boolean =>
+/**
+ * Whether the function around the use, if there is one, runs right where it is: `rows.map((row) => list.length)`, or is
+ * one of `inPlace`, which are written where they are called.
+ */
+const runsHere = (path: Path, inPlace: Functions): boolean =>
   path.every((node, i) => {
     const called = /Function/.test(node.type) ? calledFor(path[i - 1]) : undefined
     return (
       !/Function/.test(node.type) ||
+      inPlace.has(node) ||
       called === 'forEach' ||
       called === 'sort' ||
       (!!called && isMethod(called))
     )
   })
 
+const isNewKeyed = (node: AnyNode): boolean =>
+  madeBy(node, { get: () => undefined }) !== undefined || isNewQuery(node)
+
 /** The functions that give a copy of what they are given, or a text of it. */
 const COPIES =
-  /^(structuredClone|JSON\.stringify|Object\.keys|console\.(log|info|debug|warn|error))$/
+  /^(String|structuredClone|JSON\.stringify|Object\.keys|console\.(log|info|debug|warn|error))$/
 
 /** `JSON.stringify` of `JSON.stringify(order)`. */
 function calledBy(call: AnyNode): string {
@@ -178,9 +199,13 @@ const TELLS = /^(join|includes|indexOf|lastIndexOf|some|every|findIndex)$/
  * Whether the use only reads the part at `at`, and leaves it where it is. `deep`: something in a part of it changes too,
  * so that nothing of it may be taken out either.
  */
-function reads(path: Path, at: number, grown: readonly AnyNode[], deep: boolean): boolean {
+function reads(
+  path: Path,
+  at: number,
+  { grown, deep, inPlace }: { grown: readonly AnyNode[]; deep: boolean; inPlace: Functions },
+): boolean {
   const [use, parent] = [path[at], path[outerOf(path, at)]]
-  if (!use || !parent || !runsHere(path)) return false
+  if (!use || !parent || !runsHere(path, inPlace)) return false
   // What `respell` adds behind a statement stands at its end.
   const during = (node: AnyNode): boolean =>
     grown.some((one) => holds(node, one) && one.start < node.end)
@@ -202,7 +227,7 @@ function reads(path: Path, at: number, grown: readonly AnyNode[], deep: boolean)
       return !deep
     // It has a copy of what is in the other one.
     case 'NewExpression':
-      return !deep && madeBy(parent, { get: () => undefined }) !== undefined && !during(parent)
+      return !deep && isNewKeyed(parent) && !during(parent)
     case 'CallExpression':
       if (COPIES.test(calledBy(parent))) return !during(parent)
       return !deep && calledFor(parent) === 'from' && !during(parent)
@@ -350,6 +375,39 @@ function usesIn(name: string, code: readonly AnyNode[], isKeyed: boolean) {
 /** A change, by what leads there from the variable. */
 interface Made extends Change {
   readonly use: Use
+  /** Where it happens: at the change itself, or at each call of the function in this one that it is in. */
+  readonly runs: readonly AnyNode[]
+}
+
+const isForEach = (path: Path, at: number): boolean => calledFor(path[at - 1]) === 'forEach'
+
+/** The one function around the end of `path` that is no callback of `forEach`, when `code` does nothing but call it. */
+function calledIn(
+  path: Path,
+  code: readonly AnyNode[],
+): { fn: AnyNode; calls: AnyNode[] } | undefined {
+  const around = path.flatMap((node, at) =>
+    /Function/.test(node.type) && !isForEach(path, at) ? [at] : [],
+  )
+  const [at, more] = around
+  const fn = at === undefined ? undefined : path[at]
+  if (at === undefined || !fn || more !== undefined || fn.async || fn.generator) return undefined
+  const holder = path[outerOf(path, at)]
+  const isConst = holder?.type === 'VariableDeclarator' && path[at - 2]?.kind === 'const'
+  const name = nameOf(fn.type === 'FunctionDeclaration' ? fn.id : isConst ? holder.id : undefined)
+  const uses = name === undefined ? undefined : usesOf(name, code)
+  if (!uses) return undefined
+  const calls = uses.flatMap((use) => {
+    const call = use.at(-2)
+    // Where it gets its name.
+    if (call && (call === fn || call === holder) && call.id === use.at(-1)) return []
+    const isCall =
+      call?.type === 'CallExpression' && unwrapTs(asNode(call.callee) ?? fn) === use.at(-1)
+    const isHere = use.every((node, i) => !/Function/.test(node.type) || isForEach(use, i))
+    return [isCall && isHere ? call : undefined]
+  })
+  const known = calls.filter((call) => call !== undefined)
+  return known.length === calls.length ? { fn, calls: known } : undefined
 }
 
 /** Whether the change is one of what `names` lead to, or of something in it. */
@@ -361,18 +419,22 @@ const isMoved = (change: Change, names: Names): boolean =>
   change.on.length < names.length && meet([...change.on, change.part], names)
 
 /** Whether the variable has the list alone while `use`, which changes nothing, is there. */
-function staysAlone({ path, of, isKeyed, through }: Use, changes: readonly Made[]): boolean {
+function staysAlone(
+  { path, of, isKeyed, through }: Use,
+  changes: readonly Made[],
+  inPlace: Functions,
+): boolean {
   if (isSet(path)) return false
   const { names, at } = partOf(path, isKeyed)
   const all = [...of, ...names]
   const within = changes.filter((change) => isWithin(change, all))
-  const grown = within.map(({ node }) => node)
-  if (within.length === 0 && runsHere(path)) return true
-  const taken = runsHere(path) ? takenFrom(path, at) : undefined
+  const grown = within.flatMap(({ runs }) => runs)
+  if (within.length === 0 && runsHere(path, inPlace)) return true
+  const taken = runsHere(path, inPlace) ? takenFrom(path, at) : undefined
   if (taken?.every((name) => !changes.some((change) => isWithin(change, [...all, name]))))
     return true
   const deep = within.some(({ on }) => on.length > all.length)
-  if (within.length > 0 && reads(path, at, grown, deep)) return true
+  if (within.length > 0 && reads(path, at, { grown, deep, inPlace })) return true
   if (ends(path)) return true
   const counted = within.length > 0 ? within : changes
   // Each turn of its own loop has another item, and only the turn itself changes that one.
@@ -388,10 +450,10 @@ function staysAlone({ path, of, isKeyed, through }: Use, changes: readonly Made[
       runsAgain(node) &&
       !isOwnLoop(node) &&
       !inCallback(node, i) &&
-      counted.some((one) => holds(node, one.node)),
+      counted.some(({ runs }) => runs.some((run) => holds(node, run))),
   )
   const use = path.at(-1)
-  return !again && !!use && counted.every(({ node }) => use.start > node.end)
+  return !again && !!use && counted.every(({ runs }) => runs.every((run) => use.start > run.end))
 }
 
 /** A list or an object that nobody else has while it changes. */
@@ -406,11 +468,12 @@ interface Found {
  * and what does.
  */
 function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Found | undefined {
-  const found = usesIn(name, code, madeBy(init, { get: () => undefined }) !== undefined)
+  const found = usesIn(name, code, isNewKeyed(init))
   if (!found) return undefined
   const { uses, views } = found
   const others: Use[] = []
   const changes: Made[] = []
+  const inPlace = new Set<AnyNode>()
   for (const use of uses) {
     const { path, of } = use
     const change = changeOf(path, use.isKeyed)
@@ -418,9 +481,10 @@ function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Foun
       others.push(use)
       continue
     }
-    const away = path.some(
-      (node, i) => /Function/.test(node.type) && calledFor(path[i - 1]) !== 'forEach',
-    )
+    const isAway = path.some((node, i) => /Function/.test(node.type) && !isForEach(path, i))
+    const inner = isAway ? calledIn(path, code) : undefined
+    const runs = isAway ? inner?.calls : [change.node]
+    if (inner) inPlace.add(inner.fn)
     // Nothing else in what it returns may see the list.
     const left = change.last ? path.find(({ type }) => type === 'ReturnStatement') : undefined
     const isOnly =
@@ -428,9 +492,10 @@ function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Foun
       uses.every(
         (one) => one === use || !one.path.includes(left) || isLength(one.path, one.isKeyed),
       )
-    if (away || !(isOnly || isStatement(path, change.at))) return undefined
+    if (!runs || (isAway && change.last) || !(isOnly || isStatement(path, change.at)))
+      return undefined
     const gives = change.gives.map(({ to, value }) => ({ to: [...of, ...to], value }))
-    changes.push({ ...change, on: [...of, ...change.on], gives, use })
+    changes.push({ ...change, on: [...of, ...change.on], gives, use, runs })
   }
   if (changes.length === 0) return undefined
   // What changes in it may be nowhere else either: it is made where it is set.
@@ -449,13 +514,14 @@ function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Foun
   // The name stays with the object, and the place gets another one.
   const isLost = views.some(({ view }) => {
     if (!view.loops && !changed.some((one) => one.view === view)) return false
-    return changes.some(
-      (one) => isMoved(one, view.of) && one.use.path.some((node) => view.code.includes(node)),
-    )
+    const isIn = ({ use, runs }: Made): boolean =>
+      use.path.some((node) => view.code.includes(node)) ||
+      runs.some((run) => run !== use.path.at(-1) && view.code.some((node) => holds(node, run)))
+    return changes.some((one) => isMoved(one, view.of) && isIn(one))
   })
   if (isLost) return undefined
   const isView = new Set(changed.map(({ use }) => use))
-  if (!others.every((use) => isView.has(use) || staysAlone(use, changes))) return undefined
+  if (!others.every((use) => isView.has(use) || staysAlone(use, changes, inPlace))) return undefined
   return { changes, views: changed.map(({ view }) => view.node) }
 }
 

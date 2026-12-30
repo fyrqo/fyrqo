@@ -19,6 +19,7 @@ import {
   typeText,
   unknownIn,
 } from '../targets/types.ts'
+import { addressValue } from './addresses.ts'
 import { leaving } from './after.ts'
 import { blankAs, hasBlanks } from './blank.ts'
 import { handedOver, recordsIn } from './carried.ts'
@@ -40,6 +41,7 @@ import { asMixed, onlyKind } from './mixed.ts'
 import { named, text } from './names.ts'
 import { made, own } from './origin.ts'
 import { countedOnce } from './positions.ts'
+import { pairsOf } from './queries.ts'
 import {
   fieldName,
   fieldsOf,
@@ -491,6 +493,9 @@ export class Printer {
    */
   fit(from: Code, to: Type, parts = false): string {
     const { code, type } = from
+    // Whoever gets it has only the value.
+    if (from.live && to.is === 'search') return pairsOf(this, from)
+    if (from.live && to.is === 'address') return addressValue(this, from)
     if (same(type, to)) return code
     if (type.is === 'never') return this.after(code, this.never(to))
     if (to.is === 'markup') return asMarkup(this, from)

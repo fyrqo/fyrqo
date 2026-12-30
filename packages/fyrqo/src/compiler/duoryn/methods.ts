@@ -20,6 +20,7 @@ import { text } from './names.ts'
 import { itemsOf } from './origin.ts'
 import { cutOf, unitsOf } from './positions.ts'
 import type { Printer } from './print.ts'
+import { queryMethod } from './queries.ts'
 import { DUORYN } from './rules.ts'
 import { counted } from './tuples.ts'
 import { asText, numeric, type Of, there } from './values.ts'
@@ -326,6 +327,8 @@ export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
     case 'mixed':
       if (name === 'toString' && args.length === 0) return { code: asText(p, code), type: TEXT }
       return p.refuse(DUORYN.method(name))
+    case 'search':
+      return queryMethod(p, code, name, args.length)
     case 'unclear':
       return p.refuse(DUORYN.type(code.type.what))
     default:

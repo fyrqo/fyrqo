@@ -11,6 +11,7 @@ import { LANGUAGE } from '../targets/rules/language.ts'
 import { isAlone, partsOf } from './assigned.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { paramsOf } from './functions.ts'
+import { isChanging } from './lists-alone.ts'
 
 /** How often functions may be written once more in one function: each one may call others twice. */
 const MOST = 64
@@ -23,8 +24,25 @@ export interface Inner {
   readonly block: readonly AnyNode[]
 }
 
-/** The names that `node` has from around it, each with whether its code gives it another value. */
-function namesAround(node: Node): Map<string, boolean> {
+/** The variable that an assignment, or a call of `push()` and the like, changes something in. */
+function changedIn(at: AnyNode): string | undefined {
+  const callee = at.type === 'CallExpression' ? unwrapTs(asNode(at.callee) ?? at) : undefined
+  const isCall = callee?.type === 'MemberExpression' && isChanging(nameOf(callee.property))
+  const isSet = /^(Assignment|Update)Expression$/.test(at.type) || at.operator === 'delete'
+  const target = isCall ? callee : isSet ? asNode(at.left ?? at.argument) : undefined
+  let on = target && unwrapTs(target)
+  while (on?.type === 'MemberExpression') on = unwrapTs(asNode(on.object) ?? at)
+  return on?.type === 'Identifier' ? nameOf(on) : undefined
+}
+
+/** Whether a variable has a list or an object that changes where it is: see `lists-alone.ts`. */
+type Inside = (name: string) => boolean
+
+/**
+ * The names that `node` has from around it, each with whether its code gives it another value, or changes what is in one
+ * that `inside` tells of.
+ */
+function namesAround(node: Node, inside: Inside): Map<string, boolean> {
   const names = new Map<string, boolean>()
   const visit = (at: AnyNode, bound: ReadonlySet<string>): void => {
     const name = at.type === 'Identifier' ? nameOf(at) : undefined
@@ -36,14 +54,30 @@ function namesAround(node: Node): Map<string, boolean> {
     if (target)
       for (const one of patternNames(unwrapTs(target), []))
         if (!inner.has(one)) names.set(one, true)
+    const changed = changedIn(at)
+    if (changed !== undefined && !inner.has(changed) && inside(changed)) names.set(changed, true)
   }
   visit(node, new Set(node.type === 'FunctionDeclaration' ? [nameOf(node.id) ?? ''] : []))
   return names
 }
 
 /** The variables around the function `node` that its code gives another value. */
-export const changesAround = (node: Node): string[] =>
-  [...namesAround(node)].flatMap(([name, changes]) => (changes ? [name] : []))
+const changesAround = (node: Node, inside: Inside): string[] =>
+  [...namesAround(node, inside)].flatMap(([name, changes]) => (changes ? [name] : []))
+
+/** Whether `node` can be no function of its own: it changes what is around it, or reads what changes there. */
+export function isInPlace(node: Node, scope: Scope): boolean {
+  const inside = changesInside(scope)
+  return [...namesAround(node, inside)].some(([name, changes]) => changes || inside(name))
+}
+
+/** The variables of `scope` that change where they are. */
+const changesInside =
+  (scope: Scope): Inside =>
+  (name) => {
+    const b = scope.get(name)
+    return b?.kind === 'value' && b.grows === true
+  }
 
 export class Inlines {
   /** The functions that are written now: one that calls itself has no end. */
@@ -58,10 +92,11 @@ export class Inlines {
     const b = name === undefined ? undefined : scope.get(name)
     if (name === undefined || b?.kind !== 'closure' || !b.inner) return undefined
     const { node, scope: around, block } = b.inner
+    if (b.use && !isInPlace(node, around)) return undefined
     const no = (refusal: Refusal): never => this.em.fail(e, refusal)
     if (node.async || node.generator || this.open.has(node) || ++this.written > MOST)
       no(LANGUAGE.calledHere(name))
-    const names = [...namesAround(node).keys()]
+    const names = [...namesAround(node, () => false).keys()]
     // A name that means something else where it is called, or that is not there yet.
     if (names.some((one) => around.get(one) !== scope.get(one))) no(LANGUAGE.calledHere(name))
     const later = block.filter(
@@ -71,16 +106,16 @@ export class Inlines {
       asNodes(s.declarations).flatMap((d) => patternNames(d.id, [])),
     )
     if (early.some((one) => names.includes(one))) no(LANGUAGE.functionEarly(name))
-    if (!changesAround(node).every((one) => isAlone(this.em, e, one)))
+    if (!changesAround(node, changesInside(around)).every((one) => isAlone(this.em, e, one)))
       no(LANGUAGE.assignmentValue())
     const params = paramsOf(node)
     this.em.arity(e, params.length, `${name}()`)
     const given = this.em.args(e, scope)
-    const keeps = given.map((value): Step & { op: 'keep' } => ({
-      op: 'keep',
-      name: this.em.uid('__a'),
-      value,
-    }))
+    const keeps = given.map((value, i): Step & { op: 'keep' } => {
+      const { param } = params[i] ?? {}
+      const says = param?.type === 'Identifier' ? param.start : undefined
+      return { op: 'keep', name: this.em.uid('__a'), value, says }
+    })
     const inner = around.child()
     this.open.add(node)
     try {

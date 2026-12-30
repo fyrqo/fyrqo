@@ -18,6 +18,7 @@ import {
   typeText,
   ADDRESS as URL,
 } from '../targets/types.ts'
+import { askedPart, isAddress } from './addresses.ts'
 import { sentPart } from './after.ts'
 import { type Code, unread } from './code.ts'
 import { SHOWN } from './errors.ts'
@@ -43,27 +44,10 @@ const FROM = {
   env: 'askedEnv',
 } as const
 
-/** What the address of a request is made of besides its path. */
-const ADDRESS = {
-  search: () => 'askedSearch()',
-  href: (of: string) => `askedHref(${of})`,
-  origin: (of: string) => `${of}.site`,
-  protocol: (of: string) => `askedProtocol(${of})`,
-  host: (of: string) => `askedHost(${of})`,
-  hostname: (of: string) => `askedHost(${of}).split(":")[0]`,
-  port: (of: string) => `askedPort(${of})`,
-} as const
-
-/** Whether some code asks where a request was sent: the main has to find that then. */
-export const asksSite = (code: string): boolean =>
-  /\basked(?:Host|Href|Port|Protocol)\(|\.site\b/.test(code)
-
 /** What the record of a request has under the same name. */
 const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
 
 const isField = (part: string): part is keyof typeof FIELDS => Object.hasOwn(FIELDS, part)
-
-const isAddress = (part: string): part is keyof typeof ADDRESS => Object.hasOwn(ADDRESS, part)
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of
@@ -77,9 +61,9 @@ export function requested(p: Printer, of: Of<'request'>): Code {
     if (!/^(answer|acted)$/.test(p.gives?.is ?? '')) return p.refuse(DUORYN.bodyAgain(), at)
     return { code: `askedBody(${REQUEST})`, type: RECEIVED }
   }
-  if (part === 'url') return { code: REQUEST, type: URL }
-  if (part === 'searchParams') return { code: REQUEST, type: SEARCH }
-  if (isAddress(part)) return { code: ADDRESS[part](REQUEST), type: TEXT }
+  if (part === 'url') return { code: REQUEST, type: URL, live: true }
+  if (part === 'searchParams') return { code: REQUEST, type: SEARCH, live: true }
+  if (isAddress(part)) return { code: askedPart(part, REQUEST), type: TEXT }
   if (part === 'cookie' && !isCookieName(name))
     return p.refuse(DUORYN.builtin(`cookies.get(${text(name)})`))
   // What the app says a variable is: one that is no text comes from a host of its own.
@@ -96,27 +80,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
 }
 
-/** `url.pathname` and `url.searchParams` of an address in a variable. */
-export function addressPart(p: Printer, on: Code, name: string): Code {
-  if (name === 'pathname') return { code: `${on.code}.path`, type: TEXT }
-  if (name === 'searchParams') return { code: on.code, type: SEARCH }
-  if (!isAddress(name)) return p.refuse(DUORYN.method(name))
-  return { code: ADDRESS[name](on.code), type: TEXT }
-}
-
-export const hrefOf = ({ code }: Code): string => ADDRESS.href(code)
-
-/** `get()`, `has()` and `getAll()` of a `searchParams` in a variable. */
-export function searched(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
-  const name = textOf(p, key, 'a name that is no text')
-  if (way === 'getAll')
-    return { code: p.after(on.code, `${FROM.queryAll}(${name})`), type: listOf(TEXT) }
-  const found = p.after(on.code, `${FROM.query}(${name})`)
-  if (way === 'has') return { code: `${found}.isSome()`, type: FLAG }
-  return { code: found, type: maybe(TEXT, 'null') }
-}
-
-/** The same of a form. */
+/** `get()`, `has()` and `getAll()` of a form. */
 export function posted(p: Printer, on: Code, { way, key }: Of<'entry'>): Code {
   const name = textOf(p, key, 'a name that is no text')
   if (way === 'getAll') return { code: `formTexts(${on.code}, ${name})`, type: listOf(TEXT) }

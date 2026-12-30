@@ -93,7 +93,7 @@ function fieldsNew(object: AnyNode, [first, ...rest]: Names): boolean {
 function isNewPlace(node: AnyNode, names: Names): boolean {
   const made = nameOf(node.callee)
   const given = asNodes(node.arguments).length
-  if (made === 'Date' || (made === 'Array' && given < 2)) return true
+  if (made === 'URL' || made === 'Date' || (made === 'Array' && given < 2)) return true
   return (made === 'Map' || made === 'Set') && (names.length === 0 || given === 0)
 }
 

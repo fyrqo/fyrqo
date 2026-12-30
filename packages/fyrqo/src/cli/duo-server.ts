@@ -404,7 +404,7 @@ export function serverMain(
   const asks = new RegExp(`\\bcallOut(?:All)?\\(${CALLS}, `).test(code)
   const wants = asksFor(code)
   const site = kept.length > 0 || wants.site || saysSite(parts)
-  const random = asks || wants.id || notes !== undefined || code.includes('js_uuid()')
+  const random = asks || wants.id || notes !== undefined || /\bjs_(uuid|random)\(/.test(code)
   const uses = effectsOf(duo.needs, random)
   const lasts = lastingIn(code)
   const images = hasImages(code)

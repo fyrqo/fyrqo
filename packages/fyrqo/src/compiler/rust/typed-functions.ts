@@ -187,6 +187,7 @@ export function localFunction(
         if (early) em.fail(from, LANGUAGE.functionEarly(id.name))
         const value = functionValue(em, node, scope)
         value.named = true
+        value.rests = node.rests === true
         body.put(id.name, own, reads, { op: 'let', place, changes: false, value, at: id.start })
       } finally {
         state = 'closed'

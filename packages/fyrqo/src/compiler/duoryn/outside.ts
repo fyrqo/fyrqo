@@ -273,6 +273,7 @@ const ONLY_SOME: ReadonlySet<unknown> = new Set(['session', 'sessionId'])
 export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
   // A new id is another one each time, as the time is, and the cookie with what a reader has chosen.
+  if (op === 'bytes' && Reflect.get(form, 'way') === 'random') return 'looks'
   if (op === 'randomId' || op === 'preference') return 'looks'
   // Its line is kept until the answer is there, so that it is in the log once.
   if (op === 'log') return 'looks'

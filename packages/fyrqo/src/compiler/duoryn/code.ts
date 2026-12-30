@@ -36,6 +36,10 @@ export interface Code {
   readonly blank?: Blank | undefined
   /** What `catch` gave: the text of the error. */
   readonly error?: true
+  /** The address or the query of the request itself, which is read there. */
+  readonly live?: true
+  /** The same as the visitor wrote it: `new URL(request.url)`. */
+  readonly raw?: true
   /** Of another name for a part of an object: the variable with the object, and the records on the way (`parts.ts`). */
   readonly root?: string | undefined
   readonly levels?: readonly Level[] | undefined

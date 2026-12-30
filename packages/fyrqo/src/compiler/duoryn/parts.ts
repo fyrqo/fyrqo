@@ -3,6 +3,7 @@
 import type { Place, Step, Value } from '../targets/form.ts'
 import { missing, type RecordType, type Type } from '../targets/types.ts'
 import type { Key } from '../targets/view.ts'
+import { addressSet } from './addresses.ts'
 import { carriedAfter } from './carried.ts'
 import type { Code, Level } from './code.ts'
 import { keyText } from './keyed.ts'
@@ -135,6 +136,8 @@ export function setPart(
       ...outer,
     ]
   }
+  if (type.is === 'address' && !operator && !adds)
+    return [...lines, ...addressSet(p, on, key, p.value(value)), ...outer]
   if (type.is !== 'table') return p.refuse(DUORYN.computedField(), at)
   const { name, line } = nameFor(p, key)
   const before = [...lines, line]
@@ -143,6 +146,26 @@ export function setPart(
   if (operator !== '??') return [...before, set, ...outer]
   if (missing(type.of)) p.refuse(DUORYN.whichMissing(), at)
   return [...before, `if !${on}.has(${name}) { ${[set, ...outer].join('; ')} }`]
+}
+
+/** `delete byKind[kind]` */
+export function dropPart(
+  p: Printer,
+  { place, through = [], key, at }: Extract<Step, { op: 'drop' }>,
+): string[] {
+  p.here = at
+  const { lines, on, levels } = reached(p, place, through)
+  const { code, type } = on
+  const outer = carriedUp(p, levels)
+  if (type.is === 'table') {
+    const { name, line } = nameFor(p, key)
+    return [...lines, line, `${code}.remove(${name})`, ...outer]
+  }
+  if (type.is !== 'record') return p.refuse(DUORYN.computedField(), at)
+  const { name, of } = fieldOf(p, type, key)
+  if (missing(of) !== 'undefined') return p.refuse(DUORYN.looseFields(name), at)
+  const none = `${code}.${fieldName(name)} = ${p.none(of)}`
+  return [...lines, none, ...carriedAfter(p, on.code, type, name), ...outer]
 }
 
 /** What the records on the way carry of what they were read from has the new value too, from the inside out. */

@@ -746,6 +746,21 @@ fn askedQueries(name: Text) -> List<Text> uses net {
     return queryPairs(requestQuery()).filter(pair => pair[0] == name).map(pair => pair[1])
 }
 
+/// All names and values of the query.
+fn askedPairs() -> List<List<Text>> uses net { return queryPairs(requestQuery()) }
+
+/// The path as the visitor wrote it, or none for one that `URL` may write in another way.
+fn askedRaw() -> Result<Text> uses net {
+    let target = requestTarget()
+    let path = target.slice(0, target.indexOf("?"))
+    if !path.startsWith("/") || path.contains("//") || path.contains("/.") { return Err("\u0004") }
+    for c in path.asBytes() {
+        let plain = (c >= 97 && c <= 122) || (c >= 64 && c <= 90) || (c >= 38 && c <= 59) || c == 95 || c == 126 || c == 33 || c == 36 || c == 61
+        if !plain { return Err("\u0004") }
+    }
+    return Ok(path)
+}
+
 /// `ctx.url.search`: what a browser leaves as it is stays, and the rest is written as `URL` does it.
 fn askedSearch() -> Text uses net {
     let query = requestQuery()

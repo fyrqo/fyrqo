@@ -12,12 +12,12 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { hrefOf } from './addresses.ts'
 import type { Code } from './code.ts'
 import { text } from './names.ts'
 import { holdsDate, made, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { CARRIED, fieldName } from './record-types.ts'
-import { hrefOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { nameText, tableItems, tableKeys } from './tables.ts'
 import { entriesOf } from './tuples.ts'
@@ -121,7 +121,7 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
     case 'flag':
       return p.js('js_flag', code.code)
     case 'address':
-      return `toJson(${hrefOf(code)})`
+      return `toJson(${hrefOf(p, code)})`
     case 'date':
       return p.js('js_date_json', code.code)
     case 'mixed':

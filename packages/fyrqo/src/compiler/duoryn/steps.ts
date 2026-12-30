@@ -25,16 +25,17 @@ import { AWAY, HALF } from './errors.ts'
 import { failure } from './failures.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
-import { change } from './keyed.ts'
+import { change, keyValues } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import { eachTogether, keptOutside } from './outside.ts'
-import { setPart } from './parts.ts'
+import { dropPart, setPart } from './parts.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { equals, math, type Of, truth } from './values.ts'
+import { math } from './sums.ts'
+import { equals, type Of, truth } from './values.ts'
 import { loopIn, named } from './views.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
 
@@ -130,6 +131,8 @@ function statement(p: Printer, step: Step): string[] {
       return set(p, step)
     case 'give':
       return localSet(p, step)
+    case 'drop':
+      return dropPart(p, step)
     case 'enter':
       return change(p, step)
     case 'do':
@@ -208,9 +211,10 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const { takes, helpers } = step
   const before = p.leaves
   const from_ = p.value(step.over)
-  // `map.forEach((value, key) => …)` has no numbers.
-  if (from_.type.is === 'keyed' && helpers.index !== undefined) p.refuse(DUORYN.method('forEach'))
-  const list = iterated(p, from_)
+  const isNamed = from_.type.is === 'keyed' || from_.type.is === 'search'
+  // `map.forEach((value, key) => …)` counts nothing: each turn has the value and its key.
+  const pairs = isNamed && helpers.index !== undefined ? keyValues(p, from_) : undefined
+  const list = pairs?.list ?? iterated(p, from_)
   const leaves = p.leaves > before
   const item = p.fresh(nameIn(takes, helpers.item, 'item'))
   const index =
@@ -218,11 +222,12 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const loop: Loop = { label: step.label, callback: helpers.index !== undefined }
   const lines = p.scoped(() => {
     const type = list.type.is === 'list' ? list.type.of : NEVER
-    p.hold(helpers.item, { code: item, type, ...originOf(list), blank: list.blank })
-    if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
+    const one: Code = { code: item, type, ...originOf(list), blank: list.blank }
+    p.hold(helpers.item, pairs ? pairs.value(one) : one)
+    if (helpers.index && index) p.hold(helpers.index, pairs ? pairs.key(one) : wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
-  const counts = index !== undefined && p.read.has(helpers.index ?? '')
+  const counts = !pairs && index !== undefined && p.read.has(helpers.index ?? '')
   // The turn is counted at its begin, as a `return` may end it anywhere.
   const all = counts ? [`${index} += 1`, ...lines] : lines
   return [
@@ -387,7 +392,9 @@ function declared(
     p.hold(place.name, p.value(value))
     return []
   }
-  const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  const known = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  const isRest = value.op === 'function' && value.rests && known.is === 'function'
+  const says = isRest ? (known.rests ?? known) : known
   const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value
   const lines = changes ? undefined : keptOutside(p, place.name, from, says)
   if (lines) return lines
@@ -429,6 +436,11 @@ function declared(
     const own = p.fresh(place.name)
     p.hold(place.name, { ...code, code: own })
     return [`let ${own} = ${code.code}`]
+  }
+  // Of what the request itself has, the variable is another name.
+  if (code.live && !changes) {
+    p.hold(place.name, code)
+    return []
   }
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {

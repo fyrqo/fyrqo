@@ -2,6 +2,7 @@
 
 import { asNode, isNode, isSafeClaim, type Spanned, unwrapTs, walk } from '../ast.ts'
 import { builtInto, type EnvOptions, envRead } from '../env.ts'
+import { CRYPTO } from '../rust/bytes.ts'
 import {
   type Binding,
   COMPONENT_CALLS,
@@ -472,6 +473,11 @@ export class Unit {
       }
       if (this.serving?.speaks && SPEECH_FROM.has(source)) {
         scope.set(name, { kind: 'builtin', name: `i18n.${imported}` })
+        continue
+      }
+      if (this.serving && CRYPTO.test(source)) {
+        const whole = imported === '' || imported === '*' || imported === 'default'
+        scope.set(name, { kind: 'npm', source, name: imported, ...(whole ? { whole } : {}) })
         continue
       }
       const link = linkOf(this.source, name)

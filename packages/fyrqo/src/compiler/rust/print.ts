@@ -124,6 +124,11 @@ type TypedOnly =
   | 'localText'
   | 'formatted'
   | 'keyed'
+  | 'grouped'
+  | 'query'
+  | 'asked'
+  | 'address'
+  | 'bytes'
   | 'places'
   | 'browser'
   | 'lost'
@@ -625,6 +630,7 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
+    case 'drop':
     case 'view':
       throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
     case 'do':

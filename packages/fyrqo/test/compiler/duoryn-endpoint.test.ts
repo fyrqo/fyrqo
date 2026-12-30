@@ -364,6 +364,7 @@ test('a function that is a value has copies of what it reads, and only works som
     // One that changes a variable is written where it is called.
     get('let n = 1; const f = () => { n++ }; f(); return json(n)'),
     get('let n = 1; const f = (by = 2) => (n += by); return json([f(), f(3)])'),
+    get('const f = (...a: number[]) => a.length; return json(f(1, 2))'),
   ]
   const good = await made(fine)
   expect(good.stays).toEqual([])
@@ -398,7 +399,6 @@ test('a function that is a value has copies of what it reads, and only works som
       /changing an object/,
     ],
     [get('const f = <T>(a: T): T => a; return json(f(1))'), /one clear type/],
-    [get('const f = (...a: number[]) => a.length; return json(f(1, 2))'), /one clear type|rest/],
     [
       get(
         'const f = (n: number): number => (n ? g(n - 1) : 0); const g = (n: number): number => f(n); return json(f(2))',

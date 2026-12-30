@@ -1,7 +1,9 @@
 /** Functions in Duoryn that do what JavaScript does where Duoryn's own operations do something else. */
 
 import { INHERITED } from '../targets/rules/values.ts'
+import { ADDRESS_HELPERS } from './address-helpers.ts'
 import { BIG_HELPERS } from './big-helpers.ts'
+import { BYTE_HELPERS } from './byte-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
 import { HALF } from './errors.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
@@ -28,7 +30,13 @@ const apart = <A extends object, B extends object>(
 const HELPERS = apart(
   apart(
     apart(
-      apart(apart(apart(TEXT_HELPERS, PATTERN_HELPERS), BIG_HELPERS), DATE_HELPERS),
+      apart(
+        apart(
+          apart(apart(apart(TEXT_HELPERS, BYTE_HELPERS), ADDRESS_HELPERS), PATTERN_HELPERS),
+          BIG_HELPERS,
+        ),
+        DATE_HELPERS,
+      ),
       MIXED_HELPERS,
     ),
     apart(apart(FORMAT_HELPERS, SPEECH_HELPERS), MATH_HELPERS),
@@ -210,6 +218,27 @@ const HELPERS = apart(
     /** Lists with a name and a value each. */
     js_pairs: {
       code: `private fn js_pairs<V>(_all: List<List<V>>) -> Result<List<List<V>>> { return if _all.all(_one => _one.len >= 2) { Ok(_all) } else { Err("\\u0004") } }`,
+    },
+    js_without: {
+      code: `private fn js_without<V>(_all: Map<Text, V>, _names: List<Text>) -> Map<Text, V> {
+    var _out = _all
+    for _name in _names { _out.remove(_name) }
+    return _out
+}`,
+    },
+    js_grouped: {
+      code: `private fn js_grouped<V>(_names: List<Text>, _all: List<V>) -> Map<Text, List<V>> {
+    var _out = emptyMap<Text, List<V>>()
+    for _i in 0.._all.len {
+        if !_out.has(_names[_i]) { _out.put(_names[_i], emptyList<V>()) }
+        _out[_names[_i]].push(_all[_i])
+    }
+    return _out
+}`,
+    },
+    /** What `new URLSearchParams()` takes of lists that say nothing of their length. */
+    js_only_pairs: {
+      code: `private fn js_only_pairs(_all: List<List<Text>>) -> Result<List<List<Text>>> { return if _all.all(_one => _one.len == 2) { Ok(_all) } else { Err("\\u0004") } }`,
     },
     js_whole: {
       code: `private fn js_whole(_t: Text) -> Int { return parseInt(_t).getOr(-1) }`,

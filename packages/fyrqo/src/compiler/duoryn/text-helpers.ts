@@ -365,6 +365,28 @@ private fn js_units(_t: Text) -> JsUnits {
 }`,
     uses: 'utf16',
   },
+  /** `text.normalize()`, which leaves ASCII as it is. Of all else only the JavaScript has the tables. */
+  js_normal: {
+    code: `private fn js_normal(_t: Text) -> Result<Text> {
+    for _c in _t.asBytes() { if _c > 127 { return Err("\\u0004") } }
+    return Ok(_t)
+}`,
+  },
+  /** `String.fromCharCode(...units)`. One that is half a character has no text here. */
+  js_from_units: {
+    code: `private fn js_from_units(_all: List<Float>) -> Result<Text> {
+    var _units = filledList(_all.len, 0)
+    for _i in 0.._all.len {
+        let _whole = _all[_i]
+        if !(_whole >= 0.0 && _whole < 65536.0) { return Err("\\u0004") }
+        let _unit = toInt(floor(_whole))
+        if _unit >= 55296 && _unit <= 57343 { return Err("\\u0004") }
+        _units[_i] = _unit
+    }
+    return Ok(utf16Text(_units))
+}`,
+    uses: 'utf16',
+  },
   /** `decodeURIComponent(text)`. A wrong `%` and bytes that are no text throw in JavaScript. */
   js_uri_read: {
     code: `private fn js_uri_read(_t: Text) -> Result<Text> {

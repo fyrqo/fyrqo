@@ -13,6 +13,7 @@ import type { Assignment, Comparison, MathOperator, UnaryOperator } from './oper
 import type { Refusal } from './rule.ts'
 import type { SortWay } from './sort-way.ts'
 import type { Key, View } from './view.ts'
+import type { WebValue } from './web.ts'
 
 /** A kind of value that has methods. */
 export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
@@ -166,7 +167,17 @@ export type Value =
   /** Functions for a text, of a target with types. `indented`: `JSON.stringify(value, null, indent)`. */
   | {
       op: 'texts'
-      way: 'atob' | 'btoa' | 'charCodeAt' | 'codePointAt' | 'decodeURIComponent' | 'indented'
+      way:
+        | 'atob'
+        | 'btoa'
+        | 'charCodeAt'
+        | 'codePointAt'
+        | 'decodeURI'
+        | 'decodeURIComponent'
+        | 'encodeURI'
+        | 'fromCharCode'
+        | 'indented'
+        | 'normalize'
       args: readonly Value[]
       at: number
     }
@@ -215,8 +226,6 @@ export type Value =
   /** `parts`: `new Date(year, month, …)`, in the zone of the server. */
   | { op: 'date'; way: 'new' | 'parse' | 'UTC' | 'parts'; args: readonly Value[]; at: number }
   | { op: 'dateMethod'; of: Value; name: DateMethod; at: number }
-  /** As many times `undefined`: `Array.from({ length: count })`, for a target with types. */
-  | { op: 'places'; count: Value; at: number }
   /** What stands where no server comes: `typeof window !== 'undefined' ? this : …`. */
   | { op: 'unreached' }
   /** What only a browser has, `localStorage.getItem(key)`: a `try` around it gets the error. */
@@ -225,10 +234,10 @@ export type Value =
   | { op: 'lost'; error: PortableError; at: number }
   /** `key in value`, for a target with types. */
   | { op: 'in'; key: Value; of: Value; at: number }
-  /** `crypto.randomUUID()`, for a target with types. */
-  | { op: 'randomId'; at: number }
   /** `new Map(from)` and `new Set(from)`, for a target with types. */
   | { op: 'keyed'; map: boolean; from: Value | undefined; at: number }
+  /** Objects of the web platform that code makes itself. */
+  | WebValue
   /** `map.get(key)`, `map.has(key)` and `set.has(key)`, and those of `url.searchParams`, with `getAll(key)` */
   | { op: 'entry'; way: 'get' | 'has' | 'getAll'; of: Value; key: Value; at: number }
   /** `Math.max(...list)` */
@@ -252,7 +261,8 @@ export type Value =
   /**
    * A function as a value, for a target with types. It has copies of the variables that it reads. `error`: why it has no
    * form, which matters when code of the server calls it. `named`: it has a name, by which the code around it calls it.
-   * `field`: where the name of the field begins that it is written for.
+   * `field`: where the name of the field begins that it is written for. `rests`: its calls give it a list for its rest
+   * parameter.
    */
   | {
       op: 'function'
@@ -260,6 +270,7 @@ export type Value =
       error?: PortableError | undefined
       named?: true
       field?: number
+      rests?: boolean
       at: number
     }
   /** The call of such a value. `why`: what to say when it is no function. `loose`: it may take fewer values. */
@@ -643,7 +654,7 @@ export type Step =
       accessor?: true
     }
   /** A new helper variable. `says`: a name whose type tells what `null` or `[]` is. */
-  | { op: 'keep'; name: string; value: Value; says?: number }
+  | { op: 'keep'; name: string; value: Value; says?: number | undefined }
   /** What one statement or pattern comes to: nothing at all for one that only the compiler needs. */
   | { op: 'group'; steps: readonly Step[] }
   /** Without an `operator`, `place = value`. */
@@ -666,11 +677,13 @@ export type Step =
   | {
       op: 'enter'
       place: Place
-      way: 'set' | 'add' | 'delete' | 'clear' | 'grow' | 'grow?'
+      way: 'set' | 'add' | 'append' | 'delete' | 'clear' | 'grow' | 'grow?'
       key: Value | undefined
       value: Value | undefined
       at: number
     }
+  /** `delete sums[kind]`, for a target with types. */
+  | { op: 'drop'; place: Place; through?: readonly Key[]; key: Key; at: number }
   /** `ctx.locals.name = value`, for a target with types. */
   | { op: 'give'; name: string; value: Value; at: number }
   /** An expression whose value nobody takes. */

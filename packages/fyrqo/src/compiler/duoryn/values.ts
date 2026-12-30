@@ -1,13 +1,7 @@
 /** The expressions of the form as Duoryn, each with its type. */
 
 import type { Value } from '../targets/form.ts'
-import {
-  BIT_OPERATORS,
-  type BitOperator,
-  type Comparison,
-  type MathOperator,
-  operatorIn,
-} from '../targets/operators.ts'
+import type { Comparison } from '../targets/operators.ts'
 import {
   BIG,
   type Empty,
@@ -23,17 +17,19 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
-import { bigLiteral, bigMath, bigOf, bigOrder } from './big.ts'
+import type { WebValue } from '../targets/web.ts'
+import { addressPart, hrefOf } from './addresses.ts'
+import { bigLiteral, bigOf, bigOrder } from './big.ts'
 import { blankAs, blankOf, blankOfAll, blankOfFalse, orElement, whether } from './blank.ts'
 import { boundValue } from './bound.ts'
 import { builtin } from './builtins.ts'
+import { bytesPart } from './bytes.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
 import { type Code, NOTHING, unread } from './code.ts'
 import { dateMethod, dateOf, dateSet } from './dates.ts'
 import { each } from './each.ts'
 import { formatted, localText } from './formats.ts'
-import type { HelperName } from './helpers.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list, spliced } from './items.ts'
 import { entry, keyed, sizeOf } from './keyed.ts'
@@ -47,22 +43,18 @@ import { fetched, received, together } from './outside.ts'
 import { matching } from './patterns.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import type { Printer } from './print.ts'
+import { pairsOf, querySize } from './queries.ts'
 import { fieldName } from './record-types.ts'
 import { isIndex, record, restOf } from './records.ts'
-import { addressPart, answered, hrefOf, requested } from './request.ts'
+import { answered, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { passed, said } from './speech.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
+import { math } from './sums.ts'
 import { inside, looked } from './tables.ts'
 import { texts } from './texts.ts'
-import {
-  literalNumber,
-  wholeCompare,
-  wholeNumber,
-  wholeRest,
-  wholeSum,
-  wholeText,
-} from './whole.ts'
+import { web } from './web.ts'
+import { literalNumber, wholeCompare, wholeNumber, wholeText } from './whole.ts'
 
 export type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
@@ -191,14 +183,13 @@ function worked(
   p: Printer,
   value: Of<
     | 'date'
+    | WebValue['op']
     | 'dateMethod'
     | 'unreached'
     | 'browser'
     | 'lost'
     | 'in'
-    | 'randomId'
     | 'keyed'
-    | 'places'
     | 'entry'
     | 'mostOf'
     | 'localText'
@@ -240,17 +231,16 @@ function worked(
       return p.lostValue(p.lost(value.error))
     case 'in':
       return inside(p, value)
-    case 'randomId':
-      p.here = value.at
-      if (!p.around.outside || !p.gives) p.refuse(DUORYN.builtin('crypto.randomUUID() here'))
-      return { code: p.js('js_uuid'), type: TEXT, plain: true }
     case 'keyed':
       return keyed(p, value, want)
-    case 'places': {
-      const count = numeric(p, p.value(value.count))
-      const type = listOf(nothing('undefined'))
-      return { code: p.cut(p.js('js_places_of', count)), type, made: true, own: true }
-    }
+    case 'grouped':
+    case 'query':
+    case 'asked':
+    case 'address':
+    case 'bytes':
+    case 'randomId':
+    case 'places':
+      return web(p, value, want)
     case 'entry':
       return entry(p, value)
     case 'mostOf': {
@@ -409,7 +399,8 @@ export function name(p: Printer, { place, changes, at }: Of<'name'>): Code {
 /* ------------------------------------------------------------ text */
 
 /** `String(value)`. */
-export function asText(p: Printer, { code, type, whole }: Code): string {
+export function asText(p: Printer, from: Code): string {
+  const { code, type, whole } = from
   switch (type.is) {
     case 'text':
       return code
@@ -426,7 +417,9 @@ export function asText(p: Printer, { code, type, whole }: Code): string {
     case 'nothing':
       return p.after(code, text(emptyText(p, type.empty)))
     case 'address':
-      return hrefOf({ code, type })
+      return hrefOf(p, from)
+    case 'search':
+      return p.js('js_query_text', pairsOf(p, from))
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     default:
@@ -477,42 +470,6 @@ export function numeric(p: Printer, code: Code): string {
   // `later - earlier`
   if (code.type.is === 'date') return code.code
   return code.type.is === 'number' ? code.code : p.refuse(DUORYN.numbersOnly(typeText(code.type)))
-}
-
-export function math(p: Printer, operator: MathOperator, left: Code, right: Code): Code {
-  // With `null` on one side, JavaScript adds numbers unless the other one is a text.
-  if (operator === '+' && (left.type.is === 'text' || right.type.is === 'text'))
-    return { code: `(${asText(p, left)} + ${asText(p, right)})`, type: TEXT }
-  // It adds the text of a date, in the zone of the server.
-  if (operator === '+')
-    for (const { type } of [left, right]) if (type.is === 'date') p.refuse(DUORYN.asText('Date'))
-  const big = bigMath(p, operator, left, right)
-  if (big) return big
-  if (operator === '**') return power(p, left, right)
-  const bits = operatorIn(BIT_OPERATORS, operator)
-  if (bits) return { code: p.js(BITS[bits], numeric(p, left), numeric(p, right)), type: NUMBER }
-  const whole = operator === '%' ? wholeRest(p, left, right) : wholeSum(operator, left, right)
-  if (whole) return whole
-  return { code: `(${numeric(p, left)} ${operator} ${numeric(p, right)})`, type: NUMBER }
-}
-
-/** `a ** b`: with whole numbers it is exact as far as they are. All else is JavaScript's own way to round. */
-export function power(p: Printer, base: Code, by: Code): Code {
-  const [a, b] = [numeric(p, base), numeric(p, by)]
-  if (isNumeral(a) && isNumeral(b)) return literalNumber(Number(a) ** Number(b))
-  return { code: p.cut(p.js('js_power', a, b)), type: NUMBER }
-}
-
-/** Whether the code is a number that is written down. */
-const isNumeral = (code: string): boolean => /^\d+(\.\d+)?$/.test(code)
-
-const BITS: Readonly<Record<BitOperator, HelperName>> = {
-  '&': 'js_and',
-  '|': 'js_or',
-  '^': 'js_xor',
-  '<<': 'js_left',
-  '>>': 'js_right',
-  '>>>': 'js_right_unsigned',
 }
 
 const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
@@ -747,10 +704,12 @@ export function field(p: Printer, value: Of<'field'>): Code {
   }
   if (type.is === 'text' && name === 'length') return lengthOf(p, on)
   if (type.is === 'keyed' && name === 'size') return sizeOf(on)
+  if (type.is === 'search' && name === 'size') return querySize(p, on)
   if (type.is === 'text' && isIndex(name))
     return letterOf(p, on, literalNumber(Number(name)), false)
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
   if (type.is === 'address') return addressPart(p, on, name)
+  if (type.is === 'bytes') return bytesPart(p, on, name)
   if (type.is === 'received') p.refuse(DUORYN.fetchAnswer())
   if (type.is === 'table') return looked(p, on, type, { written: name })
   if (type.is === 'record' && type.tuple && name === 'length')
