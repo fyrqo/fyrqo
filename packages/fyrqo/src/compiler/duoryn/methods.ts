@@ -12,7 +12,9 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { byteList, byteSlice } from './bytes.ts'
 import type { Code } from './code.ts'
+import { headerMethod } from './headers.ts'
 import { joined } from './items.ts'
 import { listed } from './keyed.ts'
 import { hasMixed } from './mixed.ts'
@@ -329,6 +331,18 @@ export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
       return p.refuse(DUORYN.method(name))
     case 'search':
       return queryMethod(p, code, name, args.length)
+    case 'headers':
+      return headerMethod(p, code, name)
+    case 'bytes':
+      if (name === 'slice')
+        return byteSlice(
+          p,
+          code,
+          args.map((arg) => numeric(p, p.value(arg))),
+        )
+      if (!/^(at|includes|indexOf|lastIndexOf|join)$/.test(name))
+        return p.refuse(DUORYN.method(name))
+      return onList({ ...given, on: byteList(p, code) }, NUMBER)
     case 'unclear':
       return p.refuse(DUORYN.type(code.type.what))
     default:

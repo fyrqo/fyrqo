@@ -206,7 +206,8 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
     op === 'setHeader' ||
     (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||
     checked ||
-    headers.length
+    headers.length ||
+    (op === 'answer' && Reflect.get(form, 'made') !== undefined)
   )
     out.throws = true
   if (CALLS.has(op) && 'to' in form) out.calls.add(String(form.to))

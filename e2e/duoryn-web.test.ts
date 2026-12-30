@@ -1,5 +1,5 @@
 /**
- * End-to-end: what JavaScript has from the web platform, in a server in Duoryn: addresses and their queries, bytes,
+ * End-to-end: what JavaScript has from the web platform, in a server in Duoryn: addresses and their queries, headers, bytes,
  * hashes and keys, tables of groups, functions that fill a list around them. Each answer is that of the app on Bun
  * alone. Skipped without the compiler (`FYRQO_DUORYN`) and where Duoryn has no program for the system.
  */
@@ -51,6 +51,30 @@ const WORKS: Readonly<Record<string, string>> = {
   bb1: "return json([Buffer.from(q).toString('base64'), Buffer.from(q, 'utf8').toString('hex'), Buffer.from('aGk=', 'base64').toString(), Buffer.from('aGk', 'base64').toString('utf8')])",
   bb2: "const [user = '', pass = ''] = Buffer.from((ctx.request.headers.get('authorization') ?? 'Basic YTpi').slice(6), 'base64').toString().split(':'); return json({ user, pass })",
   bb3: "const b = Buffer.from('a b?_-+/==', 'base64'); return json(b.length)",
+  bc2: 'const b = coder.encode(q); return json([b[0] ?? null, b.at(-1) ?? null])',
+  bc7: "const b = coder.encode(q); return json(b ? 'yes' : 'no')",
+  bc12: 'const h = { a: coder.encode(q) }; const c = structuredClone(h); return json([c.a.length, [...c.a]])',
+  bc14: "const d = await crypto.subtle.digest('SHA-256', coder.encode(q)); return json(Buffer.from(d).toString('hex'))",
+  bc15: "const b = coder.encode(q); return json([b.includes(97), b.indexOf(97), b.join('-')])",
+  bc16: 'return json([new TextDecoder().decode(new Uint8Array([239, 187, 191, 104, 105])), new TextDecoder().decode(new Uint8Array([255, 65]))])',
+  bc18: "return json([Buffer.from([1, 2, 300]).toString('hex'), Buffer.from('€').length])",
+  bc19: 'const all = new Uint8Array([5, 1, 3]); const s = [...all].sort((x, y) => x - y); return json([s, Array.from(all)])',
+  bc20: 'return json([new Uint8Array(2.5 as number).length])',
+  hh1: "const h = new Headers({ 'X-One': ' a ', 'x-two': q || 'none' }); h.append('x-one', 'b'); h.set('x-three', '3'); h.delete('x-two'); return json([h.get('X-ONE'), h.has('x-two'), h.get('zz'), [...h], [...h.keys()]], { headers: h })",
+  hh2: "const h = new Headers([['b', '1'], ['a', q]]); if (q) h.set('x-q', q); return new Response('x', { status: 201, headers: h })",
+  hh3: "const h = new Headers(); h.set('content-type', 'text/csv; charset=utf-8'); return new Response(`a,${q}`, { headers: h })",
+  hh4: "const h = new Headers(); h.set('content-type', q ? 'text/html' : 'text/plain'); return new Response('<b>x</b>', { headers: h })",
+  hh5: "const h = new Headers(); h.append('set-cookie', 'a=1'); h.append('set-cookie', 'b=2'); return new Response('x', { headers: h })",
+  hh6: 'const h = new Headers(); let n = 0; for (const [k, v] of h) n += k.length + v.length; h.forEach((v, k) => { n += v.length + k.length }); return json(n)',
+  hh8: "const make = (s: number): Headers => { const h = new Headers({ vary: 'accept' }); h.set('cache-control', `max-age=${s}`); return h }; return json(1, { headers: make(5) })",
+  hh9: "const h = new Headers(); try { h.set(q, 'x') } catch { return json('bad') } return json([...h])",
+  hh10: "const a = new Headers({ a: '1' }); const b = new Headers(a); b.set('a', '2'); return json([a.get('a'), b.get('a')])",
+  hh11: "const m: Record<string, string> = { 'x-a': '1', 'x-b': q }; return json(1, { headers: new Headers(m) })",
+  hh12: "return json(1, { headers: new Headers({ etag: '\"abc\"', 'x-ü': 'a' }) })",
+  hh13: "const h = new Headers(); h.set('x-l', 'ä'); return json(1, { headers: h })",
+  hh15: "ctx.setHeader('x-a', 'ctx'); const h = new Headers({ 'x-a': 'own' }); return json(1, { headers: h })",
+  hh16: "const h: Record<string, string> = { 'x-a': '1' }; if (q) h['x-q'] = '2'; return json(1, { headers: h })",
+  hh17: "const base = { 'x-a': '1' }; return json(1, { headers: { ...base, 'x-b': '2' } })",
   requrl2:
     "const { searchParams, pathname } = new URL(ctx.request.url); return json([pathname, searchParams.get('q'), searchParams.has('x')])",
   ctxurl:
@@ -67,6 +91,10 @@ const WORKS: Readonly<Record<string, string>> = {
   usp3: "const p = new URLSearchParams(ctx.url.search); p.set('page', '2'); p.delete('q'); return json(p.toString())",
   usp4: "const p = new URLSearchParams([['a', q], ['b', 'ä&=']]); return json(p.toString())",
   usp5: "const p = new URLSearchParams('a=1&b=%20x&b=2'); return json([p.get('a'), p.getAll('b'), p.has('z'), p.get('z')])",
+  headersnew:
+    "const h = new Headers(); h.set('x-a', 'b'); h.append('x-b', q || 'none'); return new Response('ok', { headers: h })",
+  headersnew2:
+    "const headers = new Headers({ 'content-type': 'text/plain', 'x-a': 'b' }); return new Response(q, { headers })",
   reqheaders:
     "return json([ctx.request.headers.get('accept'), ctx.request.headers.has('x-none'), ctx.request.method])",
   groupby: 'return json(Object.groupBy(rows, (r) => r.kind))',
@@ -179,10 +207,19 @@ const STAYS: Readonly<Record<string, string>> = {
   ud6: "const u = new URL('https://a.com/x'); const same = u; u.pathname = '/y'; return json([same.pathname, u.pathname])",
   ba11: "return json(createHash('md5').update(q).digest('hex'))",
   ba12: "const h = createHash('sha256'); h.update(q); return json(h.digest('hex'))",
-  headersnew:
-    "const h = new Headers(); h.set('x-a', 'b'); h.append('x-b', q || 'none'); return new Response('ok', { headers: h })",
-  headersnew2:
-    "const headers = new Headers({ 'content-type': 'text/plain', 'x-a': 'b' }); return new Response(q, { headers })",
+  bc1: 'return json(coder.encode(q))',
+  bc3: 'const b = new Uint8Array(3); b[0] = 7; b[1] = 300; return json([...b])',
+  bc4: "const b = coder.encode('abc'); return json(`${b}|${String(b)}`)",
+  bc5: 'const b = coder.encode(q); const c = b.slice(0, 2); return json([[...c], [...b.subarray(1)]])',
+  bc6: "const a = new Uint8Array(4); a.set(coder.encode('ab'), 1); return json([...a])",
+  bc8: 'const b = coder.encode(q); const c = b; return json([b === c, b.length === c.length])',
+  bc9: "return json({ d: createHash('sha256').update(q).digest() })",
+  bc10: "return json([Buffer.from(q) + '', Buffer.from(q).toString().length])",
+  bc11: 'const b = coder.encode(q); let n = 0; for (const [i, x] of b.entries()) n += i * x; return json(n)',
+  bc13: 'return new Response(coder.encode(q))',
+  bc17: "const b = coder.encode('b'); const a = coder.encode('a'); return json([a < b, [b, a].length])",
+  hh7: "const cache = (h: Headers, s: number) => { h.set('cache-control', `max-age=${s}`) }; const h = new Headers(); cache(h, 60); return json(1, { headers: h })",
+  hh14: "return Response.json([1], { headers: new Headers({ a: 'b' }) })",
   isarray:
     "const v: string | string[] = q ? [q] : 'one'; return json(Array.isArray(v) ? v.length : v)",
   unknownbody:

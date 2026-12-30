@@ -63,6 +63,7 @@ export function typeCode(around: Around, type: Type): string {
       return 'JsAddress'
     case 'search':
     case 'form':
+    case 'headers':
       return 'List<List<Text>>'
     case 'answer':
     case 'acted':

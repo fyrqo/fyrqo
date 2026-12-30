@@ -178,7 +178,7 @@ import { waitedFor } from './typed-promises.ts'
 import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
 import { indentedJson, textFunction, textMethod, textOfUnits } from './typed-texts.ts'
-import { address, ENTERS, isEntering, isNewQuery, webObject } from './web-objects.ts'
+import { address, ENTERS, isEntering, isNewPairs, webObject } from './web-objects.ts'
 
 export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
@@ -2230,7 +2230,7 @@ export class Emitter {
     if (counts) return [this.countedNumber(d.id, init, scope, kind !== 'const', counts.whole)]
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
-    const isKeyed = this.ctx.typed && (madeBy(init, scope) !== undefined || isNewQuery(init))
+    const isKeyed = this.ctx.typed && (madeBy(init, scope) !== undefined || isNewPairs(init))
     const isMade = isNewDate(init) || isWhole(init) || unwrapTs(init).type === 'ObjectExpression'
     const isAlone = isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
     const view = this.views.has(d) ? this.viewed(d.id, d.init, scope, scope) : undefined

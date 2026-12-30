@@ -2,6 +2,7 @@
 
 import { REDIRECT_STATUS } from '#config/defaults'
 import { isCookieName } from '#config/http'
+import { NOT_HERE } from '../rust/request.ts'
 import type { Value } from '../targets/form.ts'
 import {
   ANSWER,
@@ -22,6 +23,7 @@ import { askedPart, isAddress } from './addresses.ts'
 import { sentPart } from './after.ts'
 import { type Code, unread } from './code.ts'
 import { SHOWN } from './errors.ts'
+import { headersGiven } from './headers.ts'
 import { localRead } from './hooks.ts'
 import { json } from './json.ts'
 import { text } from './names.ts'
@@ -306,6 +308,7 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
+  if (value.made) return answer(headersGiven(p, body, value.made, [...NOT_HERE]))
   if (!value.headers.length) return answer(body)
   for (const { name, value: to } of value.headers) compared(p, name, to)
   const names = value.headers.map(({ name }) => text(name)).join(', ')

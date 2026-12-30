@@ -7,6 +7,7 @@ import { BYTE_HELPERS } from './byte-helpers.ts'
 import { DATE_HELPERS } from './date-helpers.ts'
 import { HALF } from './errors.ts'
 import { FORMAT_HELPERS } from './format-helpers.ts'
+import { HEADER_HELPERS } from './header-helpers.ts'
 import { MATH_HELPERS } from './math-helpers.ts'
 import { MIXED_HELPERS } from './mixed-helpers.ts'
 import { PATTERN_HELPERS } from './pattern-helpers.ts'
@@ -32,7 +33,10 @@ const HELPERS = apart(
     apart(
       apart(
         apart(
-          apart(apart(apart(TEXT_HELPERS, BYTE_HELPERS), ADDRESS_HELPERS), PATTERN_HELPERS),
+          apart(
+            apart(apart(TEXT_HELPERS, BYTE_HELPERS), apart(ADDRESS_HELPERS, HEADER_HELPERS)),
+            PATTERN_HELPERS,
+          ),
           BIG_HELPERS,
         ),
         DATE_HELPERS,

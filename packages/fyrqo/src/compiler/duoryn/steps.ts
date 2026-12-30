@@ -211,7 +211,7 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const { takes, helpers } = step
   const before = p.leaves
   const from_ = p.value(step.over)
-  const isNamed = from_.type.is === 'keyed' || from_.type.is === 'search'
+  const isNamed = /^(keyed|search|headers)$/.test(from_.type.is)
   // `map.forEach((value, key) => …)` counts nothing: each turn has the value and its key.
   const pairs = isNamed && helpers.index !== undefined ? keyValues(p, from_) : undefined
   const list = pairs?.list ?? iterated(p, from_)

@@ -173,6 +173,7 @@ export function requestCall(em: AnswerEmitter, e: Node, scope: Scope): Value | u
 
 /** What `answerOf` needs of the emitter. */
 interface AnswerEmitter {
+  readonly ctx: { readonly typed?: boolean | undefined }
   value(node: Node, scope: Scope): Value
   fail(node: Node, refusal: Refusal): never
 }
@@ -314,20 +315,20 @@ function optionsOf(
   return { options, maxAge }
 }
 
-type Init = Pick<Answer, 'status' | 'headers'>
+type Init = Pick<Answer, 'status' | 'headers' | 'made'>
 
 /** Options of an answer that a target with types has no form for. */
 export const ANSWER_INIT = refused(
-  'options of an answer other than a status and headers with plain names',
+  'options of an answer other than its status and headers',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const GET = () => json({ a: 1 }, { headers: [['x-a', '1']] })",
+    "import { json } from 'fyrqo/server'\nexport const GET = () => json({ a: 1 }, { statusText: 'Fine' })",
   ),
   () =>
-    "Write the status and the headers where the answer is made: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Headers of the connection and `set-cookie` have no form here.",
+    "Write the status and the headers where the answer is made: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Headers of the connection and `set-cookie` have no form here, and `Response.json()` takes no `new Headers()`.",
 )
 
 /** Headers that belong to the connection or are made by the server, and one that may stand there several times. */
-const NOT_HERE = new Set([
+export const NOT_HERE: ReadonlySet<string> = new Set([
   'connection',
   'content-length',
   'keep-alive',
@@ -337,12 +338,21 @@ const NOT_HERE = new Set([
   'upgrade',
 ])
 
+/** Whether it is an object without another one in it. */
+function isWrittenOut(node: Node): boolean {
+  const e = unwrapTs(node)
+  return (
+    e.type === 'ObjectExpression' && !e.properties.some((p: Node) => p.type === 'SpreadElement')
+  )
+}
+
 /** `{ status, headers: { 'cache-control': 'no-store' } }` as it is written. */
 function initOf(em: AnswerEmitter, node: Node | undefined, scope: Scope): Init {
-  const init: { status: Value | undefined; headers: Answer['headers'][number][] } = {
-    status: undefined,
-    headers: [],
-  }
+  const init: {
+    status: Value | undefined
+    headers: Answer['headers'][number][]
+    made?: Value
+  } = { status: undefined, headers: [] }
   /** The fields of an object with plain names. */
   const fields = (of: Node): { name: string; value: Node }[] => {
     const object = unwrapTs(of)
@@ -363,6 +373,8 @@ function initOf(em: AnswerEmitter, node: Node | undefined, scope: Scope): Init {
   for (const { name, value } of node ? fields(node) : []) {
     if (name === 'status') init.status = em.value(value, scope)
     else if (name !== 'headers') return em.fail(value, ANSWER_INIT())
+    // `new Headers()`, or an object that is put together. A target without types has no form for these.
+    else if (em.ctx.typed && !isWrittenOut(value)) init.made = em.value(value, scope)
     else
       for (const field of fields(value)) {
         const header = field.name.toLowerCase()
@@ -435,7 +447,9 @@ export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {
   const at: number = e.start
   const args = [em.value(data, scope)]
   const value: Value = { op: 'builtin', name: 'JSON.stringify', args, known: undefined, at }
-  const { status, headers } = initOf(em, given, scope)
+  const { made, status, headers } = initOf(em, given, scope)
+  // Whether the type is among them shows only when it runs.
+  if (made) return em.fail(e, ANSWER_INIT())
   const type = { name: 'content-type', value: { op: 'text', value: PLAIN_JSON } } as const
   const typed = headers.some(({ name }) => name === type.name) ? headers : [type, ...headers]
   return { op: 'answer', as: 'text', value, status, headers: typed, at }

@@ -25,6 +25,7 @@ import {
   FLAG,
   FORM,
   fixed,
+  HEADERS,
   join,
   KEY,
   keyedOf,
@@ -384,6 +385,7 @@ class Reader {
     if (/^(Uint8Array|ArrayBuffer|Buffer)$/.test(symbol?.name ?? '') && has('byteLength'))
       return BYTES
     if (symbol?.name === 'CryptoKey' && has('extractable')) return KEY
+    if (symbol?.name === 'Headers' && has('getSetCookie')) return HEADERS
     if (symbol?.name === 'FormData' && properties.some((p) => p.name === 'getAll')) return FORM
     if (this.functions && ANSWER_MEMBERS.every((name) => properties.some((p) => p.name === name)))
       return ANSWER

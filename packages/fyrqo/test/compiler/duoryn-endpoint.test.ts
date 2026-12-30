@@ -84,7 +84,7 @@ test('what has no form is said, with its place', async () => {
     'export const GET = () => json({ at: 1 }, { status: 204 })',
     "export const GET = () => json({ at: 1 }, { headers: { 'content-length': '3' } })",
     "export const GET = () => json({ at: 1 }, { headers: { a: 'b', A: 'c' } })",
-    'export const GET = () => json({ at: 1 }, { headers: new Headers() })',
+    'export const GET = () => json({ at: 1 }, { statusText: "x" })',
     'export const GET = () => new Response(new Uint8Array(2))',
     "export const GET = () => new Response('a', { status: 304 })",
     "export const GET = () => { throw redirect('/a', 200) }",

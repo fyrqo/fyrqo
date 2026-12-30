@@ -129,6 +129,7 @@ type TypedOnly =
   | 'asked'
   | 'address'
   | 'bytes'
+  | 'headers'
   | 'places'
   | 'browser'
   | 'lost'

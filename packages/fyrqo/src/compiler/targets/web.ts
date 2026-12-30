@@ -13,6 +13,8 @@ export type WebValue =
   | { op: 'grouped'; map: boolean; of: Value; list: string; names: Value; at: number }
   /** `new URLSearchParams(from)`, for a target with types. */
   | { op: 'query'; from: Value | undefined; at: number }
+  /** `new Headers(from)`, for a target with types. */
+  | { op: 'headers'; from: Value | undefined; at: number }
   /** Bytes and what is made of them, for a target with types. `sealed`: an HMAC of all but the first, which is its key. */
   | {
       op: 'bytes'

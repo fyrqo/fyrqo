@@ -6,7 +6,7 @@ import { newBytes } from './bytes.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { behindContext } from './request.ts'
 
-/** What changes a `Map`, a `Set` or a `URLSearchParams`, and with how many arguments. */
+/** What changes a `Map`, a `Set`, a `URLSearchParams` or `Headers`, and with how many arguments. */
 export const ENTERS: ReadonlyMap<string, number> = new Map([
   ['set', 2],
   ['append', 2],
@@ -25,13 +25,14 @@ export function isNewAddress(node: AnyNode): boolean {
   return e.type === 'NewExpression' && nameOf(e.callee) === 'URL'
 }
 
-/** Whether it is `new URLSearchParams(…)`. */
-export function isNewQuery(node: AnyNode): boolean {
+/** Whether it is `new URLSearchParams(…)` or `new Headers(…)`: names with values, which the code may change. */
+export function isNewPairs(node: AnyNode): boolean {
   const e = unwrapTs(node)
-  return e.type === 'NewExpression' && nameOf(e.callee) === 'URLSearchParams'
+  const name = e.type === 'NewExpression' ? nameOf(e.callee) : undefined
+  return name === 'URLSearchParams' || name === 'Headers'
 }
 
-/** `new URLSearchParams(from)`, and `new URL(from, base)` */
+/** `new URLSearchParams(from)`, `new Headers(from)`, and `new URL(from, base)` */
 export function webObject(
   em: Pick<Emitter, 'args' | 'arity' | 'value'>,
   e: Node,
@@ -40,9 +41,10 @@ export function webObject(
   const name = nameOf(e.callee)
   if (name === undefined || scope.get(name)) return undefined
   const [from]: Node[] = e.arguments
-  if (name === 'URLSearchParams') {
-    if (from) em.arity(e, 1, 'new URLSearchParams()')
-    return { op: 'query', from: from && em.value(from, scope), at: e.start }
+  if (name === 'URLSearchParams' || name === 'Headers') {
+    if (from) em.arity(e, 1, `new ${name}()`)
+    const op = name === 'Headers' ? 'headers' : 'query'
+    return { op, from: from && em.value(from, scope), at: e.start }
   }
   return name === 'URL' ? address(em, e, false, scope) : newBytes(em, e, scope)
 }

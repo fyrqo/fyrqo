@@ -237,6 +237,7 @@ function worked(
     case 'query':
     case 'asked':
     case 'address':
+    case 'headers':
     case 'bytes':
     case 'randomId':
     case 'places':

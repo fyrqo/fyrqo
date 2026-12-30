@@ -536,6 +536,8 @@ export interface Answer {
   status: Value | undefined
   /** The headers that the code names, each once and in small letters. */
   headers: readonly { readonly name: string; readonly value: Value }[]
+  /** `headers: made`, of `new Headers()`, for a target with types. */
+  made?: Value | undefined
   at: number
 }
 

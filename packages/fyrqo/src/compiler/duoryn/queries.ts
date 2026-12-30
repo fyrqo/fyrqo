@@ -34,7 +34,12 @@ export function queried(p: Printer, { from, at }: Of<'query'>): Code {
   p.here = at
   const { code, type } = there(p, of)
   if (type.is === 'text') return query(p.js('js_query', code))
-  if (type.is === 'search') return query(pairsOf(p, of))
+  return query(type.is === 'search' ? pairsOf(p, of) : pairsIn(p, of))
+}
+
+/** The names and values that an object, a table or a list of pairs gives `new URLSearchParams()` and `new Headers()`. */
+export function pairsIn(p: Printer, of: Code): string {
+  const { code, type } = there(p, of)
   if (type.is === 'record' && !type.tuple) {
     const all = p.fresh('all')
     const pairs = [...type.fields].map(([name, is]) => {
@@ -42,14 +47,14 @@ export function queried(p: Printer, { from, at }: Of<'query'>): Code {
       const value = there(p, { code: `${all}.${fieldName(name)}`, type: is })
       return `[${text(name)}, ${asText(p, value)}]`
     })
-    if (pairs.length === 0) return p.refuse(DUORYN.builtin('new URLSearchParams({})'))
-    return query(p.block([`let ${all} = ${code}`], `[${pairs.join(', ')}]`))
+    if (pairs.length === 0) return p.after(code, 'emptyList<List<Text>>()')
+    return p.block([`let ${all} = ${code}`], `[${pairs.join(', ')}]`)
   }
   if (type.is === 'table') {
     const [all, name] = [p.fresh('all'), p.fresh('name')]
     const value = asText(p, there(p, { code: `${all}[${name}]`, type: type.of }))
     const each = `${p.js('js_keys', all)}.map(${name} => [${name}, ${value}])`
-    return query(p.block([`let ${all} = ${code}`], each))
+    return p.block([`let ${all} = ${code}`], each)
   }
   const { code: list, type: is } = iterated(p, of)
   const item = is.is === 'list' ? is.of : is
@@ -58,12 +63,11 @@ export function queried(p: Printer, { from, at }: Of<'query'>): Code {
     const [name, value] = [...item.fields].map(([field, type]) =>
       asText(p, there(p, { code: `${one}.${fieldName(field)}`, type })),
     )
-    return query(`${list}.map(${one} => [${name}, ${value}])`)
+    return `${list}.map(${one} => [${name}, ${value}])`
   }
   if (item.is !== 'list' || item.of.is !== 'text') return p.refuse(DUORYN.asText(typeText(item)))
-  if (item.places === 2) return query(list)
   // JavaScript has an error for one that is no pair.
-  return query(p.cut(p.js('js_only_pairs', list)))
+  return item.places === 2 ? list : p.cut(p.js('js_only_pairs', list))
 }
 
 /** `get()`, `has()` and `getAll()` */

@@ -27,7 +27,7 @@ import {
   partOf,
   usesOf,
 } from './uses.ts'
-import { isEntering, isNewQuery } from './web-objects.ts'
+import { isEntering, isNewPairs } from './web-objects.ts'
 
 /** What adds to a list, and where. */
 export const GROWS: ReadonlySet<string> = new Set(['push', 'unshift'])
@@ -179,7 +179,7 @@ const runsHere = (path: Path, inPlace: Functions): boolean =>
   })
 
 const isNewKeyed = (node: AnyNode): boolean =>
-  madeBy(node, { get: () => undefined }) !== undefined || isNewQuery(node)
+  madeBy(node, { get: () => undefined }) !== undefined || isNewPairs(node)
 
 /** The functions that give a copy of what they are given, or a text of it. */
 const COPIES =

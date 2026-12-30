@@ -20,11 +20,12 @@ import {
 } from '../targets/types.ts'
 import { addressChange } from './addresses.ts'
 import type { Code } from './code.ts'
+import { headerChange, headerRead } from './headers.ts'
 import { iterated } from './items.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
-import { pairList, queryChange, searched } from './queries.ts'
+import { queryChange, searched } from './queries.ts'
 import { fieldName } from './record-types.ts'
 import { posted } from './request.ts'
 import { DUORYN } from './rules.ts'
@@ -123,6 +124,7 @@ export function entry(p: Printer, value: Of<'entry'>): Code {
   p.here = at
   const on = there(p, p.value(of))
   if (on.type.is === 'search') return searched(p, on, value)
+  if (on.type.is === 'headers') return headerRead(p, on, value)
   if (on.type.is === 'form') return posted(p, on, value)
   if (on.type.is !== 'keyed' || way === 'getAll') return p.refuse(DUORYN.method(way))
   const type = on.type
@@ -141,11 +143,11 @@ export function keyValues(
   p: Printer,
   on: Code,
 ): { list: Code; value: (one: Code) => Code; key: (one: Code) => Code } {
-  if (on.type.is === 'search') {
+  if (on.type.is === 'search' || on.type.is === 'headers') {
     const at =
       (i: number) =>
       (one: Code): Code => ({ code: `${one.code}[${i}]`, type: TEXT })
-    return { list: pairList(p, on), value: at(1), key: at(0) }
+    return { list: iterated(p, on), value: at(1), key: at(0) }
   }
   const list = listed(p, on, 'entries')
   const at =
@@ -227,6 +229,7 @@ export function change(
   const { code: on, type } = held
   if (type.is === 'address')
     return addressChange(p, on, { op: 'enter', place, way, key, value, at })
+  if (type.is === 'headers') return headerChange(p, on, { op: 'enter', place, way, key, value, at })
   if (type.is === 'search') return queryChange(p, on, { op: 'enter', place, way, key, value, at })
   const isOfMap = way === 'set' || way === 'grow' || way === 'grow?'
   if (type.is !== 'keyed' || isOfMap !== (type.map && way !== 'delete' && way !== 'clear'))

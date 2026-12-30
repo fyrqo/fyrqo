@@ -5,6 +5,7 @@ import type { WebValue } from '../targets/web.ts'
 import { address } from './addresses.ts'
 import { bytes } from './bytes.ts'
 import type { Code } from './code.ts'
+import { headersOf } from './headers.ts'
 import { grouped } from './keyed.ts'
 import type { Printer } from './print.ts'
 import { queried } from './queries.ts'
@@ -22,6 +23,8 @@ export function web(p: Printer, value: WebValue, want: Type | undefined): Code {
       return { code: REQUEST, type: ADDRESS, live: true, raw: true }
     case 'address':
       return address(p, value)
+    case 'headers':
+      return headersOf(p, value)
     case 'bytes':
       return bytes(p, value)
     case 'randomId':

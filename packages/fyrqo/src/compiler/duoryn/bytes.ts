@@ -93,6 +93,10 @@ export const bytesPart = (p: Printer, on: Code, name: string): Code =>
     ? wholeNumber(`${on.code}.len`)
     : p.refuse(DUORYN.method(name))
 
+/** `slice(from, to)` */
+export const byteSlice = (p: Printer, on: Code, [from = '0.0', to]: readonly string[]): Code =>
+  bytesOf(p.js('js_bytes_slice', on.code, from, to ?? '9007199254740991.0'))
+
 /** The numbers of the bytes. */
 export const byteList = (p: Printer, on: Code): Code => ({
   code: p.js('js_byte_list', on.code),

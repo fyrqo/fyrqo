@@ -16,6 +16,14 @@ export const BYTE_HELPERS = {
     return Ok(bytes(toInt(_n)))
 }`,
   },
+  js_bytes_slice: {
+    code: `private fn js_bytes_slice(_b: Bytes, _from: Float, _to: Float) -> Bytes {
+    let _a = js_place(_from, _b.len)
+    let _z = js_place(_to, _b.len)
+    return if _a < _z { _b.slice(_a, _z) } else { bytes(0) }
+}`,
+    needs: ['js_place'],
+  },
   js_bytes_from: {
     code: `private fn js_bytes_from(_all: List<Float>) -> Bytes {
     var _out = bytes(_all.len)

@@ -16,6 +16,8 @@ export type Type =
   | { readonly is: 'key' }
   /** The address of the request, a `URL`, and its `searchParams`. A program with types has no others. */
   | { readonly is: 'address' | 'search' }
+  /** `Headers` that the code makes. */
+  | { readonly is: 'headers' }
   /** The fields of a form that was sent, a `FormData`. One with files is the JavaScript's. */
   | { readonly is: 'form' }
   /** Never anything but missing. */
@@ -121,6 +123,7 @@ export const BYTES: Type = { is: 'bytes' }
 export const KEY: Type = { is: 'key' }
 export const ADDRESS: Type = { is: 'address' }
 export const SEARCH: Type = { is: 'search' }
+export const HEADERS: Type = { is: 'headers' }
 export const FORM: Type = { is: 'form' }
 export const ANSWER: Type = { is: 'answer' }
 export const ACTED: Type = { is: 'acted' }
@@ -407,6 +410,8 @@ export function typeText(type: Type): string {
       return 'URLSearchParams'
     case 'form':
       return 'FormData'
+    case 'headers':
+      return 'Headers'
     case 'mixed':
       return type.kinds.map((is) => typeText({ is })).join(' | ')
     case 'nothing':

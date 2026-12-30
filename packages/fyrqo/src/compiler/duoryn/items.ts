@@ -14,6 +14,7 @@ import {
 import { blankAs, blankOfAll } from './blank.ts'
 import { byteList } from './bytes.ts'
 import type { Code } from './code.ts'
+import { headerList } from './headers.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
 import { itemsOf, originOf } from './origin.ts'
@@ -33,6 +34,7 @@ export function iterated(p: Printer, code: Code): Code {
   if (code.type.is === 'list') return code
   if (code.type.is === 'keyed') return listed(p, code)
   if (code.type.is === 'search') return pairList(p, code)
+  if (code.type.is === 'headers') return headerList(p, code)
   if (code.type.is === 'bytes') return byteList(p, code)
   if (code.type.is === 'unclear') p.refuse(DUORYN.type(code.type.what))
   return p.refuse(DUORYN.unfinished())
@@ -174,6 +176,7 @@ export function item(p: Printer, { of, index, at }: Of<'item'>, compared: boolea
   if (on.type.is === 'record' && on.type.tuple)
     return placeOf(p, on, on.type, Number(key.whole ?? Number.NaN))
   if (on.type.is === 'record') return chosen(p, on, on.type, key)
+  if (on.type.is === 'bytes') return at0(p, byteList(p, on), key)
   if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
   return at0(p, on, key)
 }
