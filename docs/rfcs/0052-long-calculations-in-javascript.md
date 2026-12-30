@@ -38,6 +38,8 @@ A route that stays there and has given twenty quick answers in a row comes back.
 
 **The processes.** The first starts with the first suspect, and another when all that run are at work, up to one for each
 worker. They have a lower priority, so that small answers come first. They end when nobody has asked them for a while.
+On Deno they are threads of the same process, with the priority of the workers. `server.reserve` counts only what the
+workers use while there are such threads: else the calculations would look like a full server.
 
 **What is handed on.** The whole request, before any hook has run: method, address, headers, body, and who asks. Its
 answer comes back as a stream. A visitor who leaves ends it there too. WebSockets and channels stay.

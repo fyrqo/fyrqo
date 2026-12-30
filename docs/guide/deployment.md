@@ -359,6 +359,19 @@ cookies, body and request id arrive, and the worker writes the log line. Such a 
 - may be ended by the system. A `GET` is then answered by the worker. A `POST` gets a `503`, as nobody knows how far it
   came.
 
+Small answers a second with four workers on four processors, and after how long the slowest 1% of them came, while other
+connections asked for a calculation of 100 ms all the time (one run each, on a virtual machine):
+
+| Connections with calculations | Bun | Node | Deno |
+| --- | --- | --- | --- |
+| None | 118,000, 2.7 ms | 43,400, 4.7 ms | 67,700, 3.7 ms |
+| 16 | 93,800, 4.1 ms | 32,600, 6.6 ms | 46,300, 4.4 ms |
+| 64 | 76,300, 4.6 ms | 27,900, 6.4 ms | 62,000, 4.2 ms |
+| 64, with `server.aside: false` | 41, 2.1 s | 40, 2.3 s | 41, 2.3 s |
+
+The server gave about 37 calculations a second beside 64 connections, with and without these processes. It takes a second or two to find
+such a route, and in that time the others wait as before.
+
 `server.aside: false` turns it off. With a single worker, and for a calculation that has to be fast itself, put the work
 into a function in [Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
 
