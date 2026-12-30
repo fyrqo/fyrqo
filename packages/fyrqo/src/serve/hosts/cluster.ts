@@ -1,7 +1,14 @@
 import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { ENV_WORKERS } from '#config/defaults'
-import { BUN_FETCHES, BUN_FETCHES_ENV, ENV_SUPERVISOR, SIGNAL_WAIT } from '#config/defaults-hosts'
+import {
+  BUN_FETCHES,
+  BUN_FETCHES_ENV,
+  ENV_ASIDE,
+  ENV_SUPERVISOR,
+  SIGNAL_WAIT,
+} from '#config/defaults-hosts'
+import type { Asides } from '../aside.ts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
 import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
@@ -14,8 +21,16 @@ import {
   stopSignals,
 } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
-import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
+import {
+  mayHandOn,
+  perProcessWarning,
+  restartDelay,
+  type Workers,
+  workerCount,
+} from '../workers.ts'
 import { availableCpu } from './allowance.ts'
+import { type AsideMessage, asideMessage, KnownAsides } from './aside.ts'
+import { Beside } from './aside-supervisor.ts'
 
 /** What a worker sends the supervisor once it listens. */
 const LISTENING = 'fyrqo:listening'
@@ -67,14 +82,31 @@ export function plan(
  * In a worker of this server: gives the app its line to the other workers, before anybody can ask it something, and
  * returns the server's own.
  */
-export async function joinOthers(app: AppLike): Promise<(ServerLine & { id: number }) | undefined> {
+export async function joinOthers(
+  app: AppLike,
+): Promise<(ServerLine & { id: number; asides: Asides }) | undefined> {
   if (!cluster.isWorker || process.env[ENV_SUPERVISOR] !== String(process.ppid)) return
   // A supervisor that is gone ends its workers: what can't be sent then is lost with them.
   const line = workerLine((m) => process.send?.(m, undefined, undefined, () => {}))
   process.on('message', line.receive)
+  const id = cluster.worker?.id ?? process.pid
+  const asides = new KnownAsides(() => tellSupervisor({ fyrqo: 'aside' }))
+  process.on('message', (m: unknown) => {
+    const said = asideMessage(m)
+    if (said?.fyrqo === 'asides') asides.are(said.paths, id)
+  })
   await app.workers?.(line)
-  return { ...line, id: cluster.worker?.id ?? process.pid }
+  return { ...line, id, asides }
 }
+
+/** The socket of this process, when it is one beside the workers. */
+export const asideSocket = (): string | undefined =>
+  cluster.isWorker && process.env[ENV_SUPERVISOR] === String(process.ppid)
+    ? process.env[ENV_ASIDE] || undefined
+    : undefined
+
+export const tellSupervisor = (message: AsideMessage): void =>
+  void process.send?.(message, undefined, undefined, () => {})
 
 /** A worker tells its supervisor it listens. */
 export function listening(): void {
@@ -93,6 +125,23 @@ export interface InFront {
   kill(): void
   /** All workers have ended. */
   done(): void
+}
+
+/** Starts a copy of this program as a worker; with `aside`, one beside them that listens at that socket (RFC 0052). */
+const forkOne = (count: number, own: Record<string, string> | undefined, aside = ''): Worker =>
+  cluster.fork({
+    [BUN_FETCHES_ENV]: process.env[BUN_FETCHES_ENV] || String(BUN_FETCHES),
+    ...own,
+    [ENV_ASIDE]: aside,
+    [ENV_WORKERS]: String(count),
+    [ENV_SUPERVISOR]: String(process.pid),
+  })
+
+/** The server as its main process shows it. */
+function runningAt(opts: { port: number; host: string }, stop: () => Promise<void>): Running {
+  const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
+  const host = shown.includes(':') ? `[${shown}]` : shown
+  return { url: new URL(`http://${host}:${opts.port}/`), port: opts.port, stop }
 }
 
 /**
@@ -125,20 +174,29 @@ export function supervise(
   let allGone = (): void => {}
   const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
   const places = new Map<Worker, number>()
-  const fork = (place: number): void => {
-    const worker = cluster.fork({
-      [BUN_FETCHES_ENV]: process.env[BUN_FETCHES_ENV] || String(BUN_FETCHES),
-      ...front?.env(place),
-      [ENV_WORKERS]: String(count),
-      [ENV_SUPERVISOR]: String(process.pid),
-    })
+  const beside =
+    front || !mayHandOn(opts)
+      ? undefined
+      : new Beside<Worker>(
+          count,
+          (path) => fork(0, path),
+          (worker, message) => worker.send(message, () => {}),
+        )
+  const fork = (place: number, aside?: string): void => {
+    const worker = forkOne(count, front?.env(place), aside)
     alive.add(worker)
-    places.set(worker, place)
+    if (aside) beside?.own.add(worker)
+    else places.set(worker, place)
     worker.on('message', (m: unknown) => {
       // Its last messages can come after its end: it uses nothing any more.
-      if (m !== LISTENING) return alive.has(worker) ? relay.receive(worker, m) : undefined
+      if (m !== LISTENING) {
+        if (alive.has(worker) && !beside?.heard(worker, m, up)) relay.receive(worker, m)
+        return
+      }
+      if (beside?.own.has(worker)) return void up.add(worker)
       served = true
       if (up.add(worker).size === count) ready()
+      beside?.greet(worker)
     })
     // `node:cluster` answers a worker that has just ended (`EPIPE`): its exit says the rest. One that could not be
     // started has no exit.
@@ -170,7 +228,9 @@ export function supervise(
     up.delete(worker)
     front?.lost?.()
     relay.gone(worker)
-    if (stopped) {
+    if (beside?.ended(worker, stopped ? undefined : `process ${worker.process.pid}`, how)) {
+      if (stopped && alive.size === 0) allGone()
+    } else if (stopped) {
       if (alive.size === 0) allGone()
     } else if (!served && (how === 0 || stopSignals(opts).includes(String(how)))) {
       // The signal went to the whole group, and this process may hear of its own only after the worker's end. A worker
@@ -199,17 +259,13 @@ export function supervise(
     if (stopped) return stopped
     // It may still ask the workers while it answers what it has.
     if (front) for (const w of up) w.send(CLOSE_CHANNELS, () => {})
-    stopped = front ? front.stop().then(endWorkers).finally(front.done) : endWorkers()
+    stopped = front
+      ? front.stop().then(endWorkers).finally(front.done)
+      : endWorkers().finally(() => beside?.done())
     return stopped
-  }
-  const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
-  const running: Running = {
-    url: new URL(`http://${shown.includes(':') ? `[${shown}]` : shown}:${opts.port}/`),
-    port: opts.port,
-    stop,
   }
   // Before there is a worker: from then on a signal ends them all, with the code of any other stop.
   onSignals(opts, stop, { end })
   for (let i = 0; i < count; i++) fork(i)
-  return { running, ready: started }
+  return { running: runningAt(opts, stop), ready: started }
 }

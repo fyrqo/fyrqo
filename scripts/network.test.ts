@@ -20,6 +20,10 @@ const ALLOWED: Record<string, string> = {
   // Servers: they accept connections, and import the Node modules to do so.
   'packages/fyrqo/src/serve/hosts/node.ts':
     'the Node request and upgrade bridge imports node:http status codes for the listening server',
+  'packages/fyrqo/src/serve/hosts/aside.ts':
+    'a local socket to the processes that answer long calculations, in a folder that only this user can open',
+  'packages/fyrqo/src/serve/hosts/aside-server.ts':
+    'the listening end of that socket (`node:http`)',
   'packages/fyrqo/src/serve/hosts/request-body.ts':
     "the request bodies of the Node server import node:http2's codes, to end a stream that sends for nothing",
   'packages/fyrqo/src/serve/hosts/listeners.ts':

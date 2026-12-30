@@ -174,6 +174,9 @@ pub struct ServeOptions {
     /// Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000.
     #[serde(rename = "reserveInterval", default, skip_serializing_if = "Option::is_none")]
     pub reserve_interval: Option<u64>,
+    /// Bun, Node and Deno with several workers: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
     /// `Retry-After` seconds of the `503` a full `queue` answers. Default 1.
     #[serde(rename = "retryAfter", default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,

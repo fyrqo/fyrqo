@@ -133,6 +133,8 @@ export const WEBSOCKET_IDLE_TIMEOUT = 120
 export const SERVER_WORKERS = 'auto' as const
 /** The part of the machine's CPU and memory that stays free for what already runs: above `1 - reserve`, new requests wait. */
 export const SERVER_RESERVE = 0.1
+/** `server.aside`: long calculations of a JavaScript server with several workers run in processes beside them (RFC 0052). */
+export const SERVER_ASIDE = true
 /** Requests that may wait while the server is at its limit; past it, 503 with `Retry-After`. */
 export const SERVER_QUEUE = 1024
 /** Overrides `server.workers` where the server runs, as `PORT` does the port. */

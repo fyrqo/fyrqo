@@ -70,6 +70,8 @@ export interface Starts {
    * from, so the server writes the error to its log itself.
    */
   failed?(error: unknown, where: 'stream' | 'background', what: string): boolean
+  /** The pattern of the route that answers at `path`; `undefined` for none that this deployment serves. */
+  route?(path: string, env: Record<string, unknown>): string | undefined
 }
 
 /** A copy of an answer, for a program in front of the app. */

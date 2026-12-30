@@ -105,6 +105,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0049 Compiled targets in development](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0049-compiled-targets-in-dev.md) | Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build | 2 of 2 |
 | [0050 Placeholders only for slow pages](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0050-placeholders-of-slow-pages.md) | A placeholder takes the place of a page only when the next one is slow | 1 of 1 |
 | [0051 Bindings that a package brings](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0051-bindings-of-packages.md) | A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself | 1 of 1 |
+| [0052 Long calculations beside a JavaScript server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0052-long-calculations-in-javascript.md) | On Bun, Node and Deno, a route that calculates for long is answered beside the workers, so that nobody waits for it | 0 of 1 |
 
 ### Every feature
 
@@ -405,6 +406,10 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0051: Bindings that a package brings
 
 - ✅ Bindings of packages: `bindings` in the config, and a package's own form in Duoryn ([59fc573](https://github.com/fyrqo/fyrqo/commit/59fc573), 2026-12-30)
+
+#### RFC 0052: Long calculations beside a JavaScript server
+
+- Long calculations on Bun, Node and Deno in processes (Deno: threads) beside the workers, found by the server itself
 
 <!-- tracker:end -->
 

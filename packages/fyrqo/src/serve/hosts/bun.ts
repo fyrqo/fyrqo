@@ -26,6 +26,7 @@ import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, type SocketShim } from '../websocket.ts'
 import { cpuClocks } from './allowance.ts'
+import { asAside, serveAsideWorker } from './aside-worker.ts'
 import { BunConnection, type BunListener, bunUpgrader } from './bun-connection.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
@@ -409,6 +410,8 @@ export async function serveOn(
     return running
   }
   const others = await joinOthers(app)
+  const aside = asAside(opts, role.cores)
+  if (aside) return serveAsideWorker(app, aside, { host: 'bun', memory: bunMemory, watchBody })
   const server = serverWith(app, opts, {
     host: 'bun',
     // Older ones take the first of the lines for the address. HTTP/3 comes another way.
@@ -418,6 +421,7 @@ export async function serveOn(
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }, behind),
     worker: others,
+    asides: behind ? undefined : others?.asides,
     front,
   })
   const streams = new EventStreams()

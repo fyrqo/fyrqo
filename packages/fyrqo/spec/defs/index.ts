@@ -1464,6 +1464,12 @@ const ServeOptions = s
       .describe(
         'Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000.',
       ),
+    aside: s
+      .boolean()
+      .optional()
+      .describe(
+        'Bun, Node and Deno with several workers: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. Default true.',
+      ),
     retryAfter: u64()
       .optional()
       .describe('`Retry-After` seconds of the `503` a full `queue` answers. Default 1.'),

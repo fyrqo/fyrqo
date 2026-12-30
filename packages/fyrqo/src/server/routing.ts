@@ -64,6 +64,14 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
       return 'page'
     }
   }
+  /** The pattern of what is at `path`, served or not. */
+  const pattern = (path: string): string | undefined => {
+    try {
+      return match(path)?.route.pattern
+    } catch {
+      return undefined
+    }
+  }
   /** The route that answers a request; `null` for none, a 404. Throws as `at` does. */
   const find = (
     request: Request,
@@ -116,5 +124,5 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
       },
     })
   }
-  return { channel, builtin, at, kind, find, ahead }
+  return { channel, builtin, at, kind, pattern, find, ahead }
 }

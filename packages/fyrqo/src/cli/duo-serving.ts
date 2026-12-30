@@ -44,6 +44,8 @@ const OF_PROCESS = new Set([
   'requiredEnv',
   'reserve',
   'reserveInterval',
+  // The program does its own long calculations beside the small answers.
+  'aside',
   'restartDelay',
   'retryAfter',
   'shutdown',

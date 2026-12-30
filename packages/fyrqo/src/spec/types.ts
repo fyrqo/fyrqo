@@ -889,6 +889,8 @@ export interface ServeOptions {
   queueTime?: number
   /** Milliseconds between two looks at the CPU and the memory, for `reserve`. Default 1000. */
   reserveInterval?: number
+  /** Bun, Node and Deno with several workers: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. Default true. */
+  aside?: boolean
   /** `Retry-After` seconds of the `503` a full `queue` answers. Default 1. */
   retryAfter?: number
   /** Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000. */

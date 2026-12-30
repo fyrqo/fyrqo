@@ -255,4 +255,6 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
    * not know which request it came from.
    */
   failed?(error: unknown, where: 'stream' | 'background', what: string): boolean
+  /** The pattern of the route that answers at `path`; `undefined` for none that this deployment serves. */
+  route?(path: string, env: Record<string, unknown>): string | undefined
 }

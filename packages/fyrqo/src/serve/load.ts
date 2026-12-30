@@ -54,9 +54,15 @@ export function shareBeside(others: number, own: number, target: number): number
  * Measures every `interval` milliseconds (`server.reserveInterval`), and `CAPACITY_NEAR` times as often near the limit,
  * so that requests are let in again soon. The reserve is the machine's: a worker that has more to do than the others may
  * use what they leave, so the share is that of all of them. Returns a stop function; the timer never keeps the process
- * alive on its own.
+ * alive on its own. `looked` hears how late each look was, and says
+ * whether the next one should be soon.
  */
-export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: number): () => void {
+export function watchLoad(
+  capacity: Capacity,
+  clocks: CpuClocks,
+  interval: number,
+  looked?: (late: number) => boolean,
+): () => void {
   const { target } = capacity
   const { workers } = clocks
   const count = workers?.count ?? 1
@@ -73,6 +79,8 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
   let stopped = false
   let warned = false
   let timer: ReturnType<typeof setTimeout>
+  /** Between 0 and 1, spread evenly (by the golden ratio). */
+  let beat = 0
 
   const look = (): void => {
     const now = read()
@@ -82,6 +90,7 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
     const thread = (now.thread - last.thread) / wall
     const late = wall / 1000 - asked
     last = now
+    const watching = looked?.(late) === true
     if (load?.memory !== undefined) {
       capacity.memory(load.memory)
       if (load.memory >= target && !warned) {
@@ -97,7 +106,8 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
         others = (others + Math.max(0, load.cpu.share - mine)) / 2
       }
       const seen = shareBeside(others, own, target)
-      every = capacity.holds || seen > target / 2 ? interval / CAPACITY_NEAR : interval
+      const near = capacity.holds || seen > target / 2 || watching
+      every = near ? interval / CAPACITY_NEAR : interval
       capacity.adjust(seen, thread, late)
     }
     const sum = workers?.used(share)
@@ -107,7 +117,9 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
     if (!stopped) again()
   }
   const again = (): void => {
-    asked = every
+    // Not in an even beat: calculations have one too, and each look could come at the same moment of one.
+    beat = (beat + 0.618) % 1
+    asked = every * (0.75 + beat / 2)
     timer = setTimeout(look, asked)
     // Node and Bun return an object with `unref`; Deno a number.
     const handle: unknown = timer
@@ -125,7 +137,11 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
 /** What new requests of a server wait at, and what stops its looks. Without a reserve and a limit there is nothing. */
 export function gateOf(
   options: ServeOptions,
-  given: { capacity?: Capacity; cpu?: CpuClocks | undefined },
+  given: {
+    capacity?: Capacity
+    cpu?: CpuClocks | undefined
+    looked?: ((late: number) => boolean) | undefined
+  },
 ): { capacity: Capacity | null; unwatch: (() => void) | null } {
   const reserve = options.reserve ?? SERVER_RESERVE
   const requests = options.limits?.requests ?? LIMIT_REQUESTS
@@ -138,5 +154,8 @@ export function gateOf(
       ? new Capacity(reserve, options.queue, requests || undefined, patience)
       : null)
   const interval = Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL)
-  return { capacity, unwatch: capacity && watched ? watchLoad(capacity, cpu, interval) : null }
+  return {
+    capacity,
+    unwatch: capacity && watched ? watchLoad(capacity, cpu, interval, given.looked) : null,
+  }
 }

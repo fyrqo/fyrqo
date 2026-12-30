@@ -139,6 +139,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Without your own number it grows to as many as have their turn within `queueTime`. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
 | `server.queueTime` | `number` | `5000` | Milliseconds that a request waits in `queue` at most. Then it gets the same `503`. |
 | `server.reserveInterval` | `number` | `1000` | Milliseconds between two looks at the CPU and the memory, for `reserve`: shorter follows a peak sooner, and measures more often. Near the limit it looks four times as often. |
+| `server.aside` | `boolean` | `true` | Bun, Node and Deno, with more than one worker: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. They start when a route needs them and end after five minutes without one. It goes by the looks of `reserve`, so `reserve: 0` turns it off too. A Rust server and one in Duoryn need no such processes. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
 | `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
@@ -642,6 +643,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 
 | Default | Value | Change it with |
 | --- | --- | --- |
+| `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
 | `STARTER_API_DIR` | `"api"` | `--api-dir` during project setup, `create.apiDir` for generators. |
 | `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
@@ -654,7 +656,6 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CLOUDFLARE_RUN_WORKER_FIRST` | `false` | `cloudflare({ runWorkerFirst })` |
 | `CLOUDFLARE_REALTIME` | `"durable-object"` | `cloudflare({ realtime })` |
 | `CLOUDFLARE_DEV_PERSIST` | `true` | `cloudflare({ dev: { persist } })` |
-| `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
 | `CLOUDFLARE_WORKER_MAX_GZIP` | `3145728` | `cloudflare({ maxGzip })` (paid plans allow more) |
 | `CLOUDFLARE_COMPATIBILITY_DATE` | `"2026-12-01"` | `compatibility_date` in your Wrangler config (a newer date is kept) |
 | `EXTENSION_DIR` | `"extension"` | `extension({ dir })` |
@@ -728,6 +729,25 @@ These can't be changed, and this is why.
 
 | Default | Value | Why it is fixed |
 | --- | --- | --- |
+| `ENV_ASIDE` | `"FYRQO_ASIDE"` | Goes from a server to the processes beside its workers, and is read by them alone. |
+| `WORKER_TELL_TIMEOUT` | `1000` | Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds. |
+| `WORKER_STORE_INTERVAL` | `50` | Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once. |
+| `WORKER_CHANGES_INTERVAL` | `10` | Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once. |
+| `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
+| `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
+| `ASIDE_LATE` | `25` | How late a loop is when the server looks for its reason: `server.aside: false` turns that off. |
+| `ASIDE_WATCH` | `10000` | How long a worker looks for a reason. Longer finds the same routes, for more work per request. |
+| `ASIDE_LONG` | `10` | What moves a route away from the workers: many times what the way to another process takes. |
+| `ASIDE_ANSWERS` | `20` | How sure the server is that a route has become quick. One answer may have come from a cache. |
+| `ASIDE_HOLD` | `1000` | How long a trial may have a process for itself: one that waits for data must hold up nobody. |
+| `ASIDE_AGAIN` | `300000` | How long a route that was found quick is left alone: a trial for each late moment would cost more. |
+| `ASIDE_IDLE` | `300000` | When the memory of a process beside the workers is given back. A new one starts when it is needed. |
+| `ASIDE_WANT` | `1000` | How often a worker asks for one more process: a start takes about as long. |
+| `ASIDE_PRIORITY` | `5` | Small answers come before long calculations, which still get what the others leave. |
+| `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
+| `CAPACITY_NEAR` | `4` | Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon. |
+| `CAPACITY_TURN` | `10` | How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput. |
+| `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
@@ -772,15 +792,6 @@ These can't be changed, and this is why.
 | `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
 | `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
 | `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
-| `WORKER_TELL_TIMEOUT` | `1000` | Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds. |
-| `WORKER_STORE_INTERVAL` | `50` | Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once. |
-| `WORKER_CHANGES_INTERVAL` | `10` | Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once. |
-| `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
-| `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
-| `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
-| `CAPACITY_NEAR` | `4` | Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon. |
-| `CAPACITY_TURN` | `10` | How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput. |
-| `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
 | `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |

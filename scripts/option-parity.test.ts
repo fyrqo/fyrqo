@@ -43,6 +43,8 @@ const OPTIONS = [
 const ONE_SIDED: Record<string, string> = {
   'ServeOptions.perProcess':
     'TS workers are processes, so it warns that in-memory state is split; Rust workers are threads of one process',
+  'ServeOptions.aside':
+    'a JavaScript process has one thread for its requests; Rust gives long calculations threads of their own',
   'ServeOptions.restartDelay':
     'TS workers are processes (Deno: threads) a supervisor starts again; Rust workers are threads of one process',
   'CacheOptions.maxHosts':

@@ -11,13 +11,8 @@
  * `scripts/defaults.test.ts` fails on a default with none of these, and `docs/guide/config.md` lists the fixed
  * ones, so nothing is forced on an app without saying so.
  */
-export type DefaultClass =
-  | { kind: 'option'; where: string }
-  | { kind: 'fixed'; why: string }
-  | { kind: 'planned'; as: string }
-
-const option = (where: string): DefaultClass => ({ kind: 'option', where })
-const fixed = (why: string): DefaultClass => ({ kind: 'fixed', why })
+import { type DefaultClass, fixed, option } from './defaults-class.ts'
+import { WORKERS } from './defaults-classes-workers.ts'
 
 const ENV_NAME =
   'The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same.'
@@ -38,6 +33,7 @@ const OWN_PARTS =
   "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
 
 export const CLASSES: Record<string, DefaultClass> = {
+  ...WORKERS,
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
@@ -67,7 +63,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_RUN_WORKER_FIRST: option('`cloudflare({ runWorkerFirst })`'),
   CLOUDFLARE_REALTIME: option('`cloudflare({ realtime })`'),
   CLOUDFLARE_DEV_PERSIST: option('`cloudflare({ dev: { persist } })`'),
-  WORKER_ENTRY: option('`cloudflare({ worker })`'),
   CLOUDFLARE_WORKER_MAX_GZIP: option('`cloudflare({ maxGzip })` (paid plans allow more)'),
   CLOUDFLARE_COMPATIBILITY_DATE: option(
     '`compatibility_date` in your Wrangler config (a newer date is kept)',
@@ -172,33 +167,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   INIT_RETRY_MAX: fixed(
     'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
-  ),
-  WORKER_TELL_TIMEOUT: fixed(
-    'Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds.',
-  ),
-  WORKER_STORE_INTERVAL: fixed(
-    'Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once.',
-  ),
-  WORKER_CHANGES_INTERVAL: fixed(
-    'Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once.',
-  ),
-  WORKER_STORE_SIZE: fixed(
-    'Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size.',
-  ),
-  WORKER_STORES: fixed(
-    'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
-  ),
-  CAPACITY_LATE: fixed(
-    'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
-  ),
-  CAPACITY_NEAR: fixed(
-    'Follows from `server.reserveInterval`: near the limit a look four times as often lets requests in again soon.',
-  ),
-  CAPACITY_TURN: fixed(
-    'How often a TypeScript server at its limit lets new requests in: the measured balance of delay and throughput.',
-  ),
-  LOOP_TURN: fixed(
-    'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
   ),
   READY_LOST: fixed(
     'So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good.',

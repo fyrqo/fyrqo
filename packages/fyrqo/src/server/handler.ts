@@ -667,8 +667,14 @@ export function createAppHandler(app: App): Handler {
   const respond: Handler = async (request, platform) => respondNow(request, platform)
   answersAtOnce.set(respond, respondNow)
   respond.served = isServed
+  const sourceOf = (address: string): string =>
+    i18n ? i18n.rt.pageAt(i18n.o, address).path : address
+  respond.route = (address, env) => {
+    const path = sourceOf(address)
+    return isServed(path, { env }) ? routes.pattern(path) : undefined
+  }
   respond.page = (request, address, platform) => {
-    const path = i18n ? i18n.rt.pageAt(i18n.o, address).path : address
+    const path = sourceOf(address)
     const kind = routes.kind(path)
     // No route has it: a file of the app's own (`public/`). The route lists are about routes, the languages about pages.
     if (!kind) return { path: address }
