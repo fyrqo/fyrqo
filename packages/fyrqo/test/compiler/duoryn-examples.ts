@@ -1,5 +1,45 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
-export const EXAMPLES = `export function grown(ns: number[]): { all: number[][]; row: number[]; copy: number[]; text: string } {
+export const EXAMPLES = `interface Fruit { name: string; kind: string; n: number }
+export function sortedWays(all: Fruit[]) {
+  const names = (rows: Fruit[]): string => rows.map((row) => row.name + row.kind + row.n).join()
+  return [
+    names([...all].sort((a, b) => (a.name < b.name ? -1 : 1))),
+    names([...all].sort((a, b) => (a.name > b.name ? 1 : -1))),
+    names([...all].sort((a, b) => (b.name > a.name ? 1 : -1))),
+    names([...all].sort((a, b) => (a.name === b.name ? 0 : a.name > b.name ? -1 : 1))),
+    names(all.toSorted((a, b) => { if (a.kind < b.kind) return -1; if (a.kind > b.kind) return 1; return b.n - a.n })),
+    names(all.toSorted((a, b) => a.n - b.n || (a.kind < b.kind ? 1 : -1))),
+  ]
+}
+export function closes(n: number): string {
+  let steps = ''
+  const __n = n
+  try { steps += 'a'; if (n > 1) throw new Error('big'); steps += 'b' } catch { steps += 'c' } finally { steps += 'd' }
+  for (const m of [1, 2, 3]) { try { for (const k of [1, 2]) { if (k === m) break; steps += k } } finally { steps += __n } }
+  try { try { if (n < 0) throw new Error('low') } finally { steps += 'e' } } catch (e) { steps += e instanceof Error ? e.message : '' }
+  return steps
+}
+export function queued(ns: number[]) {
+  const list = [...ns]
+  const last = list.pop()
+  const first = list.shift()
+  const cut = [1, 2, 3, 4]
+  cut.splice(1, 2, ...ns)
+  const tail = [...ns]
+  tail.splice(-2, 1)
+  return { list, first: first ?? null, last: last ?? null, cut, tail }
+}
+export function gathered(all: Fruit[]) {
+  const sums = all.reduce<Record<string, number>>((into, row) => {
+    if (row.n < 0) return into
+    into[row.kind] = (into[row.kind] ?? 0) + row.n
+    return into
+  }, {})
+  let keys = ''
+  for (const key in sums) keys += key
+  return { sums, keys, zeros: new Array<number>(2).fill(0), some: { a: 1, ...(all.length > 1 && { b: keys }) } }
+}
+export function grown(ns: number[]): { all: number[][]; row: number[]; copy: number[]; text: string } {
   const all: number[][] = []
   const row = [0]
   for (const n of ns) {
@@ -370,6 +410,14 @@ const ERRORS = [1, 2, 3].flatMap((kind) =>
 const ODD = Array.from({ length: 0x300 }, (_, i) => String.fromCharCode(i)).join('')
 
 /** The arguments of each call, by the name of the function. */
+const FRUITS = [
+  { name: 'fig', kind: 'b', n: 2 },
+  { name: 'Äpfel', kind: 'a', n: 1 },
+  { name: 'fig', kind: 'a', n: 2 },
+  { name: '\u{1f34e}', kind: 'c', n: 0 },
+  { name: '\uffee', kind: 'c', n: -1 },
+  { name: 'fig', kind: 'b', n: 5 },
+]
 export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = {
   plus: [
     [1, 2],
@@ -614,4 +662,8 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [undefined, undefined],
   ],
   retold: ERRORS,
+  sortedWays: [[[]], [FRUITS]],
+  closes: [[0], [2], [-1]],
+  queued: [[[]], [[1]], [[1, 2]], [[1, 2, 3, 4]]],
+  gathered: [[[]], [FRUITS.slice(0, 1)], [FRUITS]],
 }

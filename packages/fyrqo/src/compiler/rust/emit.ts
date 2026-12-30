@@ -8,7 +8,7 @@
 import { type AnyNode, asNode, claimOf, unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
-import { isDateMethod } from '../targets/dates.ts'
+import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
   ASSIGNMENTS,
@@ -51,7 +51,7 @@ import {
   madeBy,
 } from './collections.ts'
 import { connMember } from './connections.ts'
-import { logged } from './console.ts'
+import { logged, WRITERS } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
 import { counting } from './counting.ts'
 import { readIsoDate } from './date.ts'
@@ -72,9 +72,9 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { changesAround, Inlines, type Inner } from './inlined.ts'
-import { isFresh, isPlain, isSteady, knownOf } from './known.ts'
+import { isFresh, isNewDate, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
-import { ENTERING, GROWING, GROWS, listsAlone, ORDERS, orderedAlone } from './lists-alone.ts'
+import { ENTERING, GROWING, GROWS, listsAlone, ORDERS, orderedAlone, TAKES } from './lists-alone.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   asValue,
@@ -106,7 +106,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
-import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
+import { isClone, isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
@@ -163,6 +163,7 @@ import { typedMatch } from './typed-matching.ts'
 import { waitedFor } from './typed-promises.ts'
 import { spoken, spokenCall } from './typed-speech.ts'
 import { type Stored, storedOf, storedValue } from './typed-stores.ts'
+import { indentedJson, textFunction, textMethod } from './typed-texts.ts'
 
 export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
@@ -1162,6 +1163,9 @@ export class Emitter {
     const applied = this.inlines.call(e, scope) ?? (this.ctx.ran && this.applied(e, callee, scope))
     if (applied) return applied
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
+    if (this.ctx.typed && isFn(callee) && !callee.async && !callee.generator)
+      if (callee.params.length === 0 && e.arguments.length === 0)
+        return this.fnBodyValue(callee, scope.child())
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
@@ -1222,6 +1226,9 @@ export class Emitter {
         const { value } = this.link(callee.object, callee.optional, scope, e)
         return { op: 'dateMethod', of: value, name: method, at: e.start }
       }
+      const on = (): Value => this.link(callee.object, callee.optional, scope, e).value
+      const read1 = this.ctx.typed ? textMethod(this, method, e, on, scope) : undefined
+      if (read1) return read1
       const localized = this.ctx.typed && localText(this, e, callee, scope)
       if (localized) return localized
       if (isMethod(method)) return this.methodCall(e, callee, method, scope)
@@ -1294,8 +1301,12 @@ export class Emitter {
   /** `new Date()`, `new Date(value)`, for a target with types. */
   private newDate(e: Node, scope: Scope): Value {
     if (!this.ctx.typed) this.fail(e, VALUES.date())
-    if (e.arguments.length > 1) this.fail(e.arguments[1], VALUES.dateParts())
     const at: number = e.start
+    if (this.ctx.typed && e.arguments.length > 1) {
+      this.arity(e, 7, 'new Date()')
+      return { op: 'date', way: 'parts', args: this.args(e, scope), at }
+    }
+    if (e.arguments.length > 1) this.fail(e.arguments[1], VALUES.dateParts())
     const now: Value = { op: 'builtin', name: 'Date.now', args: [], known: 'number', at }
     return { op: 'date', way: 'new', args: e.arguments[0] ? this.args(e, scope) : [now], at }
   }
@@ -1315,6 +1326,9 @@ export class Emitter {
     }
     if (global === 'Array.from' && this.ctx.typed) return this.listFrom(e, scope)
     if (global === 'Response.json' && this.ctx.typed) return standardJson(this, e, scope)
+    const shown =
+      this.ctx.typed && global === 'JSON.stringify' ? indentedJson(this, e, scope) : undefined
+    if (shown) return shown
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
       const args = this.args(e, scope)
@@ -1330,6 +1344,12 @@ export class Emitter {
       return { op: 'date', way, args: this.args(e, scope), at: e.start }
     }
     if (obj === 'Date' || obj === 'performance') this.fail(e, VALUES.dateMethod(global))
+    const to = this.ctx.typed && obj === 'console' ? WRITERS.get(method) : undefined
+    if (to) return { op: 'log', to, args: this.args(e, scope), at: e.start }
+    if (global === 'Promise.resolve' && this.ctx.typed && e.arguments[0]) {
+      this.arity(e, 1, `${global}()`)
+      return this.value(e.arguments[0], scope)
+    }
     if (obj === 'console') return leaf(`{ ${logged(this, e, scope, originIn(scope))} ${U} }`)
     if (hasInstead(global))
       this.fail(e, lacking(global, `\`${global}()\` is not portable`, LANGUAGE.global))
@@ -1361,6 +1381,11 @@ export class Emitter {
     // Before their arguments: a function is one of them, and the hint for that would not help.
     if (name === 'setTimeout' || name === 'setInterval') this.fail(e, LANGUAGE.timers(name))
     if (isBuiltin(name)) this.arity(e, BUILTINS[name], `${name}()`)
+    // Every value is a copy.
+    if (name === 'structuredClone' && this.ctx.typed && e.arguments.length === 1)
+      return this.value(e.arguments[0], scope)
+    const read = this.ctx.typed ? textFunction(this, name, e, scope) : undefined
+    if (read) return read
     let args = this.args(e, scope)
     if (name === 'fetch') this.fail(e, FETCH.waited())
     if (name === 'BigInt' && this.ctx.typed && args[0] && args.length === 1)
@@ -2147,7 +2172,8 @@ export class Emitter {
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
     const isKeyed = this.ctx.typed && madeBy(init, scope) !== undefined
-    const isAlone = isKeyed || unwrapTs(init).type === 'ObjectExpression' || isFresh(init, scope)
+    const isMade = isNewDate(init) || isClone(init) || unwrapTs(init).type === 'ObjectExpression'
+    const isAlone = isKeyed || isMade || isFresh(init, scope)
     if (name !== undefined && this.alone.has(d) && isAlone) {
       const steps = this.declare(d.id, init, scope, true)
       const b = scope.get(name)
@@ -2540,7 +2566,8 @@ export class Emitter {
   private grow(e: Node, scope: Scope): Step | undefined {
     const method = String(calledMethod(e))
     const callee = unwrapTs(e.callee)
-    const list = GROWS.has(method) || ORDERS.has(method) ? unwrapTs(callee.object) : undefined
+    const isOne = [GROWS, ORDERS, TAKES, DATE_SETS].some((ways) => ways.has(method))
+    const list = isOne ? unwrapTs(callee.object) : undefined
     const b = list?.type === 'Identifier' ? scope.get(list.name) : undefined
     if (!list || b?.kind !== 'value') return undefined
     if (b.grows && ORDERS.has(method)) {
@@ -2555,6 +2582,21 @@ export class Emitter {
     }
     if (ORDERS.has(method)) return undefined
     if (!b.grows) this.fail(callee.property, GROWING(list.name, method))
+    if (isDateSetter(method)) {
+      const args = this.args(e, scope)
+      const value = {
+        op: 'dateSet',
+        of: this.value(list, scope),
+        name: method,
+        args,
+        at: e.start,
+      } as const
+      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+    }
+    if (TAKES.has(method)) {
+      const value = this.without(e, method, list, scope)
+      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+    }
     const now: Item = { spread: true, value: this.value(list, scope) }
     const more = e.arguments.map((el: Node) => this.item(el, scope))
     const items = method === 'push' ? [now, ...more] : [...more, now]
@@ -2562,6 +2604,32 @@ export class Emitter {
     const adds = method === 'push' && only && !only.spread && !second ? only.value : undefined
     const value: Value = { op: 'list', items, at: e.start }
     return { op: 'set', place: b.at, operator: undefined, value, adds, at: e.start }
+  }
+
+  /** What is in `list` after `pop()`, `shift()` and `splice(…)`. */
+  private without(e: Node, method: string, list: Node, scope: Scope): Value {
+    const at: number = e.start
+    const of = this.value(list, scope)
+    if (method !== 'splice') {
+      this.arity(e, 0, `.${method}()`)
+      const args: Value[] =
+        method === 'shift'
+          ? [{ op: 'number', value: 1 }]
+          : [0, -1].map((value) => ({ op: 'number', value }))
+      const on: On = { value: of, known: 'list', sure: true, shown: '' }
+      return { op: 'method', on, name: 'slice', args, helpers: undefined, at }
+    }
+    const [from, skip, ...more]: Node[] = e.arguments
+    if (!from || [from, skip].some((arg) => arg?.type === 'SpreadElement'))
+      return this.fail(e, LANGUAGE.spreadArguments())
+    return {
+      op: 'spliced',
+      of,
+      from: this.value(from, scope),
+      skip: skip && this.value(skip, scope),
+      items: more.map((item) => this.item(item, scope)),
+      at,
+    }
   }
 
   /** Whether nobody sees that the call `e` changes the `list` itself. */
@@ -2581,10 +2649,10 @@ export class Emitter {
     return {
       op: 'sort',
       of,
-      keys: sortKeys(this.inPlace(e, 'sort'))?.map(({ param, of, descending }) => {
+      keys: sortKeys(this.inPlace(e, 'sort'))?.map(({ param, of, ...how }) => {
         const [item, inner] = [this.uid('__item'), scope.child()]
         const takes = this.bind(param, held(item), inner)
-        return { item, takes, value: this.value(of, inner), descending }
+        return { item, takes, value: this.value(of, inner), ...how }
       }),
       at: e.start,
     }
@@ -2610,6 +2678,8 @@ export class Emitter {
               this.callStmt(e, scope))
       case 'UnaryExpression':
         if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
+        // `void name`, which says that nobody needs it.
+        if (e.operator === 'void' && this.ctx.typed && isPlain(e.argument, scope)) return NOTHING
         if (e.operator === 'void') return this.exprStmt(e.argument, scope)
         break
       case 'MemberExpression':

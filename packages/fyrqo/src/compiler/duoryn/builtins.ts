@@ -1,11 +1,12 @@
 /** Functions that JavaScript has itself: `Math.max()`, `Number()`, `JSON.stringify()`. */
 import type { Builtin } from '../targets/builtins.ts'
 import type { Value } from '../targets/form.ts'
-import { NUMBER, TEXT, typeText } from '../targets/types.ts'
+import { NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'
 import { entries, hasName, json, keysOf, valuesOf } from './json.ts'
 import { number } from './names.ts'
+import { parsedJson } from './outside.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { fromEntries } from './tables.ts'
@@ -98,7 +99,7 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
   return p.js('js_parse_int', from, String(ten))
 }
 
-export function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
+export function builtin(p: Printer, { name, args, at }: Of<'builtin'>, want?: Type): Code {
   if (name === 'Date.now' || name === 'performance.now') {
     p.here = at
     // A constant is worked out where it is first read here, and when the server starts in JavaScript.
@@ -126,7 +127,7 @@ export function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
     return { code: parsed(p, name, first, args[1]), type: NUMBER }
   if (shows) return json(p, first)
   if (name === 'encodeURIComponent') return { code: p.js('js_uri', asText(p, first)), type: TEXT }
-  if (name === 'JSON.parse') p.refuse(DUORYN.type('`any`'))
+  if (name === 'JSON.parse') return parsedJson(p, asText(p, first), want, at)
   if (name === 'Object.keys') return keysOf(p, there(p, first))
   if (name === 'Object.entries') return entries(p, there(p, first))
   if (name === 'Object.freeze') return first

@@ -5,16 +5,19 @@
  */
 import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
+import { DATE_SETS } from '../targets/dates.ts'
 import { isMethod } from '../targets/methods.ts'
 import { inModule, refused } from '../targets/rule.ts'
 import { madeBy } from './collections.ts'
 import { CHANGING } from './later.ts'
-import { LOOPS } from './nodes.ts'
+import { isClone, LOOPS } from './nodes.ts'
 
 /** What adds to a list, and where. */
 export const GROWS: ReadonlySet<string> = new Set(['push', 'unshift'])
 /** What puts the items of a list in another order. */
 export const ORDERS: ReadonlySet<string> = new Set(['reverse', 'sort'])
+/** What takes items out of a list. */
+export const TAKES: ReadonlySet<string> = new Set(['pop', 'shift', 'splice'])
 /** What changes a list in another way. */
 const CHANGES: ReadonlySet<string> = new Set([
   'copyWithin',
@@ -167,6 +170,8 @@ function changeOf(path: Path, isKeyed: boolean): Change | undefined {
   const called = methodOn(path)
   if (called && (isKeyed ? CHANGING : GROWS).has(called.method))
     return { node: called.call, at: called.at }
+  if (called && !isKeyed && (TAKES.has(called.method) || DATE_SETS.has(called.method)))
+    return { node: called.call, at: called.at }
   if (called && !isKeyed && ORDERS.has(called.method))
     return { node: called.call, at: called.at, last: ends(path) }
   return partSet(path)
@@ -202,7 +207,9 @@ function reads(path: Path, grown: readonly AnyNode[]): boolean {
   const outer = path.slice(0, -1).filter((node) => !isWrapper(node))
   const parent = outer.at(-1)
   if (!use || !parent || !runsHere(path)) return false
-  const during = (node: AnyNode): boolean => grown.some((one) => holds(node, one))
+  // What `respell` adds behind a statement stands at its end.
+  const during = (node: AnyNode): boolean =>
+    grown.some((one) => holds(node, one) && one.start < node.end)
   const called = methodOn(path)
   if (called) return !CHANGES.has(called.method) && !during(called.call)
   switch (parent.type) {
@@ -296,8 +303,9 @@ function growsAlone(
   ]
   const isInside = (part: string | undefined): boolean =>
     inside.some((one) => mayBe(one.part, part))
-  if (given.some(({ part, value }) => isInside(part) && unwrapTs(value).type !== 'ArrayExpression'))
-    return undefined
+  const isNew = (value: AnyNode): boolean =>
+    unwrapTs(value).type === 'ArrayExpression' || isClone(value)
+  if (given.some(({ part, value }) => isInside(part) && !isNew(value))) return undefined
   /** Whether the use takes nothing out of it that a later line changes. */
   const leaves = (path: Path): boolean => {
     if (!reads(path, grown)) return false

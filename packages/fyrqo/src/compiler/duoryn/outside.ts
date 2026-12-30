@@ -1,5 +1,6 @@
 /** Calls to other servers in Duoryn: `fetch` and what is read of its answer. The functions are those of `server/calls.duo`. */
 
+import { isLocalDate, setsLocal } from '../targets/dates.ts'
 import type { Step, Value } from '../targets/form.ts'
 import {
   FLAG,
@@ -191,6 +192,16 @@ function typed(p: Printer, code: string, want: Type | undefined, at: number): Co
   return { code: p.risky(`${reader}(${code})`), type: want, made: false, own: true }
 }
 
+/** `JSON.parse(text)` with the type that the code says it has. */
+export function parsedJson(p: Printer, from: string, want: Type | undefined, at: number): Code {
+  if (!p.around.outside || !want || /^(unclear|json)$/.test(want.is))
+    return p.refuse(DUORYN.type('`any`'))
+  p.typed(want, at)
+  const json = p.cut(p.js('js_parsed', from))
+  const code = p.cut(`${p.around.outside.reader(want, at)}(${json})`)
+  return { code, type: want, made: false, own: true }
+}
+
 export const outsideOf = (p: Printer, at: number): Outside =>
   p.around.outside ?? p.refuse(DUORYN.waits(), at)
 
@@ -263,6 +274,12 @@ export function deedOf(form: object): Deed | undefined {
   const op: unknown = Reflect.get(form, 'op')
   // A new id is another one each time, as the time is, and the cookie with what a reader has chosen.
   if (op === 'randomId' || op === 'preference') return 'looks'
+  // Its line is kept until the answer is there, so that it is in the log once.
+  if (op === 'log') return 'looks'
+  // The time zone is one of the machine.
+  if (op === 'date') return Reflect.get(form, 'way') === 'parts' ? 'env' : undefined
+  if (op === 'dateSet') return setsLocal(String(Reflect.get(form, 'name'))) ? 'env' : undefined
+  if (op === 'dateMethod') return isLocalDate(Reflect.get(form, 'name')) ? 'env' : undefined
   if (op === 'spoken') return Reflect.get(form, 'way') === 'escaped' ? undefined : 'speaks'
   if (op === 'builtin') return CLOCKS.has(Reflect.get(form, 'name')) ? 'looks' : undefined
   if (op === 'apply' || (op === 'matching' && !isWritten(Reflect.get(form, 'by')))) return 'applies'

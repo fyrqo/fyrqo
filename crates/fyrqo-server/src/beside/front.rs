@@ -167,6 +167,7 @@ impl Front {
             .env(d::DUORYN_WAITING_ENV, waiting(crate::capacity::memory(), crate::capacity::processes()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files).env(d::DUORYN_LOG, &self.log).env(d::DUORYN_METRICS, &self.metrics);
+        command.env(d::DUORYN_ZONE, super::zone::name());
         command.env(d::DUORYN_SLOW, self.slow.to_string()).env(d::DUORYN_TRACES, &self.traces);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
         command.envs(self.gate.iter().map(|(name, value)| (name, value)));

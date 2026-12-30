@@ -205,7 +205,7 @@ export default defineConfig({
 
 **`.duo` functions** are part of the program, so a call costs no more than one of your own functions. They take and give numbers, texts, flags, records, enums without values, `Option` and lists of these, as [everywhere](#values). A route stays JavaScript when its function takes or gives a `Map`, an enum whose variants hold values, a record or enum of another `.duo` file, or a record with an `Option` whose default is a value.
 
-A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. In an app with rate limits it has those from 6,290,432 on, and with request ids, logs, metrics, traces or slow lines those from 6,158,336 on. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
+A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. In an app with rate limits it has those from 6,290,432 on, with request ids, logs, metrics, traces or slow lines those from 6,158,336 on, and where a route writes to the console those from 6,150,144 on. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 
@@ -267,16 +267,20 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 
 **Your own functions** compile with the endpoint or page that calls them, in the same file or another one. An `async` function does where each call of it has `await` in front, as in `const user = await load(id)`, or stands behind `return`. `Promise.all()` has a form too ([calls to other servers](#a-server-in-duoryn)). A promise that you keep for later, `.then()` and an async function that calls itself leave the endpoint to the JavaScript.
 
-**Lists, objects, maps and sets** may be built up in place: `rows.push(row)`, `rows.sort(byName)`, `rows.reverse()`, `sums[kind] = (sums[kind] ?? 0) + 1`, `(byKind[kind] ??= []).push(row)`, `seen.add(id)`. That works on what is made in the same block, as in `const rows: Row[] = []` or `new Map<string, Row>()`, until it is given to something else. Afterwards JavaScript would show the change in both places, so such code stays JavaScript.
+**Lists, objects, maps and sets** may be built up in place: `rows.push(row)`, `rows.sort(byName)`, `rows.reverse()`, `rows.splice(at, 1)`, `const next = queue.shift()`, `day.setDate(day.getDate() + 7)`, `sums[kind] = (sums[kind] ?? 0) + 1`, `(byKind[kind] ??= []).push(row)`, `seen.add(id)`. That works on what is made in the same block, as in `const rows: Row[] = []`, `new Map<string, Row>()` or `structuredClone(row)`, until it is given to something else. Afterwards JavaScript would show the change in both places, so such code stays JavaScript.
 
 **What of TypeScript has a form**, in endpoints, pages and your own functions:
 
 - Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type.
+- `{ ...(note && { note }) }`, `const { id, ...rest } = row` of an object that your code made, and a `reduce()` that fills an object or a list.
+- `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. An order by `localeCompare()` stays JavaScript.
+- `try`, `catch` and `finally`, where no `return`, `break` or `continue` leaves a `try` that has a `finally`.
 - Tuples, objects used as tables (`Record<string, Row>`), `Map` and `Set` with texts or numbers as keys, `Object.entries()`, `Object.fromEntries()`, `Array.from()` and `key in table`.
 - Functions as values: callbacks with a `return` anywhere but in a loop, functions that you hand to a component, and functions inside others, which may call themselves or change a variable around them, but not both. Type parameters, where each call makes clear what they are.
 - Assignments that give a value, `while ((row = next()) !== null)` or `return (seed = step(seed))`, where nothing beside them in the expression reads the variable.
 - `BigInt` with all of its operators, bit operators on numbers, `**`, `Math.max(...list)`, `Number.isFinite()` and the like, `parseInt(text, 16)` and `number.toString(16)`, where whole numbers up to 2^53 run in the program. `Math.sin()`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `log10` and `hypot` are exact but for the last digit or two, in which Bun and Node differ from each other too.
-- Dates in UTC: `new Date(value)`, `Date.now()`, `toISOString()` and the methods with `UTC` in their name. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DisplayNames`, `toLocaleString()` and `fyrqo/fmt` with options that stand in the code, in each language that Bun has. The build works out what they need.
+- Dates: `new Date(value)`, `new Date(2026, 0, 31)`, `Date.now()`, `toISOString()` and the methods that read or set a part, in UTC and in the time zone of the server. A text with a time and no zone, as in `new Date('2026-01-31T10:00')`, goes to the JavaScript. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DisplayNames`, `toLocaleString()` and `fyrqo/fmt` with options that stand in the code, in each language that Bun has. The build works out what they need.
+- `JSON.parse(text)` with its type, as in `const saved: Saved = JSON.parse(text)`, `JSON.stringify(value, null, 2)`, `atob()`, `btoa()`, `encodeURIComponent()`, `decodeURIComponent()`, `charCodeAt()` and `codePointAt()`. Where JavaScript throws an error for the text, it answers the request.
 - Regular expressions, with the same limits as [in Rust](/docs/rust-backend#portable-ts).
 - `value as Type` and `value!`. The program checks that they are true. When they are not, the JavaScript answers.
 - [Stores](/docs/state-management) with `scope: 'browser'`, which begin on the server with their first values.
@@ -285,6 +289,8 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 **Values of a package**, such as `import { bsc } from 'viem/chains'`, and constants that only JavaScript can work out: the JavaScript says once at the start what they are, and the program keeps that. It works for what JSON can hold. Functions of a package stay JavaScript.
 
 **The environment.** `ctx.platform.env.API_URL` and `process.env.API_URL` read a variable of the server, in your functions and constants too. [Public variables](/docs/server-and-browser-code#environment-variables), such as `import.meta.env.FYRQO_PUBLIC_MODE`, are part of the program from the build.
+
+**The console.** `console.log()`, `info`, `debug`, `warn` and `error` write to the output of the server, the last two to standard error. An object or a list is written as JSON, where Bun has its own form for them. The lines of a request are written when its answer is there, so that each is in the log once, also when the JavaScript has to answer. A request that crashes, or is stopped because it takes too long, leaves none of them. More than 64 KB of lines in one request are written earlier.
 
 **Calls to other servers.** Endpoints and loaders ask other servers with `fetch()`. The rules are those of the other runtimes, from [`server.fetch`](/docs/config): the time limit, the largest answer, the redirects and the hosts that are allowed. A call that waits holds up no other request.
 

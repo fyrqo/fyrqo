@@ -1,10 +1,10 @@
 /** Object literals of the form as records of Duoryn. */
 
-import type { RecordPart, Value } from '../targets/form.ts'
-import { mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
+import { held, type RecordPart, type Value } from '../targets/form.ts'
+import { FLAG, mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
 import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
-import { originOf } from './origin.ts'
+import { made as isMade, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName, fieldsOf, hasNames } from './record-types.ts'
 import { DUORYN } from './rules.ts'
@@ -70,6 +70,20 @@ export function record(
   return { ...record, ...origin, made: origin.made && spread.every((part) => isPlainly(p, part)) }
 }
 
+/** `const { id, ...rest } = row`: the fields of `row` that have no name there. */
+export function restOf(p: Printer, { name, names, at }: Of<'rest'>): Code {
+  const from = p.held(name)
+  p.here = at
+  const { type } = from
+  if (type.is !== 'record' || type.tuple || p.around.carried(type)) return p.refuse(DUORYN.rest())
+  // An object from outside may have fields that its type does not say, and they would be in it.
+  if (!isMade(from)) return p.refuse(DUORYN.rest())
+  const left = [...type.fields].filter(([key]) => !names.includes(key))
+  const is: Type = { is: 'record', name: undefined, fields: new Map(left) }
+  const fields = left.map(([key]) => `${fieldName(key)}: ${from.code}.${fieldName(key)}`)
+  return { ...from, code: `${p.typed(is)} { ${fields.join(', ')} }`, type: is }
+}
+
 /** Whether a literal has its fields in another order than `type`: they are worked out in the order of the literal. */
 function isMoved(parts: readonly RecordPart[], { fields }: RecordType): boolean {
   const names = parts.flatMap((part) => ('fields' in part ? part.fields : []))
@@ -98,6 +112,41 @@ interface Putting {
   at: number
 }
 
+const NONE_THERE: Value = { op: 'undefined' }
+
+/** What `...(test ? { a: 1 } : {})` gives on each side: fields that are there or not. */
+interface Either {
+  readonly test: Value
+  readonly names: readonly string[]
+  readonly sides: readonly ReadonlyMap<string, Value>[]
+}
+
+function eitherOf(value: Value): Either | undefined {
+  if (value.op !== 'choice') return undefined
+  const sides = [value.then, value.otherwise].map(writtenFields)
+  const [then, otherwise] = sides
+  if (!then || !otherwise) return undefined
+  return {
+    test: value.test,
+    names: [...new Set([...then.keys(), ...otherwise.keys()])],
+    sides: [then, otherwise],
+  }
+}
+
+/** The fields of an object literal that has nothing else. */
+function writtenFields(value: Value): ReadonlyMap<string, Value> | undefined {
+  if (value.op !== 'record') return undefined
+  const named = new Map<string, Value>()
+  for (const part of value.parts) {
+    if (!('fields' in part)) return undefined
+    for (const { name, value: of } of part.fields) {
+      if (typeof name !== 'string' || isIndex(name) || named.has(name)) return undefined
+      named.set(name, of)
+    }
+  }
+  return named
+}
+
 function fieldsIn(
   p: Printer,
   part: RecordPart,
@@ -110,6 +159,23 @@ function fieldsIn(
       const key = fieldKey(p, name)
       put(key, p.value(value, type?.fields.get(key)))
       own.push([key, fields.get(key) ?? p.refuse(DUORYN.unfinished(), at)])
+    }
+    written.push(own)
+    return
+  }
+  const either = eitherOf(part.spread)
+  if (either && !either.names.some((name) => fields.has(name))) {
+    const test = p.fresh('has')
+    before.push(`let ${test} = ${p.test(either.test)}`)
+    p.hold(test, { code: test, type: FLAG })
+    const own: [string, Code][] = []
+    for (const name of either.names) {
+      const [then, otherwise] = either.sides.map((side) => side.get(name) ?? NONE_THERE)
+      if (!then || !otherwise) continue
+      const value: Value = { op: 'choice', test: held(test), then, otherwise }
+      put(name, p.value(value, type?.fields.get(name)))
+      loose.add(name)
+      own.push([name, fields.get(name) ?? p.refuse(DUORYN.unfinished(), at)])
     }
     written.push(own)
     return

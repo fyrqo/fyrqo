@@ -75,6 +75,13 @@ const HELPERS = apart(
 }`,
       needs: ['js_written'],
     },
+    /** What `JSON.parse(text)` gives, as `JSON.stringify` has it. It throws in JavaScript where that is no JSON. */
+    js_parsed: {
+      code: `private fn js_parsed(_t: Text) -> Result<Text> {
+    match readJson(_t.asBytes()) { Ok(_j) { return Ok(js_written(_j)) } Err(_why) { return Err(${JSON.stringify(HALF)}) } }
+}`,
+      needs: ['js_written'],
+    },
     /** What stands for an error that sends a request to the JavaScript, after something that must be done once. */
     js_done: {
       code: `private fn js_done<T>(_r: Result<T>) -> Result<T> {

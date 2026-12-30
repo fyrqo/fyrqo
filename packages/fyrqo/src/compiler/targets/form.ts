@@ -6,10 +6,11 @@
 
 import type { KEPT_OUT } from '#config/raw-text'
 import type { Builtin } from './builtins.ts'
-import type { DateMethod } from './dates.ts'
+import type { DateMethod, DateSetter } from './dates.ts'
 import type { PortableError } from './errors.ts'
 import type { DateShape, Format, NumberStyle } from './formats.ts'
 import type { Refusal } from './rule.ts'
+import type { SortWay } from './sort-way.ts'
 
 /** A kind of value that has methods. */
 export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
@@ -180,6 +181,26 @@ export type Value =
    * A list in the order of its `keys`, the first of them first. `text`: it has no comparison, so the texts of the items
    * decide. `undefined`: its comparison is no order of numbers.
    */
+  /** Functions for a text, of a target with types. `indented`: `JSON.stringify(value, null, indent)`. */
+  | {
+      op: 'texts'
+      way: 'atob' | 'btoa' | 'charCodeAt' | 'codePointAt' | 'decodeURIComponent' | 'indented'
+      args: readonly Value[]
+      at: number
+    }
+  /** `date.setDate(day)` and the like, as the date that it is after it. */
+  | { op: 'dateSet'; of: Value; name: DateSetter; args: readonly Value[]; at: number }
+  /** `list.splice(from, skip, ...items)`, as the list that is there after it. */
+  | {
+      op: 'spliced'
+      of: Value
+      from: Value
+      skip: Value | undefined
+      items: readonly Item[]
+      at: number
+    }
+  /** `console.log(…)`, which gives nothing. */
+  | { op: 'log'; to: 'out' | 'err'; args: readonly Value[]; at: number }
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | 'text' | undefined; at: number }
   /**
    * What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. `by`: a name that is
@@ -209,7 +230,8 @@ export type Value =
   /** `1n` and `BigInt(value)`, for a target with types. */
   | { op: 'bigint'; of: string | Value; at: number }
   /** `new Date(value)`, `Date.parse(text)` and `Date.UTC(year, …)`, for a target with types. */
-  | { op: 'date'; way: 'new' | 'parse' | 'UTC'; args: readonly Value[]; at: number }
+  /** `parts`: `new Date(year, month, …)`, in the zone of the server. */
+  | { op: 'date'; way: 'new' | 'parse' | 'UTC' | 'parts'; args: readonly Value[]; at: number }
   | { op: 'dateMethod'; of: Value; name: DateMethod; at: number }
   /** As many times `undefined`: `Array.from({ length: count })`, for a target with types. */
   | { op: 'places'; count: Value; at: number }
@@ -567,12 +589,11 @@ export interface EachHelpers {
   total: string | undefined
 }
 
-/** A number of each item that a list is sorted by. `takes`: gives the callback's parameter its value, from `item`. */
-export interface SortedBy {
+/** `SortWay` of each item that a list is sorted by. `takes`: gives the callback's parameter its value, from `item`. */
+export interface SortedBy extends SortWay {
   item: string
   takes: readonly Step[]
   value: Value
-  descending: boolean
 }
 
 /** An item of a list. `spread`: `...value`, all that `value` gives when it is iterated. */

@@ -376,12 +376,28 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   ['export function f(n: number) { let a: number[] = [1]; a = [n]; a.push(1); return a }', GROWS],
   ['export function f(a: number[]) { a.push(1); return a }', GROWS],
+  ...['splice(0, 1)', 'pop()', 'shift()'].map(
+    (way) =>
+      [
+        `export function f(a: number[]) { a.${way}; return a }`,
+        `\`a.${way.split('(')[0]}()\` changes the list for everybody who has it`,
+      ] as const,
+  ),
+  [
+    'export const f = (n: number) => { for (const x of [n]) { try { if (x > 1) continue } finally { n++ } } return n }',
+    'It works where no `return`',
+  ],
+  // What it gives is another object than the one that it began with.
+  [
+    'export const f = (xs: number[]) => xs.reduce<number[]>((all, x) => { all.push(x); return x > 1 ? [x] : all }, [])',
+    '`all.push()` changes the list for everybody who has it',
+  ],
   ['export const f = (a: number[]) => a.includes(1, 2)', '`.includes()` takes one argument here.'],
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
   ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
   [
     'export const f = (o: { a: number }) => { for (const key in o) return key; return "" }',
-    'Duoryn has no form for this: `for … in`.',
+    'JavaScript may pass an object with more fields than its type has',
   ],
   [
     'export const f = (xs: number[]) => { let n = 0; all: for (const x of xs) for (const y of xs) { if (y > x) continue all; n++ } return n }',
@@ -397,7 +413,9 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'a.x - a.y',
     'a.x - a.x',
     'a.x + b.y - (b.x + a.y)',
-    'b.x < a.x ? 1 : -1',
+    'a.x < b.x ? -1 : 0',
+    'a.x < b.x ? 1 : a.y > b.y ? -1 : 1',
+    '(a.x < b.x ? -1 : 1) || a.y - b.y',
     'need(a.x) - need(b.x)',
     'a.x - b.x || 1',
   ].map(

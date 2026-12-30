@@ -156,6 +156,11 @@ export const DUORYN_LIMIT_WAYS = 8
 export const DUORYN_LIMIT_MOST = 4_194_304
 /** Where the numbers begin in which a process of the program keeps what it knows of its request for the log (`logs.duo`). */
 export const DUORYN_NOTES = 6_289_920
+/** The same for what the code of a route writes with `console`, and how many numbers there are for it (`lines.duo`). */
+export const DUORYN_LINES = 6_150_144
+export const DUORYN_LINE_PLACES = 8192
+/** How the server that starts the program tells it the time zone of the machine, such as `Europe/Berlin`. */
+export const DUORYN_ZONE = 'FYRQO_ZONE'
 /** How the server that starts the program tells it `profile.slow`, in nanoseconds. */
 export const DUORYN_SLOW = 'FYRQO_FRONT_SLOW'
 /** The same for `server.telemetry`: the part of new traces that is recorded, and what begins the line of a span. */

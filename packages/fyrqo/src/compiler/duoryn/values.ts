@@ -29,13 +29,14 @@ import { builtin } from './builtins.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
 import { type Code, NOTHING, unread } from './code.ts'
-import { dateMethod, dateOf } from './dates.ts'
+import { dateMethod, dateOf, dateSet } from './dates.ts'
 import { each } from './each.ts'
 import { formatted, localText } from './formats.ts'
 import type { HelperName } from './helpers.ts'
 import { perhaps } from './hooks.ts'
-import { at0, item, iterated, list } from './items.ts'
+import { at0, item, iterated, list, spliced } from './items.ts'
 import { entry, keyed, sizeOf } from './keyed.ts'
+import { logged } from './log.ts'
 import { component, flow, image, island, markup, part, regionValue } from './markup.ts'
 import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
@@ -46,12 +47,13 @@ import { matching } from './patterns.ts'
 import { isLetter, isPlain, lengthOf, letterOf, ordered, side } from './positions.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
-import { isIndex, record } from './records.ts'
+import { isIndex, record, restOf } from './records.ts'
 import { addressPart, answered, hrefOf, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { passed, said } from './speech.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
 import { inside, looked } from './tables.ts'
+import { texts } from './texts.ts'
 import {
   literalNumber,
   wholeCompare,
@@ -124,7 +126,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'body':
       return bodyValue(p, value, want)
     case 'builtin':
-      return builtin(p, value)
+      return builtin(p, value, want)
     case 'call':
       return call(p, value)
     case 'default':
@@ -152,7 +154,13 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return code.type.is === 'record' && code.type.tuple ? there(p, code) : iterated(p, code)
     }
     case 'rest':
-      return p.refuse(DUORYN.rest())
+      return restOf(p, value)
+    case 'spliced':
+      return spliced(p, value)
+    case 'texts':
+      return texts(p, value)
+    case 'dateSet':
+      return dateSet(p, value)
     case 'caught':
       return p.held(value.name)
     case 'isError':
@@ -210,6 +218,7 @@ function worked(
     | 'setCookie'
     | 'setHeader'
     | 'sentHeader'
+    | 'log'
     | 'rust'
   >,
   want: Type | undefined,
@@ -286,6 +295,8 @@ function worked(
     case 'setHeader':
     case 'sentHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
+    case 'log':
+      return logged(p, value)
     case 'rust':
       return value.waits === undefined
         ? p.refuse(DUORYN.unfinished())
@@ -306,20 +317,30 @@ function sort(p: Printer, { of, keys, at }: Of<'sort'>): Code {
     if (type.of.is !== 'text') return p.refuse(DUORYN.sortOrder())
     return { code: p.js('js_sorted', list.code), type, own: true }
   }
-  const code = [...keys].reverse().reduce((sorted, { item, takes, value, descending }) => {
-    const name = p.fresh(nameIn(takes, item, 'item'))
-    const { risks } = p
-    const key = p.scoped(() => {
-      p.hold(item, { code: name, type: type.of, ...originOf(list) })
-      const before = statements(p, takes)
-      const by = numeric(p, p.value(value))
-      // Without a `-0`, which equals `0` in JavaScript.
-      return p.block(before, `(${descending ? `(-${by})` : by} + 0.0)`)
-    })
-    // How often JavaScript asks for it, and whether it does at all, depends on the engine.
-    if (p.risks > risks) p.refuse(DUORYN.sortOrder(), at)
-    return `${sorted}.sortedBy(${name} => ${key})`
-  }, list.code)
+  const from = keys.at(-1)?.turned ? `${list.code}.reversed()` : list.code
+  const code = [...keys]
+    .reverse()
+    .reduce((sorted, { item, takes, value, descending, compared }) => {
+      const name = p.fresh(nameIn(takes, item, 'item'))
+      const { risks } = p
+      let isText = false
+      const key = p.scoped(() => {
+        p.hold(item, { code: name, type: type.of, ...originOf(list) })
+        const before = statements(p, takes)
+        const own = there(p, p.value(value))
+        isText = compared && own.type.is === 'text'
+        if (isText) return p.block(before, p.js('js_text_key', own.code))
+        const by = numeric(p, own)
+        // Without a `-0`, which equals `0` in JavaScript.
+        return p.block(before, `(${descending ? `(-${by})` : by} + 0.0)`)
+      })
+      // How often JavaScript asks for it, and whether it does at all, depends on the engine.
+      if (p.risks > risks) p.refuse(DUORYN.sortOrder(), at)
+      // Items that are the same stay as they were.
+      return isText && descending
+        ? `${sorted}.reversed().sortedBy(${name} => ${key}).reversed()`
+        : `${sorted}.sortedBy(${name} => ${key})`
+    }, from)
   return { code, type, ...itemsOf(list) }
 }
 

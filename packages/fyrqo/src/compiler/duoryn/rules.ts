@@ -313,8 +313,9 @@ export const DUORYN = {
   ),
   finally: refused(
     '`finally`',
-    fn('n: number', 'let a = n; try { a = f(a) } finally { a = 0 } return a'),
-    () => 'Write what `finally` does at the end of `try` and at the end of `catch`.',
+    fn('n: number', 'let a = n; try { if (a > 1) return a } finally { a = 0 } return a'),
+    () =>
+      'It works where no `return`, `break` or `continue` leaves the `try` early. Keep the value in a variable, and return it behind `finally`.',
   ),
   triedRecursion: refused(
     'a recursion inside of `try`',
@@ -326,9 +327,9 @@ export const DUORYN = {
   ),
   sortOrder: refused(
     'a `sort` by something else than numbers or texts',
-    fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
+    fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : 0))'),
     () =>
-      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
   ),
   outsideFields: refused(
     'the fields of an object from outside, as JSON or as a list',

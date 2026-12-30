@@ -107,6 +107,32 @@ export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
   return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
 }
 
+/** What `list.splice(from, skip, ...items)` leaves in the list. */
+export function spliced(p: Printer, { of, from, skip, items, at }: Of<'spliced'>): Code {
+  const on = p.value(of)
+  p.here = at
+  there(p, on)
+  if (on.type.is !== 'list') return p.refuse(DUORYN.method('splice'))
+  const [all, start] = [p.fresh('all'), p.fresh('from')]
+  const lines = [
+    `let ${all} = ${on.code}`,
+    `let ${start} = ${p.js('js_place', numeric(p, p.value(from)), `${all}.len`)}`,
+  ]
+  const end = p.fresh('to')
+  // Without a second argument, all that follows is taken out.
+  const gone = skip && p.js('js_within', numeric(p, p.value(skip)), `${all}.len - ${start}`)
+  lines.push(`let ${end} = ${gone ? `${start} + ${gone}` : `${all}.len`}`)
+  const part = (code: string): Part => ({ spread: true, code: { ...on, code } })
+  const type = on.type.of
+  const added = items.map(({ spread, value }): Part => {
+    const code = spread ? iterated(p, p.value(value, on.type)) : p.value(value, type)
+    return { spread, code }
+  })
+  const parts = [part(`${all}.slice(0, ${start})`), ...added, part(`${all}.slice(${end})`)]
+  const made = joined(p, parts, type)
+  return { ...made, code: p.block(lines, made.code) }
+}
+
 /* ------------------------------------------------------------ members */
 
 /** The item at a position of a list, or nothing. */

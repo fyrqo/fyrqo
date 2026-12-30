@@ -15,6 +15,7 @@ import type { Node } from '../rust/emit.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
+import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
 
 /** A function or a constant at the top of the file. */
@@ -205,7 +206,9 @@ export function scan(file: string, source: string): Scan {
   const wrong = errors.find(({ severity }) => severity === 'Error')
   if (wrong)
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
-  return new Scanner(program, new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang)))
+  const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
+  respell(program)
+  return new Scanner(program, islands)
 }
 
 /** The islands of a file by their names here, where one without a name is `default`. */

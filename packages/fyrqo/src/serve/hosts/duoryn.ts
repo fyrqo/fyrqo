@@ -49,6 +49,7 @@ import {
   DUORYN_WAITING_PROCESSES,
   DUORYN_WORKERS_ENV,
   DUORYN_WORKERS_LEAST,
+  DUORYN_ZONE,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { fileTable } from '../duoryn-files.ts'
@@ -128,6 +129,10 @@ export function frontMetrics(opts: ServeOptions): string {
   const bounds = (on?.buckets ?? METRICS_BUCKETS).map((bound) => Math.round(bound * 1e9))
   return ['1', sent || (on && !path) ? '1' : '', path ?? '', ...bounds].join('\n')
 }
+
+/** The time zone of the machine for the local dates of the program. A name of UTC is `UTC`, for which it needs no file. */
+export const zoneOf = (name: string): string =>
+  /^(Etc\/)?(UTC|UCT|GMT|Universal|Zulu|Greenwich)$/.test(name) ? 'UTC' : name
 
 /** `profile.slow` in nanoseconds, 0 where this stage has none. */
 export const frontSlow = (opts: ServeOptions): number =>
@@ -240,6 +245,7 @@ class Program implements InFront {
         ...frontGate(this.opts),
         [DUORYN_LOG]: frontLog(this.opts),
         [DUORYN_METRICS]: frontMetrics(this.opts),
+        [DUORYN_ZONE]: zoneOf(new Intl.DateTimeFormat().resolvedOptions().timeZone),
         [DUORYN_SLOW]: String(frontSlow(this.opts)),
         [DUORYN_TRACES]: this.telemetry?.told ?? '',
       },

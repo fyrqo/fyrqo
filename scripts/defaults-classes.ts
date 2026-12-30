@@ -674,6 +674,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A place in the memory of the program, away from those that a `.duo` file uses first.',
   ),
   DUORYN_NOTES: fixed('As `DUORYN_SHARED`: what a process knows of its request.'),
+  DUORYN_LINES: fixed('As `DUORYN_SHARED`: what the code of a request writes to the log.'),
+  DUORYN_LINE_PLACES: fixed('64 KB of lines wait for an answer. Longer ones are written at once.'),
+  DUORYN_ZONE: fixed('As `DUORYN_BEHIND`. The time zone is that of the machine.'),
   DUORYN_LOG: fixed('As `DUORYN_BEHIND`. The config has `server.logs`.'),
   DUORYN_COUNTS: fixed('As `DUORYN_SHARED`: where the counts of answers begin.'),
   DUORYN_COUNT_PLACES: fixed(

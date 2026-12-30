@@ -16,7 +16,7 @@ export interface ConsoleEmitter {
 }
 
 /** The methods that write a line, and where. The others (`time`, `count`, `group`, `table`) write nothing. */
-const WRITERS: ReadonlyMap<unknown, 'out' | 'err'> = new Map([
+export const WRITERS: ReadonlyMap<unknown, 'out' | 'err'> = new Map([
   ['log', 'out'],
   ['info', 'out'],
   ['debug', 'out'],

@@ -1,0 +1,44 @@
+// What the code of a route writes with `console`. Where the JavaScript has to take over, it runs that code from its
+// start and writes the lines itself. So those of the program wait until it has the answer.
+use server
+
+/// Numbers of the process that has the request: no other one sees them.
+private const DUORYN_LINES = 6150144
+/// How many there are for lines.
+private const DUORYN_LINE_PLACES = 8192
+/// How many of them are taken. The lines follow: how long each one is, twice, and one more for standard error, then its bytes.
+private const TAKEN = DUORYN_LINES
+private const FIRST = DUORYN_LINES + 1
+
+/// A request comes.
+fn beginsLines() uses workspace { workSet(TAKEN, 0) }
+
+/// Writes a line once the answer is there. `failed`: to standard error.
+fn says(failed: Bool, line: Text) uses console, workspace {
+    let taken = workGet(TAKEN)
+    let places = 1 + (line.len + 7) / 8
+    // Nobody runs the code again after something that must be done once, and more than that much nobody keeps.
+    if hasDone() || FIRST + taken + places > DUORYN_LINES + DUORYN_LINE_PLACES {
+        tellsLines()
+        written(failed, line)
+        return
+    }
+    let at = FIRST + taken
+    workSet(at, line.len * 2 + (if failed { 1 } else { 0 }))
+    if line != "" { workStore(at + 1, line.asBytes()) }
+    workSet(TAKEN, taken + places)
+}
+
+/// Writes the lines that wait.
+fn tellsLines() uses console, workspace {
+    let end = FIRST + workGet(TAKEN)
+    workSet(TAKEN, 0)
+    var at = FIRST
+    while at < end {
+        let size = workGet(at) / 2
+        written(workGet(at) % 2 == 1, if size == 0 { "" } else { lossyText(workBytes(at + 1, size)) })
+        at += 1 + (size + 7) / 8
+    }
+}
+
+private fn written(failed: Bool, line: Text) uses console { if failed { eprint(line) } else { print(line) } }

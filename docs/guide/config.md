@@ -975,6 +975,9 @@ These can't be changed, and this is why.
 | `DUORYN_GATE_INTERVAL` | `"FYRQO_FRONT_GATE_INTERVAL"` | As `DUORYN_BEHIND`. The config has `server.reserveInterval`. |
 | `DUORYN_SHARED` | `8387584` | A place in the memory of the program, away from those that a `.duo` file uses first. |
 | `DUORYN_NOTES` | `6289920` | As `DUORYN_SHARED`: what a process knows of its request. |
+| `DUORYN_LINES` | `6150144` | As `DUORYN_SHARED`: what the code of a request writes to the log. |
+| `DUORYN_LINE_PLACES` | `8192` | 64 KB of lines wait for an answer. Longer ones are written at once. |
+| `DUORYN_ZONE` | `"FYRQO_ZONE"` | As `DUORYN_BEHIND`. The time zone is that of the machine. |
 | `DUORYN_LOG` | `"FYRQO_FRONT_LOG"` | As `DUORYN_BEHIND`. The config has `server.logs`. |
 | `DUORYN_COUNTS` | `6158336` | As `DUORYN_SHARED`: where the counts of answers begin. |
 | `DUORYN_COUNT_PLACES` | `65536` | Far more than an app has routes, methods and statuses together. An answer past that is in the total only. |
