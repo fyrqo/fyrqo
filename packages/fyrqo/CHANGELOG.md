@@ -1,5 +1,37 @@
 # fyrqo
 
+## 0.39.0
+
+### Minor Changes
+
+- 55f2ba0: Changes (Rust): everyday code compiles to Rust that stayed JavaScript or stopped the build before. Arrays and objects that a function makes itself can change in place: `push`, `unshift`, `pop`, `shift`, `splice`, `sort`, `reverse`, `sums[kind] = 1`, `delete sums[kind]` and `(byKind[kind] ??= []).push(row)`, without a copy of what is there. `sort` and `toSorted` take numbers, texts and several of them in a row, `toSpliced`, `forEach`, `findLast` and `reduceRight` work, a method takes a function by its name (`rows.map(line)`, `list.filter(Boolean)`), a `reduce` may fill the object it began with, `[a, b] = [b, a]`, `for (const key in object)`, `Object.assign({}, a, b)` and `new Array(3).fill(0)` compile, and so do `Array.from`, `Object.groupBy`, `structuredClone`, `key in object`, `Math.max(...sizes)`, `JSON.stringify(value, null, 2)`, `atob`, `btoa`, `encodeURI`, `decodeURI`, `decodeURIComponent`, `String.fromCharCode`, `charCodeAt`, `codePointAt` and `crypto.randomUUID()`. So do functions in an object at the top of a file, called as `users.find(id)`, classes whose methods only read what the constructor set, your own classes of errors with `throw new NotFound(id)` and `e instanceof NotFound`, `RangeError` and the other errors of JavaScript, `e instanceof Error`, enums whose values stand in the code, functions with a rest parameter and calls that spread into them, tags of your own, `process.env.NAME`, `list.with()`, `n.toString(16)`, SHA-256 and SHA-512 of texts by `createHash` and `createHmac`, and dates: `Date.UTC()`, and a `const` with a date that you ask for `getTime()` or its parts in UTC, or compare. The answers are the same as in JavaScript. A change of an array or an object that something else has too still stops the build, with the place and what to write instead.
+  
+  On Duoryn and Rust a `sort` may take its items apart: `Object.entries(sums).sort(([, a], [, b]) => b - a)`.
+  
+  For Rust code that matches on `fyrqo::Error`: it has a new case, `Error::Own`, for an error of a class of the app.
+- 55f2ba0: Changes (Servers): on Bun, Node and Deno, a server with more than one worker answers a route that calculates for long in processes beside the workers (threads on Deno), so that the other requests no longer wait for it. The server finds such routes itself, starts these processes when they are needed and ends them after five minutes without work. Behind a server in Duoryn the same holds for the routes that stay JavaScript, and beside a Rust server for these and for single functions. `server.aside: false` turns it off (RFC 0052).
+- 55f2ba0: A package with a Duoryn form of its object can say which methods the form has: `calls` in `fyrqo.native` of its `package.json`, beside `asks`. A route that uses any other method stays JavaScript, and the build names it. Without `calls` the form is asked for every method, as before.
+- 55f2ba0: `rust.cacheBytes`: the folder that all Rust builds on a machine share, `~/.cache/fyrqo/cargo-target`, stays below a size, 10 GiB by default (RFC 0053). After a build that finds it larger, what no build has used for the longest time is removed. It had no limit before, and grew with each app and each version of a crate. A `rust.targetDir` of your own is left alone unless you set the size too; `0` removes nothing.
+
+### Patch Changes
+
+- 55f2ba0: Changes (Languages): on Duoryn, an object whose fields may be left out can be spread over another one: a change over a row, `{ ...row, ...patch }` with a `Partial<Row>`, or options over their defaults, `{ limit: 10, sort: 'id', ...options }`. Such an object can be filled step by step, `if (name) patch.name = name`, and `Object.keys()`, `Object.entries()`, `Object.values()` and `in` tell which fields are there. The answer has its fields in the same order as on Bun. A constant whose fields stand in another order than in its type, `const LABELS: Record<State, string> = { open: 'Open', closed: 'Closed' }`, compiles too. Endpoints with either were answered by JavaScript before.
+  
+  On Duoryn, a list has `with()`, and the names of a body's fields may be listed when it has more of them than its type.
+- 55f2ba0: `fyrqo dev`: a file saved without a change is not built again, and open pages do not ask for themselves again. The system can also report one save twice, which updated a page twice.
+- 55f2ba0: Changes (Servers): a full server on Bun, Node or Deno, whose pages wait for data and then compute, no longer lets too many of them in at once. A moment in which all of them waited looked like an idle server. Beside sixty visitors of such a page, the slowest tenth of the health checks took more than a second, and now takes a tenth of one.
+  <!-- docs: none, the guide already says that health checks answer at once -->
+- 55f2ba0: Changes (Languages): on Duoryn, the two sides of a choice need no type in common where only their JSON is shown: `json(found ? [found] : [])`, `json(ok ? { user } : { error, details })`. Such an endpoint was answered by JavaScript before. A class of errors may have optional fields (`readonly row?: Row`).
+  
+  On Duoryn, a list of texts and numbers has the methods of every other list: `[row.id, row.name, row.price ?? ''].join(',')` for a line of a CSV file.
+- 55f2ba0: Changes (Rust): a route that waits for data and then computes for long counts as one that computes for long. Its quick pieces of work hid the long one, so it stayed on the threads of the short requests. With 200 visitors on such a page a health check waited up to a second, and now 99 of 100 take 3 ms at the most. Such routes, and all that compute for long, may now use the whole part of the processors that `server.reserve` leaves. It was rounded down to whole processors: 3 of 3.6, and 1 of 1.8 on a machine with two.
+  <!-- docs: none, the guide says already that long calculations hold up nobody -->
+- 55f2ba0: Changes (Pages): in an app with the client router, the small inline script that starts islands has another short name in it: `<script type="module"…requestIdleCallback…</script>`. It does the same. A policy that Fyrqo writes has its new hash.
+  
+  **What to do:** when you list that hash in a policy of your own, take the new one from `dist/security/scripts.json` (the reason there is `loader`).
+- 55f2ba0: Changes (Languages): on Duoryn and Rust, the direction of a `sort` may be known only when the request comes: `(a, b) => (a.price - b.price) * (down ? -1 : 1)`, `(a.price - b.price) * way` or `down ? b.price - a.price : a.price - b.price`. On Duoryn, the field may be as well: `a[key] < b[key] ? -1 : 1` where `key` is `'name' | 'city'`. Such code was answered by JavaScript before.
+- 55f2ba0: Changes (Languages): on Duoryn, an endpoint can answer with a tree, whose objects hold others of their own type: `interface Comment { id: number; replies: Comment[] }`. Such an endpoint was answered by JavaScript before. An app in which one type of tree was given where another was wanted stopped the whole Duoryn build with `Maximum call stack size exceeded`; that endpoint stays JavaScript now.
+
 ## 0.38.0
 
 ### Minor Changes
