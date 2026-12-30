@@ -8,6 +8,10 @@
 // take long. The first two have a gate each. Fewer of a kind start only when it uses more than the others leave it, and a
 // part is always its own (`leastOf`). Of the calculations it is limited how many run at once: more than there is room for only take the
 // processors from each other. One of each route may always run, so a route that never ends stops no other.
+//
+// To refuse a request takes time too. Visitors who ask again at once after each refusal fill the machine with refusals
+// alone. That time counts as somebody else's: charged to those that started, it let in fewer with each look, which made
+// more refusals, until nobody had an answer any more.
 
 /// The numbers that all processes of the server share, at the end of those that a program has.
 private const DUORYN_SHARED = 8387584
@@ -48,6 +52,9 @@ private const SPENT_BEFORE = DUORYN_SHARED + 19
 private const WENT_BEFORE = DUORYN_SHARED + 20
 /// 1 once `init` of the app has run.
 private const BEGUN = DUORYN_SHARED + 21
+/// How many requests were refused, now and at the last look.
+private const REFUSED = DUORYN_SHARED + 22
+private const REFUSED_BEFORE = DUORYN_SHARED + 23
 /// Then two numbers for each thing with a limit: what was used of it, and what there was.
 private const COUNTS = DUORYN_SHARED + 24
 /// Then the microseconds that each route usually takes, 0 before its first answer, and -1 for one that waits more than it
@@ -230,16 +237,18 @@ private fn roomFor(room: Int, running: Int, full: Bool, over: Bool, others: Int,
     return if running < room { cores } else { room + room / 4 + 1 }
 }
 
-/// What each kind of requests used of the machine: the quick ones, those passed on to the server beside, and calculations.
-private record Uses { quick: Int, passed: Int, long: Int }
+/// What each kind of requests used of the machine: the quick ones, those passed on to the server beside, calculations, and
+/// those that were refused.
+private record Uses { quick: Int, passed: Int, long: Int, refused: Int }
 
-/// `behind` and `long` are measured. The rest is of the requests that started, by how many of each kind did: to pass one
-/// on costs this program time, too.
-private fn usesOf(own: Int, behind: Int, long: Int, quick: Int, passed: Int) -> Uses {
+/// `behind` and `long` are measured. The rest is of the requests that came, by how many of each kind did: to pass one
+/// on costs this program time, too, and so does a refusal.
+private fn usesOf(own: Int, behind: Int, long: Int, quick: Int, passed: Int, refused: Int) -> Uses {
     let rest = max(0, own - behind - long)
-    let started = quick + passed
-    let on = if started == 0 { 0 } else { rest * passed / started }
-    return Uses { quick: if quick == 0 { 0 } else { rest - on }, passed: behind + on, long: long }
+    let came = max(1, quick + passed + refused)
+    let on = rest * passed / came
+    let no = rest * refused / came
+    return Uses { quick: if quick == 0 { 0 } else { rest - on - no }, passed: behind + on, long: long, refused: no }
 }
 
 /// The least that each kind keeps, whatever the others want. Quick ones have half of the server's part. The other two have
@@ -354,10 +363,13 @@ fn look(target: Int) uses clock, console, files, workspace {
         }
     }
     let spent = workGet(SPENT)
-    let uses = usesOf(own, behind, part(spent - workGet(SPENT_BEFORE), all), starts[0], starts[1])
+    let refused = workGet(REFUSED)
+    let refusals = if first { 0 } else { (refused - workGet(REFUSED_BEFORE)) * 1000 / max(1, wall / 1000000) }
+    let uses = usesOf(own, behind, part(spent - workGet(SPENT_BEFORE), all), starts[0], starts[1], refusals)
     workSet(SPENT_BEFORE, spent)
+    workSet(REFUSED_BEFORE, refused)
     let least = leastOf(uses, target)
-    let short = uses.quick + uses.passed
+    let short = uses.quick + uses.passed + uses.refused
     let over = share > target && fullness(uses.long, short, least, target) > target
     let room = roomFor(workGet(ROOM), long, share > target, over, short, least, cores, target)
     // One that ended while it waited is still counted before the others: nobody begins then, though there is room.
@@ -366,7 +378,7 @@ fn look(target: Int) uses clock, console, files, workspace {
     workSet(WENT_BEFORE, went)
     workSet(ROOM, room)
     for i in 0..2 {
-        let kind = if i == 0 { fullness(uses.quick, uses.passed + uses.long, target / 2, target) } else { fullness(uses.passed, uses.quick + uses.long, least, target) }
+        let kind = if i == 0 { fullness(uses.quick, uses.passed + uses.long + uses.refused, target / 2, target) } else { fullness(uses.passed, uses.quick + uses.long + uses.refused, least, target) }
         let full = beside(others, kind, target)
         workSet(TURN + i * SLOW, turns[i])
         workSet(RATE + i * SLOW, if first { 0 } else { nextRate(workGet(RATE + i * SLOW), starts[i], full, target, memory) })
@@ -430,6 +442,7 @@ fn mayCalculate(route: Int, patience: Int, most: Int) -> Option<Bool> uses clock
         }
         if (monotonicNanos() - begun) / 1000000 >= patience || ahead > most {
             workAdd(WENT, 1)
+            workAdd(REFUSED, 1)
             return None
         }
         sleepMillis(min(nap, max(1, ahead) * CAPACITY_TURN))
@@ -495,6 +508,7 @@ fn startsIn(patience: Int, most: Int, slow: Bool, elsewhere: Bool) -> Int uses c
         let wait = untilTurn(before, rate, (now - workGet(SINCE)) / 1000000)
         if (now - begun) / 1000000 + wait > patience || before / 1000 > most {
             workAdd(LAST + gate, -1)
+            workAdd(REFUSED, 1)
             return -1
         }
         if elsewhere && wait <= DUORYN_NAP { return wait }
@@ -565,18 +579,31 @@ test "each kind of requests keeps half, and only the one that uses more has fewe
     // Both want all: the one over its half is held.
     assert(fullness(600, 400, 450, 900) > 900 && fullness(400, 600, 450, 900) < 900)
     // Three kinds: those passed on don't stand still because others calculate.
-    let three = Uses { quick: 500, passed: 200, long: 300 }
-    assert(leastOf(three, 900) == 225 && leastOf(Uses { quick: 0, passed: 200, long: 800 }, 900) == 450)
+    let three = Uses { quick: 500, passed: 200, long: 300, refused: 0 }
+    assert(leastOf(three, 900) == 225 && leastOf(Uses { quick: 0, passed: 200, long: 800, refused: 0 }, 900) == 450)
     assert(fullness(200, 800, 225, 900) == 800 && fullness(300, 700, 225, 900) == 1200)
 }
 
 test "what nobody counted belongs to those that started" {
-    let page = usesOf(900, 400, 0, 0, 7000)
+    let page = usesOf(900, 400, 0, 0, 7000, 0)
     assert(page.quick == 0 && page.passed == 900)
-    let mixed = usesOf(900, 300, 200, 3000, 1000)
+    let mixed = usesOf(900, 300, 200, 3000, 1000, 0)
     assert(mixed.quick == 300 && mixed.passed == 400 && mixed.long == 200)
-    let none = usesOf(900, 0, 700, 0, 0)
+    let none = usesOf(900, 0, 700, 0, 0, 0)
     assert(none.quick == 0 && none.passed == 0 && none.long == 700)
+}
+
+test "a flood of refusals does not close the gate" {
+    let flood = usesOf(1000, 0, 0, 10, 0, 90000)
+    assert(flood.quick <= 1 && flood.refused >= 999)
+    // From one request in a second to as many as have half of the machine.
+    var rate = 1
+    for _ in 0..12 {
+        let came = 180000 - min(170000, rate * 2)
+        let uses = usesOf(1000, 0, 0, rate, 0, came)
+        rate = max(rate, nextRate(rate, rate, fullness(uses.quick, uses.refused, 450, 900), 900, None<Int>()))
+    }
+    assert(rate > 30000)
 }
 
 test "a calculation that ended with its process is counted out" {
