@@ -89,6 +89,13 @@ export function json(p: Printer, code: Code): Code {
   return { code: jsonOfItem(p, code), type: TEXT }
 }
 
+/** The body of `json(value)`, which is empty for `undefined`. */
+export function jsonBody(p: Printer, code: Code): string {
+  if (missing(code.type) !== 'undefined') return json(p, code).code
+  if (code.type.is === 'nothing') return p.after(code.code, text(''))
+  return p.which(code, (value) => json(p, value).code, text(''))
+}
+
 /** The JSON of an item of a list, where `undefined` is `null`. */
 export function jsonOfItem(p: Printer, code: Code): string {
   if (!made(code)) p.showsAll(code.type)

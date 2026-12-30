@@ -425,7 +425,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'Sort by numbers of the items',
       ] as const,
   ),
-  ['export const f = (xs: number[]) => [...xs].sort().join()', 'Sort by numbers of the items'],
+  ['export const f = (xs: boolean[]) => [...xs].sort().join()', 'Sort by numbers of the items'],
   [
     'export const f = (xs: number[]) => xs.sort((a, b) => a - b).length',
     'Duoryn has no form for this: `.reverse()` of a list that has a name.',

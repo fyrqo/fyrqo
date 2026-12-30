@@ -1489,6 +1489,9 @@ export class Emitter {
       }
       return this.fail(callee.property, notPortableMethod(method))
     }
+    // `ways[by](order)`
+    if (this.ctx.ran && callee.type === 'MemberExpression')
+      return this.apply(e, this.value(e.callee, scope), LANGUAGE.unnamedCall(), scope)
     return this.fail(e, LANGUAGE.unnamedCall())
   }
 

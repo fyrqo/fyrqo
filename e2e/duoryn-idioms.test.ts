@@ -16,6 +16,21 @@ const rows: Row[] = [
 
 /** The body of an endpoint by its path. \`q\` is the query. */
 const COMPILED: Readonly<Record<string, string>> = {
+  'table-calls': `${ROWS}
+const ops = { add: (a: number, b: number) => a + b, sub: (a: number, b: number) => a - b, a: (a: number, b: number) => a * b }
+const show = { text: (row: Row) => row.name.toUpperCase(), id: (row: Row) => '#' + row.id }
+const op = q === 'a' ? 'sub' : 'add'
+const as = q === 'n' ? 'id' : 'text'
+const rules = [(row: Row) => row.id > 1, (row: Row) => row.name !== 'fig']
+let n = 1
+for (const name of ['add', 'sub', 'add'] as const) n = ops[name](n, 3)
+return json([ops[op](4, 2), q in ops ? ops[q as 'a'](3, 5) : null, rows.map((row) => show[as](row)), rows.filter((row) => rules.every((rule) => rule(row))), rules[0]!(rows[0]!), n])`,
+  'maybe-json': `${ROWS}
+const m = rows.map((row) => row.n).sort((a, b) => a - b).slice(q.length)
+const mid = Math.floor(m.length / 2)
+if (q === 'a') return json(m[99])
+if (q === 'n') return json(undefined, { status: 203 })
+return json(m.length % 2 ? m[mid] : ((m[mid - 1] ?? 0) + (m[mid] ?? 0)) / 2)`,
   'sort-named': `${ROWS}
 const byName = (a: Row, b: Row) => (a.name < b.name ? -1 : 1)
 const byN = (a: Row, b: Row) => a.n - b.n || b.id - a.id

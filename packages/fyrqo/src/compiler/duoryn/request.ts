@@ -27,7 +27,7 @@ import { isContextCall } from './contexts.ts'
 import { SHOWN } from './errors.ts'
 import { headersGiven } from './headers.ts'
 import { localRead } from './hooks.ts'
-import { json } from './json.ts'
+import { json, jsonBody } from './json.ts'
 import { text } from './names.ts'
 import { own } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -345,7 +345,7 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
   }
   const body =
     value.as !== 'text' && value.value
-      ? `${value.as}Answer(${status}, ${json(p, p.shown(value.value)).code})`
+      ? `${value.as}Answer(${status}, ${jsonBody(p, p.shown(value.value))})`
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
