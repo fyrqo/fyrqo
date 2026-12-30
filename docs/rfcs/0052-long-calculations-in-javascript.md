@@ -7,7 +7,8 @@
 ## Summary
 
 On Bun, Node and Deno, a server with several workers answers a route that calculates for long in processes of their own.
-The other requests of a worker no longer wait for it. On a Rust server and one in Duoryn they do not wait since 0.34.
+The other requests of a worker no longer wait for it. On a Rust server and one in Duoryn what is compiled does not wait
+since 0.34. The code beside a server in Duoryn that stays JavaScript runs in such workers, so it gets this too.
 
 ## Motivation
 
@@ -43,6 +44,12 @@ workers use while there are such threads: else the calculations would look like 
 
 **What is handed on.** The whole request, before any hook has run: method, address, headers, body, and who asks. Its
 answer comes back as a stream. A visitor who leaves ends it there too. WebSockets and channels stay.
+
+**Behind a server in Duoryn.** The program passes a request on to a worker, which hands it on in the same way, together
+with what the program has done already: the counts of rate limits, and what the action of a page came to. With four
+workers, 16 connections that ask for 100 ms each left 169 of 28,000 small JavaScript answers a second. Now it is 19,300. A
+Rust server needs none of this: it gives each process one call after the other, and takes back what waits behind a long
+one.
 
 **When such a process ends.** A request whose method is safe is answered by the worker itself. Another one gets a 503
 with `Retry-After`, as nobody knows how far it came.
