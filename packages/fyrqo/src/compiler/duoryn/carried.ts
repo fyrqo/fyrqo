@@ -8,7 +8,7 @@
 
 import { mayLack, missing, present, type RecordType, type Type } from '../targets/types.ts'
 import type { Code } from './code.ts'
-import { jsonFieldsOf, jsonOfItem } from './json.ts'
+import { jsonFieldsOf, jsonOfItem, type NamedField } from './json.ts'
 import { text } from './names.ts'
 import { made, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -42,7 +42,7 @@ export function handedOver(p: Printer, from: Code, type: RecordType, to: RecordT
 }
 
 /** A part of an object literal: something spread into it, or the fields that it names. */
-export type LiteralPart = Code | readonly (readonly [string, Code])[]
+export type LiteralPart = Code | readonly NamedField[]
 
 /** What a literal carries. `whole`: its fields are all that JavaScript has in it, in this order. */
 export function ofLiteral(
@@ -52,15 +52,19 @@ export function ofLiteral(
   whole: boolean,
 ): string[] {
   if (!p.around.carried(type)) return []
-  if (whole) return [NO_MORE]
+  return [whole ? NO_MORE : written(jsonOfParts(p, parts))]
+}
+
+/** The JSON of an object literal, in the order that JavaScript has it. */
+export function jsonOfParts(p: Printer, parts: readonly LiteralPart[]): string {
   const texts = parts.map((part) => {
     if ('code' in part) return jsonOfItem(p, part)
     // One that is `undefined` hides the field that was spread, and JSON does not tell.
-    const open = part.find(([, { type }]) => mayLack(type))
+    const open = part.find(([, { type }, leftOut]) => !leftOut && mayLack(type))
     if (open && parts.length > 1) p.refuse(DUORYN.spreadOver(open[0]))
     return jsonFieldsOf(p, part)
   })
-  return [written(texts.length === 1 ? texts.join('') : merged(p, texts))]
+  return texts.length === 1 ? texts.join('') : merged(p, texts)
 }
 
 /**
@@ -69,6 +73,12 @@ export function ofLiteral(
  */
 export function spreadOver(p: Printer, from: Code, value: Code, under: Code, key: string): Code {
   const { type } = from
+  // One that is never `undefined` is there where it has a value.
+  if (type.is === 'record' && type.leftOut?.has(key) && missing(value.type) === 'undefined') {
+    const both = p.both(present(value.type), under.type)
+    const code = p.match(value, (some) => p.fit(some, both), p.fit(under, both))
+    return { code, type: both, ...originOf(value, under) }
+  }
   if (
     type.is !== 'record' ||
     missing(value.type) !== 'undefined' ||

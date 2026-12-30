@@ -279,7 +279,7 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 
 **What of TypeScript has a form**, in endpoints, pages and your own functions:
 
-- Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type. Where only the JSON of a value is shown, the two sides of a choice need no type in common: `json(row ? [row] : [])`, `json(ok ? { user } : { error, details })`.
+- Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type. Where only the JSON of a value is shown, the two sides of a choice need no type in common: `json(row ? [row] : [])`, `json(ok ? { user } : { error, details })`. A field that may be left out (`price?: number`) can be spread over another one, as a change over a row (`{ ...row, ...patch }` with a `Partial<Row>`) or options over their defaults. One that may be `undefined` as well cannot.
 - `{ ...(note && { note }) }`, `const { id, ...rest } = row` of an object that your code made, and a `reduce()` that fills an object or a list.
 - `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. What it sorts by, and which way, may be known only when the request comes: `rows.toSorted((a, b) => (a[key] < b[key] ? -1 : 1) * (down ? -1 : 1))` with `key: 'name' | 'city'`. An order by `localeCompare()` stays JavaScript.
 - A list of texts and numbers, `[row.id, row.name].join(',')`.

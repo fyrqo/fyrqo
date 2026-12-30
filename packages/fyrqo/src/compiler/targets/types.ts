@@ -69,6 +69,8 @@ export interface RecordType {
   readonly name: string | undefined
   /** Filled in after the type is made, as a record can hold others of its own kind. */
   readonly fields: Map<string, Type>
+  /** The fields that are left out when they are missing, and never `undefined`: `note?: string`. */
+  readonly leftOut?: Set<string>
   /** It is a list of so many items, which are of different types: the fields are its places. */
   readonly tuple?: true
 }
@@ -301,6 +303,12 @@ const namesOf = ({ fields }: RecordType): string[] =>
     type.is === 'nothing' && type.empty === 'undefined' ? [] : [name],
   )
 
+/** Whether the field is there with a value or not at all. */
+const isNeverUndefined = ({ fields, leftOut }: RecordType, name: string): boolean => {
+  const type = fields.get(name)
+  return !type || !mayLack(type) || leftOut?.has(name) === true
+}
+
 /** A record that has the fields of both. One that only one of them has may be missing. */
 function records(
   a: RecordType,
@@ -317,13 +325,15 @@ function records(
   if (!names) return undefined
   const fields = new Map<string, Type>()
   const none = nothing('undefined')
+  const leftOut = new Set<string>()
   for (const name of names) {
     const [x, y] = [a.fields.get(name) ?? none, b.fields.get(name) ?? none]
     const both = join(x, y, [...seen, [a, b]], anyOrder)
     if (!both) return undefined
     fields.set(name, both)
+    if (mayLack(both) && [a, b].every((of) => isNeverUndefined(of, name))) leftOut.add(name)
   }
-  return { is: 'record', name: undefined, fields, ...(a.tuple ? { tuple: true } : {}) }
+  return { is: 'record', name: undefined, fields, leftOut, ...(a.tuple ? { tuple: true } : {}) }
 }
 
 function lists(a: ListType, b: ListType, seen: Seen, anyOrder: boolean): Type | undefined {

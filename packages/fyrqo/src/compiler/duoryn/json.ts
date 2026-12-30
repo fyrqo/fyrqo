@@ -30,8 +30,11 @@ function known(p: Printer, code: Code): RecordType {
   return code.type
 }
 
+/** A field that a literal names. `leftOut`: it is not there at all when it has no value. */
+export type NamedField = readonly [name: string, code: Code, leftOut?: boolean]
+
 /** The JSON of an object with these fields, each of which is a variable. */
-export function jsonFieldsOf(p: Printer, fields: readonly (readonly [string, Code])[]): string {
+export function jsonFieldsOf(p: Printer, fields: readonly NamedField[]): string {
   for (const [, code] of fields) if (!made(code)) p.showsAll(code.type)
   return jsonFields(p, fields, [])
 }
@@ -193,11 +196,7 @@ const isFunction = (type: Type): boolean =>
   present(type).is === 'function' && missing(type) !== 'null' && missing(type) !== 'either'
 
 /** The JSON of an object with these fields. */
-function jsonFields(
-  p: Printer,
-  fields: readonly (readonly [string, Code])[],
-  around: readonly Type[],
-): string {
+function jsonFields(p: Printer, fields: readonly NamedField[], around: readonly Type[]): string {
   const shownFields = fields.filter(([, { type }]) => !isFunction(type))
   const parts = shownFields.map(([name, own]) => {
     if (own.type.is === 'nothing' && own.type.empty === 'either') p.refuse(DUORYN.whichMissing())

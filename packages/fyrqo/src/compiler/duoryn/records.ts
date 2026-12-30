@@ -1,9 +1,18 @@
 /** Object literals of the form as records of Duoryn. */
 
 import { held, type RecordPart, type Value } from '../targets/form.ts'
-import { FLAG, mayLack, present, type RecordType, type Type, typeText } from '../targets/types.ts'
-import { isPlainly, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
+import {
+  FLAG,
+  JSON_TEXT,
+  mayLack,
+  present,
+  type RecordType,
+  type Type,
+  typeText,
+} from '../targets/types.ts'
+import { isPlainly, jsonOfParts, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
 import type { Code } from './code.ts'
+import type { NamedField } from './json.ts'
 import { text } from './names.ts'
 import { made as isMade, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -59,6 +68,8 @@ export function record(
   const moved = type !== undefined && isMoved(parts, type)
   /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
   const loose = new Set<string>()
+  /** Whether a field may have another place than it has here: the last one, where nothing was there before. */
+  let isMixed = false
   const put = (key: string, code: Code): void => {
     if (
       isIndex(key) &&
@@ -66,7 +77,11 @@ export function record(
     )
       p.refuse(DUORYN.numberField(key), at)
     // The place of the field depends on whether it was there.
-    if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
+    if (loose.has(key) && [...fields.keys()].at(-1) !== key) {
+      if (!p.writesJson && !(type && (p.around.carried(type) || p.loosens())))
+        p.refuse(DUORYN.spreadOver(key), at)
+      isMixed = true
+    }
     loose.delete(key)
     if (!spreads && !unseen && !moved) {
       fields.set(key, code)
@@ -78,8 +93,15 @@ export function record(
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, written, put, at })
   p.here = at
+  if (isMixed && p.writesJson)
+    return {
+      code: p.block(before, jsonOfParts(p, written)),
+      type: JSON_TEXT,
+      made: true,
+      own: true,
+    }
   const all = (unseen || instance) && type ? inOrder(fields, type) : fields
-  const record = finished(p, all, before, type, given, written)
+  const record = finished(p, all, before, type, given, written, isMixed)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   const spread = written.filter((part) => 'code' in part)
@@ -157,6 +179,10 @@ function eitherOf(value: Value): Either | undefined {
   }
 }
 
+/** Whether a field with this value, where it is written, is never `undefined`. */
+const isAlwaysValue = (p: Printer, value: Value | undefined): boolean =>
+  !value || !mayLack(p.value(value).type)
+
 /** The fields of an object literal that has nothing else. */
 function writtenFields(value: Value): ReadonlyMap<string, Value> | undefined {
   if (value.op !== 'record') return undefined
@@ -192,14 +218,15 @@ function fieldsIn(
     const test = p.fresh('has')
     before.push(`let ${test} = ${p.test(either.test)}`)
     p.hold(test, { code: test, type: FLAG })
-    const own: [string, Code][] = []
+    const own: NamedField[] = []
     for (const name of either.names) {
       const [then, otherwise] = either.sides.map((side) => side.get(name) ?? NONE_THERE)
       if (!then || !otherwise) continue
       const value: Value = { op: 'choice', test: held(test), then, otherwise }
       put(name, p.value(value, type?.fields.get(name)))
       loose.add(name)
-      own.push([name, fields.get(name) ?? p.refuse(DUORYN.unfinished(), at)])
+      const code = fields.get(name) ?? p.refuse(DUORYN.unfinished(), at)
+      own.push([name, code, either.sides.every((side) => isAlwaysValue(p, side.get(name)))])
     }
     written.push(own)
     return
@@ -234,6 +261,7 @@ function finished(
   type: RecordType | undefined,
   given: boolean,
   written: readonly LiteralPart[],
+  isMixed: boolean,
 ): Code {
   const own: RecordType = {
     is: 'record',
@@ -249,6 +277,7 @@ function finished(
   })
   const order = [...all.fields.keys()].filter((key) => fields.has(key))
   const isWhole =
+    !isMixed &&
     written.every((part) => !('code' in part) || isSpread(p, part, all)) &&
     [...own.fields.keys()].every((key, i) => key === order[i])
   code.push(...ofLiteral(p, all, written, isWhole))
@@ -275,5 +304,6 @@ function asWanted(p: Printer, own: RecordType, type: RecordType): RecordType {
     p.refuse(DUORYN.fieldOrder(fieldsOf(type)))
   }
   const fields = [...own.fields].map(([key, of]) => [key, type.fields.get(key) ?? of] as const)
-  return { is: 'record', name: undefined, fields: new Map(fields) }
+  const { leftOut } = type
+  return { is: 'record', name: undefined, fields: new Map(fields), ...(leftOut && { leftOut }) }
 }

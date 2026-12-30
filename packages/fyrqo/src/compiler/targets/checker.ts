@@ -490,7 +490,8 @@ class Reader {
     }
     const alias = (await type.getAliasSymbol()) ?? symbol
     const name = alias && /^[A-Za-z]\w*$/.test(alias.name) ? alias.name : undefined
-    const record: RecordType = { is: 'record', name, fields: new Map() }
+    const leftOut = new Set<string>()
+    const record: RecordType = { is: 'record', name, fields: new Map(), leftOut }
     // Whoever leads back to it finds it before its fields are read.
     const is: Type = isInstance ? { is: 'instance', of: record } : record
     this.known.set(type.id, is)
@@ -501,11 +502,20 @@ class Reader {
       const of = types[i]
       // TypeScript has a mark of its own before the name of a `#rows`.
       if (of) record.fields.set(p.name.replace(/^.*#/, '#'), await this.read(of))
+      if (of && (await this.isLeftOut(p))) leftOut.add(p.name)
     }
     unread.delete(record)
     const each = await Promise.all(types.map((of) => of !== undefined && this.holds(of)))
     if (each.length && each.every(Boolean)) this.ofSignals.add(type.id)
     return is
+  }
+
+  /** Whether a field is there or not, and never `undefined`. */
+  private async isLeftOut(field: TsSymbol): Promise<boolean> {
+    if (!(field.flags & this.symbols.Optional)) return false
+    // Without `exactOptionalPropertyTypes` it is both.
+    const type = await this.checker.getNonMissingTypeOfSymbol(field)
+    return !(await this.checker.isTypeAssignableTo(await this.checker.getUndefinedType(), type))
   }
 
   /** A `Map` or a `Set`. One of objects would have to know them by themselves. */

@@ -68,6 +68,23 @@ return json([ids(rows.toSorted((a, b) => (down ? b.n - a.n : a.n - b.n))), ids(r
   ids(rows.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) * (down ? -1 : 1))), ids(rows.toSorted((a, b) => (a[by] < b[by] ? -1 : 1) * asked.way)),
   ids(rows.toSorted((a, b) => (a.n - b.n) * asked.way || b.id - a.id)), ids(rows.toSorted((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || (a.id - b.id) * way)),
   ids(rows.filter((row) => row.id > 1).sort((a, b) => (asked.down ? (a.name < b.name ? 1 : -1) : a.id - b.id))), ids(own), ids(rows)])`,
+  patched: `${ROWS}
+const patch: Partial<Row> = { ...(q.includes('n') ? { n: 9 } : {}), ...(q.includes('t') ? { note: 'new' } : {}), ...(q.includes('m') ? { name: '' } : {}) }
+const [first, second] = [rows[0]!, rows[1]!]
+const next = { ...first, ...patch }
+const typed: Row = { ...second, ...patch }
+const options: { limit?: number; sort?: string } = { ...(q.includes('n') ? { limit: 0 } : {}), ...(q.includes('t') ? { sort: '' } : {}) }
+const settings = { limit: 10, sort: 'id', ...options }
+return json({
+  direct: json({ ...first, ...patch }).status, next, typed, over: { ...first, ...patch }, last: { ...second, ...patch, id: 7 },
+  under: { ...patch, ...second }, list: rows.map((row) => (row.id < 3 ? { ...row, ...patch } : row)), defaults: rows.map((row) => ({ note: 'none', ...row })),
+  settings, sum: settings.limit + settings.sort, names: [next.name, typed.note ?? 'no'], text: JSON.stringify({ limit: 10, ...options, page: 1 }),
+})`,
+  labels: `type State = 'open' | 'closed' | 'late'
+const LABELS: Record<State, string> = { open: 'Open', closed: 'Closed', late: 'Late' }
+const COUNTS: { b: number; a: number } = { a: 1, b: 2 }
+const states: State[] = ['late', 'open']
+return json({ LABELS, COUNTS, all: states.map((state) => ({ state, label: LABELS[state] })), one: LABELS[q === 'n' ? 'closed' : 'open'] })`,
   mixed: `${ROWS}
 const line = (row: Row): string => [row.id, row.name, row.note ?? '', row.n > 1].join(',')
 const all = [1, 'a', true, q]
@@ -155,6 +172,9 @@ const LOGS: Readonly<Record<string, string>> = {
 const QUERIES = [
   '',
   '?q=a',
+  '?q=n',
+  '?q=tm',
+  '?q=ntm',
   '?q=x',
   '?q=12',
   '?q=%7B%22a%22%3A1%7D',

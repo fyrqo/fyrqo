@@ -309,13 +309,14 @@ export class ModuleText {
 
   /**
    * What a function or a constant of `unit` has around it in this module. `self`: the path of the function. `isLive`: it
-   * is for islands. `instance`: that of a function with type parameters.
+   * is for islands. `instance`: that of a function with type parameters. `constant`: the path of the constant.
    */
   private around(
     unit: Unit,
     self?: string,
     isLive = self !== undefined && (self.endsWith(LIVE) || this.app.knownOf(self)?.live === true),
     instance?: Instance,
+    constant?: string,
   ): Around {
     const { taken, helpers, records, functions } = this
     const types = typesFor(unit.types, instance)
@@ -354,8 +355,9 @@ export class ModuleText {
       },
       loosens: () => {
         // JavaScript would get what the function gives as it is.
-        if (self === undefined || this.app.callers !== 'duoryn') return false
-        this.app.loose.add(self)
+        const path = self ?? constant
+        if (path === undefined || this.app.callers !== 'duoryn') return false
+        this.app.loose.add(path)
         return true
       },
       blanks: this.app.blanks,
@@ -522,7 +524,7 @@ export class ModuleText {
         const speaks = this.app.speaks(path)
         if (speaks && this.app.settles(value)) to.unit.refuse(DUORYN.constantSpeaks(to.name), at)
         this.code.push(
-          constantCode(this.around(to.unit, undefined, own !== path), name, {
+          constantCode(this.around(to.unit, undefined, own !== path, undefined, path), name, {
             value,
             type,
             at,

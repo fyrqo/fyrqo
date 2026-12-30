@@ -19,7 +19,8 @@ export function backwards(ns: number[], text: string): string {
   const more = Object.assign({ a: 1, b: 'x' }, { b: text })
   return JSON.stringify([a, b, row, last ?? null, ns.reduceRight((t, n) => t + n + ',', ''), all, more])
 }
-export function sortedBy(all: Fruit[], key: 'name' | 'kind', way: number) {
+export function sortedBy(all: Fruit[], key: 'name' | 'kind', asked: number) {
+  const way = asked === 3 ? Number.NaN : asked
   const list = (rows: Fruit[]): string => rows.map((row) => [row.name, row.n, row[key]].join('/')).join()
   const own = [...all]
   own.sort((a, b) => (a.n - b.n) * way)
@@ -708,7 +709,7 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [FRUITS, 'name', 1],
     [FRUITS, 'kind', -1],
     [FRUITS, 'kind', 0],
-    [FRUITS, 'name', Number.NaN],
+    [FRUITS, 'name', 3],
     [[], 'name', 2],
   ],
   sortedWays: [[[]], [FRUITS]],

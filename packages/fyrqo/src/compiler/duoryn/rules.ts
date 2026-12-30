@@ -145,7 +145,7 @@ export const DUORYN = {
   ),
   spreadOver: refused(
     'a field that may be left out, spread over another one',
-    fn('a: { x?: number }', 'const b: { x: number | undefined } = { x: 1, ...a }; return b.x'),
+    fn('a: { x?: number | undefined }', 'const b = { x: 1, ...a }; return b.x'),
     (name: string) =>
       `Whether \`${name}\` is left out or \`undefined\` decides what this gives, and Duoryn has one missing value for both. Write the field out.`,
   ),
