@@ -6,7 +6,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildDeclarations, entryPoints, exportsOf } from './api-docs.ts'
-import { referenced, withReferences } from './gen-api-docs.ts'
+import { referenced, summary, withReferences } from './gen-api-docs.ts'
 
 const root = join(import.meta.dir, '..')
 const guide = join(root, 'docs', 'guide')
@@ -34,6 +34,22 @@ test('every import path an app uses has its whole reference in docs/guide/api.md
   // And nothing is listed twice, or listed that the package no longer has.
   expect(whole.filter((e, i) => whole.indexOf(e) !== i)).toEqual([])
   expect(whole.filter((e) => !wanted.includes(e))).toEqual([])
+})
+
+test('a summary is a whole sentence: code and brackets in it are closed', () => {
+  expect(summary('Options for `make({ retry: 2 })`. More.')).toBe(
+    'Options for `make({ retry: 2 })`.',
+  )
+  expect(summary('A tag (`app.etag: true` before). More.')).toBe('A tag (`app.etag: true` before).')
+  expect(summary('What it gives:\n\n  code()')).toBe('What it gives.')
+  const count = (text: string, mark: string): number => text.split(mark).length - 1
+  const cut = readFileSync(join(guide, 'api.md'), 'utf8')
+    .split('\n')
+    .filter((line) => line.startsWith('| `'))
+    .filter(
+      (line) => count(line, '`') % 2 !== 0 || /`[^`]*[.:]\s\|$/.test(line.replace(/`[^`]*`/g, '')),
+    )
+  expect(cut).toEqual([])
 })
 
 test('every function, constant and class an app can import says what it does', () => {

@@ -549,7 +549,7 @@ type ServiceApi<T> = {
 
 | Export | What it does |
 | --- | --- |
-| `start` | Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process. |
+| `start` | Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with its `serveOptions`, or its server in Rust or Duoryn. |
 
 #### `start`
 

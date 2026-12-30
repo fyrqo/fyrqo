@@ -24,11 +24,20 @@ const internal = (e: ApiExport): boolean => /(^|\n)@internal\b/.test(e.doc)
 
 const cell = (s: string): string => s.replaceAll('|', '\\|').replace(/\s+/g, ' ').trim()
 
-/** The first sentence of a JSDoc, for a table. */
-function summary(doc: string): string {
-  const text = prose(doc).split('\n\n')[0] ?? ''
-  const end = text.search(/[.:](\s|$)/)
-  return cell(end === -1 ? text : text.slice(0, end + 1).replace(/:$/, '.'))
+/** The first sentence of a JSDoc, for a table. A point in code or in brackets does not end it. */
+export function summary(doc: string): string {
+  const text = cell(prose(doc).split('\n\n')[0] ?? '').replace(/:$/, '.')
+  let code = false
+  let depth = 0
+  for (let i = 0; i < text.length; i++) {
+    const mark = text.charAt(i)
+    if (mark === '`') code = !code
+    else if (code) continue
+    else if ('([{'.includes(mark)) depth++
+    else if (')]}'.includes(mark)) depth--
+    else if (mark === '.' && depth === 0 && text.charAt(i + 1) === ' ') return text.slice(0, i + 1)
+  }
+  return text
 }
 
 /** The sentences of a JSDoc, without its tags and its indented examples. */
