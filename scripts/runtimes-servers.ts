@@ -99,9 +99,9 @@ const inOrder = (found: IterableIterator<RegExpExecArray>): string[] =>
 export const keptByRust = (output: string): string[] =>
   inOrder(output.matchAll(/^\s*rust:\s+src\/routes\/(\w+)\/\+\w+\.tsx?:\d+ /gm))
 
-/** The endpoints that a Duoryn build leaves to JavaScript, but for `/upstream`: `fetch()` always stays there. */
+/** The endpoints that a Duoryn build leaves to JavaScript. */
 export const keptByDuoryn = (output: string): string[] =>
-  inOrder(output.matchAll(/^\s+\/(\w+): (?!a page$)/gm)).filter((route) => route !== 'upstream')
+  inOrder(output.matchAll(/^\s+\/(\w+): (?!a page$)/gm))
 
 /** The servers of these runtimes, Fyrqo's and the bare one beside each other. `cpus`: how many processors each has. */
 export function servers(runtimes: Runtime[], cpus: number, upstream: string): Server[] {

@@ -90,5 +90,5 @@ test('reads from a build what stays JavaScript', () => {
   /rows: a page
   /script: line 7: Duoryn has no form for this: \`Object.fromEntries\`.
   /upstream: line 7: \`fetch()\``
-  expect(keptByDuoryn(duoryn)).toEqual(['script'])
+  expect(keptByDuoryn(duoryn)).toEqual(['script', 'upstream'])
 })

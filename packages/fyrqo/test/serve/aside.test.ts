@@ -191,27 +191,27 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
     await server.says('left ')
     expect(server.log()).not.toContain('error')
   }, 60_000)
-
-  // A thread can't be killed from outside: on Deno the whole process would go.
-  test.skipIf(runtime === 'deno')(
-    'one that is killed takes nobody with it',
-    async () => {
-      const server = await serveProcess(runtime, APP, OPTIONS)
-      const workers = await workersOf(server)
-      await movedAway(server, workers, '/ends')
-      await movedAway(server, workers, '/ends', { method: 'POST' })
-      const refused = await fetch(`${server.url}/ends?now`, { method: 'POST' })
-      expect([refused.status, refused.headers.get('retry-after')]).toEqual([503, '1'])
-      await server.says('for long calculations stopped')
-      // The next ones are answered: by the workers, then by a new process.
-      expect(await meOf(`${server.url}/ends`)).toContain('-')
-      await movedAway(server, workers, '/ends')
-      server.signalAll('SIGTERM')
-      expect(await server.exited).toBe(0)
-    },
-    60_000,
-  )
 })
+
+// A thread can't be killed from outside: on Deno the whole process would go.
+test.each(RUNTIMES.filter((runtime) => runtime !== 'deno'))(
+  'on %s one that is killed takes nobody with it',
+  async (runtime) => {
+    const server = await serveProcess(runtime, APP, OPTIONS)
+    const workers = await workersOf(server)
+    await movedAway(server, workers, '/ends')
+    await movedAway(server, workers, '/ends', { method: 'POST' })
+    const refused = await fetch(`${server.url}/ends?now`, { method: 'POST' })
+    expect([refused.status, refused.headers.get('retry-after')]).toEqual([503, '1'])
+    await server.says('for long calculations stopped')
+    // The next ones are answered: by the workers, then by a new process.
+    expect(await meOf(`${server.url}/ends`)).toContain('-')
+    await movedAway(server, workers, '/ends')
+    server.signalAll('SIGTERM')
+    expect(await server.exited).toBe(0)
+  },
+  60_000,
+)
 
 test.each([
   ['with `aside: false`', { aside: false }],
