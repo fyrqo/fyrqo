@@ -22,6 +22,7 @@ import {
 import { askedPart, isAddress } from './addresses.ts'
 import { sentPart } from './after.ts'
 import { type Code, unread } from './code.ts'
+import { isContextCall } from './contexts.ts'
 import { SHOWN } from './errors.ts'
 import { headersGiven } from './headers.ts'
 import { localRead } from './hooks.ts'
@@ -58,11 +59,7 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
-  if (part === 'body') {
-    // The code of the route could not read it once more.
-    if (!/^(answer|acted)$/.test(p.gives?.is ?? '')) return p.refuse(DUORYN.bodyAgain(), at)
-    return { code: `askedBody(${REQUEST})`, type: RECEIVED }
-  }
+  if (part === 'body') return { code: `askedBody(${REQUEST})`, type: RECEIVED }
   if (part === 'url') return { code: REQUEST, type: URL, live: true }
   if (part === 'searchParams') return { code: REQUEST, type: SEARCH, live: true }
   if (isAddress(part)) return { code: askedPart(part, REQUEST), type: TEXT }
@@ -139,13 +136,32 @@ export function headerSet(p: Printer, { name, value, at }: Of<'setHeader'>): str
   ]
 }
 
-/** Where the form reads the body of the request, with one that does it more than once twice. */
-export function bodyReads(form: unknown, loop = false): number[] {
+/**
+ * Where the form reads the body of the request, with one that may do it more than once twice. `reads`: whether a function
+ * that it gives the context to does so.
+ */
+export function bodyReads(
+  form: unknown,
+  reads: (path: string) => boolean = () => false,
+  loop = false,
+): number[] {
   if (typeof form !== 'object' || form === null) return []
-  const [op, part, at] = ['op', 'part', 'at'].map((name): unknown => Reflect.get(form, name))
-  if (op === 'request' && part === 'body' && typeof at === 'number') return loop ? [at, at] : [at]
-  const inner = loop || op === 'loop' || op === 'while' || op === 'each'
-  return Object.values(form).flatMap((child) => bodyReads(child, inner))
+  const [op, part, at, to] = ['op', 'part', 'at', 'to'].map((name) => Reflect.get(form, name))
+  const again = (place: unknown): number[] => {
+    const one = typeof place === 'number' ? place : 0
+    return loop ? [one, one] : [one]
+  }
+  if (op === 'request' && part === 'body') return again(at)
+  const own = isContextCall(form) && reads(String(to)) ? again(at) : []
+  // Nobody counts how often a function inside of this one runs.
+  const isInner = 'params' in form && 'body' in form
+  const inner = loop || isInner || op === 'loop' || op === 'while' || op === 'each'
+  const within = (of: unknown): number[] => bodyReads(of, reads, inner)
+  if (op !== 'choice') return [...own, ...Object.values(form).flatMap(within)]
+  // Only one side of a choice runs.
+  const { then, otherwise, ...before }: { then?: unknown; otherwise?: unknown } = form
+  const [one, other] = [within(then), within(otherwise)]
+  return [...Object.values(before).flatMap(within), ...(one.length > other.length ? one : other)]
 }
 
 /**

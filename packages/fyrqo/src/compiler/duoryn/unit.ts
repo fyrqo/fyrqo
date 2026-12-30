@@ -59,7 +59,6 @@ import {
   partOf,
   partsIn,
 } from './page-part.ts'
-import { bodyReads } from './request.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 import { SEARCH, SEARCH_OF } from './search.ts'
@@ -88,6 +87,8 @@ export interface Known {
   throws: boolean
   /** A page that the browser brings to life as a whole. */
   readonly live?: boolean
+  /** An endpoint whose body was read before it, to be checked. */
+  readonly hasBody?: boolean
   /** Of an endpoint: the checked inputs that it takes. */
   readonly inputs?: readonly Input[]
   /** It gets the context of the request. */
@@ -646,8 +647,6 @@ export class Unit {
     const fn = this.walkedIn(ctx, () =>
       functionOf(ctx, scope, node, name, node.async === true, undefined, live, context),
     )
-    const [body] = context.size ? bodyReads(fn.body) : []
-    if (body !== undefined) this.refuse(DUORYN.bodyAgain(), body)
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(
       fn,
@@ -669,13 +668,11 @@ export class Unit {
       endpointOf(ctx, this.scope(), of, { name, search: search !== undefined }, refuse),
     )
     const schemas = this.serving?.schemas?.(this.source.file, name)
-    const reads = bodyReads(fn.body)
-    const [first, again = schemas?.body === undefined ? undefined : first] = reads
-    if (again !== undefined) this.refuse(DUORYN.bodyAgain(), again)
     const params = inputs.map((input) =>
       inSchemaOrder(this.inputType(input), input.part === SEARCH ? search : schemas?.[input.part]),
     )
-    return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
+    const known = { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn) }
+    return { ...known, throws: true, hasBody: schemas?.body !== undefined }
   }
 
   /** The schema of the query (`search`) that the route of this file exports. */
@@ -720,7 +717,7 @@ export class Unit {
   /** What this file adds to a page. `after`: to the one behind its action. */
   private part(file: PageFile, after = false): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
-    const parts = partsIn(this.source.scan, file, refuse)
+    const parts = partsIn(this.source, file, refuse)
     const own = this.source.scan.islands.get(parts.shown.name)
     const live = own !== undefined
     if (live && file.kind === 'layout')

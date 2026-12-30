@@ -209,7 +209,7 @@ export const DUORYN = {
       "import { json } from 'fyrqo/server'\nexport const POST = async (ctx: { request: Request }) => {\n  const first = await ctx.request.text()\n  return json([first, await ctx.request.text()])\n}",
     ),
     () =>
-      'The body can be read once, by the endpoint itself. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
+      'The body can be read once, by the endpoint or a function that gets its `ctx`. A hook, or an endpoint whose `route()` has a schema for the body, has no form for it.',
   ),
   fetchForm: FETCH_FORM,
   fetchAnswer: FETCH_ANSWER,

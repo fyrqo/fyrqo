@@ -18,6 +18,7 @@ import { PortableError } from '../targets/errors.ts'
 import { respellInput } from './checked-input.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
+import { respellExports } from './handed-on.ts'
 import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
 
@@ -212,6 +213,7 @@ export function scan(file: string, source: string): Scan {
   const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
   respell(program)
   if (isNode(program)) {
+    respellExports(file, program)
     respellInput(program)
     respellGroups(program)
     respellNames(program)

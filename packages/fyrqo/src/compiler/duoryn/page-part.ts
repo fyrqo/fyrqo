@@ -9,8 +9,10 @@ import { bindBehind } from '../rust/request.ts'
 import { type Fn, held, type Taken, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Input } from './endpoint.ts'
+import { showing } from './handed-on.ts'
+import { isFound, linkOf, type Source } from './links.ts'
 import { DUORYN } from './rules.ts'
-import type { Item, Scan } from './scan.ts'
+import type { Item } from './scan.ts'
 import { FORM, formOf, given, SEARCH, searchOf } from './search.ts'
 
 /** What the build knows of a route file of a page from running it. */
@@ -43,7 +45,8 @@ interface Parts {
   readonly head: Item | undefined
 }
 
-export function partsIn(scan: Scan, file: PageFile, refuse: Refuse): Parts {
+export function partsIn(source: Source, file: PageFile, refuse: Refuse): Parts {
+  const { scan } = source
   const item = (name: string): Item => {
     const local = scan.exports.get(name)
     const found = local === undefined ? undefined : scan.functions.get(local)
@@ -51,8 +54,23 @@ export function partsIn(scan: Scan, file: PageFile, refuse: Refuse): Parts {
     const at = local === undefined ? undefined : scan.constants.get(local)?.at
     return refuse(DUORYN.pageFunction(name), at ?? 0)
   }
+  /** The component, also when it is one of another file. */
+  const shown = (): Item => {
+    const local = scan.exports.get('default')
+    const taken = local === undefined ? undefined : scan.imports.get(local)
+    const link = local !== undefined && taken ? linkOf(source, local) : undefined
+    if (local === undefined || !link || !isFound(link)) return item('default')
+    const { functions, islands } = link.in.scan
+    const at = taken?.at ?? 0
+    if (islands.has(link.name))
+      return refuse(DUORYN.pagePart(`The island \`<${link.name}>\` of another file`), at)
+    const node = functions.get(link.name)?.node
+    const layout = file.kind === 'layout'
+    const own = node && showing(local, node, at, { loader: file.loader, layout })
+    return own ?? refuse(DUORYN.pageFunction('default'), at)
+  }
   return {
-    shown: item('default'),
+    shown: shown(),
     loader: file.loader ? item('loader') : undefined,
     head: file.head ? item('head') : undefined,
   }

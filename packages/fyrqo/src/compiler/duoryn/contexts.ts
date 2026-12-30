@@ -38,11 +38,14 @@ export function saidIn(form: unknown): Said {
   return { read, set, more }
 }
 
+/** Whether `form` calls a function that it gives the context to. */
+export const isContextCall = (form: object): boolean =>
+  CALLS.has(Reflect.get(form, 'op')) && Reflect.get(form, 'context') === true
+
 /** The functions with the context that `form` calls. */
 export function contextCalls(form: unknown, out = new Set<string>()): ReadonlySet<string> {
   if (typeof form !== 'object' || form === null) return out
-  if (CALLS.has(Reflect.get(form, 'op')) && Reflect.get(form, 'context') === true)
-    out.add(String(Reflect.get(form, 'to')))
+  if (isContextCall(form)) out.add(String(Reflect.get(form, 'to')))
   for (const part of Object.values(form)) contextCalls(part, out)
   return out
 }

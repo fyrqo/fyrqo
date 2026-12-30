@@ -25,6 +25,7 @@ import { ModuleText } from './module-text.ts'
 import { type Deed, isOnce, isOutside } from './outside.ts'
 import { HEAD } from './page-head.ts'
 import { PAGE_AFTER_NAME, PAGE_PART_NAME, type PageFile } from './page-part.ts'
+import { bodyReads } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
 import { type Asks, type Natives, NO_SERVER, type ServerText } from './server-text.ts'
@@ -323,6 +324,28 @@ export class App {
     return [path, ...this.called(path)].some((to) => throwsRedirect(this.knownOf(to)?.fn))
   }
 
+  /** Refuses a route, or a function that it gives the context to, that may read the body of the request twice. */
+  private bodyOnce(wanted: Wanted): void {
+    const seen = (path: string): Set<string> => {
+      const all = new Set([path])
+      for (const one of all) for (const to of contextCalls(this.formOf(one))) all.add(to)
+      return all
+    }
+    const reads = (path: string): boolean =>
+      [...seen(path)].some((one) => bodyReads(this.knownOf(one)?.fn.body).length > 0)
+    for (const { unit, name } of filesOf(wanted)) {
+      const own = unit.path(name)
+      for (const path of seen(own)) {
+        const to = this.at(path)
+        const { layouts, hook } = wanted
+        const none = path === own && (layouts || hook || unit.known.get(name)?.hasBody)
+        const at = bodyReads(this.knownOf(path)?.fn.body, reads)[none ? 0 : 1]
+        if (to && at !== undefined)
+          to.unit.attempt(to.name, () => to.unit.refuse(DUORYN.bodyAgain(), at))
+      }
+    }
+  }
+
   /** The strategies of the islands that the function at `path` draws, also through others. */
   islands(path: string): readonly string[] {
     return [path, ...this.called(path)].flatMap((to) => strategiesIn(this.knownOf(to)?.fn))
@@ -539,7 +562,10 @@ export class App {
     ]
     const hooks = this.hooksOf(this.serving?.hooks)
     const own = all.flatMap(({ asked = [] }) => asked)
-    for (const one of [...hooks, ...own, ...all]) this.outside(one)
+    for (const one of [...hooks, ...own, ...all]) {
+      this.outside(one)
+      this.bodyOnce(one)
+    }
     for (const one of all) this.whole(one)
     this.inTurn(hooks)
     for (const one of all) {

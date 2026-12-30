@@ -701,6 +701,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       const first = 1_600_000_000
       /** How many files later the bytes are than the date that they came with. */
       const later = new Map<number, number>()
+      let answers = 0
+      let replaced = 0
       let ends = false
       const asks = Array.from({ length: 8 }, async () => {
         while (!ends) {
@@ -708,12 +710,15 @@ export const duorynSuite = (server: Behind, name: string): void =>
           const date = Date.parse(answer.headers.get('last-modified') ?? '') / 1000 - first
           const { length } = await answer.text()
           // The first ones are of the file that was there before.
-          if (!answer.ok || date < 0 || date >= 400) continue
-          const by = (length - 1 - date + 400) % 50
+          if (!answer.ok || date < 0 || date > replaced) continue
+          const by = (((length - 1 - date) % 50) + 50) % 50
           later.set(by, (later.get(by) ?? 0) + 1)
+          answers++
         }
       })
-      for (let i = 0; i < 400; i++) {
+      // A busy machine takes longer to have seen enough.
+      for (let i = 0; i < 400 || answers < 200; i++) {
+        replaced = i
         writeFileSync(`${file}.next`, 'x'.repeat(1 + (i % 50)))
         utimesSync(`${file}.next`, first + i, first + i)
         renameSync(`${file}.next`, file)
@@ -722,7 +727,6 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ends = true
       await Promise.all(asks)
       writeFileSync(file, before)
-      expect(later.get(0)).toBeGreaterThan(200)
       expect([...later.keys()]).toEqual([0])
     }, 20_000)
 
