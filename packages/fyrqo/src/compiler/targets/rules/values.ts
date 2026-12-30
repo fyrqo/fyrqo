@@ -123,7 +123,7 @@ export const VALUES = {
     'the parts of a date in the zone of the server',
     'const a = new Date().getDay()',
     (name: string) =>
-      `\`.${name}()\` counts in the server's time zone, which the Rust runtime does not know: use \`.${name.replace('get', 'getUTC')}()\`, or \`date()\` of \`fyrqo/fmt\` with a \`timeZone\`.`,
+      `\`.${name}()\` counts in the server's time zone, which the Rust runtime does not know: use \`.${name.replace('et', 'etUTC')}()\`, or \`date()\` of \`fyrqo/fmt\` with a \`timeZone\`.`,
   ),
   dateParts: refused(
     '`new Date(year, month, …)`',

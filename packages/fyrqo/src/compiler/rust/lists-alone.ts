@@ -52,7 +52,9 @@ export const GROWING = refused(
     'export function f(xs: number[]) {\n  const a = [1]\n  const b = a\n  a.push(...xs)\n  return a.length + b.length\n}',
   ),
   (name: string, method: string) =>
-    `\`${name}.${method}()\` changes the list for everybody who has it, and here each one has a copy. It works on a list that is made in the same block, as in \`const ${name}: string[] = []\`, as a statement of its own, and before the list is given to something else.`,
+    DATE_SETS.has(method)
+      ? `\`${name}.${method}()\` changes the date for everybody who has it, and here each one has a copy. It works on a date that is made in the same block, as in \`const ${name} = new Date()\`, as a statement of its own, and before the date is given to something else.`
+      : `\`${name}.${method}()\` changes the list for everybody who has it, and here each one has a copy. It works on a list that is made in the same block, as in \`const ${name}: string[] = []\`, as a statement of its own, and before the list is given to something else.`,
 )
 
 export const ENTERING = refused(
@@ -227,7 +229,7 @@ function reads(
       return !deep
     // It has a copy of what is in the other one.
     case 'NewExpression':
-      return !deep && isNewKeyed(parent) && !during(parent)
+      return !deep && (isNewKeyed(parent) || calledBy(parent) === 'Date') && !during(parent)
     case 'CallExpression':
       if (COPIES.test(calledBy(parent))) return !during(parent)
       return !deep && calledFor(parent) === 'from' && !during(parent)

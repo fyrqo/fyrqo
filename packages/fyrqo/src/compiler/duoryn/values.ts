@@ -26,7 +26,7 @@ import { answerPart } from './after.ts'
 import { bigLiteral, bigOf, bigOrder } from './big.ts'
 import { blankAs, blankOf, blankOfAll, blankOfFalse, orElement, whether } from './blank.ts'
 import { boundValue } from './bound.ts'
-import { builtin } from './builtins.ts'
+import { asNumber, builtin, numberOf } from './builtins.ts'
 import { bytesPart } from './bytes.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
@@ -592,7 +592,7 @@ function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
       if (value.op === 'number') return literalNumber(-value.value)
       return negative(p, p.value(value))
     case '+':
-      return { code: numeric(p, p.value(value)), type: NUMBER }
+      return asNumber(p, value)
     case 'typeof':
       return value.op === 'function'
         ? { code: '"function"', type: TEXT }
@@ -605,7 +605,7 @@ function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
 const negative = (p: Printer, code: Code): Code =>
   code.type.is === 'big'
     ? { code: `(-${code.code})`, type: BIG }
-    : { code: `(-${numeric(p, code)})`, type: NUMBER }
+    : { code: `(-${numberOf(p, code).code})`, type: NUMBER }
 
 /** What `type` is when it does not count as true. */
 const falsy = (type: Type): Type => {

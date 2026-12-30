@@ -46,6 +46,41 @@ for (const row of rows) seen.has(row.name) || seen.add(row.name)
 q && up()
 q === 'n' ? up() : (n += 10)
 return json([out, [...seen], n])`,
+  'outer-loops': `${ROWS}
+const out: string[] = []
+all: for (const row of rows) {
+  for (const tag of ['a', 'n', 'x']) {
+    if (tag === q) continue all
+    let i = 0
+    while (true) {
+      if (++i > 3) break
+      if (row.id === 3 && tag === 'n') break all
+      if (i === 2 && row.id === 2) continue all
+    }
+    out.push(row.id + tag + i)
+  }
+}
+let n = 0
+turns: for (let i = 0; i < 5; i++) {
+  for (let k = 0; ; k++) {
+    try { if (k > i) continue turns; if (i === 3) break turns } catch { n = -1 }
+    n += k
+  }
+}
+const first: string[] = []
+rows.forEach((row) => { for (const other of rows) { if (other.id > row.id) return; first.push(row.name + other.id) } first.push('-') })
+return json([out, n, first])`,
+  'points-and-numbers': `const mail = q || 'someone@example.com'
+const mask = (text: string) => text.replace(/^(.)(.*)(@.*)$/, (_all, a: string, b: string, c: string) => a + '*'.repeat(b.length) + c)
+const texts = ['ff8000', 'a', '', 'Ä.ß', 'one, two', mail]
+return json({
+  masked: mask(mail),
+  pairs: texts.map((text) => text.match(/../g)),
+  firsts: texts.map((text) => text.replace(/^./, (c) => c.toUpperCase())),
+  between: texts.map((text) => text.split(/.,/)),
+  numbers: texts.map((text) => [+text, -text.length, +(text.length / 3).toFixed(2), +!text, +(text === 'a')]),
+  found: +(mail.match(/[0-9]+/)?.[0] ?? '7') + 1,
+})`,
   'maybe-json': `${ROWS}
 const m = rows.map((row) => row.n).sort((a, b) => a - b).slice(q.length)
 const mid = Math.floor(m.length / 2)

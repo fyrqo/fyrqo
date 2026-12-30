@@ -10,7 +10,7 @@ import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
 import type { Contexts } from '../targets/checker.ts'
 import type { Comparisons } from '../targets/comparisons.ts'
-import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
+import { DATE_SETS, isDateMethod, isDateSetter, setsLocal } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
   type Call,
@@ -342,7 +342,7 @@ export type Binding =
   | { kind: 'class'; make: OwnFn; of?: Instance }
   | { kind: 'enum' }
   /** A date, of which the variable has the time. */
-  | { kind: 'date'; variable: string }
+  | { kind: 'date'; variable: string; grows: boolean }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal; member?: MembersOf }
   | { kind: 'state'; rust: string; init: string }
@@ -2502,8 +2502,9 @@ export class Emitter {
     const time = kind === 'const' && !this.ctx.typed && name && timeOf(this, init, scope)
     if (time && name) {
       const place = variable(this.uid(`${ident(name)}_time`))
-      scope.set(name, { kind: 'date', variable: place.name })
-      return [{ op: 'let', place, changes: false, value: time, at: d.id.start }]
+      const grows = this.alone.has(d)
+      scope.set(name, { kind: 'date', variable: place.name, grows })
+      return [{ op: 'let', place, changes: grows, value: time, at: d.id.start }]
     }
     const made = name === undefined ? undefined : callee(init)
     if (name !== undefined && made?.kind === 'builtin' && REACTIVE.has(made.name)) {
@@ -3035,12 +3036,14 @@ export class Emitter {
     const isOne = [GROWS, ORDERS, TAKES, DATE_SETS].some((ways) => ways.has(method))
     const list = isOne ? unwrapTs(callee.object) : undefined
     const b = list?.type === 'Identifier' ? scope.get(list.name) : undefined
-    if (!list || b?.kind !== 'value') return undefined
+    if (!list || (b?.kind !== 'value' && b?.kind !== 'date')) return undefined
+    if (b.kind === 'date' && !isDateSetter(method)) return undefined
+    const place = b.kind === 'date' ? variable(b.variable) : b.at
     if (b.grows && ORDERS.has(method)) {
       this.ordered.add(e)
       return {
         op: 'set',
-        place: b.at,
+        place,
         operator: undefined,
         value: this.value(e, scope),
         at: e.start,
@@ -3049,19 +3052,20 @@ export class Emitter {
     if (ORDERS.has(method)) return undefined
     if (!b.grows) this.fail(callee.property, GROWING(list.name, method))
     if (isDateSetter(method)) {
+      if (!this.ctx.typed && setsLocal(method)) this.fail(e, VALUES.dateLocal(method))
       const args = this.args(e, scope)
       const value = {
         op: 'dateSet',
-        of: this.value(list, scope),
+        of: b.kind === 'date' ? held(b.variable) : this.value(list, scope),
         name: method,
         args,
         at: e.start,
       } as const
-      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+      return { op: 'set', place, operator: undefined, value, at: e.start }
     }
     if (TAKES.has(method)) {
       const value = this.without(e, method, list, scope)
-      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+      return { op: 'set', place, operator: undefined, value, at: e.start }
     }
     const now: Item = { spread: true, value: this.value(list, scope) }
     const more = e.arguments.map((el: Node) => this.item(el, scope))
@@ -3069,7 +3073,7 @@ export class Emitter {
     const [only, second] = more
     const adds = method === 'push' && only && !only.spread && !second ? only.value : undefined
     const value: Value = { op: 'list', items, at: e.start }
-    return { op: 'set', place: b.at, operator: undefined, value, adds, at: e.start }
+    return { op: 'set', place, operator: undefined, value, adds, at: e.start }
   }
 
   /** What is in `list` after `pop()`, `shift()` and `splice(…)`. */

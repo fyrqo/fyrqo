@@ -70,6 +70,7 @@ export function typedMatch(em: Emitter, e: Node, scope: Scope): Matching | undef
       replaces && !!second && /^(Identifier|MemberExpression)$/.test(unwrapTs(second).type)
     const { rust, empty, halves, parts } = translate(written.source, written.flags, {
       ...LOOKS[way],
+      checked: true,
       groups: !!grouped || isNamed || LOOKS[way].groups === true,
     })
     // Where the next match begins after an empty one, the engines have rules of their own.

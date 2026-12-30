@@ -400,10 +400,6 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'JavaScript may pass an object with more fields than its type has',
   ],
   [
-    'export const f = (xs: number[]) => { let n = 0; all: for (const x of xs) for (const y of xs) { if (y > x) continue all; n++ } return n }',
-    'Write the inner loop as a function',
-  ],
-  [
     'export const f = (n: number) => { var a = n; { var a = 2 } return a }',
     'Duoryn has no form for this: a `var` in a block',
   ],
@@ -438,11 +434,6 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'JavaScript may pass an object with more fields',
       ] as const,
   ),
-  // The `return` ends the turn of `forEach`, from inside of another loop.
-  [
-    'export const f = (xs: number[]) => { let n = 0; xs.forEach((x) => { for (const y of xs) { if (y > x) return; n++ } }); return n }',
-    'Let the callback give its value outside of the loop',
-  ],
   [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? (e.stack ?? '') : '' } return '' }`,
     'Of an error, Duoryn has the `name`',

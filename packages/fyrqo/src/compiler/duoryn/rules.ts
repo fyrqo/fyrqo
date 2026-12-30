@@ -285,7 +285,7 @@ export const DUORYN = {
   ),
   numbersOnly: refused(
     'arithmetic with something else than numbers',
-    fn('a: boolean', 'return +a'),
+    fn('a: { n: number }', 'return +a'),
     (type: string) => `JavaScript makes a number of this ${type}, and Duoryn does not.`,
   ),
   identity: refused(
@@ -316,14 +316,6 @@ export const DUORYN = {
     ),
     () =>
       'Let the callback give its value outside of the loop, or make the loop a function of its own.',
-  ),
-  outerLoop: refused(
-    '`break` and `continue` of an outer loop, with a label',
-    fn(
-      'xs: number[]',
-      'let n = 0; all: for (const x of xs) { for (const y of xs) { if (y > x) continue all; n++ } } return n',
-    ),
-    () => 'Write the inner loop as a function, and leave it with a `return`.',
   ),
   switchFalls: refused(
     'a `case` that runs on into the next one, or a `break` before its end',

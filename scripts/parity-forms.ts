@@ -94,6 +94,21 @@ const DATES = [
   'Date.UTC(2024, 1, 29)',
 ]
 const PARTS = 'FullYear Month Date Day Hours Minutes Seconds Milliseconds'.split(' ')
+const SETS = [
+  'Time(d.n)',
+  'UTCFullYear(50)',
+  'UTCFullYear(2024, 1, 29)',
+  'UTCMonth(-1)',
+  'UTCMonth(13, 31)',
+  'UTCDate(0)',
+  'UTCDate(d.i * 1.9)',
+  'UTCHours(0, 0, 0, 0)',
+  'UTCHours(25, -1)',
+  'UTCMinutes(61, 1.9, NaN)',
+  'UTCSeconds(-1, 1001)',
+  'UTCMilliseconds(1e9)',
+  'UTCDate(1e17)',
+]
 const UTC = [
   '2026',
   '2026, 0',
@@ -159,6 +174,11 @@ export const FORMS: readonly string[] = [
   "const a = new Date('2026-01-02T03:04:05.678+05:30'); const b = new Date(a); const c = new Date('2026-13-01'); return [a.toISOString(), b - a, a < b, b >= a, c.getTime(), new Date(a.getTime() + 1).toISOString()]",
   'const from = new Date(START); const to = new Date(START + 36e5 * 49); return Math.floor((to - from) / 864e5)',
   ...UTC.map((parts) => `return Date.UTC(${parts})`),
+  ...DATES.flatMap((time) =>
+    SETS.map((set) => `const date = new Date(${time}); date.set${set}; return date.getTime()`),
+  ),
+  'const day = new Date(START); day.setUTCHours(0, 0, 0, 0); const all = []; for (let i = 0; i < 40; i++) { all.push(day.toISOString().slice(0, 10)); day.setUTCDate(day.getUTCDate() + d.i) } return all',
+  'const end = new Date(START); const from = new Date(end); end.setUTCMonth(end.getUTCMonth() + 1, 0); return [end - from, from.toISOString(), end.getUTCDate()]',
   'const at = new Date(); const now = Date.now(); return [now - at.getTime() < 1000, at.getUTCFullYear() > 2025, at.toISOString().length]',
   ...['16', '2', '36', '10', 'undefined', '1', '37', 'NaN', "'16'", '2.9'].map(
     (radix) =>

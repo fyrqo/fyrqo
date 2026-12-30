@@ -107,7 +107,6 @@ type TypedOnly =
   | 'shown'
   | 'rows'
   | 'region'
-  | 'dateSet'
   | 'log'
   | 'request'
   | 'stored'
@@ -240,6 +239,8 @@ export function rust(value: Value): string {
       return time(value)
     case 'dateMethod':
       return dateMethod(value)
+    case 'dateSet':
+      return dateSet(value)
     case 'texts':
       return texts(value)
     case 'clone':
@@ -282,6 +283,14 @@ function time({ way, args, at }: Of<'date'>): string {
   if (way === 'UTC') return `${DATES}::utc_of(&[${given.join(', ')}])`
   if (way === 'new' && given[0]) return `${DATES}::clipped(&${given[0]})`
   throw new NotInRust('date', at)
+}
+
+/** `date.setUTCDate(1)`: the time that the date has then. */
+function dateSet({ of, name, args }: Of<'dateSet'>): string {
+  const given = args.map(rust)
+  if (name === 'setTime') return `${DATES}::clipped(&${given[0] ?? `${V}::Undefined`})`
+  const part = `${DATES}::Part::${name.slice('setUTC'.length)}`
+  return `${DATES}::set(&${rust(of)}, ${part}, &[${given.join(', ')}])`
 }
 
 /** `date.getUTCDay()` of a time. */

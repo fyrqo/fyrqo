@@ -67,7 +67,7 @@ const OWN: Partial<Record<Builtin, HelperName>> = {
 }
 
 /** `Number(value)`: of `null` it is 0, and of `undefined` no number. */
-function numberOf(p: Printer, value: Code): Code {
+export function numberOf(p: Printer, value: Code): Code {
   const { code, type } = value
   if (type.is === 'number') return value
   if (type.is === 'date') return { code, type: NUMBER }
@@ -92,6 +92,12 @@ function parsed(p: Printer, name: string, value: Code, radix: Value | undefined)
   return p.js('js_parse_int', from, String(ten))
 }
 
+/** `Number(value)` and `+value`. */
+export const asNumber = (p: Printer, value: Value): Code => ({
+  code: eitherWay(p, value, (code) => numberOf(p, code).code),
+  type: NUMBER,
+})
+
 export function builtin(p: Printer, { name, args, at }: Of<'builtin'>, want?: Type): Code {
   if (name === 'Date.now' || name === 'performance.now') {
     p.here = at
@@ -103,11 +109,7 @@ export function builtin(p: Printer, { name, args, at }: Of<'builtin'>, want?: Ty
   }
   const constant = NUMBERS[name]
   if (constant !== undefined) return { code: number(constant), type: NUMBER }
-  if (name === 'Number' && args[0])
-    return {
-      code: eitherWay(p, args[0], (code) => numberOf(p, code).code),
-      type: NUMBER,
-    }
+  if (name === 'Number' && args[0]) return asNumber(p, args[0])
   if (name === 'String' && args[0]) return { code: shownText(p, args[0]), type: TEXT }
   const shows = name === 'JSON.stringify'
   const given = args.map((arg) => (shows ? p.shown(arg) : p.value(arg)))
