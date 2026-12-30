@@ -66,7 +66,7 @@ import {
 import { drawsHtml, isReactive, STORES_FROM } from './reactive.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { type Item, topNames } from './scan.ts'
-import { SEARCH, SEARCH_OF } from './search.ts'
+import { SEARCH, SEARCH_OF, SENT } from './search.ts'
 import type { Natives } from './server-text.ts'
 import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
@@ -732,43 +732,44 @@ export class Unit {
   private part(file: PageFile, after = false): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
     const parts = partsIn(this.source, file, refuse)
-    const own = this.source.scan.islands.get(parts.shown.name)
+    const own = file.apart ? parts.shown.name : this.source.scan.islands.get(parts.shown.name)
     const live = own !== undefined
-    if (live && file.kind === 'layout')
+    if (live && file.kind !== 'page')
       this.refuse(DUORYN.pagePart(`The island \`<${parts.shown.name}>\``), parts.shown.at)
     if (file.loading && parts.shown.node.async) this.refuse(DUORYN.pageWaits(), parts.shown.at)
-    for (const part of [parts.shown, parts.loader, parts.head]) if (part) this.check(part.node)
+    const { shown, loader, head: heads } = parts
+    for (const part of [file.apart ? undefined : shown, loader, heads])
+      if (part) this.check(part.node)
     const ctx = this.context()
     const scope = this.scope(live)
     const { head } = parts
     const drawn = head && { ...head, node: this.headed(head.node, scope) }
-    const island = own === undefined ? undefined : { name: own, file: this.source.file }
+    const island =
+      own === undefined ? undefined : { name: own, file: this.source.file, apart: !!file.apart }
     const search = this.searched()
     if (live && file.failure)
       this.refuse(DUORYN.pagePart('An error page that is an island'), parts.shown.at)
-    if (live && after)
-      this.refuse(DUORYN.pagePart('A page that is an island, behind its action,'), parts.shown.at)
     if (live && search !== undefined)
       this.refuse(DUORYN.pagePart('A page that is an island and has a `search`'), parts.shown.at)
     const gives = after ? (at: number) => this.types.at(at)?.is !== 'nothing' : undefined
     const { name = '', at = 0 } = parts.loader ?? {}
-    const apart = { path: this.path(name), context: this.contexts(this.source, at) }
+    const loads = { path: this.path(name), context: this.contexts(this.source, at) }
     const { fn, inputs } = this.walkedIn(ctx, () =>
       partOf(
         ctx,
         scope,
         { ...parts, head: drawn },
-        { ...file, island, search: search !== undefined, after: gives, apart },
+        { ...file, island, search: search !== undefined, after: gives, own: loads },
         refuse,
       ),
     )
-    const params = inputs.length
-      ? inputs.map((input) =>
-          input.part === SEARCH
-            ? inSchemaOrder(this.typeOfInput(input), search)
-            : this.typeOfInput(input),
-        )
-      : fn.params.map(() => MARKUP)
+    const params = fn.params.map((_, i) => {
+      const input = inputs[i]
+      if (!input) return MARKUP
+      if (input.part === SENT) return TEXT
+      const type = this.typeOfInput(input)
+      return input.part === SEARCH ? inSchemaOrder(type, search) : type
+    })
     this.notChosen(earlierIn(fn))
     const known = { fn, inputs, params, gives: PART, uses: ctx.uses, live }
     return { ...known, ...risksOf(fn), throws: true }

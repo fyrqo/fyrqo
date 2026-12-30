@@ -627,7 +627,10 @@ function pagesIn(
     if (!page) continue
     for (const part of page.parts)
       files.push([part.file, { ...part, text: readFileSync(part.file, 'utf8') }])
-    pages.push({ page: file, layouts: page.parts.slice(0, -1).map((part) => part.file) })
+    pages.push({
+      page: file,
+      layouts: page.parts.flatMap((part) => (part.file === file ? [] : [part.file])),
+    })
   }
   const urls = (file: string): string | undefined =>
     islands?.urls[relative(root, file).replaceAll('\\', '/')]

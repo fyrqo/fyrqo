@@ -359,16 +359,15 @@ export class App {
       const known = this.knownOf(to)
       return known?.fn.waits === true && present(known.gives).is === 'markup'
     }
-    const path = unit.path(name)
-    const loading = this.serving?.pages.get(unit.source.file)?.loading === true
-    const paths = filesOf(wanted).map((of) => of.unit.path(of.name))
+    const files = filesOf(wanted)
+    const paths = files.map((of) => of.unit.path(of.name))
+    const loading = files.flatMap((of, i) =>
+      this.serving?.pages.get(of.unit.source.file)?.loading ? [...this.called(paths[i] ?? '')] : [],
+    )
     const inside = paths.flatMap((one) =>
       [one, ...this.called(one)].flatMap((to) => regionsIn(this.formOf(to))),
     )
-    const drawn = [
-      ...(loading ? this.called(path) : []),
-      ...inside.flatMap((to) => [to, ...this.called(to)]),
-    ]
+    const drawn = [...loading, ...inside.flatMap((to) => [to, ...this.called(to)])]
     if (drawn.some(waits))
       unit.attempt(name, () => unit.refuse(DUORYN.pageWaits(), unit.known.get(name)?.fn.at ?? 0))
   }

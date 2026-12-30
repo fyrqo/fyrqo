@@ -13,9 +13,9 @@ import { given, SEARCH, searchOf } from './search.ts'
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 /** The parts of the input that `route()` checks, what the `search` of a page makes of the query, and what its action gave. */
-export type InputPart = 'params' | 'query' | 'body' | 'search' | 'form'
+export type InputPart = 'params' | 'query' | 'body' | 'search' | 'form' | 'sent'
 
-const isPart = (name: unknown): name is Exclude<InputPart, 'search' | 'form'> =>
+const isPart = (name: unknown): name is Exclude<InputPart, 'search' | 'form' | 'sent'> =>
   name === 'params' || name === 'query' || name === 'body'
 
 /** A field that a function takes out of its checked input by its name. */

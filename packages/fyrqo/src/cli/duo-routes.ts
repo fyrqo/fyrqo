@@ -3,7 +3,7 @@
  * so a route goes to Duoryn only when nothing around it would be lost: each reason not to is told by the build.
  */
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { HookList, PageFile } from '#compiler/duoryn'
 import { ETAG, INVALID_SEARCH, SESSION_STORE } from '#config/defaults'
 import { isRecord } from '#config/guards'
@@ -243,7 +243,6 @@ const wrapsMore = (route: RouteDef): boolean =>
 
 /** Why the page of `route` needs more than its own code and that of its layouts. */
 function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
-  if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
   const exported = others(page, OF_PAGE)
   if (exported.length) return exports(exported)
   if (endpoint) return 'a page and an endpoint at one address, with `api.version`'
@@ -280,6 +279,14 @@ function askedBy(config: ResolvedConfig, route: RouteDef, file: string): AppHook
   return all.length + own.length ? [...all, ...own] : undefined
 }
 
+/** The nearest `+loading` page at or above `folder`. */
+function loadingFile(routes: string, folder: string): string | undefined {
+  const file = join(folder, '+loading.tsx')
+  if (existsSync(file)) return file
+  const isOther = ['ts', 'jsx', 'js'].some((end) => existsSync(join(folder, `+loading.${end}`)))
+  return isOther || folder === routes ? undefined : loadingFile(routes, dirname(folder))
+}
+
 /** The files of a page, or why it can't be compiled. */
 function servedPage(
   config: ResolvedConfig,
@@ -296,11 +303,25 @@ function servedPage(
     file: join(config.routesDir, `${layoutIds[i] ?? join(route.id, '+page')}.tsx`),
     loader: of.loader !== undefined,
     head: typeof of.head === 'function',
-    ...(of === page && route.loading ? { loading: true } : {}),
+    ...(of === page && page.ssr === false
+      ? { apart: { filled: route.loading !== undefined } }
+      : {}),
+    ...(of === page && page.ssr !== false && route.loading ? { loading: true } : {}),
   }))
   const file = parts.at(-1)?.file ?? ''
   if (parts.some((part) => !existsSync(part.file))) return 'it is no `.tsx` file'
-  return { pattern: route.pattern, file, page: { parts, frame } }
+  if (page.ssr !== false || !route.loading)
+    return { pattern: route.pattern, file, page: { parts, frame } }
+  const loading = loadingFile(config.routesDir, dirname(file))
+  if (!loading) return 'its `+loading` page is no `.tsx` file'
+  const inside = {
+    kind: 'inside' as const,
+    file: loading,
+    loader: false,
+    head: false,
+    loading: true,
+  }
+  return { pattern: route.pattern, file, page: { parts: [...parts, inside], frame } }
 }
 
 /** Why the endpoint of `route` needs more than its own code. */

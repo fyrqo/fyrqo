@@ -1,5 +1,5 @@
 /** The functions of a server in Duoryn that answer the routes themselves, and which of them answers what. */
-import { ENDPOINT_NEEDS, FORM, type ServerText, text } from '#compiler/duoryn'
+import { ENDPOINT_NEEDS, FORM, SENT, type ServerText, text } from '#compiler/duoryn'
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { ErrorPages } from './duo-error-pages.ts'
@@ -119,7 +119,11 @@ export function runnersOf(
       const name = `page_${i}`
       const schemas = searchOf(operations, route)
       const drawn = (name: string, of: typeof made, method: 'GET' | 'POST'): string => {
-        const all = [...(of.layouts ?? []), of.name]
+        const isFilled = page.parts.at(-1)?.kind === 'inside'
+        const around = of.layouts ?? []
+        const all = isFilled
+          ? [...around.slice(0, -1), of.name, ...around.slice(-1)]
+          : [...around, of.name]
         const form = of.inputs.find(({ part }) => part === FORM)
         return pageCode(name, all, page.frame, {
           cache: rules?.get(method)?.cache ?? CACHE_PAGE,
@@ -130,7 +134,8 @@ export function runnersOf(
           hooks,
           texts,
           images,
-          ...(of.after && { after: { form } }),
+          filled: isFilled,
+          ...(of.after && { after: { form, whole: of.inputs.some(({ part }) => part === SENT) } }),
         })
       }
       runners.push(drawn(name, made, 'GET'))

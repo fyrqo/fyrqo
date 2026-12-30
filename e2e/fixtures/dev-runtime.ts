@@ -122,7 +122,7 @@ export function devTests(runtime: 'duoryn' | 'rust', wait: number): void {
         "import { type EndpointHandler, json } from 'fyrqo/server'\nexport const POST: EndpointHandler = ({ session }) => { session.set('user', 'ada'); return json({ in: true }) }\n",
       // The JavaScript of the dev server answers this one.
       'src/routes/api/stays/+server.ts':
-        "import { type EndpointHandler, json } from 'fyrqo/server'\nconst kept = new WeakMap<object, number>()\nexport const GET: EndpointHandler = (ctx) => { kept.set(ctx, 1); return json({ kept: kept.get(ctx) }) }\n",
+        "import { type EndpointHandler, json } from 'fyrqo/server'\nconst kept = new WeakMap<object, number>()\nexport const GET: EndpointHandler = (ctx) => { kept.set(ctx, 1); return json({ kept: kept.get(ctx), user: ctx.session.get('user') ?? null }) }\n",
       'public/robots.txt': 'User-agent: *\n',
     })
     linkFyrqo(root, { typescript: true })
@@ -171,9 +171,8 @@ export function devTests(runtime: 'duoryn' | 'rust', wait: number): void {
       by: runtime,
       body: expect.stringContaining('ada'),
     })
-    // The program asks the JavaScript about an endpoint that a browser opens.
-    const opened = await asked('/api/me', { headers: { cookie, accept: 'text/html' } })
-    expect(opened).toMatchObject({ by: left, body: expect.stringContaining('ada') })
+    const stays = await asked('/api/stays', { headers: { cookie } })
+    expect(stays).toMatchObject({ by: left, body: expect.stringContaining('ada') })
   })
 
   test('it says what stays JavaScript', async () => {

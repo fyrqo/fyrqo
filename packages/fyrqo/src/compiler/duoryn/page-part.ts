@@ -14,12 +14,13 @@ import { isFound, linkOf, type Source } from './links.ts'
 import { called, named } from './made.ts'
 import { DUORYN } from './rules.ts'
 import type { Item } from './scan.ts'
-import { FORM, formOf, given, SEARCH, searchOf } from './search.ts'
+import { FORM, formOf, given, SEARCH, SENT, searchOf } from './search.ts'
 import { isTree } from './steps.ts'
 
 /** What the build knows of a route file of a page from running it. */
 export interface PageFile {
-  readonly kind: 'page' | 'layout'
+  /** `inside`: a `+loading` page, which stands in the place of a page that only the browser draws. */
+  readonly kind: 'page' | 'layout' | 'inside'
   /** It exports a loader. */
   readonly loader: boolean
   /** Its `head` is a function. Any other is the same for all requests, so the build has it. */
@@ -28,6 +29,8 @@ export interface PageFile {
   readonly loading?: boolean
   /** It is the page of an error. */
   readonly failure?: boolean
+  /** Only the browser draws it (`ssr = false`). `filled`: it has a `+loading` page, which visitors see until then. */
+  readonly apart?: { readonly filled: boolean }
 }
 
 /** The name in the form of what a page or a layout adds. No code can have it. */
@@ -44,6 +47,9 @@ const FAILURE: Readonly<Record<string, Value>> = {
   message: { op: 'failure', of: 'message' },
   stack: { op: 'undefined' },
 }
+
+/** What stands inside of a layout. */
+const CHILDREN: Value = { op: 'helper', name: 'children', last: true }
 
 type PartValue = Extract<Value, { op: 'part' }>
 
@@ -97,16 +103,17 @@ export function partOf(
     search,
     island,
     after,
-    apart,
+    own: loads,
     failure,
-  }: Pick<PageFile, 'kind' | 'failure'> &
-    Pick<PartValue, 'island'> & {
-      search: boolean
-      /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
-      after?: ((at: number) => boolean) | undefined
-      /** The loader as a function of its own. */
-      apart: { readonly path: string; readonly context: ReadonlySet<number> }
-    },
+    apart: alone,
+  }: Pick<PageFile, 'kind' | 'failure' | 'apart'> & {
+    island: Omit<NonNullable<PartValue['island']>, 'sent'> | undefined
+    search: boolean
+    /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
+    after?: ((at: number) => boolean) | undefined
+    /** The loader as a function of its own. */
+    own: { readonly path: string; readonly context: ReadonlySet<number> }
+  },
   refuse: Refuse,
 ): { fn: Fn; inputs: Input[] } {
   const inner = scope.child()
@@ -124,6 +131,8 @@ export function partOf(
   const posted = after && formOf(shown.node, refuse)
   const sent = posted && after(posted.at) ? posted : undefined
   const form = em.uid('__form')
+  // The browser gets all of it, whatever the page names.
+  const all = island && after ? em.uid('__sent') : undefined
   const searched = asked === undefined ? {} : { search: held(SEARCH) }
   const load = (of: Node): Taken => {
     // The page waits for what a loader gives, also for the promise of another function.
@@ -136,8 +145,8 @@ export function partOf(
     const gives = em.fnBodyValue(of, own)
     if (gives.op !== 'body' || isTree(gives.label, gives.steps)) return { takes, gives }
     // A block of Duoryn has no way out but its end, and a function has.
-    if (of.params.length !== apart.context.size) return { takes, gives }
-    const fn = { kind: 'fn', ...apart, async: of.async === true, params: 0 } as const
+    if (of.params.length !== loads.context.size) return { takes, gives }
+    const fn = { kind: 'fn', ...loads, async: of.async === true, params: 0 } as const
     const call = called(of, named(of, 'loader'), context ? [named(of, '\0ctx')] : [])
     em.waited.add(call)
     return { takes: [], gives: em.ownCall(call, fn, inner) }
@@ -147,25 +156,36 @@ export function partOf(
     ? FAILURE
     : kind === 'page'
       ? { data: loaded, [FORM]: sent ? held(form) : { op: 'undefined' }, ...searched }
-      : { data: loaded, children: { op: 'helper', name: 'children', last: true } }
+      : { data: loaded, children: CHILDREN }
   const gives: Value = {
     op: 'part',
     data,
     loader: loader && { value: load(loader.node), at: loader.at },
     head: head && body(head.node, { data: loaded }),
-    shown: body(shown.node, props),
-    island,
+    shown: alone
+      ? { takes: [], gives: alone.filled ? CHILDREN : { op: 'undefined' } }
+      : body(shown.node, props),
+    island: island && { ...island, sent: all },
     at: shown.at,
   }
   const fn: Fn = {
     name: after ? PAGE_AFTER_NAME : PAGE_PART_NAME,
-    params:
-      kind === 'layout' ? ['children'] : [...(asked ? [SEARCH] : []), ...(sent ? [form] : [])],
+    params: [
+      ...(asked ? [SEARCH] : []),
+      ...(sent ? [form] : []),
+      ...(all ? [all] : []),
+      ...(kind === 'layout' || alone?.filled ? ['children'] : []),
+    ],
     body: { takes: [], does: { gives, ending: { from: 'function' } }, calls: true },
     waits: false,
     at: shown.at,
   }
-  return { fn, inputs: [asked, sent].filter((of) => of !== undefined) }
+  return {
+    fn,
+    inputs: [asked, sent, all ? ({ part: SENT, at: shown.at } as const) : undefined].filter(
+      (of) => of !== undefined,
+    ),
+  }
 }
 
 /** What of a page or a layout runs before any of it is drawn: its `loader` and its `head`. */

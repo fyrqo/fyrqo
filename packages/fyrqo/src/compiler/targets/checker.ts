@@ -18,6 +18,14 @@ import type {
 import { TSCONFIG } from '#config/defaults'
 import { nameByNumber } from './enums.ts'
 import {
+  ANSWER_MEMBERS,
+  CONTEXT_MEMBERS,
+  isAnswer,
+  isFile,
+  isOfApp,
+  STORE_MEMBERS,
+} from './known-types.ts'
+import {
   ADDRESS,
   ANSWER,
   BIG,
@@ -48,8 +56,8 @@ import {
   unread,
 } from './types.ts'
 
-type TsSymbol = NonNullable<Awaited<ReturnType<Checker['resolveName']>>>
-type TsType = Awaited<ReturnType<Checker['getStringType']>>
+export type TsSymbol = NonNullable<Awaited<ReturnType<Checker['resolveName']>>>
+export type TsType = Awaited<ReturnType<Checker['getStringType']>>
 
 /** What the build has to know of a file: the types of the names at `names`, and of the functions named at `functions`. */
 export interface Questions {
@@ -58,6 +66,8 @@ export interface Questions {
   readonly functions: readonly number[]
   /** Where the file's default export begins when that is a function without a name. */
   readonly unnamed?: number | undefined
+  /** The functions among them that give an answer in the place of their data: `return redirect('/')`. */
+  readonly answering?: readonly number[]
   /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
   readonly calls?: readonly { readonly at: number; readonly name: number }[]
   /**
@@ -249,7 +259,7 @@ class Reader {
   private async withoutFiles(parts: readonly TsType[]): Promise<readonly TsType[]> {
     if (!parts.some((part) => part.flags & this.flags.StringLike)) return parts
     const left: TsType[] = []
-    for (const part of parts) if (!(await this.isFile(part))) left.push(part)
+    for (const part of parts) if (!(await isFile(part))) left.push(part)
     return left
   }
 
@@ -258,11 +268,6 @@ class Reader {
     for (const part of from.isUnionType() ? await this.withoutFiles(await from.getTypes()) : [from])
       if (!(await this.checker.isTypeAssignableTo(part, to))) return false
     return true
-  }
-
-  private async isFile(type: TsType): Promise<boolean> {
-    if (!type.isObjectType() || (await type.getSymbol())?.name !== 'File') return false
-    return (await type.getProperties()).some((p) => p.name === 'lastModified')
   }
 
   /** Whether it is made of lists, texts and numbers alone, so that only the length of a list could be wrong. */
@@ -556,32 +561,28 @@ class Reader {
     return { ...own, params: [self, ...own.params], contexts }
   }
 
-  async signature(of: TsSignature): Promise<Signature> {
+  /** What a function gives. `answers`: its answers are no part of that. */
+  private async dataOf(type: TsType, answers: boolean): Promise<Type> {
+    if (!answers) return this.read(type)
+    const left: TsType[] = []
+    for (const part of type.isUnionType() ? await type.getTypes() : [type])
+      if (!(await isAnswer(part))) left.push(part)
+    const [one, other] = left
+    if (!one) return nothing('undefined')
+    return other ? this.union(left, []) : this.read(one)
+  }
+
+  async signature(of: TsSignature, answers = false): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
     const read = await Promise.all(params.map((type) => this.read(type)))
     return {
       params: read,
       contexts: new Set(params.flatMap(({ id }, i) => (this.contexts.has(id) ? [i] : []))),
-      gives: await this.read(await this.awaited(await of.getReturnType())),
+      gives: await this.dataOf(await this.awaited(await of.getReturnType()), answers),
       generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
   }
 }
-
-/** Whether a class has its code in a file that is compiled. */
-const isOfApp = async (symbol: TsSymbol): Promise<boolean> => {
-  const node = await symbol.valueDeclaration?.resolve()
-  return node !== undefined && !node.getSourceFile().isDeclarationFile
-}
-
-/** What every `Response` has, also one whose type says what is in it. */
-const ANSWER_MEMBERS = ['status', 'ok', 'headers', 'arrayBuffer']
-
-/** What every context of a request has. */
-const CONTEXT_MEMBERS = ['params', 'url', 'request', 'cookies', 'setHeader']
-
-/** What every store has. */
-const STORE_MEMBERS = ['$id', '$snapshot', '$subscribe']
 
 /** The type of what an object may hold and nothing reads there: a store is read by its name. */
 const KEPT: Type = { is: 'function', params: [], gives: nothing('undefined'), closed: true }
@@ -619,7 +620,16 @@ async function answers(
   program: Program,
   reader: Reader,
   file: string,
-  { names, functions, unnamed, calls = [], claims = [], waits = [], members = [] }: Questions,
+  {
+    names,
+    functions,
+    unnamed,
+    calls = [],
+    claims = [],
+    waits = [],
+    members = [],
+    answering = [],
+  }: Questions,
   is: Compiler['is'],
   tokenAt: Compiler['tokenAt'],
 ): Promise<Types> {
@@ -663,7 +673,8 @@ async function answers(
     const own = await reader.ofClass(file, at)
     if (own) signatures.set(at, own)
     const [signature, other] = type && !own ? await type.getCallSignatures() : []
-    if (signature && !other) signatures.set(at, await reader.signature(signature))
+    if (signature && !other)
+      signatures.set(at, await reader.signature(signature, answering.includes(at)))
   }
   const given = new Map<number, readonly Type[]>()
   const asked = calls.filter((_, i) => generic[i])

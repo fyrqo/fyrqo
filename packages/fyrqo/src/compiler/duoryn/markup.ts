@@ -13,7 +13,6 @@ import {
   MARKUP,
   maybe,
   missing,
-  PART,
   present,
   TEXT,
   type Type,
@@ -24,13 +23,11 @@ import { type Code, unread } from './code.ts'
 import { rowsWritten } from './each.ts'
 import { type Children, islandChildren } from './island-children.ts'
 import { json, jsonOfFields } from './json.ts'
-import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
 import { record } from './records.ts'
-import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { chunkOf, headText, passed, saidLines } from './speech.ts'
+import { chunkOf, passed, saidLines } from './speech.ts'
 import { bodyWritten, braces, statements } from './steps.ts'
 import { asText, isMissing, literal, type Of, truth } from './values.ts'
 
@@ -410,106 +407,13 @@ export function asMarkup(p: Printer, code: Code): string {
   return p.block([`var ${to} = ""`, ...added(p, code, to)], to)
 }
 
-/** What a page or a layout adds to the page. Its request may set headers in the loader, which the answer has to know. */
-export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'part'>): Code {
-  const lines: string[] = []
-  if (loader) {
-    const gives = p.around.types.signature(loader.at)?.gives
-    if (!gives || gives.is === 'unclear')
-      return p.refuse(DUORYN.type(gives?.what ?? 'a function with several forms'), loader.at)
-    const name = p.fresh('data')
-    const { takes, gives: given } = loader.value
-    const code = p.scoped((): Code => {
-      const before = statements(p, takes)
-      const value = p.value(given, gives)
-      const code = p.fitted(value, gives)
-      return { ...originOf(value, code), code: p.block(before, code.code), type: gives }
-    })
-    lines.push(`let ${name} = ${code.code}`)
-    p.hold(data, { ...code, code: name })
-  }
-  const fields = ['title: None<Text>()', 'description: None<Text>()', 'meta: ""', 'links: ""']
-  if (head) {
-    const name = p.fresh('head')
-    const { marks } = p
-    p.scoped(() => {
-      // Nothing in the head is brought to life.
-      p.marks = false
-      lines.push(...statements(p, head.takes))
-      const code = p.value(head.gives)
-      if (code.type.is !== 'record') return p.refuse(DUORYN.asText(typeText(code.type)))
-      lines.push(`let ${name} = ${code.code}`)
-      for (const [i, key] of ['title', 'description', 'meta', 'links'].entries()) {
-        const type = code.type.fields.get(key)
-        if (type) {
-          const said = { code: `${name}.${fieldName(key)}`, type }
-          fields[i] = `${key}: ${headField(p, i < 2 ? headText(p, said) : said, i < 2)}`
-        }
-      }
-    })
-    p.marks = marks
-  }
-  const to = p.fresh('html')
-  const [open, close] = island ? pageIsland(p, island, loader && p.held(data), at) : ['""', []]
-  lines.push(
-    `var ${to} = ${open}`,
-    ...p.scoped(() => [...statements(p, shown.takes), ...child(p, shown.gives, 'inside', to)]),
-    ...close.map((html) => `${to} += ${html}`),
-    ...(island && p.around.images ? [`${to} = ${later(p, to)}`] : []),
-  )
-  const given = p.sent ?? 'nothingGiven()'
-  return {
-    code: p.block(lines, `Shown { ${fields.join(', ')}, html: ${to}, given: ${given} }`),
-    type: PART,
-    made: true,
-    own: true,
-  }
-}
-
-/** What stands around a page that is an island itself: it has what every page is given. */
-function pageIsland(
-  p: Printer,
-  { name, file }: NonNullable<Of<'part'>['island']>,
-  data: Code | undefined,
-  at: number,
-): [string, string[]] {
-  const url = p.around.urlOf(file) ?? p.refuse(DUORYN.pagePart('A page that is an island'), at)
-  const props = jsonOfFields(p, [
-    ['params', { code: `paramsJson(${REQUEST})`, type: JSON_TEXT }],
-    ['url', { code: `askedHref(${REQUEST})`, type: TEXT }],
-    ...(data ? [['data', data] as const] : []),
-  ])
-  const open = literal(p, opening(url, name))
-  return [
-    [
-      open,
-      p.js('js_html', props),
-      ...closing(p, url),
-      literal(p, ' data-s="load" data-u="1">'),
-    ].join(' + '),
-    ['"</fyrqo-island>"'],
-  ]
-}
-
 /** The end of an island's values, and where its texts are. */
-const closing = (p: Printer, url: string): string[] =>
+export const closing = (p: Printer, url: string): string[] =>
   ['"\\""', chunkOf(p, url)].filter((code) => code !== '""')
 
-const opening = (url: string, name: string): string =>
+export const opening = (url: string, name: string): string =>
   `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="`
 
-/** A field of what `head` gives. `text`: a text that may be missing, and not elements. */
-function headField(p: Printer, code: Code, text: boolean): string {
-  const { type } = code
-  if (!text) return type.is === 'markup' ? code.code : p.refuse(DUORYN.headList())
-  if (present(type).is !== 'text' || missing(type) === 'null' || missing(type) === 'either')
-    return type.is === 'nothing' && type.empty === 'undefined'
-      ? 'None<Text>()'
-      : p.refuse(DUORYN.asText(typeText(type)))
-  return missing(type) ? code.code : `Some(${code.code})`
-}
-
-/** Any of the values whose HTML has another form than a text. */
 /** Whether the images in a region wait for others, as it may come after the rest of the page. */
 const isLater = (p: Printer, { kind }: Of<'region'>): boolean =>
   p.around.images && kind === 'Suspense'
@@ -521,7 +425,7 @@ export function regionValue(p: Printer, value: Of<'region'>, want: Type | undefi
 }
 
 /** HTML whose images do not lead the page: those of islands and of a `<Suspense>`. */
-const later = (p: Printer, html: string): string =>
+export const later = (p: Printer, html: string): string =>
   p.around.images ? `laterImages(${html})` : html
 
 /** What stands in a region. The browser finds one of an island by marks around it, which nothing writes here yet. */

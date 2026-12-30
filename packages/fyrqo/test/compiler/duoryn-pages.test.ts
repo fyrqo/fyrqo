@@ -22,7 +22,9 @@ interface Made {
 
 /** What the compiler makes of these pages, which it is asked about at once. */
 async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[]> {
-  const files = sources.map((source, i) => [join(root, `page-${i}.tsx`), TYPES + source] as const)
+  const files = sources.map(
+    (source, i) => [join(root, `src/routes/p${i}/+page.tsx`), TYPES + source] as const,
+  )
   const all = {
     files: new Map(
       files.map(([file, text]) => [
@@ -360,3 +362,19 @@ ${action}\n${page}`
   expect(other).toMatchObject({ method: 'POST', why: undefined, after: undefined })
   expect(other.drawn).toBeDefined()
 }, 60_000)
+
+test('an answer that a loader returns is thrown, and is no part of its data', async () => {
+  const of = (loader: string): string =>
+    `import { notFound, redirect } from 'fyrqo/server'\nexport const loader = ${loader}\nexport default ({ data }: { data: { a: number } }) => <p>{data.a}</p>\n`
+  const ctx = '({ url }: RequestContext)'
+  const [some, either, tried] = await pages([
+    of(`${ctx} => { if (url.search) return redirect('/new'); return { a: 1 } }`),
+    of(`${ctx} => (url.search ? notFound() : { a: 1 })`),
+    of(
+      `${ctx} => { try { if (url.search) return redirect('/new') } catch { return { a: 2 } } return { a: 1 } }`,
+    ),
+  ])
+  expect([some?.why, either?.why]).toEqual([undefined, undefined])
+  // What is returned in a `try` goes past its `catch`, and what is thrown would not.
+  expect(tried?.why).toContain('a union of different kinds')
+})

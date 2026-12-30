@@ -266,7 +266,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
-      page('f', { page: { ...shown, ssr: false } }),
       page('g', { page: { ...shown, prerender: true } }),
       page('h', { layouts: [timed] }),
     ]
@@ -275,7 +274,6 @@ describe('the routes that a server in Duoryn may answer', () => {
       { pattern: '/c', why: 'it has no `+server.ts`' },
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },
-      { pattern: '/f', why: 'the browser renders it (`ssr = false`)' },
       { pattern: '/g', why: 'only for addresses that `prerender` made no file for' },
       { pattern: '/h', why: 'a layout above it does more than wrap pages' },
     ])

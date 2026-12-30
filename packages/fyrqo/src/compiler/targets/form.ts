@@ -355,8 +355,11 @@ export type Value =
       loader: { value: Taken; at: number } | undefined
       head: Taken | undefined
       shown: Taken
-      /** The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. */
-      island: { name: string; file: string } | undefined
+      /**
+       * The page itself is what the browser brings to life. `name`: as its file, `file`, exports it. `apart`: only the
+       * browser draws it, and `shown` stands in its place until then. `sent`: the JSON of what the action before it gave.
+       */
+      island: { name: string; file: string; apart: boolean; sent: string | undefined } | undefined
       at: number
     }
   /**

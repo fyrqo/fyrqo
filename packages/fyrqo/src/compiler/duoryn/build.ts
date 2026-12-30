@@ -14,7 +14,7 @@ export { CALLS } from './outside.ts'
 export type { PageFile } from './page-part.ts'
 export { fits, isShort } from './patterns.ts'
 export { fieldName } from './record-types.ts'
-export { FORM, SEARCH_OF } from './search.ts'
+export { FORM, SEARCH_OF, SENT } from './search.ts'
 export { duorynServer } from './serve.ts'
 export {
   type AfterHook,

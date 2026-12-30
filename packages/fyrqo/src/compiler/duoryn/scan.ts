@@ -17,6 +17,7 @@ import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { respellInput } from './checked-input.ts'
 import { respellClasses } from './classes.ts'
+import { givesAnswers, respellLoader } from './early-answers.ts'
 import { respellEnums } from './enums.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
@@ -225,6 +226,7 @@ export function scan(file: string, source: string): Scan {
   respell(program)
   if (isNode(program)) {
     respellExports(file, program)
+    respellLoader(file, program)
     respellInput(program)
     respellGroups(program)
     respellNames(program)
@@ -317,6 +319,7 @@ export function questionsOf(
     source,
     names: [...names],
     functions: all.filter((item) => !isUnnamed(item)).map(({ at }) => at),
+    answering: all.filter(({ node }) => givesAnswers(node)).map(({ at }) => at),
     unnamed: all.find(isUnnamed)?.at,
     calls,
     claims,

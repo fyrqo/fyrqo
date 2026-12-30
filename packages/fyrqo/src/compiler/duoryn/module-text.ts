@@ -16,7 +16,7 @@ import { isPagePart } from './page-part.ts'
 import { isPlain } from './positions.ts'
 import { fieldName, recordCode, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import { FORM } from './search.ts'
+import { FORM, SENT } from './search.ts'
 import type {
   AfterHook,
   Endpoint,
@@ -273,6 +273,7 @@ export class ModuleText {
     return (known?.inputs ?? []).map(({ part, at }, i) => {
       const type = known?.params[i] ?? NEVER
       const named = (of: Type): string => typeCode(this.around(unit), of)
+      if (part === SENT) return { part, taker: '', type, named }
       // It comes as the JSON of what the action gave, which no schema has checked.
       if (part === FORM) {
         if (missing(type) !== 'undefined') unit.refuse(DUORYN.type('this `form`'), at)

@@ -339,6 +339,7 @@ export function pageCode(
     hooks,
     texts,
     images,
+    filled,
     after,
   }: {
     cache: string
@@ -349,21 +350,29 @@ export function pageCode(
     islands?: Endpoint['islands']
     /** The app has an `<Image>`, and the first one that may leads the page. The page is drawn before its layouts. */
     images: boolean
+    /** The last one of `parts` stands inside of the page. */
+    filled: boolean
     hooks: boolean
     texts: PageTexts
     /** Of the page behind an action: what takes the data of that, where the page names it. */
-    after?: { readonly form: Pick<EndpointInput, 'taker' | 'type' | 'named'> | undefined }
+    after?: {
+      readonly form: Pick<EndpointInput, 'taker' | 'type' | 'named'> | undefined
+      /** It takes the JSON of it too. */
+      readonly whole: boolean
+    }
   },
 ): string {
   const last = parts.length - 1
-  const page = `p${last}.html`
+  const own = filled ? last - 1 : last
+  const page = `p${own}.html`
   const inner = frame.outlet ? `"<fyrqo-outlet>" + ${page} + "</fyrqo-outlet>"` : page
   const lines = parts.map((_, n) => {
     const i = last - n
-    const given =
-      i === last
-        ? `${search?.given ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}`
-        : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
+    const taken =
+      i === own
+        ? `${search?.given ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}${after?.whole ? ', outcome.reason.slice(1)' : ''}`
+        : ''
+    const given = i === last ? taken : `${taken}, ${i + 1 === own ? inner : `p${i + 1}.html`}`
     const drawn = `${parts[i]}(${givenTo(hooks)}${given})?`
     if (!images) return `let p${i} = ${drawn}`
     const first = i === last ? 'true' : `led${i + 1}.first`
@@ -372,7 +381,7 @@ export function pageCode(
   const description = frame.pieces.some(({ is }) => is === 'description')
   if (description) lines.push(`let about = ${lastOf(frame, 'description')}`)
   const { elements } = frame
-  const own = last === 0 ? inner : 'p0.html'
+  const whole = own === 0 ? inner : 'p0.html'
   const hasElements = elements.length > 0
   /** The name of a constant with a text, or with one for each language, as the page reads it. */
   const kept = (all: string | readonly string[]): string => {
@@ -381,7 +390,7 @@ export function pageCode(
     const at = texts.name(one ? 'Text' : 'List<Text>', value)
     return one ? at : `${at}[asked.lang]`
   }
-  const body = hasElements ? `${own} + ${kept(elements)}` : own
+  const body = hasElements ? `${whole} + ${kept(elements)}` : whole
   if (islands || hasElements) lines.push(`let body = ${body}`)
   const codeOf = (piece: Piece): string => {
     switch (piece.is) {
