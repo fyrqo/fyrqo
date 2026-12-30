@@ -100,6 +100,10 @@ export async function action(ctx: RequestContext) {
   return { way }
 }
 export default ({ data, form }: PageProps<'/theme'>) => <form method="post"><b>{data.user} {data.visits} {data.theme} {data.isNew ? 'new' : 'known'}</b>{form && <p>{form.way}</p>}</form>\n`,
+  'src/routes/stored/+page.tsx':
+    'export const revalidate = 60\nexport default () => <p>stored</p>\n',
+  'src/routes/ruled/+server.ts': `${API}export const rules = { cache: 'public, max-age=60', headers: { 'cdn-cache-control': 'max-age=60', 'surrogate-control': 'max-age=9', 'x-shop': 'a' } }
+export const GET: EndpointHandler = () => json({ ruled: true })\n`,
   'src/routes/+404.tsx': `import type { ErrorProps } from 'fyrqo/router'
 export default ({ status }: ErrorProps) => <h1>{status} none</h1>\n`,
 }
@@ -256,6 +260,28 @@ describe.skipIf(!hasDuoryn)('code that changes the session in Duoryn', () => {
               },
               what,
             )
+  })
+  test('the same page again: with its tag, compressed, and as a stored copy', async () => {
+    for (const path of ['/plain', '/me', '/public', '/stored', '/ruled']) {
+      // The first one makes the stored copy.
+      await got(both.duo, path)
+      const tag =
+        (await got(both.alone, path)).headers.find(([name]) => name === 'etag')?.[1] ?? '"x"'
+      for (const [what, cookie] of COOKIES)
+        for (const more of [{}, { 'if-none-match': tag }, { 'x-fyrqo-nav': '1' }] as Record<
+          string,
+          string
+        >[])
+          for (const method of ['GET', 'HEAD'])
+            await same(
+              path,
+              {
+                method,
+                headers: { 'accept-encoding': 'identity', ...(cookie && { cookie }), ...more },
+              },
+              `${what} ${method}`,
+            )
+    }
   })
   test('the program does it without the JavaScript', () =>
     both.withoutJavaScript(async () => {

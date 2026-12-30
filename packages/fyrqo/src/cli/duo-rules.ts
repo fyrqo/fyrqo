@@ -211,6 +211,10 @@ function chosen(
   return `match route { ${some.map(([one, routes]) => `${routes.join(', ')} { ${one} }`).join(' ')} else { ${none} } }`
 }
 
+/** Whether CDNs follow the header before `Cache-Control` (`keptByNobody` in `server/responses.ts`). */
+const isForCdn = (name: string): boolean =>
+  name.endsWith('cdn-cache-control') || name === 'surrogate-control'
+
 /** The rules of the routes in the program, by the number of each. */
 export function rulesCode(all: RulesByRoute): string {
   const removed = chosen(
@@ -229,7 +233,7 @@ export function rulesCode(all: RulesByRoute): string {
           value === null
             ? []
             : [
-                `if !names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
+                `if ${isForCdn(name) ? '!alone && ' : ''}!names.contains(${text(name)}) { responseHeader(${text(name)}, ${text(value)}) }`,
               ],
         )
         .join('\n    '),
@@ -267,8 +271,8 @@ private fn mayAsk(route: Int, method: Text) -> Bool uses net { return ${asks} }
 private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net { return ${crossed} }
 /// Whether a rule takes the header \`name\` away from the answers of a route.
 private fn isTaken(route: Int, method: Text, name: Text) -> Bool { return ${removed} }
-/// Sets the headers of the rules that an answer has not set itself.
-private fn configured(route: Int, method: Text, names: List<Text>) uses net {
+/// Sets the headers of the rules that an answer has not set itself. \`alone\`: a CDN would follow those of its own.
+private fn configured(route: Int, method: Text, names: List<Text>, alone: Bool) uses net {
     ${added}
 }`
 }

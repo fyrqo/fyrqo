@@ -238,6 +238,7 @@ private fn kept(answer: Answer, line: Text) -> Answer {
         out.names.push(name)
         out.values.push(answer.values[i])
     }
+    out.alone = true
     out.names.push("cache-control")
     out.values.push("private, no-store".asBytes())
     out.names.push("set-cookie")

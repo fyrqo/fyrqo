@@ -142,7 +142,7 @@ private fn own(route: Int, request: Request, made: Answer) -> Response uses net,
         }
     }
     if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
-    configured(route, request.method, answer.names)
+    configured(route, request.method, answer.names, answer.alone)
 ${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`
 }

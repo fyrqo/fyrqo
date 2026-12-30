@@ -838,6 +838,7 @@ fn ledOn(answer: Answer, method: Text, site: Text, other: Bool) -> Answer uses n
     let kind = if other { "session" } else { "redirect" }
     var out = withHeader(withHeader(named, "x-fyrqo-nav", kind.asBytes()), "cache-control", "private, no-store".asBytes())
     out.response = Response { status: 204, contentType: "", body: "" }
+    out.alone = true
     return out
 }
 
@@ -1038,8 +1039,9 @@ private fn percent(value: Text) -> Text {
     return lossyText(out.take(size))
 }
 
-/// What an endpoint answers, with the headers that its code names, in small letters.
-record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool }
+/// What an endpoint answers, with the headers that its code names, in small letters. `alone`: it has the cookie of a session,
+/// or is for the client router, so that no rule lets a cache keep it.
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool, whole: Bool, alone: Bool = false }
 
 /// What the code of an endpoint has said so far of any answer: the headers of `ctx.setHeader`, and whether the answer is
 /// the visitor's own, as a cookie was read or set.
