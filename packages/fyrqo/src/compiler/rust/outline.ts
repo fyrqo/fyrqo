@@ -174,6 +174,9 @@ class Taking {
     }
     if (b.kind === 'state') throw new Impossible(`\`${own}\` is kept in the program`)
     if (!top) throw new Impossible(`it uses \`${own}\``)
+    // The object of a method, which stands for `this` there (`object-functions.ts`).
+    if (this.em.ctx.source.slice(at.start, at.end) === 'this')
+      throw new Impossible('it uses `this`')
     this.uses.add(own)
   }
 

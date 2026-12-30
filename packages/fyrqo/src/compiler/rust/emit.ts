@@ -121,7 +121,14 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { fieldCallOf, getterOf, type MethodOf, methodCallOf, type OwnFn } from './methods-of.ts'
+import {
+  fieldCallOf,
+  getterOf,
+  type MethodOf,
+  methodCallOf,
+  type OwnFn,
+  pathOf,
+} from './methods-of.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
 import { isNewAt, isWhole } from './new-parts.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
@@ -161,6 +168,7 @@ import { COLLECTIONS } from './rules/collections.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
 import { OPEN_FORMAT } from './rules/formats.ts'
+import { MODULES } from './rules/modules.ts'
 import { NO_PATTERNS, PATTERNS } from './rules/patterns.ts'
 import { STORES } from './rules/stores.ts'
 import { sortKeys } from './sorting.ts'
@@ -212,6 +220,9 @@ interface Changing {
 export type Node = { type: string; start: number; end: number } & Record<string, any>
 
 /** What a name refers to. */
+/** Finds the function that `users.byId.find` is by `['byId', 'find']`. */
+export type MembersOf = (names: readonly string[]) => OwnFn | undefined
+
 export type Binding =
   | {
       kind: 'value'
@@ -225,8 +236,10 @@ export type Binding =
       grows?: boolean
       /** It is an answer that is made here, whose headers may change: `const res = json(rows)`. */
       answers?: boolean
-      /** The function that a member of an object at the top of a file is, for a target with types: `users.find`. */
-      member?: (names: readonly string[]) => OwnFn | undefined
+      /** The function that a member of an object at the top of a file is: `users.find`. */
+      member?: MembersOf
+      /** Whether the member is a value, for such an object. In Rust it is none as a whole. */
+      has?: (names: readonly string[]) => boolean
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
       forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -304,7 +317,7 @@ export type Binding =
   /** A date, of which the variable has the time. */
   | { kind: 'date'; variable: string }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
-  | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
+  | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal; member?: MembersOf }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -546,6 +559,8 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   iterated = new Set<AnyNode>()
+  /** The names of objects with functions of which only a value is read: `limits` in `limits.max`. */
+  private readonly readIn = new Set<Node>()
   /** The calls that a function ends with. */
   private readonly last = new Set<Node>()
   /** What code only looks at, a member of it or whether it is there: see `look`. */
@@ -711,6 +726,7 @@ export class Emitter {
   /** The value that the name `e` holds. */
   private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
+    if (b.has && !this.readIn.has(e)) this.fail(e, MODULES.wholeObject(e.name))
     if (b.found && !this.looked.has(e) && !this.iterated.has(e)) this.fail(e, handedOn(b.found))
     const counted = keptOf('number', e.name, scope)
     return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
@@ -1135,6 +1151,9 @@ export class Emitter {
   private member(e: Node, scope: Scope): Value {
     const built = this.ctx.built?.(e)
     if (built) return built
+    const { of, names } = pathOf(e)
+    const whole = of.type === 'Identifier' ? scope.get(of.name) : undefined
+    if (whole?.kind === 'value' && whole.has?.(names)) this.readIn.add(of)
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
@@ -1231,16 +1250,19 @@ export class Emitter {
       if (fn.source && shape) warnOfPassed(fn.source, i, shape, this.ctx)
       const special = fn.stays && specialIn(this, arg, scope)
       if (special)
-        this.fail(arg, BESIDE.passed(this.sourceOf(special, 'it'), unwrapTs(e.callee).name))
+        this.fail(arg, BESIDE.passed(this.sourceOf(special, 'it'), this.sourceOf(e.callee, 'it')))
       if (fn.changes?.has(i) && this.ctx.again?.(e, arg, scope))
-        this.fail(arg, BESIDE.shared(this.sourceOf(arg, 'it'), unwrapTs(e.callee).name, 'is given'))
+        this.fail(
+          arg,
+          BESIDE.shared(this.sourceOf(arg, 'it'), this.sourceOf(e.callee, 'it'), 'is given'),
+        )
     }
     while (args.length < fn.params) args.push({ op: 'undefined' })
     const waits = fn.async || fn.stays === true
     if (fn.async) this.settles(e)
     // Its caller goes on without waiting in JavaScript: it has the answer at once there.
     else if (waits && (!this.fn.async || this.fn.island))
-      this.fail(e, BESIDE.calls(unwrapTs(e.callee).name))
+      this.fail(e, BESIDE.calls(this.sourceOf(e.callee, 'it')))
     const call: Call = { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
     return context?.size ? { ...call, context: true } : call
   }
@@ -1281,10 +1303,11 @@ export class Emitter {
       noBoundValue(this, e, scope)
       noStore(this, e, scope)
     }
+    const own = methodCallOf(this, e, scope)
+    if (own) return own
     const part =
       this.ctx.typed &&
-      (methodCallOf(this, e, scope) ??
-        bytesCall(this, e, scope) ??
+      (bytesCall(this, e, scope) ??
         requestCall(this, e, scope) ??
         cookieCall(this, e, scope) ??
         fetchCallOn(this, e, scope) ??

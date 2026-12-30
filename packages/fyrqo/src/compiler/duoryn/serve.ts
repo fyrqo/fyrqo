@@ -2,9 +2,9 @@
 
 import { join } from 'node:path'
 import { askTypes } from '../targets/checker.ts'
+import { methodName } from '../targets/classes.ts'
 import { PortableError } from '../targets/errors.ts'
 import { askedOf, hooksOf } from './asked.ts'
-import { methodName } from './classes.ts'
 import { Files } from './links.ts'
 import { App, type Typed, UNKNOWN } from './module.ts'
 import { openNatives } from './natives.ts'

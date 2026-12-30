@@ -288,4 +288,12 @@ export const MODULES = {
     (name: string, shape: string) =>
       `Write \`${name}\` of a channel as a literal, in whole numbers: \`${shape}\`.`,
   ),
+  wholeObject: refused(
+    'an object with functions as a whole',
+    inModule(
+      'const sums = { twice: (n: number) => n * 2 }\nexport const names = () => Object.keys(sums)',
+    ),
+    (name: string) =>
+      `\`${name}\` holds functions, so it can't be used as a whole here. Call its functions where you need them, \`${name}.find(id)\`, and read its values by their names.`,
+  ),
 } as const

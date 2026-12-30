@@ -75,6 +75,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - the bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`, `Number.isInteger`, `isSafeInteger`, `isFinite` and `isNaN`, and `Object.keys`, `values`, `entries`, `fromEntries`, `groupBy`, `hasOwn` and `freeze`, `key in object`
 - `structuredClone`, `atob`, `btoa`, `encodeURI`, `encodeURIComponent` and their opposites, `crypto.randomUUID()`, and `JSON.stringify(value, null, 2)`
 - functions with a rest parameter, called by their name: `cx('row', isOpen && 'open', ...more)`, and tags of your own: `` sql`select ${id}` ``
+- functions in an object at the top of a file, `const users = { limit: 20, find(id) { … } }`, also with `this` and in objects inside it. Call them, `users.find(id)`, pass one by its name, `ids.map(users.name)`, and read the values, `users.limit`. The object as a whole is no value: `Object.keys(users)` stays JavaScript or stops the build
 - an `enum` whose values stand in the code, `Read = 1 << 0` too, with what JavaScript makes of it: `Level[0]`, `Object.values(Level)`
 - `process.env.NAME`, the variable of the host, as `ctx.platform.env.NAME`
 - `createHash` and `createHmac` of `node:crypto` for texts, with SHA-256 and SHA-512: `createHash('sha256').update(text).digest('hex')`, also as `base64` and `base64url`

@@ -97,11 +97,11 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const add = (a: number, b: number) => a + b',
     ],
     [
-      'Declare another one by its own name',
+      '`api` holds functions',
+      'return json(Object.keys(api))',
       'return json(api.all())',
-      'return json(all())',
       'const api = { all: () => [1] }',
-      'const all = () => [1]',
+      'const api = { all: () => [1] }',
     ],
     ['Declare the function by its own name', 'return json({ a() { return 1 } })', 'return json(o)'],
     [

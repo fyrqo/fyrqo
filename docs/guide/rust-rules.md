@@ -239,6 +239,7 @@ Not compiled:
 | `rules` that are not a literal |  | Write `rules` as a literal (numbers, strings, booleans, `null`, arrays and objects of them): `{ cache: { public: true, maxAge: 60 }, rateLimit: { limit: 5, window: 60 } }`. |
 | `idempotent` that is not a literal |  | Write `idempotent` as `{}` or with a positive integer in seconds, e.g. `{ ttl: 3600 }`. |
 | The limits of a channel that are not literals |  | Write `connections` of a channel as a literal, in whole numbers: `{ limit: 5, key: 'ip' }`. |
+| An object with functions as a whole |  | `sums` holds functions, so it can't be used as a whole here. Call its functions where you need them, `sums.find(id)`, and read its values by their names. |
 
 ## Requests, stores of the server and answers
 

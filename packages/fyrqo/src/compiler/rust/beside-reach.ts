@@ -59,7 +59,7 @@ export function missing(from: Exported, route: boolean): string | undefined {
 /** The code of a declaration: a function, or what a constant is made with. */
 export function codeOf(scan: ModuleScan, name: string): Node | undefined {
   const decl = scan.locals.get(name)
-  return decl?.fn ?? decl?.init ?? undefined
+  return decl?.fn ?? decl?.whole ?? decl?.init ?? undefined
 }
 
 export function hasJsx(code: Node): boolean {

@@ -4,6 +4,7 @@ import { nameOf } from '../routes.ts'
 import { called, made, member, named } from '../targets/made.ts'
 import type { Node, Scope } from './emit.ts'
 import { restOf } from './functions.ts'
+import { memberFn, type OwnFn } from './methods-of.ts'
 
 /** Functions of JavaScript that read their first argument alone. */
 const OF_ONE = new Set(
@@ -15,17 +16,21 @@ const OF_MATH = new Set(
   'abs cbrt ceil floor fround log log10 log2 round sign sqrt trunc'.split(' '),
 )
 
+const paramsOfOwn = (fn: OwnFn): number | undefined =>
+  fn.stays || fn.async || restOf(fn.source?.fn) !== undefined ? undefined : fn.params
+
 /** How many parameters the function `passed` has. `undefined`: it is none that can be called here. */
 function paramsOf(passed: Node, scope: Scope): number | undefined {
   if (passed.type === 'MemberExpression') {
+    const own = memberFn(passed, scope)
+    if (own) return own.hasThis ? undefined : paramsOfOwn(own)
     const isMath = passed.object.name === 'Math' && !passed.computed && !scope.get('Math')
     return isMath && OF_MATH.has(nameOf(passed.property) ?? '') ? 1 : undefined
   }
   if (passed.type !== 'Identifier') return undefined
   const b = scope.get(passed.name)
   if (!b) return OF_ONE.has(passed.name) ? 1 : undefined
-  if (b.kind === 'fn')
-    return b.stays || b.async || restOf(b.source?.fn) !== undefined ? undefined : b.params
+  if (b.kind === 'fn') return paramsOfOwn(b)
   if (b.kind !== 'closure' || b.node.async || restOf(b.node) !== undefined) return undefined
   return b.node.params.length
 }
@@ -58,10 +63,8 @@ export function calling(passed: Node | undefined, scope: Scope, gets: number): N
   const count = passed && paramsOf(passed, scope)
   if (!passed || count === undefined || count > gets) return passed
   const names = Array.from({ length: count }, (_, i) => named(passed, `__given${i}`))
-  const callee =
-    passed.type === 'MemberExpression'
-      ? member(passed, passed.object, passed.property.name)
-      : passed
+  const isMath = passed.type === 'MemberExpression' && nameOf(passed.object) === 'Math'
+  const callee = isMath ? member(passed, passed.object, passed.property.name) : passed
   return made(passed, {
     type: 'ArrowFunctionExpression',
     params: names,

@@ -16,6 +16,7 @@ import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { type Beside, bindingBeside, orStays, stayingFn } from './beside.ts'
+import { builtinName } from './builtin-names.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
 import {
@@ -34,6 +35,7 @@ import { checkHooks } from './hook-sources.ts'
 import { enumsOf, jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
 import { OWN, rustName } from './names.ts'
+import { declareFunctions, functionsOf, isOwnData, type OfObject } from './object-functions.ts'
 import {
   checkOptions,
   describesApi,
@@ -117,6 +119,10 @@ export interface Decl {
   params?: number
   /** Why Rust has nothing for it, for what stays JavaScript (a class). */
   refused?: PortableError
+  /** For a function in an object at the top of the file, `users.find`: the object. */
+  of?: OfObject
+  /** For an object with such functions: all of it. `init` is what is left without them. */
+  whole?: Node
 }
 
 export function scanModule(
@@ -314,6 +320,7 @@ export function scanModule(
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
   checkOptions(scan, kind)
+  declareFunctions(scan)
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
   const found = { clientPage: scan.clientOnly, file, reactive }
   scan.islands = findIslands(program, source, found).sites.map((i) => i.name)
@@ -373,27 +380,6 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       return stateBinding(scan.rust, d.name, d.init)
   }
 }
-
-const FYRQO_SOURCES = new Set([
-  'fyrqo',
-  '@fyrqo/core',
-  'fyrqo/server',
-  '@fyrqo/server',
-  'fyrqo/store',
-  '@fyrqo/store',
-  // `href` (and the client navigation functions, which fail as not portable).
-  'fyrqo/navigation',
-  'fyrqo/router',
-  '@fyrqo/router',
-])
-
-/** `s`, `Problem`, `route`…: describe endpoints; only `problem()` runs in handlers. */
-const OPENAPI_SOURCES = new Set([
-  'fyrqo/openapi',
-  '@fyrqo/openapi',
-  'fyrqo/realtime',
-  '@fyrqo/realtime',
-])
 
 export interface Resolved {
   /** The scanned module a relative import points to. */
@@ -463,14 +449,6 @@ export function crateHookPath(
   return undefined
 }
 
-/** The name of what Fyrqo exports as `imported`, in the emitter's table of them. */
-function builtinName(source: string, imported: string): string | undefined {
-  if (FYRQO_SOURCES.has(source)) return imported
-  if (OPENAPI_SOURCES.has(source)) return imported === 'problem' ? 'problem' : `openapi.${imported}`
-  const area = /^@?fyrqo\/(fmt|image|i18n)$/.exec(source)?.[1]
-  return area && `${area}.${imported}`
-}
-
 const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
 
@@ -498,11 +476,17 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const loads = new Set<ModuleScan>()
   const boxed = (m: ModuleScan, d: Decl): boolean =>
     (d.kind === 'component' || (d.kind === 'fn' && !!d.async)) &&
-    callsItself(m, d.name, options.resolve)
+    callsItself(m, d.of?.name ?? d.name, options.resolve)
   const bind = (m: ModuleScan, d: Decl): Binding => {
-    const beyond = beside && bindingBeside(m, d, beside)
-    if (beyond) return beyond
-    const b = bindingFor(m, d)
+    const b = (beside && bindingBeside(m, d, beside)) ?? bindingFor(m, d)
+    const { whole } = d
+    if (whole && (b.kind === 'value' || b.kind === 'stays')) {
+      const member = functionsOf(m, d, bind)
+      return b.kind === 'stays'
+        ? { ...b, member }
+        : { ...b, member, has: (names) => isOwnData(unwrapTs(whole), names) }
+    }
+    if (b.kind === 'fn' && b.stays) return b
     return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d)
       ? { ...b, boxed: `super::${m.rust}::${boxedName(declRust(d))}` }
       : b

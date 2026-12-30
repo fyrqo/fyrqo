@@ -1,4 +1,7 @@
-/** Calls of the methods of an app's own classes, which only a target with types knows (`duoryn/classes.ts`). */
+/**
+ * Calls of the functions of an object at the top of a file, and of the methods of an app's own classes, which only a target
+ * with types knows (`targets/classes.ts`).
+ */
 import { unwrapTs } from '../ast.ts'
 import type { Call, Value } from '../targets/form.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
@@ -34,14 +37,20 @@ function calledOn(em: Walk, e: Node, callee: Node, fn: OwnFn, scope: Scope): Val
   return { ...call, args: [value, ...call.args] }
 }
 
-/** The function that `users.find` is, of an object at the top of a file. */
-export function memberFn(callee: Node, scope: Scope): OwnFn | undefined {
+/** The object that `users.byId.find` begins with, and the names behind it. */
+export function pathOf(node: Node): { of: Node; names: string[] } {
   const names: string[] = []
-  let of = callee
+  let of = node
   for (; of.type === 'MemberExpression' && !of.computed; of = unwrapTs(of.object))
     names.unshift(String(of.property.name))
+  return { of, names }
+}
+
+/** The function that `users.find` is, of an object at the top of a file. */
+export function memberFn(callee: Node, scope: Scope): OwnFn | undefined {
+  const { of, names } = pathOf(callee)
   const b = of.type === 'Identifier' && names.length ? scope.get(of.name) : undefined
-  return b && b.kind === 'value' ? b.member?.(names) : undefined
+  return b && (b.kind === 'value' || b.kind === 'stays') ? b.member?.(names) : undefined
 }
 
 /** `repo.find(id)`, where `find` is a function in a field of an object of the app: no method of a list. */

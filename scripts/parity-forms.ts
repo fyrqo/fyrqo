@@ -9,6 +9,19 @@ export const START = 1767225600000
 function count(first, ...others) { return [first, others.length, others] }
 const cx = (...names) => names.filter(Boolean).join(' ')
 const sql = (parts, ...given) => [parts.join('?'), parts.length, given]
+const ROWS = [{ id: 1, name: 'ä', tags: ['x'] }, { id: 2, name: 'b', tags: [] }]
+const ops = {
+  limit: 2,
+  names: { long: 'maximum', of: (n) => \`#\${n}\`, deep: { twice: (n) => n * 2, zero: 0 } },
+  find(id) { return ROWS.find((row) => row.id === id) },
+  all: () => ROWS.slice(0, ops.limit),
+  label(id, or = 'none') { return this.find(id)?.name ?? \`\${or} of \${this.limit}\` },
+  later: async (n) => ops.names.deep.twice(n) + ops.names.deep.zero,
+  async sum(...ns) { let all = 0; for (const n of ns) all += await this.later(n); return all },
+  down(n) { return n <= 0 ? [] : [n, ...this.down(n - 1)] },
+  steps: async (n) => (n <= 0 ? 0 : 1 + (await ops.steps(n - 1))),
+  fail(n) { if (n > 0) throw new Error(\`no \${n}\`); return n },
+}
 const first = ([a, b], ...[c, d = 'none']) => [a, b, c, d]
 `
 
@@ -44,6 +57,11 @@ const attempt = (value: string): string =>
   `(() => { try { return ${value} } catch (e) { return e.name } })()`
 
 export const FORMS: readonly string[] = [
+  'return [ops.find(d.n), ops.find(2), ops.all(), ops.limit, ops.names.long, ops.names.deep.zero]',
+  'return [ops.label(1), ops.label(d.n), ops.label(d.s, d.s), ops.names.of(d.i), ops.names.deep.twice(d.i)]',
+  'return [await ops.later(d.i), await ops.sum(), await ops.sum(1, d.i, 3), await ops.steps(4)]',
+  'return [ops.down(4), [1, 2].map(ops.names.of), d.xs.map(ops.names.of), [3, 0].map(ops.names.deep.twice)]',
+  'try { return ops.fail(d.i) } catch (e) { return e.message }',
   'return [Level.Low, Level.High, Level.Top, Level[5], Level[Level.Low], Level.Name, Object.keys(Level), Object.values(Level)]',
   'return [Right.Read, Right.Write, Right.All, Right.Less, Right[2], Right]',
   "const level = d.yes ? Level.High : Level.Low; switch (level) { case Level.High: return 'high'; default: return Level[level] }",

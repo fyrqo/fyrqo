@@ -546,7 +546,7 @@ class Reader {
     return { file: file.fileName, of: parent.name.text, name: symbol.name.replace(/^.*#/, '#'), is }
   }
 
-  /** What the function that `duoryn/classes.ts` makes of a method, a getter or the constructor at `at` takes and gives. */
+  /** What the function that `targets/classes.ts` makes of a method, a getter or the constructor at `at` takes and gives. */
   async ofClass(file: string, at: number): Promise<Signature | undefined> {
     const symbol = await this.checker.getSymbolAtPosition(file, at)
     if (
