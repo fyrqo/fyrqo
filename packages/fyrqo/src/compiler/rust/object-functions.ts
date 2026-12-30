@@ -18,6 +18,8 @@ export interface OfObject {
   readonly path: string
   /** It says `this`, which it loses when it is handed on: `ids.map(users.find)`. */
   readonly hasThis: boolean
+  /** It is of a class, or makes an instance of it. */
+  readonly isClass?: true
 }
 
 /** The object without the functions whose keys are in `taken`. */

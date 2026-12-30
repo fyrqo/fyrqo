@@ -46,7 +46,9 @@ test('a difference before an empty first line is shown as well', () => {
 test('a refusal is compared with its rule and its place', async () => {
   const results = await collect({
     apps: {},
-    examples: { 'rule classes': { in: 'module', code: 'export const x = 1\nclass A {}' } },
+    examples: {
+      'rule classes': { in: 'module', code: 'export const x = 1\nclass A extends B {}' },
+    },
     modules: { sum: 'function p(d) { return d + 1 }', bad: 'function p(d) {\n  delete d.a\n}' },
   })
   expect(results.sum).toContain('fyrqo::js::add(')

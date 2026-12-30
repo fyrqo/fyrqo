@@ -6,6 +6,7 @@ import { unwrapTs } from '../ast.ts'
 import type { Call, Value } from '../targets/form.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import type { Binding, EmitContext, Node, Scope } from './emit.ts'
+import { handOn, instanceAt } from './instances.ts'
 
 /** A function of the app. */
 export type OwnFn = Extract<Binding, { kind: 'fn' }>
@@ -25,10 +26,17 @@ interface Walk {
   args(e: Node, scope: Scope): Value[]
 }
 
-const methodAt = (em: Walk, callee: Node): MethodOf | undefined =>
-  callee.type === 'MemberExpression' && !callee.computed
-    ? em.ctx.method?.(callee.property.start)
-    : undefined
+function methodAt(em: Walk, callee: Node, scope: Scope): MethodOf | undefined {
+  if (callee.type !== 'MemberExpression' || callee.computed) return undefined
+  if (em.ctx.typed) return em.ctx.method?.(callee.property.start)
+  const name = String(callee.property.name)
+  const on = unwrapTs(callee.object)
+  const of = on.type === 'Identifier' ? scope.get(on.name) : undefined
+  const method = (of?.kind === 'class' ? of.of : instanceAt(on, scope))?.method(name)
+  if (!method || (method.is === 'static') !== (of?.kind === 'class')) return undefined
+  handOn(on)
+  return method
+}
 
 /** The call `e` of a method of the object that `callee` names. */
 function calledOn(em: Walk, e: Node, callee: Node, fn: OwnFn, scope: Scope): Value {
@@ -67,7 +75,7 @@ export function methodCallOf(em: Walk, e: Node, scope: Scope): Value | undefined
   const callee = unwrapTs(e.callee)
   const own = memberFn(callee, scope)
   if (own) return em.ownCall(e, own, scope)
-  const method = methodAt(em, callee)
+  const method = methodAt(em, callee, scope)
   if (!method || method.is === 'getter') return undefined
   if (method.is === 'method') return calledOn(em, e, callee, method.fn, scope)
   return callee.optional ? undefined : em.ownCall(e, method.fn, scope)
@@ -75,7 +83,7 @@ export function methodCallOf(em: Walk, e: Node, scope: Scope): Value | undefined
 
 /** `cart.count`, where that is a getter. */
 export function getterOf(em: Walk, e: Node, scope: Scope): Value | undefined {
-  const method = methodAt(em, e)
+  const method = methodAt(em, e, scope)
   return method?.is === 'getter'
     ? calledOn(em, { ...e, arguments: [] }, e, method.fn, scope)
     : undefined

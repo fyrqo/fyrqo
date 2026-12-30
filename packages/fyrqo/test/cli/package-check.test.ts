@@ -142,7 +142,7 @@ describe('what compiles', () => {
       expect(exporting(code)).toEqual({
         javascript: "src/index.ts exports the enum `A`, which Rust can't import",
       })
-    for (const code of ['export class A {}', 'export namespace A { export const b = 1 }'])
+    for (const code of ['export class A extends B {}', 'export namespace A { export const b = 1 }'])
       expect(exporting(code)).not.toBe('compiled')
     for (const types of [
       'export type A = number',

@@ -22,6 +22,30 @@ const ops = {
   steps: async (n) => (n <= 0 ? 0 : 1 + (await ops.steps(n - 1))),
   fail(n) { if (n > 0) throw new Error(\`no \${n}\`); return n },
 }
+interface Row { id: number; name: string; tags: string[] }
+class Repo {
+  private readonly limit = ROWS.length
+  readonly names: string[]
+  constructor(private readonly rows: Row[], readonly label = 'all', n = 1) {
+    const long = \`\${label}!\`
+    this.names = [long, ...rows.map((row) => row.name)].slice(0, this.limit + n)
+  }
+  static of(...names: string[]) { return names.length }
+  get size() { return this.rows.length }
+  get wide() { return this.size > this.limit }
+  find(id, or = 0) { return this.rows.find((row) => row.id === id) ?? or }
+  has(id) { return this.find(id) !== 0 && !this.wide }
+  each(...ids) { return ids.map((id) => this.has(id)) }
+  async slow(n) { return n <= 0 ? this.label : \`\${await this.slow(n - 1)}.\` }
+}
+class Users {
+  at = 1
+  constructor(readonly repo: Repo, private readonly more?: Repo) {}
+  names() { return [this.at, this.repo.names, this.more?.names, this.repo.size, this.repo.find(this.at)] }
+  async deep(n) { return [await this.repo.slow(n), this.repo.each(1, n, 9)] }
+}
+const REPO = new Repo(ROWS)
+const about = (repo: Repo, n) => [repo.size, repo.wide, repo.label, repo.names, repo.has(n), repo.each(n, 1)]
 const first = ([a, b], ...[c, d = 'none']) => [a, b, c, d]
 `
 
@@ -61,6 +85,10 @@ export const FORMS: readonly string[] = [
   'return [ops.label(1), ops.label(d.n), ops.label(d.s, d.s), ops.names.of(d.i), ops.names.deep.twice(d.i)]',
   'return [await ops.later(d.i), await ops.sum(), await ops.sum(1, d.i, 3), await ops.steps(4)]',
   'return [ops.down(4), [1, 2].map(ops.names.of), d.xs.map(ops.names.of), [3, 0].map(ops.names.deep.twice)]',
+  'return [about(REPO, d.n), about(new Repo(ROWS.slice(1), d.s, 0), 2), REPO.find(d.i), REPO.find(9, d.s)]',
+  'const own = new Repo([...ROWS, ...ROWS]); const users = new Users(own); return [users.names(), users.at, users.repo.label, own.wide]',
+  'const users = new Users(REPO); return [await users.deep(2), await users.deep(d.i % 5), await REPO.slow(1)]',
+  'return [Repo.of(), Repo.of(d.s, d.t), new Repo([]).size, new Users(REPO, new Repo([], d.s)).repo.has(1)]',
   'try { return ops.fail(d.i) } catch (e) { return e.message }',
   'return [Level.Low, Level.High, Level.Top, Level[5], Level[Level.Low], Level.Name, Object.keys(Level), Object.values(Level)]',
   'return [Right.Read, Right.Write, Right.All, Right.Less, Right[2], Right]',

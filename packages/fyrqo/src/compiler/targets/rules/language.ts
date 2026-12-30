@@ -15,7 +15,8 @@ export const NPM =
   'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).'
 const CLOSURE =
   'Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that.'
-const CLASS = 'Classes are not portable: use plain objects and functions.'
+const CLASS =
+  'A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others.'
 
 const RANGE = "`[...'.'.repeat(n)].map((_, i) => …)`"
 const LIST = `\`n\` items are ${RANGE}, and a copy of a list is \`[...xs]\``
@@ -110,7 +111,11 @@ export const LANGUAGE = {
     () =>
       'An enum is portable when its values stand in the code: write `const Level = { Low: 3, High: 4 } as const`.',
   ),
-  classDeclaration: refused('classes', inModule('export class Cart {}'), () => CLASS),
+  classDeclaration: refused(
+    'classes that change themselves, extend others or have static or private `#` fields',
+    inModule('export class Cart { total = 0; add(n: number) { this.total += n } }'),
+    () => CLASS,
+  ),
   customElement: refused(
     'custom elements in server code',
     inModule('export class Clock extends HTMLElement {}'),

@@ -22,19 +22,13 @@ import type { ReactiveLookup } from '../reactive-imports.ts'
 import { Beside, type Staying } from './beside.ts'
 import { limitCalls } from './channel-limits.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
+import { declRust } from './decl-binding.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { type Node, namesIn, rustStr } from './emit.ts'
 import { Held, PortableError } from './errors.ts'
 import { type RustCrate, wrappersOf } from './exports.ts'
 import { nameModules } from './kind.ts'
-import {
-  crateHookPath,
-  declRust,
-  emitModule,
-  type ModuleScan,
-  moduleKind,
-  scanModule,
-} from './module.ts'
+import { crateHookPath, emitModule, type ModuleScan, moduleKind, scanModule } from './module.ts'
 import { type ProgramOptions, Programs } from './programs.ts'
 import { schemaConstants } from './schema-constants.ts'
 import { browserModules } from './top-level.ts'
@@ -162,7 +156,7 @@ function retainLayoutHooks(m: ModuleScan): boolean {
     const decl = m.locals.get(name)
     if (decl) namesIn(decl.node, used)
   }
-  for (const name of m.locals.keys()) if (!used.has(name)) m.locals.delete(name)
+  for (const [name, { of }] of m.locals) if (!used.has(of?.name ?? name)) m.locals.delete(name)
   // One that names nothing stays for what it does (`import './setup'`), as the whole module's top level does.
   m.imports = m.imports.filter(
     ({ node }) =>
@@ -189,7 +183,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const untyped: string[] = []
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const imports = new Map<ModuleScan, Map<string, ModuleScan>>()
-  const resolveModule = (from: ModuleScan, spec: string) => imports.get(from)?.get(spec)
+  const resolveModule = (from: ModuleScan, spec: string) => {
+    const linked = imports.get(from)?.get(spec)
+    if (linked || !spec.startsWith('.')) return linked
+    // An import of types alone loads nothing, but may name a class of a module that is there.
+    const file = resolveFile(from.file, spec)
+    return file === undefined ? undefined : modules.get(file)
+  }
   const load = (file: string, hooksOnly = false): ModuleScan => {
     let m = modules.get(file)
     if (m) return m

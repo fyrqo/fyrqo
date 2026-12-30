@@ -296,4 +296,12 @@ export const MODULES = {
     (name: string) =>
       `\`${name}\` holds functions, so it can't be used as a whole here. Call its functions where you need them, \`${name}.find(id)\`, and read its values by their names.`,
   ),
+  instance: refused(
+    'an instance of a class as plain data',
+    inModule(
+      'class Cart { constructor(readonly rows: number[]) {} }\nexport const names = () => Object.keys(new Cart([1]))',
+    ),
+    (name: string) =>
+      `An instance of \`${name}\` is only passed on here where the code says its class: in a \`const\`, or as an argument for a parameter with the type \`${name}\`. Name the fields that you need: \`{ total: cart.total }\`.`,
+  ),
 } as const

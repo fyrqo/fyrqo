@@ -494,7 +494,7 @@ describe('the modules of the JavaScript', () => {
 
   test('a class of the app', async () => {
     const lib =
-      'class Box {\n  constructor(readonly n: number) {}\n  get twice() { return this.n * 2 }\n}\nexport const twice = (n: number) => new Box(n).twice'
+      'class Box {\n  constructor(readonly n: number) {}\n  static readonly by = 2\n  get twice() { return this.n * Box.by }\n}\nexport const twice = (n: number) => new Box(n).twice'
     const { staying, source } = await compile({
       'lib/a.ts': lib,
       [ROUTE]: `${SERVER}import { twice } from '../../../lib/a.ts'\nexport const GET = async () => json(twice(2))`,

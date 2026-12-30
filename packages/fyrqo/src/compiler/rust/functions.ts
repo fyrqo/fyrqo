@@ -61,10 +61,11 @@ export function restOf(fn: Node | undefined): number | undefined {
   return at < 0 ? undefined : at
 }
 
-/** The arguments of a call of `fn`. What its `...xs` takes is one list. */
-export function argumentsFor(e: Node, fn: Node | undefined): Node[] {
-  const [all, rest]: [Node[], number | undefined] = [e.arguments, restOf(fn)]
-  if (rest === undefined) return all
+/** The arguments of a call of `fn`. What its `...xs` takes is one list. `before`: how many parameters are no arguments. */
+export function argumentsFor(e: Node, fn: Node | undefined, before = 0): Node[] {
+  const [all, at]: [Node[], number | undefined] = [e.arguments, restOf(fn)]
+  if (at === undefined) return all
+  const rest = at - before
   const first = all.slice(0, rest)
   while (first.length < rest) first.push(named(e, 'undefined'))
   return [...first, made(e, { type: 'ArrayExpression', elements: all.slice(rest) })]

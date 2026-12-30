@@ -79,6 +79,7 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { Inlines, type Inner } from './inlined.ts'
+import { handOn, type Instance, instanceAt, isHandedOn, typeNamed } from './instances.ts'
 import { isFresh, isNewDate, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
 import {
@@ -240,6 +241,8 @@ export type Binding =
       member?: MembersOf
       /** Whether the member is a value, for such an object. In Rust it is none as a whole. */
       has?: (names: readonly string[]) => boolean
+      /** In Rust, the class that it is an instance of. */
+      instance?: Instance
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
       forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -273,6 +276,10 @@ export type Binding =
       params: number
       boxed?: string
       source?: Source
+      /** For a method in Rust: how many parameters of it, the instance, are not given as arguments. */
+      before?: number
+      /** For Rust: the class that the name of a type is where the function stands. */
+      classNamed?: (name: string) => Instance | undefined
       stays?: true
       /** A method that says `this`, which it loses when it is handed on: `ids.map(users.names)`. */
       hasThis?: boolean
@@ -312,7 +319,7 @@ export type Binding =
   /** A class of errors, for a target with types. */
   | { kind: 'failing'; of: Failing }
   /** Another class, whose instances are made by the function `make`. */
-  | { kind: 'class'; make: OwnFn }
+  | { kind: 'class'; make: OwnFn; of?: Instance }
   | { kind: 'enum' }
   /** A date, of which the variable has the time. */
   | { kind: 'date'; variable: string }
@@ -408,6 +415,8 @@ export interface About {
   /** The members the value has on the Rust runtime, when Fyrqo gave it. */
   shape?: Shape | undefined
   known?: Known | undefined
+  /** The class that it is an instance of. */
+  instance?: Instance | undefined
   /** The value as the code has it, for the error when it is missing. */
   source?: string
   /** It is a posted form, as the type of what it is taken from says. */
@@ -472,6 +481,8 @@ export interface EmitContext {
   typed?: true
   /** The method or getter of a class that the name at an offset is one of, for a target with types. */
   method?: (at: number) => MethodOf | undefined
+  /** For Rust: the class of the app that the name of a type is. */
+  classNamed?: (name: string) => Instance | undefined
   /** For a target with types: whether the name at an offset is a member of an object of the app. */
   field?: (at: number) => boolean
   /** Whether the name at an offset is a signal, for a target with types. */
@@ -727,9 +738,23 @@ export class Emitter {
   private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
     if (b.has && !this.readIn.has(e)) this.fail(e, MODULES.wholeObject(e.name))
+    this.checkInstance(e, scope)
     if (b.found && !this.looked.has(e) && !this.iterated.has(e)) this.fail(e, handedOn(b.found))
     const counted = keptOf('number', e.name, scope)
     return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
+  }
+
+  /** An instance whose class nobody knows any more would be an object without its methods. */
+  private checkInstance(e: Node, scope: Scope): void {
+    const of = this.ctx.typed || isHandedOn(e) ? undefined : instanceAt(e, scope)
+    if (of) this.fail(e, MODULES.instance(of.name))
+  }
+
+  /** A field with an instance is read by those who know its class, and one that no instance has is none of its members. */
+  private checkField(e: Node, scope: Scope): void {
+    this.checkInstance(e, scope)
+    const method = instanceAt(e.object, scope)?.method(String(e.property.name))
+    if (method) this.fail(e, LANGUAGE.functionValue())
   }
 
   /** What the code says at `node`, for the message of an error: `user.name`. */
@@ -965,7 +990,10 @@ export class Emitter {
           return { op: 'keyed', map: keyed === 'Map', from, at: e.start }
         }
         const made = e.callee.type === 'Identifier' && scope.get(e.callee.name)
-        if (made && made.kind === 'class') return this.ownCall(e, made.make, scope)
+        if (made && made.kind === 'class') {
+          this.checkInstance(e, scope)
+          return this.ownCall(e, made.make, scope)
+        }
         const web = this.ctx.typed ? webObject(this, e, scope) : undefined
         if (web) return web
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date' && !scope.get('Date'))
@@ -1094,6 +1122,7 @@ export class Emitter {
     const e = unwrapTs(node)
     const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
     if (b?.kind === 'value' && (b.response || b.form || b.forms)) return true
+    if (!this.ctx.typed && instanceAt(e, scope)) return true
     if (b && b.kind !== 'value') return b.kind === 'ctx' || b.kind === 'conn'
     return this.shapeOf(e, scope) !== undefined
   }
@@ -1154,6 +1183,12 @@ export class Emitter {
     const { of, names } = pathOf(e)
     const whole = of.type === 'Identifier' ? scope.get(of.name) : undefined
     if (whole?.kind === 'value' && whole.has?.(names)) this.readIn.add(of)
+    if (!this.ctx.typed && !e.computed && instanceAt(e.object, scope)) {
+      const got = getterOf(this, e, scope)
+      if (got) return got
+      this.checkField(e, scope)
+      handOn(e.object)
+    }
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
@@ -1229,7 +1264,7 @@ export class Emitter {
   ownCall(e: Node, fn: OwnFn, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
-    const all = argumentsFor(e, fn.source?.fn)
+    const all = argumentsFor(e, fn.source?.fn, fn.before)
     const { context } = fn
     for (const [i, part] of context ?? []) {
       const it = all[i] && unwrapTs(all[i])
@@ -1244,6 +1279,7 @@ export class Emitter {
       if (it && !isOnly) this.fail(it, ENTERING(this.sourceOf(it, 'it'), 'headers.set'))
     }
     const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
+    this.giveInstances(given, fn, scope)
     const args = this.args({ ...e, arguments: given }, scope)
     for (const [i, arg] of given.entries()) {
       const shape = fn.source && this.shapeOf(arg, scope)
@@ -1265,6 +1301,23 @@ export class Emitter {
       this.fail(e, BESIDE.calls(this.sourceOf(e.callee, 'it')))
     const call: Call = { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
     return context?.size ? { ...call, context: true } : call
+  }
+
+  /** Lets an instance go to a function that says of which class it is. */
+  private giveInstances(
+    given: readonly Node[],
+    { source, before = 0, classNamed }: OwnFn,
+    scope: Scope,
+  ): void {
+    for (const [i, one] of given.entries()) {
+      const of = this.ctx.typed ? undefined : instanceAt(one, scope)
+      const [param]: Node[] = source?.fn.params.slice(before + i) ?? []
+      const it = param?.type === 'TSParameterProperty' ? param.parameter : param
+      const name = typeNamed(
+        it?.type === 'AssignmentPattern' ? it.left.typeAnnotation : it?.typeAnnotation,
+      )
+      if (of && name && classNamed?.(name)?.id === of.id) handOn(one)
+    }
   }
 
   /** Notes the calls that the function ends with, `return secured(withCors(res))`: nothing uses their arguments after it. */
@@ -2011,6 +2064,8 @@ export class Emitter {
       ? {}
       : { ...(shape ? { shape } : {}), ...(about.known ? { known: about.known } : {}) }
     const type = asNode(pat.typeAnnotation?.typeAnnotation)
+    const named = this.ctx.typed ? undefined : typeNamed(pat.typeAnnotation)
+    const instance = about.instance ?? (named && this.ctx.classNamed?.(named))
     const form = about.form || isFormType(type)
     const forms = mutable ? undefined : formFields(type, this.ctx.types ?? new Map())
     scope.set(pat.name, {
@@ -2019,6 +2074,7 @@ export class Emitter {
       mutable,
       ...held,
       ...(form ? { form } : {}),
+      ...(instance && !mutable ? { instance } : {}),
       ...(forms?.size ? { forms } : {}),
     })
     return { op: 'let', place, changes: mutable, value, at: pat.start }
@@ -2247,12 +2303,15 @@ export class Emitter {
     if (id.type === 'ObjectPattern') notAsObject(this, init, scope)
     const found = this.ctx.typed ? undefined : namesFound(this, id, init, scope, mutable)
     if (id.type === 'ObjectPattern') lookInto(this, init, scope)
+    const instance = this.ctx.typed || mutable ? undefined : instanceAt(init, scope)
+    if (instance && id.type === 'Identifier') handOn(init)
     const value =
       id.type === 'ObjectPattern' ? this.holder(init, scope).value : this.value(init, scope)
     const bound = this.bind(id, value, scope, {
       mutable,
       shape: this.shapeOf(init, scope),
       known: knownOf(init, scope),
+      instance,
       source: this.sourceOf(init, 'object'),
     })
     this.markHeld(id, init, scope)

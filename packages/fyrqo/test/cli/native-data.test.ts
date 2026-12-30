@@ -96,7 +96,10 @@ test('unpaired and ambiguous TS drivers are rejected, and unrelated hooks stay c
     ['export const drivers={kvs:{lookup: {}}, pubsub: {}}', '`App::builder().pubsub(…)`'],
     ['export const drivers={...all}', 'explicit keys'],
     ["export {drivers} from './lookup.ts'", 'explicit keys'],
-    [`${custom['src/hooks.ts']}\nexport class NonPortable {}`, 'Classes are not portable'],
+    [
+      `${custom['src/hooks.ts']}\nexport class NonPortable { n = 0; add() { this.n += 1 } }`,
+      'A class is portable',
+    ],
   ] as const) {
     const root = create({ ...custom, 'src/hooks.ts': hooks })
     expect(await checkPortable(await loadConfig(root))).toContain(reason)

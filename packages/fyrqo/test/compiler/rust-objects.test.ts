@@ -10,10 +10,11 @@ afterEach(() => {
 })
 
 /** An endpoint that answers with `value`, beside `src/lib/users.ts`. */
-async function built(users: string, value: string) {
+async function built(users: string, value: string, more: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-objects-'))
   roots.push(root)
   const files = {
+    ...more,
     'lib/users.ts': users,
     'routes/api/x/+server.ts': `import { json } from 'fyrqo/server'\nimport { users } from '../../../lib/users.ts'\nexport const GET = async (ctx) => json(${value})\n`,
   }
@@ -75,5 +76,98 @@ export const users = {
       (error: Error) => ({ stays: [error.message] }),
     )
     expect(stays.join()).not.toBe('')
+  })
+})
+
+describe('a class that is an object with functions', () => {
+  const REPO = `export interface Row { id: number; name: string }
+export class Repo {
+  private readonly limit = 2
+  constructor(private readonly rows: Row[], readonly label = 'all') {}
+  static of(name: string) { return name.length }
+  get size() { return this.rows.length }
+  find(id: number) { return this.rows.find((row) => row.id === id) }
+  has(id: number) { return this.find(id) !== undefined && this.size <= this.limit }
+}
+export class Users {
+  constructor(private readonly repo: Repo) {}
+  async name(id: number) { return this.repo.find(id)?.name ?? this.repo.label }
+}
+const repo = new Repo([{ id: 1, name: 'a' }])
+export const users = new Users(repo)
+export const about = (from: Repo) => [from.size, from.has(1), Repo.of('abc')]
+export const all = () => about(repo)`
+
+  test('is made of functions of the program', async () => {
+    const value = '[await users.name(1), await users.name(ctx.params.id)]'
+    const { code, stays } = await built(REPO, value)
+    expect(stays).toEqual([])
+    for (const name of ['Repo_0x2b_new(', 'Repo_0x2b_size(', 'Users_0x2b_name('])
+      expect(code).toContain(name)
+  })
+
+  test('one with a method that Rust has no form for stays JavaScript as a whole', async () => {
+    const more = REPO.replace('static of(', 'page() { return marked(this.label) }\n  static of(')
+    const { stays, source } = await built(
+      `import { marked } from 'marked'\n${more}`,
+      'await users.name(1)',
+    )
+    expect(stays).toEqual([
+      'await users.name(1): async () => (await users.name(1))',
+      'about(): about',
+      'all(): all',
+    ])
+    expect(source).toContain('page() { return marked(this.label) }')
+  })
+
+  test('one that changes itself, extends another or hides a field too', async () => {
+    for (const members of [
+      'n = 0; add() { this.n += 1; return this.n }',
+      '#n = 1; add() { return this.#n }',
+      'static n = 1; add() { return 1 }',
+      'n = 1; toJSON() { return 2 } add() { return this.n }',
+    ]) {
+      const { stays } = await built(
+        `class Cart { ${members} }\nexport const users = { add: () => new Cart().add() }`,
+        'await users.add()',
+      )
+      expect([members, stays.length]).toEqual([members, 1])
+    }
+  })
+
+  test('a class of another file, imported as a type alone', async () => {
+    const { code, stays } = await built(
+      `import type { Repo } from './repo.ts'
+import { Repo as Rows } from './index.ts'
+class Service { constructor(private readonly repo: Repo) {} first() { return this.repo.find(1) } }
+export const users = { first: () => new Service(new Rows([1])).first() }`,
+      'users.first()',
+      {
+        'lib/index.ts': "export { Repo } from './repo.ts'",
+        'lib/repo.ts':
+          'export class Repo { constructor(private rows: number[]) {} find(at: number) { return this.rows[at] } }',
+      },
+    )
+    expect(stays).toEqual([])
+    expect(code).toContain('f_Repo_0x2b_find(')
+  })
+
+  test('an instance goes only to those who know its class', async () => {
+    for (const code of [
+      'Object.keys(repo)',
+      '{ repo }',
+      '[repo]',
+      'JSON.stringify(repo)',
+      'pass(repo)',
+    ]) {
+      const { stays } = await built(
+        `${REPO}\nconst pass = (it) => it.size\nexport const what = () => (${code})`.replace(
+          'export const users =',
+          'export const users = { what: () => what() }\nexport const others =',
+        ),
+        'users.what()',
+      ).catch((error: Error) => ({ stays: [error.message] }))
+      expect([code, stays.length > 0]).toEqual([code, true])
+    }
   })
 })

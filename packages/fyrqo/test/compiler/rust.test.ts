@@ -108,7 +108,10 @@ test('other unsupported code fails clearly', () => {
     'export function loader() { return { t: new Date() } }\nexport default function P() { return <p /> }',
     /A date is no value/,
   )
-  fails('export class A {}\nexport default function P() { return <p /> }', /Classes/)
+  fails(
+    'export class A extends B {}\nexport default function P() { return <p /> }',
+    /A class is portable/,
+  )
   fails(
     'export default function P() { return <p>{window.innerWidth}</p> }',
     /doesn't exist on the server/,

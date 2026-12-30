@@ -53,10 +53,10 @@ Not compiled:
 | `import * as name` of a file |  | `prices` is a whole module, which portable code can't hold. Import what you use of it by name: `import { … } from './prices.ts'`. |
 | Path aliases |  | `price` comes from "#lib/prices.ts", which is a path alias. The Rust build does not read these: import the file by its relative path, such as `'../lib/prices.ts'`. |
 | Enums with a value that code works out |  | An enum is portable when its values stand in the code: write `const Level = { Low: 3, High: 4 } as const`. |
-| Classes | `export class Cart {}` | Classes are not portable: use plain objects and functions. |
+| Classes that change themselves, extend others or have static or private `#` fields |  | A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
 | Custom elements in server code | `export class Clock extends HTMLElement {}` | A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there. |
-| Class expressions | `const Cart = [class {}]` | Classes are not portable: use plain objects and functions. |
-| Objects of a class, `new Name()` | `const w = new WeakMap()` | `new WeakMap()` is not portable. Classes are not portable: use plain objects and functions. |
+| Class expressions | `const Cart = [class {}]` | A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
+| Objects of a class, `new Name()` | `const w = new WeakMap()` | `new WeakMap()` is not portable. A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
 | Functions as values | `const table = { double: (x) => x * 2 }` | A function value here is not portable. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | The `retry` of an `<ErrorBoundary>` as a value |  | `retry` is a function. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a value that is not a function of the app | `const f = o.a; f()` | `f` can't be called here. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
@@ -240,6 +240,7 @@ Not compiled:
 | `idempotent` that is not a literal |  | Write `idempotent` as `{}` or with a positive integer in seconds, e.g. `{ ttl: 3600 }`. |
 | The limits of a channel that are not literals |  | Write `connections` of a channel as a literal, in whole numbers: `{ limit: 5, key: 'ip' }`. |
 | An object with functions as a whole |  | `sums` holds functions, so it can't be used as a whole here. Call its functions where you need them, `sums.find(id)`, and read its values by their names. |
+| An instance of a class as plain data |  | An instance of `Cart` is only passed on here where the code says its class: in a `const`, or as an argument for a parameter with the type `Cart`. Name the fields that you need: `{ total: cart.total }`. |
 
 ## Requests, stores of the server and answers
 
