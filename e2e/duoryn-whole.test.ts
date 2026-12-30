@@ -20,7 +20,7 @@ export const after = [say]
   'src/routes/+layout.tsx': `import type { Guard, LayoutProps } from 'fyrqo/router'
 import { redirect } from 'fyrqo/server'
 export const guard: Guard = ({ url }) => {
-  if (url.searchParams.has('away')) redirect('/about')
+  if (url.searchParams.has('away')) throw redirect('/about')
 }
 export default ({ children }: LayoutProps) => <main>{children}</main>
 `,
@@ -84,6 +84,10 @@ for (const [name, config] of Object.entries(APPS))
       expect(both.log).toMatch(/Duoryn answers .*GET \/about/)
       expect(both.log).not.toContain('answers all routes')
     })
+    test('one process has the JavaScript, and as many as the start asks for', async () => {
+      expect(await both.processes({ FYRQO_WORKERS: 'auto' })).toBe(1)
+      expect(await both.processes({ FYRQO_WORKERS: '3' })).toBe(3)
+    }, 60_000)
     for (const [path, init = {}] of ASKED)
       test(`${init.method ?? 'GET'} ${path} ${JSON.stringify(init.headers ?? {})}`, async () => {
         const headers = { host: 'shop.example', 'accept-encoding': 'identity', ...init.headers }

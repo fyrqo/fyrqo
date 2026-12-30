@@ -66,6 +66,7 @@ import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
 import { clearShelf, duorynShelf } from './duoryn-shelf.ts'
 import { frontTelemetry } from './duoryn-traces.ts'
+import { keepFiles } from './kept-files.ts'
 
 /** The one address of the program. It throws for what a server in Duoryn can't do yet. */
 function publicAddress(opts: Deployed): Address {
@@ -177,6 +178,7 @@ class Program implements InFront {
   private later: ReturnType<typeof setTimeout> | undefined
   /** The folder of the sockets: `mkdtemp` makes it for this user alone. */
   private readonly folder = mkdtempSync(join(tmpdir(), 'fyrqo-'))
+  private readonly cleaned = keepFiles(this.folder)
 
   private readonly telemetry: ReturnType<typeof frontTelemetry>
   private address: Address
@@ -317,7 +319,10 @@ class Program implements InFront {
     this.child?.kill('SIGKILL')
   }
 
-  done = (): void => rmSync(this.folder, { recursive: true, force: true })
+  done = (): void => {
+    this.cleaned()
+    rmSync(this.folder, { recursive: true, force: true })
+  }
 }
 
 /** Once `init` of the app has run, the program may answer too: `mark` is there then. */
@@ -337,8 +342,12 @@ export async function serveDuoryn(
   argv: readonly string[],
   file: string,
   languages: readonly string[] = [],
+  /** The program answers every route, so one process has room for what is left: the pages of errors. */
+  whole = false,
 ): Promise<Running> {
-  const opts = withDeployArgs(options, argv)
+  const deployed = withDeployArgs(options, argv)
+  const isSpare = whole && deployed.workers === 'auto' && !listed(deployed)
+  const opts = isSpare ? { ...deployed, workers: 1 } : deployed
   const path = process.env[DUORYN_SOCKET_ENV]
   if (cluster.isWorker && path) {
     const folder = dirname(path)

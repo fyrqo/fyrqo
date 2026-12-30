@@ -219,8 +219,11 @@ async function buildInto(
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
+  let whole = false
   const adapter =
-    config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter(config)) ?? (await ownAdapter(rust))
+    config.adapter ??
+    (rust ? undefined : duoryn?.duorynAdapter(config, () => whole)) ??
+    (await ownAdapter(rust))
   for (const note of config.leftOut ?? []) log(note)
   const isStatic = isStaticHost({ adapter, backend: config.backend })
   const { serverEntry, clientDir } = result
@@ -260,8 +263,9 @@ async function buildInto(
   const icon = config.icon
   if (duoryn) {
     progress('compiling the server in Duoryn')
-    const change = await duoryn.buildDuoryn(config, serverEntry, prerendered, log)
-    if (change) await result.serverAgain?.(change)
+    const made = await duoryn.buildDuoryn(config, serverEntry, prerendered, log)
+    whole = made.whole
+    if (made.change) await result.serverAgain?.(made.change)
   }
   progress(`packaging with ${adapter.name}`)
   await adapter.build({

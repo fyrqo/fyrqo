@@ -47,14 +47,18 @@ const besideOf = (i18n: ResolvedConfig['i18n']): string[] =>
   i18n && besideSource(i18n) ? i18n.locales.filter((code) => code !== i18n.source) : []
 
 /** Packages the build: `index.js` starts the program and answers what it leaves to JavaScript. */
-export const duorynAdapter = ({ i18n }: Pick<ResolvedConfig, 'i18n'>): Adapter => ({
+export const duorynAdapter = (
+  { i18n }: Pick<ResolvedConfig, 'i18n'>,
+  /** Whether the program answers every route, once it is built. */
+  whole: () => boolean,
+): Adapter => ({
   name: 'fyrqo/adapters/duoryn',
   serverTarget: 'bun',
   build: (ctx) =>
     bunEntry(ctx, 'index.js', {
       from: Bun.resolveSync('#serve/duoryn', import.meta.dir),
       serve: 'serveDuoryn',
-      more: `import.meta.dir + '/server/${DUORYN_PROGRAM}', ${JSON.stringify(besideOf(i18n))}`,
+      more: `import.meta.dir + '/server/${DUORYN_PROGRAM}', ${JSON.stringify(besideOf(i18n))}, ${whole()}`,
       quiet: DUORYN_SOCKET_ENV,
     }),
 })
@@ -195,15 +199,15 @@ export async function devProgram(
 
 /**
  * Compiles the program of the app whose server bundle is `serverEntry` and whose pages at `prerendered` are files, and
- * says what it answers. The config's runtime is that of the server behind it. It gives what makes the app's JavaScript say
- * the constants that only it can work out.
+ * says what it answers. The config's runtime is that of the server behind it. `change`: what makes the app's JavaScript say
+ * the constants that only it can work out. `whole`: no route is left to it.
  */
 export async function buildDuoryn(
   config: ResolvedConfig,
   serverEntry: string,
   prerendered: readonly string[],
   log: (m: string) => void,
-): Promise<ReturnType<typeof sayingGiven> | undefined> {
+): Promise<{ change: ReturnType<typeof sayingGiven> | undefined; whole: boolean }> {
   const started = performance.now()
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
@@ -220,6 +224,8 @@ export async function buildDuoryn(
   const itself = files ? ', and sends the files of the app' : ''
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
   const all = [...around, ...(server.around ? [server.around] : [])]
+  // It makes the copies that the program gives out.
+  let whole = !all.length && !server.losses.length && !parts.routes.some(({ kept }) => kept)
   if (all.length)
     log(
       `${rest} answers all routes, as this holds for every request: ${all.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${rust ? 'rust' : 'ts'}\` answers them faster`,
@@ -231,6 +237,7 @@ export async function buildDuoryn(
     const { i18n } = parts
     const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
     const own = [...withoutMade(stays, sends ? [...pages, ...answers] : []), ...server.stays]
+    whole &&= own.length === 0
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
     if (server.losses.length)
       log(
@@ -240,5 +247,5 @@ export async function buildDuoryn(
         ].join('\n'),
       )
   }
-  return server.given.length ? sayingGiven(server.given) : undefined
+  return { change: server.given.length ? sayingGiven(server.given) : undefined, whole }
 }

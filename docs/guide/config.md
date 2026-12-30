@@ -824,6 +824,7 @@ These can't be changed, and this is why.
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
 | `BUN_FETCHES_ENV` | `"BUN_CONFIG_MAX_HTTP_REQUESTS"` | Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`. |
+| `FILES_TOUCHED_EVERY` | `3600000` | far below the days after which a system deletes a file |
 | `LISTEN_BACKLOG` | `2147483647` | No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own. |
 | `LISTEN_SOCKETS` | `128` | It costs an idle server nothing in a turn, and more of them make no difference that was measured. |
 | `LISTEN_SOCKETS_NODE` | `"23.1"` | Node's: the version that brought `reusePort`. |

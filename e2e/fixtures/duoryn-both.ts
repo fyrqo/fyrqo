@@ -44,6 +44,8 @@ export interface Both {
   readonly log: string
   /** What the servers have written so far. */
   written(): { alone: Written; duo: Written }
+  /** How many processes have the JavaScript when the build for Duoryn starts once more, with `env` as well. */
+  processes(env: Record<string, string>): Promise<number>
   /** Runs `ask` while nothing but the program can answer. */
   withoutJavaScript(ask: () => Promise<void>): Promise<void>
 }
@@ -129,13 +131,15 @@ export function bothServers(
     children.push(child)
     for (const file of [out, err]) closeSync(file)
     const url = `http://127.0.0.1:${port}`
-    for (let i = 0; !(await isUp(port)); i++) {
-      if (i > 200 || child.exitCode !== null) throw new Error(`${build} does not answer`)
-      await Bun.sleep(50)
-    }
     const written = (): Written => {
       const [out = '', err = ''] = files.map((file) => readFileSync(file, 'utf8'))
       return { out, err }
+    }
+    // Another test may have taken the port a moment before, and would answer in its place.
+    for (let i = 0; !(await isUp(port)) || child.exitCode !== null; i++) {
+      if (i > 200 || child.exitCode !== null)
+        throw new Error(`${build} does not answer: ${written().err}`)
+      await Bun.sleep(50)
     }
     return { url, pid: child.pid ?? 0, written }
   }
@@ -176,6 +180,10 @@ export function bothServers(
         build: join(work, as, 'duoryn'),
         log,
         written: () => ({ alone: alone.written(), duo: duo.written() }),
+        async processes(more) {
+          const { pid } = await start(join(work, as, 'duoryn'), { ...env, ...more })
+          return below(pid).filter(isJavaScript).length
+        },
         async withoutJavaScript(ask) {
           const javascript = [duo.pid, ...below(duo.pid)].filter(isJavaScript)
           for (const pid of javascript) process.kill(pid, 'SIGSTOP')
@@ -190,8 +198,11 @@ export function bothServers(
 
     /** Stops the servers and takes away all files. */
     async end(): Promise<void> {
-      const ends = children.map((child) => new Promise((done) => child.once('exit', done)))
-      for (const child of children) child.kill('SIGTERM')
+      const running = children.filter(
+        ({ exitCode, signalCode }) => exitCode === null && !signalCode,
+      )
+      const ends = running.map((child) => new Promise((done) => child.once('exit', done)))
+      for (const child of running) child.kill('SIGTERM')
       await Promise.all(ends)
       remove()
       rmSync(work, { recursive: true, force: true })

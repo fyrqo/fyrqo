@@ -197,6 +197,25 @@ export const f = (r: Runner, by: Record<string, number>, texts: string[][], flag
   )
 }, 20_000)
 
+test('what a function changes in an object that it has made reaches no constant', async () => {
+  const code = `import type { Plan } from './app.ts'
+export function f(plans: Plan[]) {
+  const by: Record<string, Plan[]> = {}
+  const texts: Record<string, string[]> = {}
+  const sums = { price: 0, tags: [] as string[] }
+  for (const plan of plans) {
+    ;(by[plan.id] ??= []).push(plan)
+    texts[plan.id] ??= []
+    texts[plan.id]!.push(plan.id)
+    sums.price += plan.price
+    sums.tags.push(plan.id)
+  }
+  return { by, texts, sums }
+}`
+  expect(await reason(code)).toBeUndefined()
+  expect(await reason(code.replace('sums.tags.push', 'plan.tags.push'))).toContain('line 11')
+}, 20_000)
+
 test('changes that cannot reach the constant do not matter', async () => {
   const code = `import { signal } from 'fyrqo'
 import { type Plan, PLANS, plan } from './app.ts'

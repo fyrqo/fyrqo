@@ -1,5 +1,6 @@
 /** `Headers` that the code makes, in Duoryn: a list of names in small letters, each with one value. */
 
+import { ANSWER_INIT } from '../rust/request.ts'
 import type { Step } from '../targets/form.ts'
 import { FLAG, HEADERS, listOf, maybe, present, TEXT } from '../targets/types.ts'
 import type { Code } from './code.ts'
@@ -64,7 +65,10 @@ export function headerChange(
 ): string[] {
   if (!key) return p.refuse(DUORYN.method(way), at)
   const name = p.fresh('name')
-  const before = `let ${name} = ${nameOf(p, p.value(key))}`
+  const named = p.value(key)
+  // Only the JavaScript sends several of them.
+  if (way !== 'delete' && /^"set-cookie"$/i.test(named.code)) return p.refuse(ANSWER_INIT(), at)
+  const before = `let ${name} = ${nameOf(p, named)}`
   p.here = at
   const one = p.fresh('one')
   if (way === 'delete') return [before, `${on} = ${on}.filter(${one} => ${one}[0] != ${name})`]

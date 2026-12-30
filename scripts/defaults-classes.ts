@@ -337,6 +337,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   BUN_FETCHES_ENV: fixed(
     "Bun's name for it. Set in the environment, it holds in place of `BUN_FETCHES`.",
   ),
+  FILES_TOUCHED_EVERY: fixed('far below the days after which a system deletes a file'),
   BUN_FETCHES: option('the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS`'),
   LISTEN_BACKLOG: fixed(
     "No limit of Fyrqo's: the system has one, on Linux `net.core.somaxconn`. Bun has 512 of its own.",

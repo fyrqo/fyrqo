@@ -24,6 +24,8 @@ export const BUN_FETCHES_ENV = 'BUN_CONFIG_MAX_HTTP_REQUESTS'
 export const BUN_FETCHES = 65_336
 /** New connections the system keeps for a server that has not taken them yet: as many as the system itself allows. */
 export const LISTEN_BACKLOG = 2_147_483_647
+/** Milliseconds until a server touches its files in the folder for temporary ones again, which many systems empty by age. */
+export const FILES_TOUCHED_EVERY = 3_600_000
 
 /**
  * Sockets that each Node process opens for a port, on Linux. It takes one new connection from each in a turn of its event

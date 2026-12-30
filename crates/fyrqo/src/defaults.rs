@@ -291,6 +291,7 @@ pub const FETCH_REDIRECTS: u64 = 5;
 pub const FETCH_RESPONSE_BYTES: u64 = 5_242_880;
 pub const FETCH_TIMEOUT: u64 = 10_000;
 pub const FETCH_USER_AGENT: &str = "fyrqo";
+pub const FILES_TOUCHED_EVERY: u64 = 3_600_000;
 pub const FONT_PRELOADS: u64 = 3;
 pub const FORWARDED_HEADERS: &str = "x-forwarded";
 pub const FORWARDED_HOST: bool = false;

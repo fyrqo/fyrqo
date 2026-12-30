@@ -85,7 +85,7 @@ export class Changes {
   private readonly file: Names = { around: undefined, made: new Map() }
   /** Those of the place that is looked at. */
   private names: Names = this.file
-  /** The members that change a list in an object that was made there, as `sums[kind].push` does. */
+  /** The members that change something in an object that was made there, as `sums[kind].push` and `sums.all` do. */
   private readonly apart = new Set<unknown>()
 
   constructor(
@@ -96,7 +96,7 @@ export class Changes {
     this.each(program, known, (node) => this.binds(node))
     this.each(program, known, ({ body }) => {
       if (Array.isArray(body))
-        for (const call of insideAlone(asNodes(body))) this.apart.add(asNode(call.callee))
+        for (const member of insideAlone(asNodes(body))) this.apart.add(member)
     })
     this.each(program, known, (node) => this.changes(node))
   }
@@ -198,7 +198,7 @@ export class Changes {
         // Also without a call: `Array.prototype.sort.call(xs)`.
         if (IN_PLACE.test(memberName(node) ?? '') && !this.apart.has(node))
           this.add('items', node, node.object, node.computed ? undefined : asNode(node.property))
-        if (ENTERS.test(memberName(node) ?? ''))
+        if (ENTERS.test(memberName(node) ?? '') && !this.apart.has(node))
           this.add('entries', node, node.object, node.computed ? undefined : asNode(node.property))
         break
       case 'CallExpression':
@@ -211,6 +211,7 @@ export class Changes {
     const node = asNode(target)
     switch (node?.type) {
       case 'MemberExpression': {
+        if (this.apart.has(node)) break
         const name = memberName(node)
         const isIndex = name === undefined || /^(\d+|length)$/.test(name)
         this.add(isIndex ? 'any' : { field: name }, node, node.object)
