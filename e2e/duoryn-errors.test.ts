@@ -56,6 +56,17 @@ const ROUTES: Readonly<Record<string, string>> = {
   tests: `try { return json(find(n)) } catch (e) { return json([e instanceof AppError, e instanceof NotFound, e instanceof Taken, e instanceof Plain, e instanceof Below, e instanceof Coded, e instanceof Error, !(e instanceof Place)]) }`,
   names: `try { return json(find(n)) } catch (e) { return json(e instanceof Error ? e.name + ': ' + e.message : '') }`,
   again: `try { try { return json(find(n)) } catch (e) { if (!(e instanceof NotFound)) throw e; throw new AppError(410, 'gone: ' + e.message) } } catch (e) { if (e instanceof AppError) return json([e.name, e.status, e.message, e.details.length]); return json('other') }`,
+  builtin: `try {
+  if (n === 7) throw new RangeError('out of ' + n)
+  if (n === 8) throw new TypeError('no type')
+  if (n === 9) throw new SyntaxError()
+  return json(find(n))
+} catch (e) {
+  if (e instanceof RangeError) return json(['range', e.name, e.message, e instanceof Error, e instanceof TypeError])
+  if (e instanceof TypeError) return json(['type', e.name, e.message])
+  return json(e instanceof Error ? [e.name, e.message, e instanceof SyntaxError] : 'none')
+}`,
+  outOfRange: `if (n === 7) throw new RangeError('out of ' + n); return json(n)`,
   http: `try { if (n === 7) throw error(418, 'tea'); if (n === 8) notThere(); if (n === 9) throw new HttpError(409, 'own'); return json(find(n)) } catch (e) { if (e instanceof HttpError) return json([e.status, e.message, e.name]); return json(e instanceof AppError ? 'app' : 'other') }`,
   later: `try { if (n > 6) await failsLater(n); return json(1) } catch (e) { if (e instanceof Plain) return json('later'); if (e instanceof AppError) { const { status, message } = e; return json([status, message]) } return json('other') }`,
   chosen: `try { return json(find(n)) } catch (e) { const status = e instanceof AppError ? e.status : 500; const known = e instanceof NotFound || (e instanceof Coded && e.retry); return json({ status, known }, { status: known ? status : 200 }) }`,

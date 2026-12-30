@@ -118,11 +118,19 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
+import { getterOf, type MethodOf, methodCallOf, type OwnFn } from './methods-of.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
 import { isNewAt, isWhole } from './new-parts.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
-import { CARRIES, carried, type Failing, ownFailure } from './own-errors.ts'
+import {
+  builtInFailure,
+  CARRIES,
+  carried,
+  type Failing,
+  isBuiltInError,
+  ownFailure,
+} from './own-errors.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, NotInRust, rust, rustStr } from './print.ts'
@@ -277,6 +285,8 @@ export type Binding =
   | { kind: 'npm'; source: string; name?: string; whole?: true }
   /** A class of errors, for a target with types. */
   | { kind: 'failing'; of: Failing }
+  /** Another class, whose instances are made by the function `make`. */
+  | { kind: 'class'; make: OwnFn }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
@@ -432,6 +442,8 @@ export interface EmitContext {
    * what Rust has no form for is walked as well: `while`, `forEach`, `sort`, what `catch` gives.
    */
   typed?: true
+  /** The method or getter of a class that the name at an offset is one of, for a target with types. */
+  method?: (at: number) => MethodOf | undefined
   /** Whether the name at an offset is a signal, for a target with types. */
   holds?: (at: number) => boolean
   /** Whether all that is in what the name at an offset holds are signals. */
@@ -451,7 +463,7 @@ export interface EmitContext {
 }
 
 /** The name of the method that `e` calls, `forEach` of `list.forEach(…)`. */
-const calledMethod = (e: Node): unknown => {
+const calledMethod = (e: Node): string | undefined => {
   const callee = unwrapTs(e.callee)
   return callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : undefined
 }
@@ -586,7 +598,7 @@ export class Emitter {
   /** Stops the build where nothing waits for the async function's call `e`. */
   private settles(e: Node): void {
     if (!this.fn.async || !this.waited.has(e))
-      this.fail(e, notWaitedFor(unwrapTs(e.callee).name, this.fn.async))
+      this.fail(e, notWaitedFor(calledMethod(e) ?? unwrapTs(e.callee).name, this.fn.async))
   }
 
   /** The `Result` of an async function's call `e`, which something has to wait for. */
@@ -889,15 +901,17 @@ export class Emitter {
           const [from] = this.args(e, scope)
           return { op: 'keyed', map: keyed === 'Map', from, at: e.start }
         }
+        const made = e.callee.type === 'Identifier' && scope.get(e.callee.name)
+        if (made && made.kind === 'class') return this.ownCall(e, made.make, scope)
         const web = this.ctx.typed ? webObject(this, e, scope) : undefined
         if (web) return web
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date' && !scope.get('Date'))
           return this.newDate(e, scope)
         if (!this.ctx.typed && e.callee.name === 'RegExp' && !scope.get('RegExp'))
           this.fail(e, asValue(e, scope))
-        const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
+        const text = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
         const of = e.callee.name ?? unwrapTs(e.callee).object?.name
-        return this.fail(e, lacking(of, made, LANGUAGE.newObject))
+        return this.fail(e, lacking(of, text, LANGUAGE.newObject))
       }
       case 'ArrowFunctionExpression':
       case 'FunctionExpression':
@@ -1070,7 +1084,10 @@ export class Emitter {
     if (built) return built
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
-      this.ctx.typed && (requestPart(e, scope, this.ctx.lang) ?? fetchMember(this, e, scope))
+      this.ctx.typed &&
+      (getterOf(this, e, scope) ??
+        requestPart(e, scope, this.ctx.lang) ??
+        fetchMember(this, e, scope))
     if (part) return part
     const stored =
       storeMember(this, e, scope) ??
@@ -1141,7 +1158,7 @@ export class Emitter {
   }
 
   /** A call of a function of the app. */
-  ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): Call {
+  ownCall(e: Node, fn: OwnFn, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
     const all: Node[] = e.arguments
@@ -1202,7 +1219,8 @@ export class Emitter {
     }
     const part =
       this.ctx.typed &&
-      (bytesCall(this, e, scope) ??
+      (methodCallOf(this, e, scope) ??
+        bytesCall(this, e, scope) ??
         requestCall(this, e, scope) ??
         cookieCall(this, e, scope) ??
         fetchCallOn(this, e, scope))
@@ -1448,9 +1466,8 @@ export class Emitter {
     // Before their arguments: a function is one of them, and the hint for that would not help.
     if (name === 'setTimeout' || name === 'setInterval') this.fail(e, LANGUAGE.timers(name))
     if (isBuiltin(name)) this.arity(e, BUILTINS[name], `${name}()`)
-    // Every value is a copy.
     if (name === 'structuredClone' && this.ctx.typed && e.arguments.length === 1)
-      return this.value(e.arguments[0], scope)
+      return { op: 'clone', value: this.value(e.arguments[0], scope) }
     const read = this.ctx.typed ? textFunction(this, name, e, scope) : undefined
     if (read) return read
     let args = this.args(e, scope)
@@ -1503,6 +1520,8 @@ export class Emitter {
     if (callee.name === 'Error' && !b)
       return { is: 'error', text: text(this.args(e, scope), 0, '') }
     if (b?.kind === 'failing') return ownFailure(this, e, b.of, scope)
+    if (this.ctx.typed && isBuiltInError(callee.name, scope) && e.arguments.length < 2)
+      return builtInFailure(this, e, callee.name, scope)
     if (e.type === 'NewExpression') return undefined
     if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
     const args = this.args(e, scope)
@@ -1575,13 +1594,11 @@ export class Emitter {
     if (this.ctx.typed && isErrorTest(e, scope))
       return { op: 'isError', value: this.value(e.left, scope), at: e.start }
     const own = e.operator === 'instanceof' ? scope.get(e.right.name) : undefined
-    if (own?.kind === 'failing')
-      return {
-        op: 'isOwn',
-        value: this.value(e.left, scope),
-        mark: own.of.marks[0] ?? '',
-        at: e.start,
-      }
+    const isBuiltIn =
+      this.ctx.typed && e.operator === 'instanceof' && isBuiltInError(e.right.name, scope)
+    const mark = own?.kind === 'failing' ? (own.of.marks[0] ?? '') : isBuiltIn && e.right.name
+    if (typeof mark === 'string')
+      return { op: 'isOwn', value: this.value(e.left, scope), mark, at: e.start }
     if (e.operator === 'in' && this.ctx.typed) {
       const key = this.value(e.left, scope)
       return { op: 'in', key, of: this.value(e.right, scope), at: e.start }

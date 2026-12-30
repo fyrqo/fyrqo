@@ -81,6 +81,8 @@ export function typeCode(around: Around, type: Type): string {
       const [gives = '', ...params] = [type.gives, ...type.params].map((of) => typeCode(around, of))
       return `fn(${params.join(', ')}) -> Result<${gives}> uses ${ENDPOINT_NEEDS}`
     }
+    case 'instance':
+      return typeCode(around, type.of)
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name

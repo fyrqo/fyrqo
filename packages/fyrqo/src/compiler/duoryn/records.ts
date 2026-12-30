@@ -49,7 +49,9 @@ export function record(
   const wanted = want && present(want)
   if (wanted?.is === 'table') return table(p, parts, wanted)
   if (parts.some(isWorkedOut)) return table(p, parts, undefined)
-  const type = wanted?.is === 'record' ? wanted : undefined
+  // What the constructor of a class gives. Nobody sees the order of its fields.
+  const instance = wanted?.is === 'instance' ? wanted : undefined
+  const type = wanted?.is === 'record' ? wanted : instance?.of
   const fields: Fields = new Map()
   const before: string[] = []
   const spreads = parts.some((part) => 'spread' in part)
@@ -76,12 +78,13 @@ export function record(
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, written, put, at })
   p.here = at
-  const all = unseen && type ? inOrder(fields, type) : fields
+  const all = (unseen || instance) && type ? inOrder(fields, type) : fields
   const record = finished(p, all, before, type, given, written)
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   const spread = written.filter((part) => 'code' in part)
-  return { ...record, ...origin, made: origin.made && spread.every((part) => isPlainly(p, part)) }
+  const made = origin.made && spread.every((part) => isPlainly(p, part))
+  return { ...record, ...origin, made, type: instance ?? record.type }
 }
 
 /** `const { id, ...rest } = row`: the fields of `row` that have no name there. */

@@ -142,6 +142,8 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
       return jsonRecord(p, code, type, around)
     case 'table':
       return jsonTable(p, code, type.of, around)
+    case 'instance':
+      return p.refuse(DUORYN.instance())
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     default:

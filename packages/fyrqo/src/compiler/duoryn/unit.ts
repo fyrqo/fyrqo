@@ -32,13 +32,13 @@ import {
   holdsFunction,
   LEAVING,
   MARKUP,
-  maybe,
   PART,
   PASSED,
   TEXT,
   type Type,
 } from '../targets/types.ts'
 import { isWritten } from './after.ts'
+import { makerOf, methodIn } from './class-functions.ts'
 import { CALLS, preferenceIn } from './deeds.ts'
 import {
   actionOf,
@@ -46,6 +46,7 @@ import {
   endpointsOf,
   functionIn,
   type Input,
+  inputType,
   isFunction,
 } from './endpoint.ts'
 import { paramTypes } from './function-code.ts'
@@ -64,20 +65,12 @@ import {
 } from './page-part.ts'
 import { drawsHtml, isReactive, STORES_FROM } from './reactive.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
-import type { Item, Scan } from './scan.ts'
+import { type Item, topNames } from './scan.ts'
 import { SEARCH, SEARCH_OF } from './search.ts'
 import type { Natives } from './server-text.ts'
 import { SPEECH_FROM } from './speech-constants.ts'
 import { type StoreIn, storeIn } from './stores.ts'
 import { inSchemaOrder } from './take.ts'
-
-/** The names at the top of a file that it does not import. */
-const topNames = ({ functions, constants, lets, others }: Scan): string[] => [
-  ...functions.keys(),
-  ...constants.keys(),
-  ...lets,
-  ...others,
-]
 
 /** A function of the file, as it is before anyone knows whether what it calls has a Duoryn form. */
 export interface Known {
@@ -133,6 +126,8 @@ export interface Serving {
   readonly islands: boolean
   /** What the checker says of another file. */
   typesOf(source: Source): Types | undefined
+  /** The file that TypeScript has under this path. */
+  sourceAt(file: string): Source | undefined
   /** The server has pages, whose `head` may ask functions of the app. */
   readonly heads: boolean
   /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
@@ -426,6 +421,11 @@ export class Unit {
       lang: this.serving?.lang,
       bound: this.serving?.inEnv,
       ran: this.serving && [],
+      method: (at) => {
+        const method = this.types.method(at)
+        const source = method && this.serving?.sourceAt(method.file)
+        return source && methodIn(source, method, this.pathOf, this.contexts)
+      },
       holds: (at) => this.types.holds(at),
       holdsEach: (at) => this.types.holdsEach(at),
     }
@@ -524,6 +524,8 @@ export class Unit {
     const other = this.serving && this.otherName(found, live)
     if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
+    const make = makerOf(found, this.pathOf, this.contexts)
+    if (make) return { kind: 'class', make }
     const failing = this.serving && failingOf(found, this.pathOf)
     if (failing) return { kind: 'failing', of: failing }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
@@ -547,9 +549,8 @@ export class Unit {
   }
 
   /** Which parameters of the function at `at` of `source` are the context of a request. */
-  private contexts(source: Source, at: number): ReadonlySet<number> {
-    return this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Set()
-  }
+  private readonly contexts = (source: Source, at: number): ReadonlySet<number> =>
+    this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Set()
 
   /** The function that `const isAddress = validAddress` has another name for. */
   private otherName({ in: source, name }: Found, live: boolean): Binding | undefined {
@@ -659,7 +660,10 @@ export class Unit {
     )
     const schemas = this.serving?.schemas?.(this.source.file, name)
     const params = inputs.map((input) =>
-      inSchemaOrder(this.inputType(input), input.part === SEARCH ? search : schemas?.[input.part]),
+      inSchemaOrder(
+        this.typeOfInput(input),
+        input.part === SEARCH ? search : schemas?.[input.part],
+      ),
     )
     const known = { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn) }
     return { ...known, throws: true, hasBody: schemas?.body !== undefined }
@@ -759,8 +763,8 @@ export class Unit {
     const params = inputs.length
       ? inputs.map((input) =>
           input.part === SEARCH
-            ? inSchemaOrder(this.inputType(input), search)
-            : this.inputType(input),
+            ? inSchemaOrder(this.typeOfInput(input), search)
+            : this.typeOfInput(input),
         )
       : fn.params.map(() => MARKUP)
     this.notChosen(earlierIn(fn))
@@ -768,16 +772,8 @@ export class Unit {
     return { ...known, ...risksOf(fn), throws: true }
   }
 
-  /** The type of a checked input: of all of it, or of the fields that are named. */
-  private inputType({ at, fields }: Input): Type {
-    const typeAt = (place: number): Type =>
-      this.types.at(place) ?? this.refuse(DUORYN.unfinished(), place)
-    if (!fields) return typeAt(at)
-    const read = fields.map((of) => {
-      const type = typeAt(of.at)
-      return [of.name, of.filled ? maybe(type, 'undefined') : type] as const
-    })
-    return { is: 'record', name: undefined, fields: new Map(read) }
+  private typeOfInput(input: Input): Type {
+    return inputType(input, (at) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at))
   }
 
   private constant({ at, node }: Item, live = false): Constant {

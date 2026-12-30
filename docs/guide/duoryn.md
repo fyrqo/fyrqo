@@ -216,7 +216,7 @@ Duoryn answers GET /, GET /api/hello, POST /api/orders, and sends the files of t
 JavaScript answers
   /cart: line 12: `<Await>` has no Duoryn form yet.
   /api/report/live: line 6: `ctx.db` belongs to the JavaScript, which has the connection. A route that uses it stays there.
-  /api/report: line 5: `totals` (src/lib/report.ts, line 12) stays JavaScript, so what uses it does too: Duoryn has no form for this: objects of a class, `new Name()`.
+  /api/report: line 5: `totals` (src/lib/report.ts, line 12) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.
 Duoryn answers these too, up to what it has no form for. JavaScript answers a request that gets there
   src/routes/account/+page.tsx, line 31: This comes from `qr-code`, which is no TypeScript file of the app: the compiler has no code of it.
 ```
@@ -283,6 +283,8 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 - `findLast()` and `reduceRight()` whose function does not ask for the index, `Object.assign({}, a, b)`, and values that change places: `[a, b] = [b, a]`.
 - `try`, `catch` and `finally`, where no `return`, `break` or `continue` leaves a `try` that has a `finally`.
 - Your own classes of errors, also from another file: `class NotFound extends Error`, one that extends another of yours, fields as parameters (`readonly status: number`), as properties or set in the constructor, and `name`. `error instanceof NotFound` finds them, and `error.status` has its type behind that test. `HttpError` is what `error()` throws. An error may stand in a variable, come from a function, and go to one: `catch (e) { return answered(e) }` with `answered(e: unknown)`. It has its `name`, its `message` and its text, `String(e)`. A class with methods, getters or a `cause`, and `error.stack`, stay JavaScript.
+- Your own classes, `new Orders(rows)`, also from another file: a constructor, fields, `#private` ones too, methods, getters and `static` methods, which may be `async`. The program knows an object of a class by its fields and methods. To send one or to copy it, make an object of what you need: `json({ id: cart.id, total: cart.total })`. A class that `extends` another, has type parameters, or has a method that sets a field of `this` stays JavaScript.
+- `RangeError`, `TypeError` and the other classes of errors that JavaScript has, thrown and found with `instanceof`.
 - `import * as prices from './prices'` whose names are read one by one, as in `prices.total(rows)`.
 - An `enum` whose values stand in the code, with what JavaScript makes of it: `Kind[0]`, `Object.values(Kind)`.
 - Tuples, objects used as tables (`Record<string, Row>`), `Map` and `Set` with texts or numbers as keys, `Object.entries()`, `Object.fromEntries()`, `Object.groupBy()`, `Map.groupBy()`, `Array.from()`, `key in table` and `delete table[key]`.

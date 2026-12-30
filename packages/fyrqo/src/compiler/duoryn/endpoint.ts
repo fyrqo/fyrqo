@@ -5,7 +5,7 @@ import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.t
 import { bodyOf, param } from '../rust/functions.ts'
 import type { Fn, Step, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import type { RecordType, Type } from '../targets/types.ts'
+import { maybe, type RecordType, type Type } from '../targets/types.ts'
 import { DUORYN } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 import { given, SEARCH, searchOf } from './search.ts'
@@ -154,4 +154,14 @@ export interface RecordNames {
   readonly named: (type: Type) => string
   /** What a record that it makes has beside its fields. */
   readonly more: (type: RecordType) => readonly string[]
+}
+
+/** The type of a checked input: of all of it, or of the fields that are named. */
+export function inputType({ at, fields }: Input, typeAt: (at: number) => Type): Type {
+  if (!fields) return typeAt(at)
+  const read = fields.map((of) => {
+    const type = typeAt(of.at)
+    return [of.name, of.filled ? maybe(type, 'undefined') : type] as const
+  })
+  return { is: 'record', name: undefined, fields: new Map(read) }
 }

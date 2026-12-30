@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { askTypes } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { askedOf, hooksOf } from './asked.ts'
+import { methodName } from './classes.ts'
 import { Files } from './links.ts'
 import { App, type Typed, UNKNOWN } from './module.ts'
 import { openNatives } from './natives.ts'
@@ -53,6 +54,11 @@ export async function duorynServer(
     ]),
     { functions: true },
   )
+  markPromises(sources, bound?.natives, bound?.inEnv, (source, at) => {
+    const method = types.get(source.file)?.method(at)
+    const of = method && sources.find(({ file }) => file === method.file)
+    return of && { in: of, name: methodName(method.of, method.name) }
+  })
   const pathOf = (from: string, name: string): string => `duo ${from} ${name}`
   const named = sources.flatMap(({ scan }) => [...scan.imports.values()].map((i) => i.source))
   const names = new Set(

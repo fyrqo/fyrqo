@@ -141,6 +141,7 @@ export class App {
         page: serving.pages.get(source.file),
         hooks: hooks.filter((hook) => hook.in === source),
         typesOf: (of: Source) => sources.find(([one]) => one === of)?.[1],
+        sourceAt: (file: string) => sources.find(([one]) => one.file === file)?.[0],
         duo: serving.duo,
       }
       this.units.push(new Unit(source, types, pathOf, own))
@@ -691,6 +692,7 @@ export const UNKNOWN: Types = {
   holds: () => false,
   holdsEach: () => false,
   signature: () => undefined,
+  method: () => undefined,
   given: () => undefined,
   claimed: () => undefined,
   errors: [],

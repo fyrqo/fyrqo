@@ -19,6 +19,18 @@ export interface Failing {
 /** `HttpError` of `fyrqo/server`, which `error()` throws. */
 export const HTTP_ERROR: Failing = { label: 'Error', marks: [], make: undefined }
 
+/** The classes of errors that JavaScript has beside `Error`, each of which stands for itself in the text of an error. */
+const BUILT_IN = /^(Eval|Range|Reference|Syntax|Type|URI)Error$/
+export const isBuiltInError = (name: unknown, scope: Scope): name is string =>
+  typeof name === 'string' && BUILT_IN.test(name) && !scope.get(name)
+
+/** `new RangeError('…')`, thrown. */
+export function builtInFailure(em: Walk, e: Node, name: string, scope: Scope): Failure {
+  const [first] = em.args(e, scope)
+  const text: Value = { op: 'carries', names: [], values: [], first, above: false, at: e.start }
+  return { is: 'own', label: name, marks: [name], text }
+}
+
 interface Walk {
   args(e: Node, scope: Scope): Value[]
   ownCall(

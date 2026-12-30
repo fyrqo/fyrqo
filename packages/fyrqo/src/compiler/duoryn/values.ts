@@ -6,6 +6,7 @@ import {
   BIG,
   type Empty,
   FLAG,
+  holdsAny,
   listOf,
   maybe,
   missing,
@@ -61,6 +62,18 @@ export type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
 export const flag = (code: string): Code => ({ code, type: FLAG })
 
+/** `test ? then : otherwise` */
+function choice(p: Printer, value: Of<'choice'>, want: Type | undefined): Code {
+  if (isMissing(p, value.test)) return p.value(value.otherwise, want)
+  const test = p.test(value.test)
+  // What `catch` gives is always an error here, so the other side never runs.
+  if (value.test.op === 'isError') return p.value(value.then, want)
+  const [yes, no] = either(p, value.then, value.otherwise, want)
+  const type = p.both(yes.type, no.type)
+  const code = `(if ${test} { ${p.fit(yes, type)} } else { ${p.fit(no, type)} })`
+  return { code, type, ...originOf(yes, no), blank: blankOfAll(blankOf(yes), blankOf(no)) }
+}
+
 /** `value` as Duoryn. `want`: the type that it should have, which what it is alone may not say. */
 export function written(p: Printer, value: Value, want: Type | undefined): Code {
   switch (value.op) {
@@ -91,16 +104,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return unary(p, value)
     case 'logical':
       return logical(p, value, want)
-    case 'choice': {
-      if (isMissing(p, value.test)) return p.value(value.otherwise, want)
-      const test = p.test(value.test)
-      // What `catch` gives is always an error here, so the other side never runs.
-      if (value.test.op === 'isError') return p.value(value.then, want)
-      const [yes, no] = either(p, value.then, value.otherwise, want)
-      const type = p.both(yes.type, no.type)
-      const code = `(if ${test} { ${p.fit(yes, type)} } else { ${p.fit(no, type)} })`
-      return { code, type, ...originOf(yes, no), blank: blankOfAll(blankOf(yes), blankOf(no)) }
-    }
+    case 'choice':
+      return choice(p, value, want)
     case 'list':
       return list(p, value.items, want)
     case 'record':
@@ -160,6 +165,11 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'isError':
       // Whatever is thrown here is one.
       return p.value(value.value).type.is === 'error' ? flag('true') : p.refuse(DUORYN.errorValue())
+    case 'clone': {
+      // Every value is a copy. That of an object of a class is none of the class in JavaScript.
+      const code = p.value(value.value, want)
+      return holdsAny(code.type, 'instance') ? p.refuse(DUORYN.instance()) : code
+    }
     case 'isOwn':
       return isOwn(p, value)
     case 'carries':
@@ -720,9 +730,10 @@ export function field(p: Printer, value: Of<'field'>): Code {
   if (type.is === 'table') return looked(p, on, type, { written: name })
   if (type.is === 'record' && type.tuple && name === 'length')
     return wholeNumber(p.after(code, String(type.fields.size)))
-  const has = type.is === 'record' ? type.fields.get(name) : undefined
+  const own = type.is === 'instance' ? type.of : type
+  const has = own.is === 'record' ? own.fields.get(name) : undefined
   if (!has) return p.refuse(DUORYN.method(name))
-  const blank = p.around.blanks.in(type, name)
+  const blank = p.around.blanks.in(own, name)
   const read = { code: `${code}.${fieldName(name)}`, type: has, ...originOf(on), blank }
   // In a pattern, TypeScript says what the variable holds, after the default.
   return of.op === 'helper' ? read : p.narrowed(read, at, false)

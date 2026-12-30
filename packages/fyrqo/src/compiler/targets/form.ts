@@ -162,6 +162,8 @@ export type Value =
   | { op: 'caught'; name: string }
   /** `value instanceof Error` */
   | { op: 'isError'; value: Value; at: number }
+  /** `structuredClone(value)` */
+  | { op: 'clone'; value: Value }
   | IsOwn
   | Carries
   /**

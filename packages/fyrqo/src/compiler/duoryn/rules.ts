@@ -360,6 +360,14 @@ export const DUORYN = {
     () =>
       'Of an error, Duoryn has the `name`, the `message`, the class and the fields of your own classes.',
   ),
+  instance: refused(
+    'an object of a class as a whole',
+    inModule(
+      'class Cart { constructor(readonly rows: string[]) {} }\nexport const f = (rows: string[]) => JSON.stringify(new Cart(rows))',
+    ),
+    () =>
+      'Of an object of a class, Duoryn has the fields and the methods by their names. Make an object of what is shown or copied: `{ id: cart.id }`.',
+  ),
   thrown: refused(
     'throwing a value that is not made there',
     inModule(

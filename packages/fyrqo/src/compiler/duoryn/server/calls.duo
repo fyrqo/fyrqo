@@ -7,7 +7,7 @@ use web
 
 /// `HALF` in `errors.ts`, and `OWN_ERROR` with the names that `error.name` has on every host.
 private const BY_JS = "\u0004"
-private const FAILED = "\u0007TypeError|\n\n"
+private const FAILED = "\u0007TypeError|TypeError|\n\n"
 private const LATE = "\u0007TimeoutError|\n\n"
 
 /// `server.fetch`. `allow`: the hosts that may be asked, or all of them (`any`).

@@ -527,6 +527,7 @@ export class Printer {
     }
     if (to.is === 'table' && (type.is === 'table' || type.is === 'record'))
       return asTable(this, from, to)
+    if (type.is === 'instance') this.refuse(DUORYN.instance())
     if (type.is === 'unclear') this.refuse(DUORYN.type(type.what))
     // Of what is no object, only a signal is one with a `value` to TypeScript.
     const [held, more] = to.is === 'record' ? [...to.fields] : []

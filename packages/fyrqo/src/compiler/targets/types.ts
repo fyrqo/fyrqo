@@ -22,6 +22,7 @@ export type Type =
   | { readonly is: 'form' }
   /** Never anything but missing. */
   | { readonly is: 'nothing'; readonly empty: Empty }
+  | InstanceType
   | ListType
   /** A value, or none. One that may be `null` as well as `undefined` is a value that may be `null` in one that may be `undefined`. */
   | { readonly is: 'maybe'; readonly of: Type; readonly empty: Exclude<Empty, 'either'> }
@@ -70,6 +71,12 @@ export interface RecordType {
   readonly fields: Map<string, Type>
   /** It is a list of so many items, which are of different types: the fields are its places. */
   readonly tuple?: true
+}
+
+/** An object of a class of the app, with these fields. More belongs to it, so it is no object to code that takes all of one. */
+export interface InstanceType {
+  readonly is: 'instance'
+  readonly of: RecordType
 }
 
 /** An object that has values of one type by any names: `Record<string, V>`. */
@@ -192,6 +199,7 @@ export function same(a: Type, b: Type, seen: readonly (readonly [Type, Type])[] 
   if (a === b || seen.some(([x, y]) => x === a && y === b)) return true
   if (a.is === 'list' && b.is === 'list') return same(a.of, b.of, seen)
   if (a.is === 'table' && b.is === 'table') return same(a.of, b.of, seen)
+  if (a.is === 'instance' && b.is === 'instance') return same(a.of, b.of, seen)
   if (a.is === 'keyed' && b.is === 'keyed')
     return a.map === b.map && same(a.key, b.key, seen) && same(a.of, b.of, seen)
   if (a.is === 'maybe' && b.is === 'maybe') return a.empty === b.empty && same(a.of, b.of, seen)
@@ -330,7 +338,7 @@ export function unknownIn(type: Type, seen: readonly Type[] = []): string | unde
   if (type.is === 'unclear') return type.what
   if (type.is === 'list' || type.is === 'table' || type.is === 'keyed')
     return unknownIn(type.of, seen)
-  if (type.is === 'maybe') return unknownIn(type.of, seen)
+  if (type.is === 'maybe' || type.is === 'instance') return unknownIn(type.of, seen)
   if (type.is !== 'record') return undefined
   for (const [name, field] of type.fields) {
     const what = unknownIn(field, [...seen, type])
@@ -339,13 +347,16 @@ export function unknownIn(type: Type, seen: readonly Type[] = []): string | unde
   return undefined
 }
 
-/** Whether a value of this type may have a function in it, which no JSON has. */
-export function holdsFunction(type: Type, seen: readonly Type[] = []): boolean {
-  if (type.is === 'function') return true
-  if ('of' in type) return holdsFunction(type.of, seen)
+/** Whether a value of this type is or may have such a one in it. */
+export function holdsAny(type: Type, is: Type['is'], seen: readonly Type[] = []): boolean {
+  if (type.is === is) return true
+  if ('of' in type) return holdsAny(type.of, is, seen)
   if (type.is !== 'record' || seen.includes(type)) return false
-  return [...type.fields.values()].some((field) => holdsFunction(field, [...seen, type]))
+  return [...type.fields.values()].some((field) => holdsAny(field, is, [...seen, type]))
 }
+
+/** Whether a value of this type may have a function in it, which no JSON has. */
+export const holdsFunction = (type: Type): boolean => holdsAny(type, 'function')
 
 /** `type` with the types `given` in the place of type parameters, by the number of each. */
 export function instantiated(
@@ -368,6 +379,10 @@ export function instantiated(
       return { ...type, of: of(type.of) }
     case 'keyed':
       return { ...type, key: of(type.key), of: of(type.of) }
+    case 'instance': {
+      const inner = of(type.of)
+      return inner.is === 'record' ? { is: 'instance', of: inner } : type
+    }
     case 'function': {
       const params = type.params.map(of)
       const gives = of(type.gives)
@@ -426,6 +441,8 @@ export function typeText(type: Type): string {
     case 'record':
       if (type.tuple) return `[${[...type.fields.values()].map(typeText).join(', ')}]`
       return type.name ?? `{ ${[...type.fields.keys()].join(', ')} }`
+    case 'instance':
+      return type.of.name ?? 'an object of a class'
     case 'table':
       return `Record<string, ${typeText(type.of)}>`
     case 'keyed':

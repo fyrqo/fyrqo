@@ -16,6 +16,7 @@ import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { respellInput } from './checked-input.ts'
+import { respellClasses } from './classes.ts'
 import { respellEnums } from './enums.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
@@ -219,6 +220,7 @@ export function scan(file: string, source: string): Scan {
   if (isNode(program)) {
     respellEnums(program)
     respellWholeFiles(program)
+    respellClasses(program)
   }
   respell(program)
   if (isNode(program)) {
@@ -278,12 +280,15 @@ export function questionsOf(
   const calls: { at: number; name: number }[] = []
   const claims: number[] = []
   const waits: number[] = []
+  const members = [...more]
   for (const { at } of imports.values()) if (at !== undefined) names.add(at)
   for (const { at, node } of [...functions.values(), ...constants.values(), ...classes.values()]) {
     if (!classes.has(nameOf(node.id)) || node.type !== 'ClassDeclaration') names.add(at)
     each(node, (part) => {
       // One that `respell.ts` made is nowhere in the file.
       if (part.type === 'Identifier' && part.start >= 0) names.add(part.start)
+      const property = part.type === 'MemberExpression' && !part.computed && asNode(part.property)
+      if (property && property.start >= 0) members.push(property.start)
       // A name in the place of a pattern: TypeScript has a type for the pattern, and none for its key.
       if (part.type === 'Identifier' && part.ofPattern) waits.push(part.start)
       // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.
@@ -316,5 +321,14 @@ export function questionsOf(
     calls,
     claims,
     waits,
+    members,
   }
 }
+
+/** The names at the top of a file that it does not import. */
+export const topNames = ({ functions, constants, lets, others }: Scan): string[] => [
+  ...functions.keys(),
+  ...constants.keys(),
+  ...lets,
+  ...others,
+]

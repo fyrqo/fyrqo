@@ -107,6 +107,7 @@ type TypedOnly =
   | 'rows'
   | 'region'
   | 'isError'
+  | 'clone'
   | 'isOwn'
   | 'carries'
   | 'sort'
