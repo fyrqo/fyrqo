@@ -118,6 +118,7 @@ type TypedOnly =
   | 'request'
   | 'stored'
   | 'preference'
+  | 'failure'
   | 'refused'
   | 'function'
   | 'apply'

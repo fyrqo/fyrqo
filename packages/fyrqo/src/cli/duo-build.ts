@@ -21,9 +21,9 @@ import { pagesAhead } from '#server/document'
 import type { ImageOptions } from '#spec'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
+import { errorPagesOf } from './duo-error-pages.ts'
 import { sayingGiven } from './duo-given.ts'
-import { NOWHERE } from './duo-halves.ts'
-import { nowhereIn } from './duo-nowhere.ts'
+import { isRoute } from './duo-halves.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
 import type { DuoServer } from './duo-server.ts'
 import { speechOf } from './duo-speech.ts'
@@ -113,24 +113,27 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
   const now = `?duoryn=${Date.now()}`
-  const { serverHooks, fallbacks }: Pick<BuiltRoutes, 'serverHooks' | 'fallbacks'> = await import(
+  /** The same layouts and pages stand in both lists. */
+  const own: Pick<BuiltRoutes, 'serverHooks' | 'fallbacks' | 'routes'> = await import(
     join(dir, 'app.js') + now
   )
+  const { serverHooks } = own
   const built: BuiltRoutes = await import(serverEntry + now)
-  const app = { ...built, ...given, serverHooks, fallbacks }
+  const app = { ...built, ...given, serverHooks }
   const { around, may, stays, files, ...more } = duoRoutes(config, app)
   const { limits } = config.server
-  const own = config.duoryn?.workers
-  const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
+  const most = config.duoryn?.workers
+  const workers = most && Math.min(most, DUORYN_MOST_WORKERS)
   const waiting = config.duoryn?.waiting
   const paged = app.routes.some(({ page }) => page)
-  const nowhere =
-    files && !given.options ? nowhereIn(config, app, more.packs !== undefined) : undefined
-  if (nowhere?.stays) stays.push({ pattern: NOWHERE, why: nowhere.stays })
+  const errors = files
+    ? errorPagesOf(config, { ...app, ...own }, more.packs !== undefined)
+    : undefined
+  stays.push(...(errors?.stays ?? []))
   const parts = {
     patterns: app.routes.map(({ pattern }) => pattern),
-    routes: nowhere ? [...may, nowhere.route] : may,
-    nowhere,
+    routes: errors ? [...may, ...errors.routes] : may,
+    errors,
     operations: operationSchemas(app.routes, config.api.validateResponses),
     files,
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
@@ -246,7 +249,7 @@ export async function buildDuoryn(
     const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
     const own = [...withoutMade(stays, sends ? [...pages, ...answers] : []), ...server.stays]
     // A page of errors alone needs no more of it than those that Fyrqo leaves to it.
-    whole &&= own.every(({ pattern }) => pattern === NOWHERE)
+    whole &&= own.every(({ pattern }) => !isRoute(pattern))
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
     if (server.losses.length)
       log(

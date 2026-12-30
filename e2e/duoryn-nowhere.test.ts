@@ -125,7 +125,7 @@ export default ({ children }: { children?: JSX.Element }) => <main>{children}</m
       'src/routes/+404.tsx': MISSING,
     },
     options: '',
-    stays: 'a layout around its page has a guard or hooks',
+    stays: 'addresses without a route: a layout around its page has a guard or hooks',
     draws: false,
   },
   {
@@ -155,7 +155,7 @@ export default ({ children }: { children?: JSX.Element }) => <main>{children}</m
       ),
     },
     options: '',
-    stays: 'the `head` of its page is a function',
+    stays: '+404.tsx: the `head` of its page is a function',
     draws: false,
   },
   {
@@ -184,9 +184,7 @@ describe.skipIf(!hasDuoryn)('addresses without a route in Duoryn', () => {
 
       test('what stays JavaScript is told', () => {
         const told = both.log.split('JavaScript answers')[1]?.split('packaging')[0] ?? ''
-        expect(told.replace(/\[.*ms\]/, '').trim()).toBe(
-          stays && `addresses without a route: ${stays}`,
-        )
+        expect(told.replace(/\[.*ms\]/, '').trim()).toBe(stays)
       })
       for (const path of [...PLAIN, ...ODD])
         test(path, async () => {

@@ -53,8 +53,8 @@ export interface ServedRoute {
   readonly keyed?: boolean
   /** Of a page: why the rules leave its forms to the JavaScript. */
   readonly action?: string | undefined
-  /** It answers where no route does. */
-  readonly nowhere?: boolean
+  /** It is the page of an error, or the place of all addresses without a route: none leads to it. */
+  readonly failure?: boolean
 }
 
 /** What a page has around it. */

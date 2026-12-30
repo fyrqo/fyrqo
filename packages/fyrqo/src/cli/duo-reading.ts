@@ -1,7 +1,7 @@
 /** What a build says of a server in Duoryn: who answers each route, and why the JavaScript does. */
 import { relative } from 'node:path'
 import type { ServerText } from '#compiler/duoryn'
-import { NOWHERE, nameOf, uncheckedOf } from './duo-halves.ts'
+import { isRoute, nameOf, uncheckedOf } from './duo-halves.ts'
 import type { ServedRoute } from './duo-routes.ts'
 import type { DuoReading } from './duo-server.ts'
 
@@ -42,7 +42,11 @@ export function readingOf(
       first &&
       `${relative(root, first.file)}, line ${first.line}: ${first.reason.replace(/\.$/, '')}`,
     answers: endpoints.flatMap((e) =>
-      e.after ? [] : calledBy(e.file) === NOWHERE ? NOWHERE : `${e.method} ${calledBy(e.file)}`,
+      e.after
+        ? []
+        : isRoute(calledBy(e.file))
+          ? `${e.method} ${calledBy(e.file)}`
+          : calledBy(e.file),
     ),
     stays: [
       ...[...timed.values()].map((pattern) => ({

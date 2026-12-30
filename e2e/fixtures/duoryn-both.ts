@@ -90,6 +90,9 @@ const below = (pid: number): number[] =>
 const isJavaScript = (pid: number): boolean =>
   !readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app')
 
+/** The page that every app here has, unless it gives it as an empty file. */
+const START = 'src/routes/+page.tsx'
+
 /** An app with these files. `name`: of the folder that its builds run in. `beside`: what runs what Duoryn does not. */
 export function bothServers(
   name: string,
@@ -103,12 +106,12 @@ export function bothServers(
   const all = {
     'package.json': '{"name":"shop","private":true,"type":"module"}',
     'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
-    'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
+    [START]: 'export default () => <h1>Shop</h1>\n',
     ...(rust ? RUST : {}),
     ...files,
   }
-  // An app that names the page of the start with nothing in it has none.
-  const root = create(Object.fromEntries(Object.entries(all).filter(([, code]) => code !== '')))
+  if (files[START] === '') Reflect.deleteProperty(all, START)
+  const root = create(all)
   linkFyrqo(root, { typescript: true })
 
   const start = async (build: string, env: Record<string, string>) => {

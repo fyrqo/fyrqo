@@ -636,11 +636,15 @@ fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(
 
 /// What an endpoint is asked. `names`: those of the route's parameters. `id` and `route`: `ctx.requestId` and `ctx.route.id`,
 /// when the app asks for them. `place`: `ctx.path`, where the route was found. `site`: `ctx.url.origin`, when somebody asks.
-record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text> }
+record Asked { path: Text, place: Text, site: Text, method: Text, names: List<Text>, params: List<Option<Text>>, id: Text, route: Text, visit: Visit, body: Bytes, lang: Int, vary: List<Text>, failed: Text }
 
 fn askedFor(path: Text, method: Text, names: List<Text>, params: List<Option<Text>>) -> Asked {
-    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>() }
+    return Asked { path: path, place: path, site: "", method: method, names: names, params: params, id: "", route: "", visit: newVisit(), body: bytes(0), lang: 0, vary: emptyList<Text>(), failed: "" }
 }
+
+/// What the page of an error is given of it. `failed`: its status and its text, as `404 Not found`.
+fn failedStatus(asked: Asked) -> Int { return parseInt(asked.failed.slice(0, asked.failed.indexOf(" "))).getOr(500) }
+fn failedText(asked: Asked) -> Text { return asked.failed.slice(asked.failed.indexOf(" ") + 1) }
 
 /// `ctx.session` as the visitor's cookie has it. `known`: they came with one. `signedIn`: when it last got a new id.
 record Visit { known: Bool, id: Text, names: List<Text>, values: List<Json>, signedIn: Option<Float> }

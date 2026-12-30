@@ -744,7 +744,7 @@ export class Unit {
     const drawn = head && { ...head, node: this.headed(head.node, scope) }
     const island = own === undefined ? undefined : { name: own, file: this.source.file }
     const search = this.searched()
-    if (live && file.nowhere)
+    if (live && file.failure)
       this.refuse(DUORYN.pagePart('An error page that is an island'), parts.shown.at)
     if (live && after)
       this.refuse(DUORYN.pagePart('A page that is an island, behind its action,'), parts.shown.at)

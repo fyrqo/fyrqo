@@ -292,6 +292,8 @@ export type Value =
   | { op: 'stored'; to: string; at: number }
   /** What a reader has chosen of a `preference()`, for a target with types. */
   | { op: 'preference'; name: string; at: number }
+  /** What the page of an error gets of it, for a target with types. */
+  | { op: 'failure'; of: 'status' | 'message' }
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie

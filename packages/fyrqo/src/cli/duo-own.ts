@@ -2,6 +2,7 @@
 import { ENDPOINT_NEEDS, FORM, type ServerText, text } from '#compiler/duoryn'
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
+import type { ErrorPages } from './duo-error-pages.ts'
 import { type Place, searchOf } from './duo-halves.ts'
 import { STATE } from './duo-hooks.ts'
 import { type KeptWith, keptCode } from './duo-kept.ts'
@@ -25,6 +26,8 @@ export type OwnRoutes = readonly (readonly {
   forms?: boolean | undefined
   /** It is the action of a page. */
   action?: boolean | undefined
+  /** Of a page: an error that it throws may have a page here. */
+  shows?: boolean
   /** Hooks of its own `route()` stand around it. */
   inner?: boolean
 }[])[]
@@ -66,6 +69,8 @@ export function callsOf(own: OwnRoutes, hooks: boolean): string {
     .flatMap((all, i) => {
       const calls = all.map((e) => {
         const answer = `${e.name}(${given})?`
+        if (e.shows)
+          return `${asks(e.method)} { match ${e.name}(${given}) { Ok(made) { return Ok(Some(made)) } Err(reason) { return Ok(Some(pageFailed(${i}, reason, ${given})?)) } } }`
         // A page begins with the headers of the hooks, and those of a method put them on themselves.
         const made = hooks && !e.inner && !e.page ? `madeFor(${answer}, ${STATE}.given)` : answer
         return `${asks(e.method)} { return Ok(Some(${made})) }`
@@ -88,6 +93,7 @@ export function runnersOf(
     hooks: boolean
     images: boolean
     kept: KeptWith
+    errors?: ErrorPages | undefined
   },
   {
     operations,
@@ -95,7 +101,7 @@ export function runnersOf(
     sure,
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
-  const { timeout, uses, lasts, hooks, images, kept: copies } = parts
+  const { timeout, uses, lasts, hooks, images, kept: copies, errors } = parts
   const runners: string[] = []
   const texts = new PageTexts()
   const own = places.map(({ pattern, route }, i) => {
@@ -129,7 +135,8 @@ export function runnersOf(
       }
       runners.push(drawn(name, made, 'GET'))
       const loaders = page.parts.filter(({ loader }) => loader)
-      const shown = { method: 'GET', name, page: true, alone: loaders.length < 2 }
+      const shows = !route?.failure && errors?.byRoute.has(pattern) === true
+      const shown = { method: 'GET', name, page: true, alone: loaders.length < 2, shows }
       const action = endpoints.find((e) => e.file === file && e.action)
       if (!action) return [shown]
       const [own, inner] = [`run_${i}_POST`, `made_${i}_POST`]

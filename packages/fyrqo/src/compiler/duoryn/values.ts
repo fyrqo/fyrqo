@@ -48,7 +48,7 @@ import type { Printer } from './print.ts'
 import { pairsOf, querySize } from './queries.ts'
 import { fieldName } from './record-types.ts'
 import { isIndex, record, restOf } from './records.ts'
-import { answered, requested } from './request.ts'
+import { answered, failure, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { passed, said } from './speech.ts'
 import { bodyValue, statements } from './steps.ts'
@@ -193,6 +193,14 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
   }
 }
 
+/** The value of a signal of a store. */
+function stored(p: Printer, { to, at }: Of<'stored'>): Code {
+  const { name, gives, throws, speaks } = p.around.called(to, at)
+  const call = `${name}(${passed(speaks, [])})`
+  const code = { code: throws ? p.risky(call) : call, type: gives }
+  return p.narrowed({ ...code, made: true, own: true }, at, false)
+}
+
 /** The same for what the functions of JavaScript, of Fyrqo and of the app give. */
 function worked(
   p: Printer,
@@ -216,6 +224,7 @@ function worked(
     | 'apply'
     | 'stored'
     | 'preference'
+    | 'failure'
     | 'answer'
     | 'fetch'
     | 'bound'
@@ -280,14 +289,12 @@ function worked(
       return lifted(p, value, want)
     case 'apply':
       return apply(p, value)
+    case 'failure':
+      return failure(value)
     case 'preference':
       return { code: `preferenceAsked(${PREFERENCES}, ${text(value.name)})`, type: TEXT }
-    case 'stored': {
-      const { name, gives, throws, speaks } = p.around.called(value.to, value.at)
-      const call = `${name}(${passed(speaks, [])})`
-      const code = { code: throws ? p.risky(call) : call, type: gives }
-      return p.narrowed({ ...code, made: true, own: true }, value.at, false)
-    }
+    case 'stored':
+      return stored(p, value)
     case 'answer':
       return answered(p, value)
     case 'together':

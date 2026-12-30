@@ -34,6 +34,7 @@ import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
 import { braces } from './steps.ts'
 import { numeric, type Of } from './values.ts'
+import { wholeNumber } from './whole.ts'
 
 /** The parameter of a compiled endpoint with its request. */
 export const REQUEST = '_ctx'
@@ -51,6 +52,12 @@ const FROM = {
 const FIELDS = { path: true, place: true, method: true, id: true, route: true } as const
 
 const isField = (part: string): part is keyof typeof FIELDS => Object.hasOwn(FIELDS, part)
+
+/** What the page of an error gets of it. */
+export const failure = ({ of }: Of<'failure'>): Code =>
+  of === 'status'
+    ? wholeNumber(`failedStatus(${REQUEST})`)
+    : { code: `failedText(${REQUEST})`, type: TEXT }
 
 export function requested(p: Printer, of: Of<'request'>): Code {
   const { part, name, at } = of

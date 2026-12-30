@@ -97,8 +97,8 @@ function headOf(heads: Heads): HeadData {
   return all
 }
 
-/** The document of `route`, whose layouts and page are its parts. `nowhere`: of an error page, which no address counts for. */
-export function frameOf(app: App, route: RouteDef, nowhere = false): Frame | undefined {
+/** The document of `route`, whose layouts and page are its parts. `failure`: of an error, for which no address counts and whose elements are those of no route. */
+export function frameOf(app: App, route: RouteDef, failure = false): Frame | undefined {
   const { page, layouts, pattern } = route
   if (!page) return undefined
   const heads = [...layouts, page].map(({ head }): HeadData | undefined => {
@@ -114,7 +114,7 @@ export function frameOf(app: App, route: RouteDef, nowhere = false): Frame | und
     trailingSlash: slashes = TRAILING_SLASH,
   } = app.options ?? {}
   // `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
-  const twice = !nowhere && slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
+  const twice = !failure && slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
   const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
@@ -127,7 +127,7 @@ export function frameOf(app: App, route: RouteDef, nowhere = false): Frame | und
             ? {
                 html: ` ${htmlLang(i18n, language)}${chosen}`,
                 scripts: '',
-                seo: marked('languages'),
+                seo: failure ? '' : marked('languages'),
               }
             : chosen
               ? { html: ` lang="${escapeHtml(lang)}"${chosen}`, scripts: '', seo: '' }
@@ -151,7 +151,7 @@ export function frameOf(app: App, route: RouteDef, nowhere = false): Frame | und
   const pieces = piecesWith([])
   const live = piecesWith([{ id: '', url: marked('preload'), strategy: 'load' }])
   const outlet = clientNavigation(app.options ?? {}) !== null
-  const elements = languages.map((language) => elementsOf(app, pattern, language))
+  const elements = languages.map((language) => elementsOf(app, failure ? null : pattern, language))
   return {
     pieces,
     live,
@@ -191,7 +191,11 @@ function apartWhere(texts: readonly string[]): Piece[] {
   return runs.map(({ same, texts: of }) => ({ is: 'text', text: same ? (of[0] ?? '') : of }))
 }
 
-function elementsOf({ manifest }: App, pattern: string, language: string | undefined): string {
+function elementsOf(
+  { manifest }: App,
+  pattern: string | null,
+  language: string | undefined,
+): string {
   const elements = pageElements(manifest, pattern)
   const resolveIsland = (name: string) => manifest.islands[name]
   const resolveCatalog = (id: string) =>

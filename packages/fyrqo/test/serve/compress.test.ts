@@ -483,6 +483,16 @@ test('types can be a pattern string (as written into the build)', async () => {
   ).toBeNull()
 })
 
+test('a small error goes out as it is', async () => {
+  const app = createHandler({ manifest: { islands: {}, loader: '' }, routes: [] })
+  const server = createServer(app, { compression: true })
+  const answer = await server.fetch(
+    new Request('http://x/none', { headers: { 'accept-encoding': 'br' } }),
+  )
+  expect([answer.status, answer.headers.get('content-encoding')]).toEqual([404, null])
+  expect(await answer.json()).toMatchObject({ detail: 'Not found' })
+})
+
 test("an app's small answer goes out as it is, whatever adds a header to it", async () => {
   const segments = (id: string) => [{ kind: 'static' as const, value: id.slice(1) }]
   const answer = { n: 1, name: 'Ada' }

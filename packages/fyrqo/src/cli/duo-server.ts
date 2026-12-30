@@ -55,6 +55,7 @@ import { byPrecedence } from '#router/match'
 import type { FetchOptions, I18nOptions, PreferencesOptions } from '#spec'
 import { callables, type Json } from './duo-callables.ts'
 import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
+import { type ErrorPages, errorsCode, nowhereCode } from './duo-error-pages.ts'
 import {
   halvesCode,
   keyedCode,
@@ -71,7 +72,6 @@ import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
 import { idCode, type Notes, notesCode, notesShared } from './duo-notes.ts'
-import { type Nowhere, nowhereCode } from './duo-nowhere.ts'
 import { callsOf, DRAWN, innerOf, runnersOf, whether, whetherOf } from './duo-own.ts'
 import { hasImages, ISLAND_SCRIPTS, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
@@ -133,8 +133,8 @@ export interface MainParts {
   readonly tags?: boolean
   /** A query that does not fit the `search` of its route is refused (`routes.invalidSearch`). */
   readonly refusesSearch?: boolean
-  /** What it answers where no route does. */
-  readonly nowhere?: Nowhere | undefined
+  /** The pages of errors that it draws. */
+  readonly errors?: ErrorPages | undefined
   /** `app.trailingSlash`. */
   readonly slashes: TrailingSlash
   /** The images that the build knows. */
@@ -301,7 +301,7 @@ const PLACED = (at: 'path' | 'sent'): string => `    let place = PLACES.getOr(${
 `
 
 /** The way from the `path` to a route. */
-const matched = (nowhere: Nowhere | undefined): string => `    match matchPath(ROUTES, path) {
+const matched = (nowhere: unknown): string => `    match matchPath(ROUTES, path) {
         Err(_reason) { return inTurn(request, "") }
         Ok(found) {
             match found {
@@ -326,10 +326,10 @@ function routeCode({
   i18n,
   versions,
   slashes,
-  nowhere,
-}: Pick<ServerParts, 'i18n' | 'versions' | 'slashes' | 'nowhere'>): string {
+  errors,
+}: Pick<ServerParts, 'i18n' | 'versions' | 'slashes' | 'errors'>): string {
   const path = PATHS[slashes]
-  const MATCHED = matched(nowhere)
+  const MATCHED = matched(errors?.nowhere)
   if (versions)
     return (
       path + versionRoute(i18n !== undefined) + (i18n ? SPOKEN_ROUTE : PLACED('path') + MATCHED)
@@ -460,7 +460,7 @@ export function serverMain(
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, workers, files, behind } = parts
-  const { limits, i18n, notes, trust } = parts
+  const { limits, i18n, notes, trust, errors } = parts
   /** What the program has counted for the request, for the server behind it. */
   const seen = limits ? 'counts.seen' : '""'
   /** The routes whose copies it gives out. */
@@ -497,6 +497,7 @@ export function serverMain(
     },
     checks,
   )
+  const drawn = { places, own, ...runs }
   const acts = own.some((all) => all.some(({ action }) => action))
   const says = /\bsays\(/.test(code)
   const trusts = !!(limits || notes || trust?.trustProxy) || code.includes('visitor(TRUST)')
@@ -553,10 +554,7 @@ ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ?
 
 ${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts, says, shared: shared.size > 0 && (hooks.locals ? 'hooked' : 'plain'), keyed: places.some(({ route }) => route?.keyed) })}
 
-${nowhereCode(parts.nowhere, own, {
-  asks: `${wants.id ? `    asked.id = ${idCode(notes)}\n` : ''}${firstCode(site, parts.session, '""')}`,
-  ...runs,
-})}${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
+${errors ? `${errorsCode(errors, drawn)}\n${nowhereCode(errors, `${wants.id ? `    asked.id = ${idCode(notes)}\n` : ''}${firstCode(site, parts.session, '""')}`, drawn)}\n` : ''}${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
 private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }
 
 /// Whether it brings a form, or what may be one, to an endpoint that reads none itself.
@@ -670,8 +668,8 @@ async function readDuoServer(
   const tried = routes.filter((route) => route.kept || !uncheckedOf(without, route))
   const pages = pagesIn(root, tried, parts.islands)
   const sources = new Map(
-    tried.flatMap(({ file, page, kept, nowhere }) =>
-      page || nowhere ? [] : [[file, kept ? KEPT_CODE : readFileSync(file, 'utf8')] as const],
+    tried.flatMap(({ file, page, kept, failure }) =>
+      page || failure ? [] : [[file, kept ? KEPT_CODE : readFileSync(file, 'utf8')] as const],
     ),
   )
   const read = ({ file, lists, method }: AppHooks): HookFile => ({
