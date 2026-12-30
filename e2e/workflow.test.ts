@@ -113,13 +113,15 @@ test('a guard that takes its time and says no leaves the draft and its island as
   await page.evaluate(() => {
     delete document.documentElement.dataset.guard
   })
+  const answers = Promise.withResolvers<void>()
   await page.route('**/workspaces/2', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 700))
+    await answers.promise
     await route.continue()
   })
   const arrived = settled(page)
   await page.click('#next')
   await page.waitForSelector('.skeleton')
+  answers.resolve()
   expect(await arrived).toBe('end')
   expect(await page.textContent('h1')).toBe('Workspace 2')
   expect(await page.$('.skeleton')).toBeNull()
@@ -128,12 +130,12 @@ test('a guard that takes its time and says no leaves the draft and its island as
 
 /**
  * Opens workspace 1 once its `+loading` page can show, types a draft into its editor island, and makes the
- * next request for `/workspaces/2` answer after `ms` with `answer` (an error code, or `continue`).
+ * next request for `/workspaces/2` wait until `answer` is called with how it ends (an error code, or `continue`).
  */
-async function slowWorkspace(
-  ms: number,
-  answer: 'timedout' | 'aborted' | 'continue',
-): Promise<Page> {
+async function slowWorkspace(): Promise<{
+  page: Page
+  answer: (how: 'timedout' | 'aborted' | 'continue') => void
+}> {
   const page = await open('/workspaces/1')
   await page.waitForFunction(() =>
     performance.getEntriesByType('resource').some((r) => r.name.includes('loading')),
@@ -142,13 +144,14 @@ async function slowWorkspace(
   await page.waitForFunction(
     () => document.querySelector('.editor output')?.textContent === 'unsent',
   )
+  const { promise, resolve: answer } = Promise.withResolvers<'timedout' | 'aborted' | 'continue'>()
   await page.route('**/workspaces/2', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, ms))
+    const how = await promise
     // Given up by then when a newer navigation overtook it.
-    const done = answer === 'continue' ? route.continue() : route.abort(answer)
+    const done = how === 'continue' ? route.continue() : route.abort(how)
     await done.catch(() => {})
   })
-  return page
+  return { page, answer }
 }
 
 /** The editor as the visitor sees it, how often it was mounted and disposed, and where the page is. */
@@ -165,7 +168,7 @@ const editorState = (page: Page) =>
 
 for (const failure of ['timedout', 'aborted'] as const) {
   test(`a navigation that fails (${failure}) after its +loading page showed leaves the island and its draft`, async () => {
-    const page = await slowWorkspace(600, failure)
+    const { page, answer } = await slowWorkspace()
     // The app keeps the visitor on the page instead of loading the address in full.
     await page.evaluate(() =>
       document.addEventListener('fyrqo:navigate-error', (e) => e.preventDefault(), { once: true }),
@@ -173,6 +176,7 @@ for (const failure of ['timedout', 'aborted'] as const) {
     const failed = settled(page)
     await page.click('#next')
     await page.waitForSelector('.skeleton')
+    answer(failure)
     expect(await failed).toBe('error')
     expect(await editorState(page)).toEqual({
       path: '/workspaces/1',
@@ -193,10 +197,11 @@ for (const failure of ['timedout', 'aborted'] as const) {
 }
 
 test('a slow navigation that ends keeps an island the next page has too, as a fast one does', async () => {
-  const page = await slowWorkspace(600, 'continue')
+  const { page, answer } = await slowWorkspace()
   const arrived = settled(page)
   await page.click('#next')
   await page.waitForSelector('.skeleton')
+  answer('continue')
   expect(await arrived).toBe('end')
   expect(await editorState(page)).toEqual({
     path: '/workspaces/2',
@@ -211,7 +216,7 @@ test('a slow navigation that ends keeps an island the next page has too, as a fa
 })
 
 test('a slow navigation overtaken by another: the island the next page replaces is disposed once', async () => {
-  const page = await slowWorkspace(5000, 'continue')
+  const { page, answer } = await slowWorkspace()
   await page.click('#next')
   await page.waitForSelector('.skeleton')
   // Workspace 3 has an editor of its own: the one on screen goes, once.
@@ -235,6 +240,7 @@ test('a slow navigation overtaken by another: the island the next page replaces 
     mounts: '2',
     disposals: '1',
   })
+  answer('continue')
   await page.close()
 })
 
