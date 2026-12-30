@@ -379,6 +379,7 @@ export class ModuleText {
         if (self !== undefined) this.app.locals?.notes(does, self, name)
       },
       compared: this.app.serving?.asks.compared,
+      audits: this.app.serving?.asks.audits === true,
       locals: this.app.locals,
       session: this.app.serving?.session,
       speech: this.app.serving?.asks.speech,

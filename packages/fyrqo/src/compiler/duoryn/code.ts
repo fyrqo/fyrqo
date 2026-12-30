@@ -141,6 +141,8 @@ export interface Around {
   readonly page: boolean
   /** The headers of a page that `security.report` compares, as it does its scripts (`Asks`). */
   readonly compared: ReadonlySet<string> | undefined
+  /** An event of `ctx.audit()` is a line in the log. */
+  readonly audits: boolean
   /** Where the browser finds the code of the islands of a file. */
   urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */

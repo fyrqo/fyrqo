@@ -14,7 +14,16 @@ export interface Paged {
   at: number
 }
 
+/** `ctx.audit(event, details)`, which gives nothing. */
+export interface Audit {
+  op: 'audit'
+  event: Value
+  details: Value | undefined
+  at: number
+}
+
 export type WebValue =
+  | Audit
   | Paged
   /**
    * `Object.groupBy(list, by)` and `Map.groupBy(list, by)`, for a target with types. `names`: the name of each item's

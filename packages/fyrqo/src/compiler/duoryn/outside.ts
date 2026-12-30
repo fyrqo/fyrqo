@@ -276,7 +276,7 @@ export function deedOf(form: object): Deed | undefined {
   if (op === 'bytes' && Reflect.get(form, 'way') === 'random') return 'looks'
   if (op === 'randomId' || op === 'preference') return 'looks'
   // Its line is kept until the answer is there, so that it is in the log once.
-  if (op === 'log') return 'looks'
+  if (op === 'log' || op === 'audit') return 'looks'
   // The time zone is one of the machine.
   if (op === 'date') return Reflect.get(form, 'way') === 'parts' ? 'env' : undefined
   if (op === 'dateSet') return setsLocal(String(Reflect.get(form, 'name'))) ? 'env' : undefined

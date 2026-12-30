@@ -325,6 +325,8 @@ export interface DuoRoutes {
   hooks: AppHooks | undefined
   /** The app has `handleError`. */
   told: boolean
+  /** It has no `audit` of its own. */
+  audits: boolean
   /** It has `init`, which runs before the first answer. */
   begins: boolean
   /** `compression()`: which answers are compressed. */
@@ -425,6 +427,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     around,
     hooks: lists.length ? { file: join(config.srcDir, HOOKS), lists } : undefined,
     told: app.serverHooks?.handleError !== undefined,
+    audits: app.serverHooks?.audit === undefined,
     begins: app.serverHooks?.init !== undefined,
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,

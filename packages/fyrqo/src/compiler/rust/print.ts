@@ -130,6 +130,7 @@ type TypedOnly =
   | 'address'
   | 'bytes'
   | 'headers'
+  | 'audit'
   | 'paged'
   | 'places'
   | 'browser'

@@ -238,6 +238,7 @@ function worked(
     case 'asked':
     case 'address':
     case 'headers':
+    case 'audit':
     case 'paged':
     case 'bytes':
     case 'randomId':

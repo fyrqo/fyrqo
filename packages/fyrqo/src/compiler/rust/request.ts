@@ -155,7 +155,11 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
 export function requestCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope) ?? ''
   const part = NAMED.get(path.replace(/\.has$/, '.get'))
-  const [name, more] = e.arguments
+  const [name, more, rest] = e.arguments
+  if (path === 'audit' && name && !rest) {
+    const details = more && em.value(more, scope)
+    return { op: 'audit', event: em.value(name, scope), details, at: e.start }
+  }
   if (path === 'session.authAge' && !name)
     return { op: 'request', part: 'sessionAge', name: '', at: e.start }
   if (!part || more || !name) return undefined

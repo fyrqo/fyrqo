@@ -18,6 +18,16 @@ export function codeFrame(source: string, line: number, column: number): string 
     .join('\n')
 }
 
+/** The code at `at` for a message: `ctx.audit(…)`, or the start of its line. */
+export function codeAt(source: string, at: number): string | undefined {
+  const [line = ''] = source.slice(at).split('\n', 1)
+  const called = /^[$\w.?]+(?=\()/.exec(line)?.[0]
+  if (called) return `${called}(…)`
+  const words = line.trim()
+  if (!words || words.includes('`')) return undefined
+  return words.length > 40 ? `${words.slice(0, 39)}…` : words
+}
+
 /** A construct that a target can't have, with a code frame pointing at it. */
 export class PortableError extends Error {
   override name = 'PortableError'

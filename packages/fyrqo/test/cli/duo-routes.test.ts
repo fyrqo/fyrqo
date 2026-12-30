@@ -57,6 +57,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       compared: undefined,
       hooks: undefined,
       told: false,
+      audits: true,
       begins: false,
       session: undefined,
       limits: undefined,

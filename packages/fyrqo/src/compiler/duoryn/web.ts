@@ -3,6 +3,7 @@
 import { ADDRESS, listOf, nothing, TEXT, type Type } from '../targets/types.ts'
 import type { WebValue } from '../targets/web.ts'
 import { address } from './addresses.ts'
+import { audited } from './audit.ts'
 import { bytes } from './bytes.ts'
 import type { Code } from './code.ts'
 import { headersOf } from './headers.ts'
@@ -24,6 +25,8 @@ export function web(p: Printer, value: WebValue, want: Type | undefined): Code {
       return { code: REQUEST, type: ADDRESS, live: true, raw: true }
     case 'address':
       return address(p, value)
+    case 'audit':
+      return audited(p, value)
     case 'paged':
       return paged(p, value)
     case 'headers':
