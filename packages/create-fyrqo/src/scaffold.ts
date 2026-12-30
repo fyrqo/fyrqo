@@ -109,7 +109,9 @@ function configFile(o: Project, template: string, shared?: string): string {
   if (backend.length) {
     const why = [
       ...(o.backend === 'rust'
-        ? ['  // Pages, loaders and endpoints compile to Rust. In dev the TypeScript answers until that is ready.']
+        ? [
+            '  // Pages, loaders and endpoints compile to Rust. In dev the TypeScript answers until that is ready.',
+          ]
         : []),
       ...(o.routes
         ? [
