@@ -22,6 +22,7 @@ impl Long {
     pub async fn run<T>(&self, platform: &Arc<dyn Platform>, work: impl Future<Output = T>) -> T {
         let mut work = pin!(work);
         let mut asked: Option<BoxFuture<'static, Place>> = None;
+        let mut longest = 0;
         std::future::poll_fn(|cx| {
             if asked.is_none() {
                 asked = platform.place(&self.usual);
@@ -32,7 +33,10 @@ impl Long {
             };
             asked = None;
             let mut out = Poll::Pending;
-            platform.compute(&self.usual, &mut || out = work.as_mut().poll(cx));
+            platform.compute(&self.usual, &mut longest, &mut || {
+                out = work.as_mut().poll(cx);
+                out.is_ready()
+            });
             drop(place);
             out
         })
@@ -70,7 +74,7 @@ mod tests {
         fn sleep(&self, _: u64) -> BoxFuture<'static, ()> {
             Box::pin(pending())
         }
-        fn compute(&self, _: &AtomicU32, call: &mut dyn FnMut()) {
+        fn compute(&self, _: &AtomicU32, _: &mut u32, call: &mut dyn FnMut() -> bool) {
             assert!(self.0.load(SeqCst), "it has a place");
             *self.1.lock().unwrap() += 1;
             call();

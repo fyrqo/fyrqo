@@ -51,9 +51,9 @@ impl Apart {
     }
 
     /// Runs a piece of a route's work. Who waits because nobody knew the route goes on when it is quick.
-    pub fn compute(&self, route: &AtomicU32, call: &mut dyn FnMut()) {
+    pub fn compute(&self, route: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
         let slow = lookout::computes(route);
-        lookout::compute(route, &self.clocks, call);
+        lookout::compute(route, longest, &self.clocks, call);
         if slow && !lookout::computes(route) {
             self.routes().let_go(route_of(route));
         }
@@ -107,7 +107,7 @@ mod tests {
         let waits = apart.place(&new);
         tokio::pin!(waits);
         assert!(futures_util::poll!(&mut waits).is_pending());
-        apart.compute(&new, &mut || ());
+        apart.compute(&new, &mut 0, &mut || true);
         assert!(futures_util::poll!(&mut waits).is_ready() && !lookout::computes(&new));
         drop(first);
     }

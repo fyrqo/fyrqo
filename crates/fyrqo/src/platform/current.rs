@@ -171,8 +171,8 @@ impl Platform for Unvisited {
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         self.0.block(quick, call);
     }
-    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        self.0.compute(usual, call);
+    fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+        self.0.compute(usual, longest, call);
     }
     fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, super::Place>> {
         self.0.place(usual)

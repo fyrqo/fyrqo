@@ -76,9 +76,10 @@ pub trait Platform: MaybeSend + MaybeSync {
         call();
     }
     /// Runs a piece of a route's work. A host that has other requests on this thread lets them go on when it takes long.
-    /// `usual` is for the host, one number for each route.
-    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        let _ = usual;
+    /// `usual` is for the host, one number for each route, and so is `longest`, one for each request, 0 at its start.
+    /// `call` says whether the request is done with it.
+    fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+        let _ = (usual, longest);
         call();
     }
     /// The place that a route needs for its next [`Platform::compute`], when it computes for long as a rule. It has to be

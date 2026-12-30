@@ -300,8 +300,8 @@ impl Platform for Visitor {
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         self.host.block(quick, call);
     }
-    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        self.host.compute(usual, call);
+    fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+        self.host.compute(usual, longest, call);
     }
     fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, crate::platform::Place>> {
         self.host.place(usual)
