@@ -7,6 +7,7 @@ import { bytes } from './bytes.ts'
 import type { Code } from './code.ts'
 import { headersOf } from './headers.ts'
 import { grouped } from './keyed.ts'
+import { paged } from './paged.ts'
 import type { Printer } from './print.ts'
 import { queried } from './queries.ts'
 import { REQUEST } from './request.ts'
@@ -23,6 +24,8 @@ export function web(p: Printer, value: WebValue, want: Type | undefined): Code {
       return { code: REQUEST, type: ADDRESS, live: true, raw: true }
     case 'address':
       return address(p, value)
+    case 'paged':
+      return paged(p, value)
     case 'headers':
       return headersOf(p, value)
     case 'bytes':

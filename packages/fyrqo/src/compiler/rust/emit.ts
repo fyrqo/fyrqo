@@ -134,6 +134,7 @@ import {
   cookieCall,
   headerCall,
   localIn,
+  pagedOf,
   problemOf,
   requestCall,
   requestPart,
@@ -1529,6 +1530,7 @@ export class Emitter {
       return this.fn.store || name === 'batch' || name === 'untrack'
         ? this.storeInline(e, name, scope)
         : { op: 'undefined' }
+    if (this.ctx.typed && name === 'openapi.paginate') return pagedOf(this, e, scope)
     if (this.ctx.ran && name.startsWith('i18n.')) return spokenCall(this, name.slice(5), e, scope)
     const given = givenBuiltin(this, name, e, scope)
     if (given !== undefined) return leaf(given)

@@ -5,7 +5,17 @@ import type { Value } from './form.ts'
 /** SHA-1, SHA-256 or SHA-512. */
 export type Hash = 1 | 256 | 512
 
+/** `paginate({ items, cursor, limit })`: an answer with a list and the address of the next part of it. */
+export interface Paged {
+  op: 'paged'
+  items: Value
+  cursor: Value
+  limit: Value
+  at: number
+}
+
 export type WebValue =
+  | Paged
   /**
    * `Object.groupBy(list, by)` and `Map.groupBy(list, by)`, for a target with types. `names`: the name of each item's
    * group, of the list that `list` holds.

@@ -41,6 +41,7 @@ export const looksAt = (form: unknown): boolean => {
   const [op, part] = [Reflect.get(form, 'op'), Reflect.get(form, 'part')]
   return (
     op === 'answer' ||
+    op === 'paged' ||
     (op === 'request' && (part === 'sent' || part === 'cookie')) ||
     (op === 'sentHeader' && Reflect.get(form, 'value') === undefined) ||
     Object.values(form).some(looksAt)

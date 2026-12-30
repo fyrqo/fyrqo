@@ -437,8 +437,21 @@ function problemWith(
   return { op: 'answer', as: 'problem', value, status, headers: [], at }
 }
 
-/** The type that `Response.json()` gives its answer, on every host that keeps to Fetch. */
-const PLAIN_JSON = 'application/json'
+/** `paginate({ items, cursor, limit })`, for a target with types. */
+export function pagedOf(em: AnswerEmitter, e: Node, scope: Scope): Value {
+  const [given, more]: Node[] = e.arguments
+  const all = given && unwrapTs(given)
+  const fields: Node[] = all?.type === 'ObjectExpression' && !more ? all.properties : []
+  const of = (name: string): Value => {
+    const field = fields.find((one) => !one.computed && one.key?.name === name)
+    if (fields.length !== 3 || !field || field.method) return em.fail(e, ANSWER_INIT())
+    return em.value(field.value, scope)
+  }
+  return { op: 'paged', items: of('items'), cursor: of('cursor'), limit: of('limit'), at: e.start }
+}
+
+/** The type that `Response.json()` gives its answer, on every host that keeps to Fetch, and `paginate()`. */
+export const PLAIN_JSON = 'application/json'
 
 /** `Response.json(value, init)`: an answer with the text of the value, as `new Response(JSON.stringify(value), …)` is one. */
 export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {

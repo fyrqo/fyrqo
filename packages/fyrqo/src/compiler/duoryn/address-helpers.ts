@@ -249,6 +249,18 @@ ${WRITTEN}
     return _out
 }`,
   },
+  /** What the headers `content-type` and `link` of an answer with a part of a list are, the latter when there is a next part. */
+  js_next_page: {
+    code: `private fn js_next_page(_url: JsAddress, _cursor: Option<Text>, _limit: Float, _count: Int, _type: Text) -> Result<List<Text>> {
+    if _limit != floor(_limit) || _limit < 1.0 || _limit > 9007199254740991.0 || toFloat(_count) > _limit { return Err("\\u0004") }
+    let _next = match _cursor { Some(_one) { _one } None { return Ok([_type]) } }
+    let _all = js_query_set(js_query_set(js_query(_url.search), "cursor", _next), "limit", js_number(_limit))
+    var _path = _url.path
+    while _path.startsWith("/") { _path = _path.slice(1) }
+    return Ok([_type, "</" + _path + "?" + js_query_text(_all) + ">; rel=\\"next\\""])
+}`,
+    needs: ['js_address', 'js_query', 'js_query_set', 'js_query_text', 'js_number'],
+  },
   /** `encodeURI(text)` */
   js_uri_whole: {
     code: `private fn js_uri_whole(_t: Text) -> Text {

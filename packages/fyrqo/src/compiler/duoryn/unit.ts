@@ -158,8 +158,9 @@ function patternOf({ scan }: Source, name: string): Written | undefined {
 
 /** The functions that make an answer, by where an app imports them from. */
 const ANSWERS_FROM: ReadonlyMap<string, string> = new Map([
-  ['fyrqo/server', 'json'],
-  ['fyrqo/openapi', 'problem'],
+  ['fyrqo/server json', 'json'],
+  ['fyrqo/openapi problem', 'problem'],
+  ['fyrqo/openapi paginate', 'openapi.paginate'],
 ])
 
 const forIslands = new WeakMap<Source, boolean>()
@@ -205,6 +206,7 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
     (op === 'matching' && !isWritten(Reflect.get(form, 'by'))) ||
     op === 'setCookie' ||
     op === 'setHeader' ||
+    op === 'paged' ||
     (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||
     checked ||
     headers.length ||
@@ -469,8 +471,9 @@ export class Unit {
         scope.set(name, { kind: 'builtin', name: imported })
         continue
       }
-      if (this.serving && ANSWERS_FROM.get(source) === imported) {
-        scope.set(name, { kind: 'builtin', name: imported })
+      const answers = this.serving && ANSWERS_FROM.get(`${source} ${imported}`)
+      if (answers) {
+        scope.set(name, { kind: 'builtin', name: answers })
         continue
       }
       if (this.serving?.speaks && SPEECH_FROM.has(source)) {
