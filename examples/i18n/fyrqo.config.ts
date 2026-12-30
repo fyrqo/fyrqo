@@ -23,5 +23,6 @@ export default defineConfig({
   // 10.5 KB until that was right in more cases (what is open over the page, children in another order): 10.52 KB.
   // 10.6 KB until a page change left alone what is not the page's (the focus, what other scripts add, files): 11.03 KB.
   // 11.1 KB until an island started in a task of its own and moved rows kept what a visitor typed in them: 11.21 KB.
-  budgets: { clientJs: 11.3 },
+  // 11.3 KB until the names of the files, which each release changes, decided whether it fits: 11.29 to 11.31 KB.
+  budgets: { clientJs: 11.5 },
 })

@@ -186,30 +186,46 @@ export default defineConfig({ adapter: ${writtenFor}Adapter() })\n`,
   }
 }, 60_000)
 
-test('an app that outgrows its size budget is told, and its pages are compared all the same', async () => {
-  const boat = (old: boolean): Record<string, string> => ({
-    'examples/boat/fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
+/** An app with an island and a size budget. */
+const boat = (masts: string, clientJs: number, label = 'Up'): Record<string, string> => ({
+  'examples/boat/fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
 
-export default defineConfig({ budgets: { clientJs: ${old ? 50 : 0.1} } })\n`,
-    'examples/boat/src/components/Sail.tsx': `import { signal } from 'fyrqo'
+export default defineConfig({ budgets: { clientJs: ${clientJs} } })\n`,
+  'examples/boat/src/components/Sail.tsx': `import { signal } from 'fyrqo'
 
 export default function Sail() {
   const up = signal(0)
-  return <button onClick={() => up.value++}>Up {up}</button>
+  return <button onClick={() => up.value++}>${label} {up}</button>
 }
 `,
-    'examples/boat/src/routes/+page.tsx': `import Sail from '../components/Sail.tsx'
+  'examples/boat/src/routes/+page.tsx': `import Sail from '../components/Sail.tsx'
 
-export default () => <main><p>${old ? 'One' : 'Two'} masts</p><Sail client:load /></main>
+export default () => <main><p>${masts} masts</p><Sail client:load /></main>
 `,
-  })
-  const [old, now] = [makeSide('old-boat', boat(true)), makeSide('new-boat', boat(false))]
+})
+
+test('an app that outgrows its size budget is told, and its pages are compared all the same', async () => {
+  const [old, now] = [makeSide('old-boat', boat('One', 50)), makeSide('new-boat', boat('Two', 0.1))]
   const results = { 'examples/boat': author(old, 'examples/boat', 'bun') }
   const differs = await compareSides({ dir: old, results }, now, () => false)
   const [build, text] = groups(differs).map(({ first }) => first)
   expect([build?.request, build?.old]).toEqual(['fyrqo build', 'works'])
   expect(build?.new).toContain('Size budget exceeded')
   expect([text?.address, text?.old, text?.new]).toEqual(['/', 'One masts', 'Two masts'])
+}, 60_000)
+
+test('a budget that was exceeded before is no news, whatever the size is now', async () => {
+  const more =
+    'Hoists the sail, reefs it again when the wind freshens, and says how often it did that:'
+  const [old, now] = [
+    makeSide('old-hull', boat('One', 0.1)),
+    makeSide('new-hull', boat('One', 0.1, more)),
+  ]
+  const results = { 'examples/boat': author(old, 'examples/boat', 'bun') }
+  expect(results['examples/boat'].ran['fyrqo build']?.output).toContain('Size budget exceeded')
+  const differs = await compareSides({ dir: old, results }, now, () => false)
+  expect(differs.filter(({ part }) => part === 'result')).toEqual([])
+  expect(differs.some(({ part }) => part === 'client code')).toBe(true)
 }, 60_000)
 
 test('a difference that no changeset tells fails the check, with both sides', () => {
