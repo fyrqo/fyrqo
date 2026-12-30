@@ -674,7 +674,37 @@ const HELPERS = apart(
     },
     /** The message of a caught error, which has a mark before it and maybe a status (`errors.ts`). */
     js_message: {
-      code: `private fn js_message(_t: Text) -> Text { return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len) }`,
+      code: `private fn js_message(_t: Text) -> Text {
+    if _t.startsWith("\\u0007") { return _t.slice(_t.indexOf("\\n", _t.indexOf("\\n") + 1) + 1, _t.len) }
+    return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len)
+}`,
+    },
+    /** `error.name` */
+    js_error_name: {
+      code: `private fn js_error_name(_t: Text) -> Text { return if _t.startsWith("\\u0007") { _t.slice(1, _t.indexOf("|")) } else { "Error" } }`,
+    },
+    /** The text of an error of a class with the fields of the one that extends it. */
+    js_error_with: {
+      code: `private fn js_error_with(_t: Text, _more: Text) -> Text { let _at = _t.indexOf("\\n")\n    return _t.slice(0, _at) + _more + _t.slice(_at, _t.len) }`,
+    },
+    /** `error instanceof NotFound`, by the mark of the class. */
+    js_is_own: {
+      code: `private fn js_is_own(_t: Text, _mark: Text) -> Bool { return _t.startsWith("\\u0007") && _t.slice(0, _t.indexOf("\\n")).contains("|" + _mark + "|") }`,
+    },
+    /** The JSON of a field of an error. The last one counts, which is that of its own class. */
+    js_own_field: {
+      code: `private fn js_own_field(_t: Text, _name: Text) -> Text {
+    if _t.startsWith("\\u0001") { return _t.slice(1, _t.indexOf(" ")) }
+    let _from = _t.indexOf("\\n") + 1
+    let _to = _t.indexOf("\\n", _from)
+    if _to <= _from { return "" }
+    match readJson(("{" + _t.slice(_from, _to - 1) + "}").asBytes()) {
+        Ok(_j) { match _j { Fields(_n, _v) { for _i in 0.._n.len { if _n[_n.len - 1 - _i] == _name { return js_written(_v[_n.len - 1 - _i]) } } } else { } } }
+        Err(_why) { }
+    }
+    return ""
+}`,
+      needs: ['js_written'],
     },
     /** A number in JSON. */
     js_json: {

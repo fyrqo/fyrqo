@@ -215,7 +215,7 @@ test('a page that needs more stays JavaScript, with the line and the reason', as
       `import { redirect } from 'fyrqo/server'
 export const loader = () => { try { throw redirect('/a') } catch { return { a: 1 } } }
 export default ({ data }: { data: { a: number } }) => <b>{data.a}</b>`,
-      /^2: Throw `new Error/,
+      /^2: `loader` .* Throw `new Error/,
     ],
   }
   const made = await pages(Object.values(forms).map(([source]) => source))

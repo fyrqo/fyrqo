@@ -29,6 +29,7 @@ import { claimed, sure } from './claimed.ts'
 import { type Code, NOTHING, unread } from './code.ts'
 import { dateMethod, dateOf, dateSet } from './dates.ts'
 import { each } from './each.ts'
+import { carries, errorPart, isOwn } from './failures.ts'
 import { formatted, localText } from './formats.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list, spliced } from './items.ts'
@@ -159,6 +160,10 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'isError':
       // Whatever is thrown here is one.
       return p.value(value.value).error ? flag('true') : p.refuse(DUORYN.errorValue())
+    case 'isOwn':
+      return isOwn(p, value)
+    case 'carries':
+      return carries(p, value)
     case 'sort':
       return sort(p, value)
     case 'error':
@@ -696,11 +701,7 @@ export function field(p: Printer, value: Of<'field'>): Code {
   if (place) return place
   there(p, on)
   const { code, type } = on
-  // The text of a caught error is all that there is of it.
-  if (on.error)
-    return name === 'message'
-      ? { code: p.js('js_message', code), type: TEXT }
-      : p.refuse(DUORYN.errorValue())
+  if (on.error) return errorPart(p, code, name, at)
   if (type.is === 'list') {
     if (name === 'length') return wholeNumber(`${code}.len`)
     if (isIndex(name)) return at0(p, on, literalNumber(Number(name)))

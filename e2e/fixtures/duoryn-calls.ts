@@ -97,11 +97,11 @@ export async function around(base: string, path: string) {
     "import { user } from '../../../lib/user'\n",
   ),
   'src/routes/out/caught/+server.ts': asking(
-    "try {\n    const answer = await fetch(path.startsWith('/') ? `${base}${path}` : path)\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.message : 'unknown' }, { status: 502 })\n  }",
+    "try {\n    const answer = await fetch(path.startsWith('/') ? `${base}${path}` : path)\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.name + ': ' + e.message : 'unknown' }, { status: 502 })\n  }",
   ),
   // A time limit of their own, for one call and for each of two.
   'src/routes/out/limit/+server.ts': asking(
-    "const ms = Number(ctx.url.searchParams.get('ms') ?? '')\n  try {\n    const answer = await fetch(base + path, { headers: { 'x-one': 'c' }, signal: AbortSignal.timeout(ms) })\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.message : 'unknown' }, { status: 502 })\n  }",
+    "const ms = Number(ctx.url.searchParams.get('ms') ?? '')\n  try {\n    const answer = await fetch(base + path, { headers: { 'x-one': 'c' }, signal: AbortSignal.timeout(ms) })\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.name + ': ' + e.message : 'unknown' }, { status: 502 })\n  }",
   ),
   'src/routes/out/limits/+server.ts': asking(
     "const [one, two] = await Promise.all([\n    fetch(base + path, { signal: AbortSignal.timeout(ctx.url.searchParams.has('ms') ? 100 : 5_000) }),\n    fetch(`${base}/slow`),\n  ])\n  return json([one.status, two.status])",

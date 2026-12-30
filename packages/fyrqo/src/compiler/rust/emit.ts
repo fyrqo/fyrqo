@@ -122,6 +122,7 @@ import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
 import { isNewAt, isWhole } from './new-parts.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
+import { CARRIES, carried, type Failing, ownFailure } from './own-errors.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, NotInRust, rust, rustStr } from './print.ts'
@@ -274,6 +275,8 @@ export type Binding =
     }
   /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
   | { kind: 'npm'; source: string; name?: string; whole?: true }
+  /** A class of errors, for a target with types. */
+  | { kind: 'failing'; of: Failing }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
@@ -1138,7 +1141,7 @@ export class Emitter {
   }
 
   /** A call of a function of the app. */
-  private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): Call {
+  ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
     const all: Node[] = e.arguments
@@ -1498,6 +1501,7 @@ export class Emitter {
     // `Error('…')` makes one too.
     if (callee.name === 'Error' && !b)
       return { is: 'error', text: text(this.args(e, scope), 0, '') }
+    if (b?.kind === 'failing') return ownFailure(this, e, b.of, scope)
     if (e.type === 'NewExpression') return undefined
     if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
     const args = this.args(e, scope)
@@ -1515,6 +1519,7 @@ export class Emitter {
   }
 
   private builtinCall(name: string, e: Node, scope: Scope): Value {
+    if (name === CARRIES) return carried(this, e, scope)
     if (REACTIVE.has(name)) {
       if (!this.fn.island) this.fail(e, COMPONENTS.islandOnly(name))
       if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
@@ -1568,6 +1573,14 @@ export class Emitter {
   private binary(e: Node, scope: Scope): Value {
     if (this.ctx.typed && isErrorTest(e, scope))
       return { op: 'isError', value: this.value(e.left, scope), at: e.start }
+    const own = e.operator === 'instanceof' ? scope.get(e.right.name) : undefined
+    if (own?.kind === 'failing')
+      return {
+        op: 'isOwn',
+        value: this.value(e.left, scope),
+        mark: own.of.marks[0] ?? '',
+        at: e.start,
+      }
     if (e.operator === 'in' && this.ctx.typed) {
       const key = this.value(e.left, scope)
       return { op: 'in', key, of: this.value(e.right, scope), at: e.start }
@@ -2068,7 +2081,9 @@ export class Emitter {
     const steps = inside(s.block.body, scope.child(), false)
     const handler = (at: Scope): Extract<Step, { op: 'try' }>['caught'] => {
       const thrown: Value = { op: 'caught', name: helpers.error }
-      const takes = this.bind(s.handler.param, thrown, at, THROWN)
+      // What an own class of errors has more, TypeScript knows.
+      const about = this.ctx.typed ? ({ known: 'some' } as const) : THROWN
+      const takes = this.bind(s.handler.param, thrown, at, about)
       return { takes, steps: inside(s.handler.body.body, at, !s.finalizer) }
     }
     const caught = s.handler ? handler(scope.child()) : undefined

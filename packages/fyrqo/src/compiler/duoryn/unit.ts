@@ -15,6 +15,7 @@ import { writtenFormat } from '../rust/formats.ts'
 import { functionOf } from '../rust/functions.ts'
 import { browserOnly } from '../rust/later.ts'
 import { isMoved, type Written, writtenPattern } from '../rust/matching.ts'
+import { ABOVE, CARRIES, HTTP_ERROR } from '../rust/own-errors.ts'
 import { BUILTIN_FLOW } from '../rust/pages.ts'
 import { NotInRust } from '../rust/print.ts'
 import type { EnvBound } from '../rust/typed-bound.ts'
@@ -34,6 +35,7 @@ import {
   maybe,
   PART,
   PASSED,
+  TEXT,
   type Type,
 } from '../targets/types.ts'
 import { isWritten } from './after.ts'
@@ -50,6 +52,7 @@ import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
 import { partIn } from './natives.ts'
+import { failingOf, MADE, madeTypes, ownErrorIn } from './own-errors.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import {
   earlierIn,
@@ -59,6 +62,7 @@ import {
   partOf,
   partsIn,
 } from './page-part.ts'
+import { drawsHtml, isReactive, STORES_FROM } from './reactive.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import type { Item, Scan } from './scan.ts'
 import { SEARCH, SEARCH_OF } from './search.ts'
@@ -157,38 +161,12 @@ function patternOf({ scan }: Source, name: string): Written | undefined {
 }
 
 /** The functions that make an answer, by where an app imports them from. */
-const ANSWERS_FROM: ReadonlyMap<string, string> = new Map([
-  ['fyrqo/server json', 'json'],
-  ['fyrqo/openapi problem', 'problem'],
-  ['fyrqo/openapi paginate', 'openapi.paginate'],
+const ANSWERS_FROM: ReadonlyMap<string, Binding> = new Map<string, Binding>([
+  ['fyrqo/server json', { kind: 'builtin', name: 'json' }],
+  ['fyrqo/server HttpError', { kind: 'failing', of: HTTP_ERROR }],
+  ['fyrqo/openapi problem', { kind: 'builtin', name: 'problem' }],
+  ['fyrqo/openapi paginate', { kind: 'builtin', name: 'openapi.paginate' }],
 ])
-
-const forIslands = new WeakMap<Source, boolean>()
-
-/** What a file takes of Fyrqo for signals, effects and stores. */
-const isReactive = (from: string, name = ''): boolean =>
-  from === STORES_FROM ? name === 'useStore' : from === 'fyrqo' && COMPONENT_CALLS.has(name)
-
-/**
- * Whether the functions of a file have a form of their own for what an island draws: those that may give HTML, or make
- * signals and read stores for it, and those that call some of another file.
- */
-function drawsHtml(source: Source): boolean {
-  const known = forIslands.get(source)
-  if (known !== undefined) return known
-  const seen = new Set([source])
-  // Files may import each other.
-  for (const { file, scan, loads } of seen) {
-    const taken = [...scan.imports.values()]
-    if (file.endsWith('x') || taken.some((of) => isReactive(of.source, of.imported))) {
-      forIslands.set(source, true)
-      return true
-    }
-    for (const of of loads.values()) if ('scan' in of) seen.add(of)
-  }
-  forIslands.set(source, false)
-  return false
-}
 
 /** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
 function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
@@ -246,8 +224,6 @@ function builtValue(e: Node, env: EnvOptions): Value | undefined {
     ? { op: 'boolean', value }
     : { op: 'text', value: String(value) }
 }
-
-const STORES_FROM = 'fyrqo/store'
 
 /** A function that gives the value of `node`. */
 function firstValue(
@@ -319,6 +295,14 @@ export class Unit {
         if (serving?.islands && drawsHtml(source))
           this.attempt(item.name + LIVE, () =>
             this.known.set(item.name + LIVE, this.walk(item, true)),
+          )
+      }
+    if (serving)
+      for (const item of source.scan.classes.values()) {
+        const { make } = ownErrorIn(this.source, item) ?? {}
+        if (make)
+          this.attempt(item.name + MADE, () =>
+            this.known.set(item.name + MADE, this.madeError(item, make)),
           )
       }
     for (const item of constants.values())
@@ -476,7 +460,7 @@ export class Unit {
       }
       const answers = this.serving && ANSWERS_FROM.get(`${source} ${imported}`)
       if (answers) {
-        scope.set(name, { kind: 'builtin', name: answers })
+        scope.set(name, answers)
         continue
       }
       if (this.serving?.speaks && SPEECH_FROM.has(source)) {
@@ -540,6 +524,8 @@ export class Unit {
     const other = this.serving && this.otherName(found, live)
     if (other) return other
     if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
+    const failing = this.serving && failingOf(found, this.pathOf)
+    if (failing) return { kind: 'failing', of: failing }
     return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
   }
 
@@ -720,6 +706,26 @@ export class Unit {
     return withElements(node, named, (refusal, at) => this.refuse(refusal, at))
   }
 
+  /** The function that gives the fields and the message of an error of the class `item`. */
+  private madeError(item: Item, make: Node): Known {
+    this.check(item.node)
+    const scope = this.scope()
+    scope.set(CARRIES, { kind: 'builtin', name: CARRIES })
+    const { above = '' } = ownErrorIn(this.source, item) ?? {}
+    const over = scope.get(above)
+    if (over?.kind === 'failing' && over.of.make)
+      scope.set(ABOVE, { kind: 'fn', async: false, ...over.of.make })
+    const ctx = this.context()
+    const fn = this.walkedIn(ctx, () =>
+      functionOf(ctx, scope, make, item.name + MADE, false, undefined),
+    )
+    const params = madeTypes(
+      make,
+      (at) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at),
+    )
+    return { fn, params: paramTypes(fn, params), gives: TEXT, uses: ctx.uses, ...risksOf(fn) }
+  }
+
   /** What this file adds to a page. `after`: to the one behind its action. */
   private part(file: PageFile, after = false): Known {
     const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
@@ -741,12 +747,14 @@ export class Unit {
     if (live && search !== undefined)
       this.refuse(DUORYN.pagePart('A page that is an island and has a `search`'), parts.shown.at)
     const gives = after ? (at: number) => this.types.at(at)?.is !== 'nothing' : undefined
+    const { name = '', at = 0 } = parts.loader ?? {}
+    const apart = { path: this.path(name), context: this.contexts(this.source, at) }
     const { fn, inputs } = this.walkedIn(ctx, () =>
       partOf(
         ctx,
         scope,
         { ...parts, head: drawn },
-        { kind: file.kind, island, search: search !== undefined, after: gives },
+        { kind: file.kind, island, search: search !== undefined, after: gives, apart },
         refuse,
       ),
     )

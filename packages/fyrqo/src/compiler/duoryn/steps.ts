@@ -657,6 +657,8 @@ export function returns(step: Step, label: string): boolean {
       return step.steps.some((s) => returns(s, label))
     case 'if':
       return [...step.then, ...(step.otherwise ?? [])].some((s) => returns(s, label))
+    case 'try':
+      return [...step.steps, ...(step.caught?.steps ?? [])].some((s) => returns(s, label))
     case 'switch':
       return step.cases.some(({ steps }) => steps.some((s) => returns(s, label)))
     default:
@@ -665,7 +667,7 @@ export function returns(step: Step, label: string): boolean {
 }
 
 /** Whether every `return` of a body can stand where a block ends: none is in a loop or a `try`. */
-const isTree = (label: string, steps: readonly Step[]): boolean =>
+export const isTree = (label: string, steps: readonly Step[]): boolean =>
   steps.every((step) => {
     if (step.op === 'return' || !returns(step, label)) return true
     if (step.op === 'block' || step.op === 'group') return isTree(label, step.steps)

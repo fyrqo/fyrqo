@@ -1197,9 +1197,12 @@ fn outcomeOf(text: Text) -> Text {
         let end = rest.indexOf(" ")
         return head + ",\"status\":" + rest.slice(0, end) + ",\"error\":" + toJson(rest.slice(end + 1)) + "}"
     }
-    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else { error.reason }
+    let why = if error.reason == "\u0004" { "Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time." } else if error.reason.startsWith("\u0002") { rest } else if error.reason.startsWith("\u0007") { ownMessage(rest) } else { error.reason }
     return head + ",\"error\":" + toJson(why) + "}"
 }
+
+/// The message of an error with a name or fields of its own (`OWN_ERROR` in `errors.ts`), which two lines stand before.
+private fn ownMessage(text: Text) -> Text { return text.slice(text.indexOf("\n", text.indexOf("\n") + 1) + 1, text.len) }
 
 private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false, whole: false } }
 

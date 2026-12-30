@@ -5,9 +5,10 @@ use client
 use server
 use web
 
-/// `HALF`, `PLAIN` in `errors.ts`.
+/// `HALF` in `errors.ts`, and `OWN_ERROR` with the names that `error.name` has on every host.
 private const BY_JS = "\u0004"
-private const PLAIN = "\u0002"
+private const FAILED = "\u0007TypeError|\n\n"
+private const LATE = "\u0007TimeoutError|\n\n"
 
 /// `server.fetch`. `allow`: the hosts that may be asked, or all of them (`any`).
 record Calls { timeout: Int, most: Int, hops: Int, any: Bool, allow: List<Text>, agent: Text }
@@ -99,21 +100,21 @@ private fn lost(calls: Calls, one: Asking, reason: Text, untouched: Bool) -> Tex
     let again = one.again
     if reason.startsWith("timed out") { return late(calls, one) }
     let plain = ["connection refused", "connection lost", "connection closed", "no address for this host", "unknown host", "network unreachable", "host unreachable"]
-    if again { return if plain.any(word => reason.startsWith(word)) { PLAIN + "fetch failed" } else { BY_JS } }
+    if again { return if plain.any(word => reason.startsWith(word)) { FAILED + "fetch failed" } else { BY_JS } }
     if reason.startsWith("the response is larger than") { return large(calls) }
     // What a handshake ends with, before the request itself is sent.
     let greeting = ["TLS refused by the server: it may not support", "TLS: unknown certificate authority", "TLS: certificate ", "TLS: no trusted authorities"]
     if untouched && greeting.any(word => reason.startsWith(word)) { return BY_JS }
     doesOnce()
-    return PLAIN + "fetch failed"
+    return FAILED + "fetch failed"
 }
 
 private fn late(calls: Calls, one: Asking) -> Text {
-    if one.ends.getOr(toFloat(calls.timeout)) < toFloat(calls.timeout) { return PLAIN + "The operation timed out." }
-    return PLAIN + "fetch: no answer within " + intText(calls.timeout) + " ms (server.fetch.timeoutMs)"
+    if one.ends.getOr(toFloat(calls.timeout)) < toFloat(calls.timeout) { return LATE + "The operation timed out." }
+    return LATE + "fetch: no answer within " + intText(calls.timeout) + " ms (server.fetch.timeoutMs)"
 }
 
-private fn large(calls: Calls) -> Text { return PLAIN + "fetch: the response is over " + intText(calls.most) + " bytes (server.fetch.responseBytes)" }
+private fn large(calls: Calls) -> Text { return FAILED + "fetch: the response is over " + intText(calls.most) + " bytes (server.fetch.responseBytes)" }
 
 /// `fetch(href, { method, headers, body })`. `again`: whether the JavaScript may do it once more after the other server has
 /// seen it. `ends`: the milliseconds of its own `AbortSignal.timeout()`.
@@ -133,7 +134,7 @@ private fn wayOf(calls: Calls, one: Asking) -> Result<Way> {
 
 /// What `way` sends next, before `until`.
 private fn sending(calls: Calls, one: Asking, way: Way, until: Int) -> Result<FetchRequest> uses clock {
-    if !isAllowed(calls, way.to) { return Err(PLAIN + "fetch: " + way.to.host + " is not in server.fetch.allow") }
+    if !isAllowed(calls, way.to) { return Err(FAILED + "fetch: " + way.to.host + " is not in server.fetch.allow") }
     let left = (until - monotonicNanos()) / 1000000
     if left < 1 { return Err(late(calls, one)) }
     return Ok(FetchRequest { method: way.method, url: origin(way.to) + way.to.target, headers: way.lines, body: way.sends, timeoutMillis: left, maxBytes: calls.most })
@@ -143,9 +144,9 @@ private fn sending(calls: Calls, one: Asking, way: Way, until: Int) -> Result<Fe
 private fn onwards(calls: Calls, one: Asking, way: Way, answer: FetchResponse) -> Result<Option<Way>> {
     let location = if [301, 302, 303, 307, 308].contains(answer.status) { fetchedHeader(answer, "location") } else { "" }
     if location == "" { return Ok(None) }
-    if way.hops >= calls.hops { return Err(PLAIN + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
+    if way.hops >= calls.hops { return Err(FAILED + "fetch: more than " + intText(calls.hops) + " redirects (server.fetch.redirects)") }
     var next = way
-    next.to = match led(way.to, location) { Some(place) { place } None { return Err(if one.again { BY_JS } else { PLAIN + "fetch failed" }) } }
+    next.to = match led(way.to, location) { Some(place) { place } None { return Err(if one.again { BY_JS } else { FAILED + "fetch failed" }) } }
     if (way.method == "POST" && answer.status < 303) || (answer.status == 303 && way.method != "GET" && way.method != "HEAD") {
         next.method = "GET"
         next.sends = bytes(0)
@@ -219,7 +220,7 @@ private fn decoded(calls: Calls, answer: FetchResponse) -> Result<Bytes> {
     let data = match coding { "gzip", "x-gzip" { gunzip(answer.body, calls.most) } "deflate" { inflated(answer.body, calls.most) } else { Err<Bytes>("another coding") } }
     match data {
         Ok(all) { return Ok(all) }
-        Err(reason) { return Err(if reason == TOO_LARGE { large(calls) } else { PLAIN + "fetch failed" }) }
+        Err(reason) { return Err(if reason == TOO_LARGE { large(calls) } else { FAILED + "fetch failed" }) }
     }
 }
 
@@ -292,11 +293,11 @@ fn receivedText(answer: Received) -> Text { return lossyText(withoutMark(answer.
 /// What the text of a body that is no JSON ends with. The JavaScript has the exact words, when it may ask `again`.
 /// The error of a call on an object of a package: an empty text says that JSON can't hold what it gave.
 fn boundError(reason: Text, again: Bool) -> Text {
-    if reason != "" { return PLAIN + reason }
-    return if again { BY_JS } else { PLAIN + "The call was made, and what it gave can not be read here. What it changes may be done already." }
+    if reason != "" { return FAILED + reason }
+    return if again { BY_JS } else { FAILED + "The call was made, and what it gave can not be read here. What it changes may be done already." }
 }
 
-fn noJson(again: Bool) -> Text { return if again { BY_JS } else { PLAIN + "the answer is no JSON" } }
+fn noJson(again: Bool) -> Text { return if again { BY_JS } else { FAILED + "the answer is no JSON" } }
 
 /// Whether `JSON.stringify(JSON.parse(text))` is surely the same text: JSON without blanks, whose numbers and texts are
 /// written as JavaScript writes them, and whose objects have no name twice and none that is a number.

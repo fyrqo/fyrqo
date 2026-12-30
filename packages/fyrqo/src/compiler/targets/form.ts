@@ -11,6 +11,7 @@ import type { PortableError } from './errors.ts'
 import type { DateShape, Format, NumberStyle } from './formats.ts'
 import type { Assignment, Comparison, MathOperator, UnaryOperator } from './operators.ts'
 import type { Bound, Fetch, Received, Together } from './outside.ts'
+import type { Carries, IsOwn, OwnFailure } from './own-errors.ts'
 import type { Refusal } from './rule.ts'
 import type { SortWay } from './sort-way.ts'
 import type { Key, View } from './view.ts'
@@ -161,6 +162,8 @@ export type Value =
   | { op: 'caught'; name: string }
   /** `value instanceof Error` */
   | { op: 'isError'; value: Value; at: number }
+  | IsOwn
+  | Carries
   /**
    * A list in the order of its `keys`, the first of them first. `text`: it has no comparison, so the texts of the items
    * decide. `undefined`: its comparison is no order of numbers.
@@ -568,6 +571,7 @@ export type Failure =
   | { is: 'missing'; text: Reason }
   /** `redirect(to, status)` */
   | { is: 'redirect'; to: Value | undefined; status: Value | undefined }
+  | OwnFailure
   /** Any value. */
   | { is: 'value'; value: Value }
   /** What a function of the app gives, or throws itself. */

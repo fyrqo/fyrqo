@@ -444,7 +444,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'Let the callback give its value outside of the loop',
   ],
   [
-    `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,
+    `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? (e.stack ?? '') : '' } return '' }`,
     'An error is no value in Duoryn',
   ],
   // Only a call that is waited for where it stands is a plain call.

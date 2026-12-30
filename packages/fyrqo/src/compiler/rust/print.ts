@@ -107,6 +107,8 @@ type TypedOnly =
   | 'rows'
   | 'region'
   | 'isError'
+  | 'isOwn'
+  | 'carries'
   | 'sort'
   | 'spliced'
   | 'texts'
@@ -494,6 +496,8 @@ export function failure(error: Failure): string {
       return `fyrqo::error(404, ${reason(error.text)})`
     case 'redirect':
       return `fyrqo::redirect(${redirectTo(error)})`
+    case 'own':
+      throw new NotInRust('own')
     case 'value':
       return `fyrqo::answers::thrown(&${rust(error.value)})`
     case 'call':

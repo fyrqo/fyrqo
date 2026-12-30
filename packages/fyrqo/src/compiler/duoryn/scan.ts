@@ -55,6 +55,7 @@ export interface Scan {
   /** What `fyrqo/server` gives. */
   readonly answers: Set<string>
   readonly lets: Set<string>
+  readonly classes: Map<string, Item>
   /** Classes and enums, constants made by a pattern, and a default export that is no function. */
   readonly others: Set<string>
   /**
@@ -88,6 +89,7 @@ class Scanner implements Scan {
   readonly answers = new Set<string>()
   readonly lets = new Set<string>()
   readonly others = new Set<string>()
+  readonly classes = new Map<string, Item>()
 
   private statement(node: AnyNode): void {
     switch (node.type) {
@@ -168,6 +170,7 @@ class Scanner implements Scan {
     if (node.type !== 'ClassDeclaration' && node.type !== 'TSEnumDeclaration') return []
     const name = node.id ? nameOf(node.id) : (or ?? '')
     this.others.add(name)
+    if (node.type === 'ClassDeclaration') this.classes.set(name, { name, at: node.start, node })
     return [name]
   }
 
@@ -262,7 +265,7 @@ const handedOn = (part: AnyNode): number[] => {
 /** What the checker has to say before the functions of the file can be written. */
 export function questionsOf(
   source: string,
-  { functions, constants, imports }: Scan,
+  { functions, constants, classes, imports }: Scan,
   more: readonly number[] = [],
 ): Questions {
   const names = new Set(more)
@@ -270,8 +273,8 @@ export function questionsOf(
   const claims: number[] = []
   const waits: number[] = []
   for (const { at } of imports.values()) if (at !== undefined) names.add(at)
-  for (const { at, node } of [...functions.values(), ...constants.values()]) {
-    names.add(at)
+  for (const { at, node } of [...functions.values(), ...constants.values(), ...classes.values()]) {
+    if (!classes.has(nameOf(node.id)) || node.type !== 'ClassDeclaration') names.add(at)
     each(node, (part) => {
       // One that `respell.ts` made is nowhere in the file.
       if (part.type === 'Identifier' && part.start >= 0) names.add(part.start)

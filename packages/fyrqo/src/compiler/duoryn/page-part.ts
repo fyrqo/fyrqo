@@ -11,9 +11,11 @@ import type { Refusal } from '../targets/rule.ts'
 import type { Input } from './endpoint.ts'
 import { showing } from './handed-on.ts'
 import { isFound, linkOf, type Source } from './links.ts'
+import { called, named } from './made.ts'
 import { DUORYN } from './rules.ts'
 import type { Item } from './scan.ts'
 import { FORM, formOf, given, SEARCH, searchOf } from './search.ts'
+import { isTree } from './steps.ts'
 
 /** What the build knows of a route file of a page from running it. */
 export interface PageFile {
@@ -86,11 +88,14 @@ export function partOf(
     search,
     island,
     after,
+    apart,
   }: Pick<PageFile, 'kind'> &
     Pick<PartValue, 'island'> & {
       search: boolean
       /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
       after?: ((at: number) => boolean) | undefined
+      /** The loader as a function of its own. */
+      apart: { readonly path: string; readonly context: ReadonlySet<number> }
     },
   refuse: Refuse,
 ): { fn: Fn; inputs: Input[] } {
@@ -106,8 +111,8 @@ export function partOf(
   const asked = search
     ? searchOf([...(loader ? [loader.node] : []), shown.node], refuse)
     : undefined
-  const named = after && formOf(shown.node, refuse)
-  const sent = named && after(named.at) ? named : undefined
+  const posted = after && formOf(shown.node, refuse)
+  const sent = posted && after(posted.at) ? posted : undefined
   const form = em.uid('__form')
   const searched = asked === undefined ? {} : { search: held(SEARCH) }
   const load = (of: Node): Taken => {
@@ -118,7 +123,14 @@ export function partOf(
     const [context, more] = of.params
     if (more) refuse(DUORYN.builtin('this form of the context'), more.start)
     const takes = context ? (bindBehind(em, context, '', own) ?? []) : []
-    return { takes, gives: em.fnBodyValue(of, own) }
+    const gives = em.fnBodyValue(of, own)
+    if (gives.op !== 'body' || isTree(gives.label, gives.steps)) return { takes, gives }
+    // A block of Duoryn has no way out but its end, and a function has.
+    if (of.params.length !== apart.context.size) return { takes, gives }
+    const fn = { kind: 'fn', ...apart, async: of.async === true, params: 0 } as const
+    const call = called(of, named(of, 'loader'), context ? [named(of, '\0ctx')] : [])
+    em.waited.add(call)
+    return { takes: [], gives: em.ownCall(call, fn, inner) }
   }
   const loaded: Value = loader ? held(data) : { op: 'undefined' }
   const props: Readonly<Record<string, Value>> =
