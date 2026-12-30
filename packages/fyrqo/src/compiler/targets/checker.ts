@@ -22,6 +22,7 @@ import {
   BIG,
   BYTES,
   DATE,
+  ERROR,
   FLAG,
   FORM,
   fixed,
@@ -399,6 +400,7 @@ class Reader {
       this.contexts.add(type.id)
       return unclear('the context of a request')
     }
+    if (['name', 'message', 'stack'].every(has)) return ERROR
     // A list of what was found and of its groups.
     if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
@@ -412,7 +414,6 @@ class Reader {
       if (await this.holds(index.valueType)) this.ofSignals.add(type.id)
       return tableOf(of)
     }
-    if (symbol?.name === 'Error') return unclear('an error')
     const alias = (await type.getAliasSymbol()) ?? symbol
     const name = alias && /^[A-Za-z]\w*$/.test(alias.name) ? alias.name : undefined
     const record: RecordType = { is: 'record', name, fields: new Map() }

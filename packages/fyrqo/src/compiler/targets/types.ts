@@ -44,6 +44,8 @@ export type Type =
   | { readonly is: 'json' }
   /** What another server answered. */
   | { readonly is: 'received' }
+  /** An error that was made, caught or given: an `Error`, or one of a class that extends it. */
+  | { readonly is: 'error' }
   | FunctionType
   | ParamType
   /** No value at all: the item of `[]`, and what a function gives that always throws. */
@@ -134,6 +136,7 @@ export const MARKUP: Type = { is: 'markup' }
 export const JSON_TEXT: Type = { is: 'json' }
 export const RECEIVED: Type = { is: 'received' }
 export const NEVER: Type = { is: 'never' }
+export const ERROR: Type = { is: 'error' }
 export const unclear = (what: string): Type => ({ is: 'unclear', what })
 export const listOf = (of: Type, places = 0): Type =>
   places ? { is: 'list', of, places } : { is: 'list', of }
@@ -441,6 +444,8 @@ export function typeText(type: Type): string {
       return 'a function'
     case 'param':
       return type.name
+    case 'error':
+      return 'an error'
     case 'unclear':
       return type.what
     default:

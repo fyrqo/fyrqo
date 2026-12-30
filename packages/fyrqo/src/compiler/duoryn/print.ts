@@ -276,10 +276,9 @@ export class Printer {
   /** A variable of the function around this one, as a parameter more of this one. */
   private taking(name: string): Code | undefined {
     if (!this.outer) return undefined
-    const { code: from, type, made = false, error } = this.outer.there(name)
+    const { code: from, type, made = false } = this.outer.there(name)
     // Whoever calls this function gets there, if anyone on the server does.
     if (!givesNothing(type)) this.needsAside ??= this.outer.asideOf(name)
-    if (error) return this.refuse(DUORYN.errorValue())
     if (type.is === 'nothing' || (type.is === 'function' && type.closed))
       return { code: from, type }
     const own = this.fresh(name)

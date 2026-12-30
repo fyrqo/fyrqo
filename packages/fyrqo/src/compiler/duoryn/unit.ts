@@ -52,7 +52,7 @@ import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
 import { partIn } from './natives.ts'
-import { failingOf, MADE, madeTypes, ownErrorIn } from './own-errors.ts'
+import { failingOf, MADE, madeTypes, ownErrorIn, withErrors } from './own-errors.ts'
 import { givesHead, HEAD, HEAD_TEXT, headType, withElements } from './page-head.ts'
 import {
   earlierIn,
@@ -640,10 +640,8 @@ export class Unit {
       functionOf(ctx, scope, node, name, node.async === true, undefined, live, context),
     )
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
-    const params = paramTypes(
-      fn,
-      signature.params.filter((_, i) => !context.has(i)),
-    )
+    const own = signature.params.filter((_, i) => !context.has(i))
+    const params = paramTypes(fn, withErrors(fn, own))
     if (signature.gives.is !== 'markup') this.notChosen(fn.body)
     const generic = signature.generic.length ? signature.generic : undefined
     const known = { fn, params, gives: signature.gives, uses: ctx.uses, generic }

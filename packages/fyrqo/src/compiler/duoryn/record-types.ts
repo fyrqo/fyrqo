@@ -34,6 +34,7 @@ export function typeCode(around: Around, type: Type): string {
     case 'text':
     case 'markup':
     case 'json':
+    case 'error':
       return 'Text'
     case 'number':
       return 'Float'

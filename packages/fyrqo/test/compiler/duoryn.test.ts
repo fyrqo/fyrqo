@@ -445,7 +445,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? (e.stack ?? '') : '' } return '' }`,
-    'An error is no value in Duoryn',
+    'Of an error, Duoryn has the `name`',
   ],
   // Only a call that is waited for where it stands is a plain call.
   ...(

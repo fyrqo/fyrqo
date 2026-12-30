@@ -2,6 +2,7 @@
 
 import { type Failure, held, type Step, type Value } from '../targets/form.ts'
 import {
+  ERROR,
   holdsFunction,
   listOf,
   missing,
@@ -13,7 +14,6 @@ import {
   TEXT,
   type Type,
   typeText,
-  unclear,
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
 import { whether } from './blank.ts'
@@ -326,7 +326,7 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
     return always && !ends(caught.steps, p.over) ? [`if true ${braces(lines)}`] : lines
   const handled = p.scoped(() => {
     const code = p.js('js_sure', tried.error)
-    p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
+    p.hold(step.helpers.error, { code, type: ERROR })
     // That is no error of the app: it leaves this `catch` and all others.
     const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
     // JavaScript would have the answer of a redirect here.
@@ -413,7 +413,9 @@ function declared(
     p.unusable(place.name, says, at)
     return []
   }
-  if (value.op !== 'caught') p.typed(says, at)
+  // `unknown` to TypeScript, and an error here.
+  if (value.op !== 'caught' && !(value.op === 'helper' && p.held(value.name).type.is === 'error'))
+    p.typed(says, at)
   const word = changes ? 'var' : 'let'
   // `let row: Row | null`: TypeScript lets nobody read it before it has a value.
   if (value.op === 'undefined' && missing(says) === 'null')
@@ -430,20 +432,17 @@ function declared(
         })
       : p.value(value, says)
   const code = isPlace(value) ? sureOf(p, given, says) : given
-  if (code.error) {
+  const isError = code.type.is === 'error' && !missing(says)
+  // Of what the request itself has, and of what was caught, the variable is another name.
+  if ((code.live || (isError && /^(caught|helper)$/.test(value.op))) && !changes) {
     p.hold(place.name, code)
     return []
   }
-  if (code.type.is === 'received' && !changes) {
+  if ((isError || code.type.is === 'received') && !changes) {
     // One of several answers, whose type TypeScript has as that of any.
     const own = p.fresh(place.name)
     p.hold(place.name, { ...code, code: own })
     return [`let ${own} = ${code.code}`]
-  }
-  // Of what the request itself has, the variable is another name.
-  if (code.live && !changes) {
-    p.hold(place.name, code)
-    return []
   }
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {

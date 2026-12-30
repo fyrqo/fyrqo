@@ -5,7 +5,8 @@
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import type { Node } from '../rust/emit.ts'
 import { ABOVE, CARRIES, type Failing } from '../rust/own-errors.ts'
-import { maybe, TEXT, type Type } from '../targets/types.ts'
+import type { Fn } from '../targets/form.ts'
+import { ERROR, maybe, TEXT, type Type } from '../targets/types.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { called, made, NOWHERE, named } from './made.ts'
 import { type Item, nameOf } from './scan.ts'
@@ -173,3 +174,18 @@ export function failingOf(
     make: make ? { path: path + MADE, params: make.params.length } : over?.make,
   }
 }
+
+/** Whether something in a function asks for the class of an error. */
+const testsErrors = (form: unknown): boolean =>
+  typeof form === 'object' &&
+  form !== null &&
+  (/^is(Own|Error)$/.test(String(Reflect.get(form, 'op'))) || Object.values(form).some(testsErrors))
+
+/**
+ * The types of the parameters of a function such as `(e: unknown) => e instanceof NotFound`: TypeScript has `unknown` for
+ * what a `catch` gives.
+ */
+export const withErrors = (fn: Fn, types: readonly Type[]): readonly Type[] =>
+  types.some(({ is }) => is === 'unclear') && testsErrors(fn)
+    ? types.map((type) => (type.is === 'unclear' && type.what === '`unknown`' ? ERROR : type))
+    : types

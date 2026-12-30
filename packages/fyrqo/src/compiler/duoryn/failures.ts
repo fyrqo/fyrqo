@@ -1,7 +1,7 @@
 /** What an endpoint throws, as the text of an error in Duoryn (`errors.ts`). */
 
 import type { Failure, Reason } from '../targets/form.ts'
-import { type Empty, missing, TEXT } from '../targets/types.ts'
+import { type Empty, ERROR, missing, TEXT } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import { ANSWER, AWAY, OWN_ERROR, PLAIN } from './errors.ts'
 import { jsonOfItem } from './json.ts'
@@ -30,7 +30,7 @@ export function failure(p: Printer, error: Failure): string {
     }
     case 'value': {
       const again = p.value(error.value)
-      return again.error ? again.code : p.refuse(DUORYN.thrown())
+      return again.type.is === 'error' ? again.code : p.refuse(DUORYN.thrown())
     }
     case 'redirect': {
       // What catches it would get an answer, which is no value here.
@@ -47,6 +47,8 @@ export function failure(p: Printer, error: Failure): string {
       if (code === undefined) return p.refuse(DUORYN.builtin('redirect() with this status'))
       return `(${text(`${AWAY}${code} `)} + ${textOf(p, to, 'redirect() to something other than a text')})`
     }
+    case 'call':
+      return failure(p, { is: 'value', value: error.call })
     default:
       return p.refuse(DUORYN.thrown())
   }
@@ -62,10 +64,14 @@ function reason(p: Printer, { value, or }: Reason): string {
   return p.after(code.code, text(or))
 }
 
+/** `new NotFound(id)` or `error(404)` in a variable, as an argument, or given by a function. */
+export const madeError = (p: Printer, error: Failure): Code =>
+  error.is === 'redirect' ? p.refuse(DUORYN.errorValue()) : { code: failure(p, error), type: ERROR }
+
 /** `caught instanceof NotFound` */
 export function isOwn(p: Printer, { value, mark }: Of<'isOwn'>): Code {
-  const { error, code } = p.value(value)
-  if (!error) return p.refuse(DUORYN.errorValue())
+  const { type, code } = p.value(value)
+  if (type.is !== 'error') return p.refuse(DUORYN.errorValue())
   // `HttpError`, which `error()` throws.
   const is = mark ? p.js('js_is_own', code, text(mark)) : `${code}.startsWith(${text(ANSWER)})`
   return { code: is, type: { is: 'flag' } }
@@ -76,7 +82,7 @@ export function carries(p: Printer, { names, values, first, above }: Of<'carries
   const fields = names.map((name, i) => {
     const value = values[i]
     const code = value && p.value(value)
-    if (!code || code.error || missing(code.type)) return p.refuse(DUORYN.thrown())
+    if (!code || missing(code.type)) return p.refuse(DUORYN.thrown())
     return `${text(`${JSON.stringify(name)}:`)} + ${jsonOfItem(p, code)} + ","`
   })
   const own = fields.length ? `(${fields.join(' + ')})` : text('')

@@ -34,8 +34,6 @@ export interface Code {
   readonly each?: readonly Code[]
   /** Of an element, or those in a list or a table: what an empty text says. `undefined`: nothing (`blank.ts`). */
   readonly blank?: Blank | undefined
-  /** What `catch` gave: the text of the error. */
-  readonly error?: true
   /** The address or the query of the request itself, which is read there. */
   readonly live?: true
   /** The same as the visitor wrote it: `new URL(request.url)`. */

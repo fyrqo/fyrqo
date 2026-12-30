@@ -355,9 +355,10 @@ export const DUORYN = {
       `Whether \`${name}\` is left out or \`undefined\` decides what this gives, and Duoryn has one missing value for both.`,
   ),
   errorValue: refused(
-    'an error as a value',
-    fn('n: number', "return String(new Error('a')) + n"),
-    () => 'An error is no value in Duoryn: throw it where it is made.',
+    'a part of an error that only JavaScript has',
+    fn('n: number', "return (new Error('a').stack ?? '') + n"),
+    () =>
+      'Of an error, Duoryn has the `name`, the `message`, the class and the fields of your own classes.',
   ),
   thrown: refused(
     'throwing a value that is not made there',

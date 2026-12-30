@@ -17,7 +17,7 @@ const NONE: Type = { is: 'nothing', empty: 'undefined' }
 /** A value in a line: an object or a list is its JSON, as on the Rust server. */
 function shown(p: Printer, code: Code): string {
   // The text of an error is what it says, behind its name.
-  if (code.error)
+  if (code.type.is === 'error')
     return `(${p.js('js_error_name', code.code)} + ": " + ${p.js('js_message', code.code)})`
   switch (code.type.is) {
     case 'record':

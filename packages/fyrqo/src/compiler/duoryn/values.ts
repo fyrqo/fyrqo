@@ -29,7 +29,7 @@ import { claimed, sure } from './claimed.ts'
 import { type Code, NOTHING, unread } from './code.ts'
 import { dateMethod, dateOf, dateSet } from './dates.ts'
 import { each } from './each.ts'
-import { carries, errorPart, isOwn } from './failures.ts'
+import { carries, errorPart, isOwn, madeError } from './failures.ts'
 import { formatted, localText } from './formats.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list, spliced } from './items.ts'
@@ -159,7 +159,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return p.held(value.name)
     case 'isError':
       // Whatever is thrown here is one.
-      return p.value(value.value).error ? flag('true') : p.refuse(DUORYN.errorValue())
+      return p.value(value.value).type.is === 'error' ? flag('true') : p.refuse(DUORYN.errorValue())
     case 'isOwn':
       return isOwn(p, value)
     case 'carries':
@@ -167,7 +167,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'sort':
       return sort(p, value)
     case 'error':
-      return p.refuse(DUORYN.errorValue())
+      return madeError(p, value.error)
     case 'request':
       return requested(p, value)
     case 'refused':
@@ -418,6 +418,8 @@ export function asText(p: Printer, from: Code): string {
       return p.js('js_flag', code)
     case 'big':
       return `${code}.decimalText()`
+    case 'error':
+      return p.js('js_error_text', code)
     case 'mixed':
       return p.js('js_mixed_shown', code)
     case 'maybe':
@@ -701,7 +703,7 @@ export function field(p: Printer, value: Of<'field'>): Code {
   if (place) return place
   there(p, on)
   const { code, type } = on
-  if (on.error) return errorPart(p, code, name, at)
+  if (type.is === 'error') return errorPart(p, code, name, at)
   if (type.is === 'list') {
     if (name === 'length') return wholeNumber(`${code}.len`)
     if (isIndex(name)) return at0(p, on, literalNumber(Number(name)))

@@ -683,6 +683,11 @@ const HELPERS = apart(
     js_error_name: {
       code: `private fn js_error_name(_t: Text) -> Text { return if _t.startsWith("\\u0007") { _t.slice(1, _t.indexOf("|")) } else { "Error" } }`,
     },
+    /** `String(error)` */
+    js_error_text: {
+      code: `private fn js_error_text(_t: Text) -> Text { let _says = js_message(_t)\n    return js_error_name(_t) + (if _says == "" { "" } else { ": " + _says }) }`,
+      needs: ['js_message', 'js_error_name'],
+    },
     /** The text of an error of a class with the fields of the one that extends it. */
     js_error_with: {
       code: `private fn js_error_with(_t: Text, _more: Text) -> Text { let _at = _t.indexOf("\\n")\n    return _t.slice(0, _at) + _more + _t.slice(_at, _t.len) }`,

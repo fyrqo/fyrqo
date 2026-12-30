@@ -59,6 +59,16 @@ const ROUTES: Readonly<Record<string, string>> = {
   http: `try { if (n === 7) throw error(418, 'tea'); if (n === 8) notThere(); if (n === 9) throw new HttpError(409, 'own'); return json(find(n)) } catch (e) { if (e instanceof HttpError) return json([e.status, e.message, e.name]); return json(e instanceof AppError ? 'app' : 'other') }`,
   later: `try { if (n > 6) await failsLater(n); return json(1) } catch (e) { if (e instanceof Plain) return json('later'); if (e instanceof AppError) { const { status, message } = e; return json([status, message]) } return json('other') }`,
   chosen: `try { return json(find(n)) } catch (e) { const status = e instanceof AppError ? e.status : 500; const known = e instanceof NotFound || (e instanceof Coded && e.retry); return json({ status, known }, { status: known ? status : 200 }) }`,
+  handed: `try { return json(find(n)) } catch (e) { return answered(e) }`,
+  told: `try { return json(find(n)) } catch (e) { return json([statusOf(e), textOf(e instanceof Error ? e : new Error('?')), e instanceof AppError ? short(e) : '-']) }`,
+  kept: `const none = new NotFound('thing', n)
+const plain = new Plain('kept ' + n)
+if (n === 7) throw none
+try { if (n === 8) throw plain; if (n === 9) throw made(n); return json([none.message, none.status, plain.message]) } catch (e) { if (e instanceof NotFound) return json(e.details); return json(textOf(e as Error)) }`,
+  shown:
+    `try { if (n === 9) throw new Error(''); if (n === 10) throw new HttpError(410, 'gone'); return json(find(n)) } catch (e) { return json([String(e), '<' + e + '>', ` +
+    '`${e}`' +
+    `]) }`,
   finally: `let steps = ''
 try { try { find(n); steps += 'a' } finally { steps += 'b' } } catch (e) { steps += e instanceof Taken ? e.name2 : 'c' }
 return json(steps)`,
@@ -69,13 +79,23 @@ return json(steps)`,
 const endpoint = (body: string): string => `import type { EndpointHandler } from 'fyrqo/router'
 import { error, HttpError, json, notFound } from 'fyrqo/server'
 import { AppError, Below, Coded, find, NotFound, Place, Plain, Taken } from '../../errors'
+function answered(e: unknown): Response {
+  if (e instanceof NotFound) return json({ missing: e.details }, { status: 404 })
+  if (e instanceof AppError) return new Response(e.message, { status: e.status })
+  if (e instanceof Plain) return json({ plain: e.message })
+  throw e
+}
+const statusOf = (e: unknown): number => (e instanceof AppError ? e.status : e instanceof Coded ? 1 : 500)
+const textOf = (e: Error): string => e.name + '/' + e.message
+const short = ({ status, details }: AppError): string => status + details.join()
+const made = (n: number): AppError => new AppError(n, 'made')
 const failsLater = async (n: number): Promise<void> => { const m = await Promise.resolve(n); find(m) }
 const notThere = (): never => { throw notFound('nothing') }
 export const GET: EndpointHandler = async (ctx) => {
   const n = Number(ctx.url.searchParams.get('n') ?? 0)
   ${body.replaceAll('\n', '\n  ')}
 }
-void [AppError, Below, Coded, NotFound, Place, Plain, Taken, HttpError, error, notThere, failsLater]
+void [AppError, Below, Coded, NotFound, Place, Plain, Taken, HttpError, error, notThere, failsLater, answered, statusOf, textOf, short, made]
 `
 const PAGE = `import type { RequestContext } from 'fyrqo/server'
 import { AppError, find } from '../../errors'
