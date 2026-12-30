@@ -470,3 +470,18 @@ export const GET = (ctx: Ctx) => {
     expect.stringContaining('The cookie `a` may have been set before it is read here'),
   ])
 })
+
+test('a store of `ctx` is named as the reason, awaited or not', async () => {
+  const db =
+    '{ db: { run(sql: string, values: string[]): Promise<{ id: number }> }; params: { id: string } }'
+  const made = await compile([
+    `export async function GET(ctx: ${db}) { await ctx.db.run('A', [ctx.params.id]); return json(1) }`,
+    `export async function GET(ctx: ${db}) { const { id } = await ctx.db.run('A', []); return json(id) }`,
+    `export async function GET({ db, params }: ${db}) { return json(await db.run('A', [params.id])) }`,
+  ])
+  expect(made.stays.map((e) => e.reason)).toEqual(
+    Array(3).fill(
+      '`ctx.db` belongs to the JavaScript, which has the connection. A route that uses it stays there.',
+    ),
+  )
+}, 30_000)

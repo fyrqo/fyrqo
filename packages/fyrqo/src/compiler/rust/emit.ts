@@ -134,6 +134,7 @@ import {
   cookieCall,
   headerCall,
   localIn,
+  noStore,
   pagedOf,
   problemOf,
   requestCall,
@@ -1192,7 +1193,10 @@ export class Emitter {
     if (this.ctx.typed && isFn(callee) && !callee.async && !callee.generator)
       if (callee.params.length === 0 && e.arguments.length === 0)
         return this.fnBodyValue(callee, scope.child())
-    if (this.ctx.typed) noBoundValue(this, e, scope)
+    if (this.ctx.typed) {
+      noBoundValue(this, e, scope)
+      noStore(this, e, scope)
+    }
     const part =
       this.ctx.typed &&
       (bytesCall(this, e, scope) ??
@@ -1722,6 +1726,7 @@ export class Emitter {
       this.ctx.typed && (boundWait(this, arg, scope, e.start) ?? fetchWait(this, arg, scope))
     if (typed) return typed
     if (this.ctx.typed && isPromiseAll(arg, scope)) return together(this, arg, scope)
+    if (this.ctx.typed) noStore(this, arg, scope)
     const given = givenWait(this, e, arg, scope)
     if (given) return { op: 'rust', code: given, waits: e.start }
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined

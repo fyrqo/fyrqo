@@ -215,7 +215,7 @@ The build says what goes where, and why. For a route that calls code without a f
 Duoryn answers GET /, GET /api/hello, POST /api/orders, and sends the files of the app
 JavaScript answers
   /cart: line 12: `<Await>` has no Duoryn form yet.
-  /api/report/live: `route()` has `rateLimit`
+  /api/report/live: line 6: `ctx.db` belongs to the JavaScript, which has the connection. A route that uses it stays there.
   /api/report: line 5: `totals` (src/lib/report.ts, line 12) stays JavaScript, so what uses it does too: Duoryn has no form for this: objects of a class, `new Name()`.
 Duoryn answers these too, up to what it has no form for. JavaScript answers a request that gets there
   src/routes/account/+page.tsx, line 31: This comes from `qr-code`, which is no TypeScript file of the app: the compiler has no code of it.

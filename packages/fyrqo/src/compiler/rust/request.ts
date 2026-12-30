@@ -97,6 +97,22 @@ export const CONTEXT_PART = refused(
   (name: string) => `\`${name}\` has no Duoryn form yet.`,
 )
 
+/** What the app stores in: the server that runs JavaScript has the connections. */
+export const CONTEXT_STORE = refused(
+  'the stores of `ctx`',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { db: { path(): string } }) => json(ctx.db.path())",
+  ),
+  (name: string) =>
+    `\`ctx.${name}\` belongs to the JavaScript, which has the connection. A route that uses it stays there.`,
+)
+/** Refuses a call of a store, for a target with types. */
+export function noStore(em: AnswerEmitter, e: Node, scope: Scope): void {
+  if (e.type !== 'CallExpression') return
+  const store = /^(?:kv|db|files|kvs|dbs)(?=\.)/.exec(behindContext(e.callee, scope) ?? '')?.[0]
+  if (store) em.fail(e, CONTEXT_STORE(store))
+}
+
 const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url', 'url'],
   ['url.searchParams', 'searchParams'],

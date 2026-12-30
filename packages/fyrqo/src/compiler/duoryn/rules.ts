@@ -4,7 +4,14 @@
  */
 
 import { GROWING } from '../rust/lists-alone.ts'
-import { ANSWER_INIT, CONTEXT_PART, SET_COOKIE, SET_HEADER, SET_SESSION } from '../rust/request.ts'
+import {
+  ANSWER_INIT,
+  CONTEXT_PART,
+  CONTEXT_STORE,
+  SET_COOKIE,
+  SET_HEADER,
+  SET_SESSION,
+} from '../rust/request.ts'
 import { OPEN_FORMAT } from '../rust/rules/formats.ts'
 import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import { BODY_READ, FETCH_ANSWER, FETCH_FORM } from '../rust/typed-fetch.ts'
@@ -242,6 +249,7 @@ export const DUORYN = {
   growing: GROWING,
   storeScope: STORE_SCOPE,
   contextPart: CONTEXT_PART,
+  contextStore: CONTEXT_STORE,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,
