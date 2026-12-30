@@ -349,10 +349,12 @@ export function answered(p: Printer, value: Of<'answer'>): Code {
       : value.value
         ? `textAnswer(${status}, ${textOf(p, value.value, 'new Response() with something other than a text')})`
         : `emptyAnswer(${status})`
-  if (value.made) return answer(headersGiven(p, body, value.made, [...NOT_HERE]))
-  if (!value.headers.length) return answer(body)
+  if (!value.headers.length && !value.made) return answer(body)
   for (const { name, value: to } of value.headers) compared(p, name, to)
   const names = value.headers.map(({ name }) => text(name)).join(', ')
   const values = value.headers.map((h) => textOf(p, h.value, 'a header that is not a text'))
-  return answer(p.risky(`withHeaders(${body}, [${names}], [${values.join(', ')}])`))
+  const written = `withHeaders(${body}, [${names}], [${values.join(', ')}])`
+  const own = value.headers.length ? p.risky(written) : body
+  // Those that are put together take the place of what the answer has by itself.
+  return answer(value.made ? headersGiven(p, own, value.made, [...NOT_HERE]) : own)
 }

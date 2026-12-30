@@ -1,6 +1,7 @@
 /** The functions that `classes.ts` made of the classes of an app, for the code that calls them. */
 import { asNodes } from '../ast.ts'
 import type { MethodOf, OwnFn } from '../rust/methods-of.ts'
+import { answersTaken } from '../rust/web-objects.ts'
 import type { Contexts, Method } from '../targets/checker.ts'
 import { madeName, methodName } from './classes.ts'
 import type { Found, Source } from './links.ts'
@@ -16,7 +17,7 @@ function functionAt(found: Found, pathOf: PathOf, contexts: ContextsOf): OwnFn |
   const context = contexts(found.in, fn.at)
   const params = asNodes(fn.node.params).length - context.size
   const how = { async: fn.node.async === true, hasThis: fn.node.hasThis === true }
-  return { kind: 'fn', path: pathOf(found), ...how, context, params }
+  return { kind: 'fn', path: pathOf(found), ...how, context, params, takes: answersTaken(fn.node) }
 }
 
 /** What makes an instance of the class `found`. */

@@ -1,5 +1,5 @@
 /** Objects of the web platform that code makes itself, for a target with types: `new URLSearchParams({ page })`. */
-import { type AnyNode, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import type { Value } from '../targets/form.ts'
 import { newBytes } from './bytes.ts'
@@ -30,6 +30,31 @@ export function isNewPairs(node: AnyNode): boolean {
   const e = unwrapTs(node)
   const name = e.type === 'NewExpression' ? nameOf(e.callee) : undefined
   return name === 'URLSearchParams' || name === 'Headers'
+}
+
+/** Whether a use of `name` in `node` changes the headers of the answer `name`: `res.headers.set('x-total', total)`. */
+function changesAnswer(node: unknown, name: string): boolean {
+  if (Array.isArray(node)) return node.some((one) => changesAnswer(one, name))
+  if (!isNode(node)) return false
+  const callee = node.type === 'CallExpression' ? asNode(node.callee) : undefined
+  const on = callee?.type === 'MemberExpression' ? asNode(callee.object) : undefined
+  if (
+    isEntering(nameOf(asNode(callee?.property))) &&
+    on?.type === 'MemberExpression' &&
+    nameOf(asNode(on.property)) === 'headers' &&
+    nameOf(unwrapTs(asNode(on.object) ?? on)) === name
+  )
+    return true
+  return Object.entries(node).some(([key, part]) => key !== 'parent' && changesAnswer(part, name))
+}
+
+/** The parameters of `fn` whose headers it changes: who calls it has to give it an answer that nothing else uses. */
+export function answersTaken(fn: AnyNode): ReadonlySet<number> {
+  const taken = asNodes(fn.params).flatMap((param, i) => {
+    const name = param.type === 'Identifier' ? nameOf(param) : undefined
+    return name && changesAnswer(fn.body, name) ? [i] : []
+  })
+  return new Set(taken)
 }
 
 /** `new URLSearchParams(from)`, `new Headers(from)`, and `new URL(from, base)` */

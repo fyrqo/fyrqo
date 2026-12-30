@@ -21,6 +21,7 @@ import { NotInRust } from '../rust/print.ts'
 import type { EnvBound } from '../rust/typed-bound.ts'
 import { changedCopy } from '../rust/typed-functions.ts'
 import { givenBy, type Stored } from '../rust/typed-stores.ts'
+import { answersTaken } from '../rust/web-objects.ts'
 import type { Contexts, Types } from '../targets/checker.ts'
 import { codeAt, PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
@@ -476,7 +477,8 @@ export class Unit {
       const stored = this.storedBy(found, path, fn.node)
       const own = { path: drawn ? path + LIVE : path, async: fn.node.async === true }
       const context = this.contexts(found.in, fn.at)
-      return { kind: 'fn', ...own, params: params.length - context.size, context, stored }
+      const takes = answersTaken(fn.node)
+      return { kind: 'fn', ...own, params: params.length - context.size, context, stored, takes }
     }
     const written = this.serving && patternOf(found.in, name)
     if (written) return { kind: 'pattern', written }
@@ -610,8 +612,9 @@ export class Unit {
     if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
     const ctx = this.context()
     const context = this.contexts(this.source, at)
+    const taken = answersTaken(node)
     const fn = this.walkedIn(ctx, () =>
-      functionOf(ctx, scope, node, name, node.async === true, undefined, live, context),
+      functionOf(ctx, scope, node, name, node.async === true, undefined, live, context, taken),
     )
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const own = signature.params.filter((_, i) => !context.has(i))

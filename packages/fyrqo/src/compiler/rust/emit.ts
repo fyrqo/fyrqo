@@ -220,6 +220,8 @@ export type Binding =
       keyed?: boolean
       /** A list that nobody else has as long as it grows (`lists-alone.ts`). */
       grows?: boolean
+      /** It is an answer that is made here, whose headers may change: `const res = json(rows)`. */
+      answers?: boolean
       /** The function that a member of an object at the top of a file is, for a target with types: `users.find`. */
       member?: (names: readonly string[]) => OwnFn | undefined
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
@@ -260,6 +262,8 @@ export type Binding =
       hasThis?: boolean
       /** Which parameters are the context of a request, for a target with types. `params` does not count them. */
       context?: Contexts
+      /** The parameters that are answers whose headers it changes, for a target with types (`answersTaken`). */
+      takes?: ReadonlySet<number>
       /** What it gives is a store or a member of one, for a target with types. */
       stored?: Stored | undefined
       /** The parameters that one that stays changes: it gets a copy of each. */
@@ -530,6 +534,8 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   iterated = new Set<AnyNode>()
+  /** The calls that a function ends with. */
+  private readonly last = new Set<Node>()
   /** What code only looks at, a member of it or whether it is there: see `look`. */
   readonly looked = new Set<AnyNode>()
   /** Whether the `<select>` around what is written has a `value`, or `undefined` outside of one. */
@@ -1180,6 +1186,12 @@ export class Emitter {
       const isApp = b?.kind === 'ctx' && b.app
       if (isApp || !it || behindContext(it, scope) !== part) this.fail(it ?? e, CONTEXT.copied())
     }
+    for (const i of fn.takes ?? []) {
+      const it = all[i] && unwrapTs(all[i])
+      // Each has a copy here, so the one that changes has to be the only one.
+      const isOnly = it && (/^(Call|New|Await)Expression$/.test(it.type) || this.last.has(e))
+      if (it && !isOnly) this.fail(it, ENTERING(this.sourceOf(it, 'it'), 'headers.set'))
+    }
     const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
     const args = this.args({ ...e, arguments: given }, scope)
     for (const [i, arg] of given.entries()) {
@@ -1199,6 +1211,14 @@ export class Emitter {
       this.fail(e, BESIDE.calls(unwrapTs(e.callee).name))
     const call: Call = { op: 'call', to: fn.boxed ?? fn.path, args, waits, at: e.start }
     return context?.size ? { ...call, context: true } : call
+  }
+
+  /** Notes the calls that the function ends with, `return secured(withCors(res))`: nothing uses their arguments after it. */
+  private isLast(node: Node): void {
+    const e = unwrapTs(node.type === 'AwaitExpression' ? node.argument : node)
+    if (e.type !== 'CallExpression') return
+    this.last.add(e)
+    if (e.arguments.length === 1) this.isLast(e.arguments[0])
   }
 
   /** The call of a function that is a value, by its name, or with `?.` where there may be none. */
@@ -2287,16 +2307,17 @@ export class Emitter {
     this.held(d.id, init)
     const isKeyed = this.ctx.typed && (madeBy(init, scope) !== undefined || isNewPairs(init))
     const isMade = isNewDate(init) || isWhole(init) || unwrapTs(init).type === 'ObjectExpression'
-    const isAlone = isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
+    const alone = this.alone.get(d)
+    const answers = alone !== undefined && this.answersAlone(init, alone, scope)
+    const isAlone = answers || isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
     const view = this.views.has(d) ? this.viewed(d.id, d.init, scope, scope) : undefined
     if (view) return [{ op: 'view', view, at: d.start }]
-    const alone = this.alone.get(d)
     if (name !== undefined && alone && isAlone) {
       for (const node of alone.views) this.views.add(node)
       const steps = this.declare(d.id, init, scope, true)
       const b = scope.get(name)
       if (b?.kind === 'value')
-        scope.set(name, { ...b, grows: true, ...(isKeyed ? { keyed: true } : {}) })
+        scope.set(name, { ...b, grows: true, answers, ...(isKeyed ? { keyed: true } : {}) })
       return steps
     }
     if (isKeyed && name !== undefined) {
@@ -2306,6 +2327,16 @@ export class Emitter {
       return steps
     }
     return this.declare(d.id, init, scope, kind !== 'const')
+  }
+
+  /** Whether `init` makes an answer, of which only the headers change while the variable has it alone. */
+  private answersAlone(init: Node, { changes }: Alone, scope: Scope): boolean {
+    const e = unwrapTs(init)
+    const call = e.type === 'AwaitExpression' ? unwrapTs(e.argument) : e
+    if (!/^(Call|New)Expression$/.test(call.type)) return false
+    const b = call.callee.type === 'Identifier' ? scope.get(call.callee.name) : undefined
+    const isOther = b?.kind === 'fn' && b.stays === true
+    return !isOther && changes.every(({ on, part }) => on.length === 0 && part === 'headers')
   }
 
   /** `const { cart, total } = useOrder()`: what is a store in the object has its name here, and the rest is a value. */
@@ -2510,6 +2541,7 @@ export class Emitter {
   }
 
   private returnStmt(s: Node, scope: Scope): Step {
+    if (this.ctx.typed && s.argument) this.isLast(s.argument)
     if (this.answersByReturn()) this.keep(s.argument)
     this.returns(s.argument)
     // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
@@ -2754,16 +2786,19 @@ export class Emitter {
     if (!isEntering(way)) return undefined
     const callee = unwrapTs(e.callee)
     const of = unwrapTs(callee.object)
-    // `next.searchParams.set('page', '2')` changes the address.
+    // `next.searchParams.set('page', '2')` changes the address, and `res.headers.set('x-total', '2')` the answer.
     const isQuery = of.type === 'MemberExpression' && of.property.name === 'searchParams'
-    const on = isQuery ? unwrapTs(of.object) : of
+    const isAnswer = of.type === 'MemberExpression' && of.property.name === 'headers'
+    const on = isQuery || isAnswer ? unwrapTs(of.object) : of
     const b = on.type === 'Identifier' ? scope.get(on.name) : undefined
-    if (b?.kind !== 'value' || !(b.keyed || (isQuery && b.grows))) return undefined
+    const isInside = b?.kind === 'value' && ((isQuery && b.grows) || (isAnswer && b.answers))
+    if (b?.kind !== 'value' || !(isInside || (b.keyed && !isAnswer))) return undefined
     if (!b.grows) this.fail(callee.property, ENTERING(on.name, way))
     if (way !== 'delete' || e.arguments.length !== 2)
       this.arity(e, ENTERS.get(way) ?? 1, `.${way}()`)
     const [key, value] = this.args(e, scope)
-    return { op: 'enter', place: b.at, way, key, value, at: e.start }
+    const step = { op: 'enter', place: b.at, way, key, value, at: e.start } as const
+    return isAnswer ? { ...step, answers: true } : step
   }
 
   /** `list.push(item)` and `list.unshift(item)`. */

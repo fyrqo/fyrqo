@@ -235,7 +235,6 @@ const STAYS: Readonly<Record<string, string>> = {
   bc17: "const b = coder.encode('b'); const a = coder.encode('a'); return json([a < b, [b, a].length])",
   hh5: "const h = new Headers(); h.append('set-cookie', 'a=1'); h.append('set-cookie', 'b=2'); return new Response('x', { headers: h })",
   hh7: "const cache = (h: Headers, s: number) => { h.set('cache-control', `max-age=${s}`) }; const h = new Headers(); cache(h, 60); return json(1, { headers: h })",
-  hh14: "return Response.json([1], { headers: new Headers({ a: 'b' }) })",
   rg9: 'const m = q.match(WHEN)?.groups; return json(m?.y ?? null)',
   isarray:
     "const v: string | string[] = q ? [q] : 'one'; return json(Array.isArray(v) ? v.length : v)",

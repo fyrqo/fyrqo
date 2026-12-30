@@ -19,6 +19,7 @@ import {
   typeText,
 } from '../targets/types.ts'
 import { addressChange } from './addresses.ts'
+import { answerChange } from './after.ts'
 import type { Code } from './code.ts'
 import { headerChange, headerRead } from './headers.ts'
 import { iterated } from './items.ts'
@@ -229,6 +230,7 @@ export function change(
   const { code: on, type } = held
   if (type.is === 'address')
     return addressChange(p, on, { op: 'enter', place, way, key, value, at })
+  if (type.is === 'answer') return answerChange(p, on, { op: 'enter', place, way, key, value, at })
   if (type.is === 'headers') return headerChange(p, on, { op: 'enter', place, way, key, value, at })
   if (type.is === 'search') return queryChange(p, on, { op: 'enter', place, way, key, value, at })
   const isOfMap = way === 'set' || way === 'grow' || way === 'grow?'

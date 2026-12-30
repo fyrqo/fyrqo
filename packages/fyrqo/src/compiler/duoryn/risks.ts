@@ -26,6 +26,7 @@ export function risksOf(
     op === 'setHeader' ||
     op === 'paged' ||
     (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||
+    (op === 'enter' && 'answers' in form && !isWritten(Reflect.get(form, 'value'))) ||
     checked ||
     headers.length ||
     (op === 'answer' && Reflect.get(form, 'made') !== undefined)

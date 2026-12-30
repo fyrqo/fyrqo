@@ -346,7 +346,7 @@ export const ANSWER_INIT = refused(
     "import { json } from 'fyrqo/server'\nexport const GET = () => json({ a: 1 }, { statusText: 'Fine' })",
   ),
   () =>
-    "Write the status and the headers where the answer is made: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Headers of the connection and `set-cookie` have no form here, and `Response.json()` takes no `new Headers()`.",
+    "Write the status and the headers where the answer is made: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Headers of the connection and `set-cookie` have no form here.",
 )
 
 /** Headers that belong to the connection or are made by the server, and one that may stand there several times. */
@@ -483,11 +483,10 @@ export function standardJson(em: AnswerEmitter, e: Node, scope: Scope): Value {
   const args = [em.value(data, scope)]
   const value: Value = { op: 'builtin', name: 'JSON.stringify', args, known: undefined, at }
   const { made, status, headers } = initOf(em, given, scope)
-  // Whether the type is among them shows only when it runs.
-  if (made) return em.fail(e, ANSWER_INIT())
   const type = { name: 'content-type', value: { op: 'text', value: PLAIN_JSON } } as const
   const typed = headers.some(({ name }) => name === type.name) ? headers : [type, ...headers]
-  return { op: 'answer', as: 'text', value, status, headers: typed, at }
+  const all = { value, status, headers: typed, at }
+  return { op: 'answer', as: 'text', ...all, ...(made ? { made } : {}) }
 }
 
 /** `new Response(text, init)`, or `undefined` for what makes something else. */

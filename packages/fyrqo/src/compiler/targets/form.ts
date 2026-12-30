@@ -646,6 +646,8 @@ export type Step =
       op: 'enter'
       place: Place
       way: 'set' | 'add' | 'append' | 'delete' | 'clear' | 'grow' | 'grow?'
+      /** What changes is a header of an answer: `res.headers.set('x-total', total)`. */
+      answers?: true
       key: Value | undefined
       value: Value | undefined
       at: number

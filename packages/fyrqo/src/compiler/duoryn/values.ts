@@ -20,6 +20,7 @@ import {
 } from '../targets/types.ts'
 import type { WebValue } from '../targets/web.ts'
 import { addressPart, hrefOf } from './addresses.ts'
+import { answerPart } from './after.ts'
 import { bigLiteral, bigOf, bigOrder } from './big.ts'
 import { blankAs, blankOf, blankOfAll, blankOfFalse, orElement, whether } from './blank.ts'
 import { boundValue } from './bound.ts'
@@ -734,6 +735,7 @@ export function field(p: Printer, value: Of<'field'>): Code {
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
   if (type.is === 'address') return addressPart(p, on, name)
   if (type.is === 'bytes') return bytesPart(p, on, name)
+  if (type.is === 'answer' && (name === 'status' || name === 'ok')) return answerPart(on.code, name)
   if (type.is === 'received') p.refuse(DUORYN.fetchAnswer())
   if (type.is === 'table') return looked(p, on, type, { written: name })
   if (type.is === 'record' && type.tuple && name === 'length')

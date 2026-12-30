@@ -140,9 +140,9 @@ function changeOf(path: Path, isKeyed: boolean): Change | undefined {
     const key = keyOf(call)
     return value ? { ...change, part: key, gives: [{ to: [key], value }] } : change
   }
-  // `next.searchParams.set('page', '2')` changes the address.
-  if (on.length === 1 && on[0] === 'searchParams' && isEntering(method))
-    return { ...change, on: [], part: on[0] }
+  // `next.searchParams.set('page', '2')` changes the address, and `answer.headers.set('x-total', '2')` the answer.
+  const isInside = on[0] === 'searchParams' || on[0] === 'headers'
+  if (on.length === 1 && isInside && isEntering(method)) return { ...change, on: [], part: on[0] }
   if (ORDERS.has(method)) return { ...change, last: ends(path) }
   if (!GROWS.has(method) && !TAKES.has(method) && !DATE_SETS.has(method)) return undefined
   const items = method === 'splice' ? values.slice(2) : GROWS.has(method) ? values : []
@@ -529,6 +529,10 @@ function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Foun
 export interface Alone extends Found {
   readonly declarator: AnyNode
 }
+
+/** Whether nobody else has the parameter `name` of a function with the block `statements` while it changes there. */
+export const isAloneIn = (name: string, statements: readonly AnyNode[], node: AnyNode): boolean =>
+  growsAlone(name, node, statements) !== undefined
 
 /** The variables of the block `statements` whose list or object changes and nobody else has meanwhile. */
 export function aloneIn(statements: readonly AnyNode[]): Alone[] {

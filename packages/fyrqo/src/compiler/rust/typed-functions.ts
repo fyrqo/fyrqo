@@ -87,7 +87,7 @@ export function memberValue(em: Emitter, e: Node, scope: Scope): Value | undefin
 /** `twice` in `apply(twice)`: a function of the app as a value. */
 export function namedFunction(em: Emitter, e: Node, b: Extract<Binding, { kind: 'fn' }>): Value {
   const { start: at, name } = e
-  if (b.context?.size) return em.fail(e, LANGUAGE.functionValue())
+  if (b.context?.size || b.takes?.size) return em.fail(e, LANGUAGE.functionValue())
   if (b.async) {
     // Code for the browser may be all that calls it.
     const error = failureIn(() => em.fail(e, LANGUAGE.functionValue()))
@@ -116,7 +116,7 @@ export function namedCallback(
   const make = !b && operatorIn(['String', 'Number', 'Boolean'], e.name)
   if (make) return { op: 'builtin', name: make, args: given.slice(0, 1), known: undefined, at }
   if (b?.kind === 'fn')
-    return b.hasThis || (b.async && !isWaited) || b.params > given.length
+    return b.hasThis || b.takes?.size || (b.async && !isWaited) || b.params > given.length
       ? undefined
       : called(em, b, given.slice(0, b.params), at)
   if (!b && e.type !== 'MemberExpression') return undefined
