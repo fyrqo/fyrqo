@@ -197,7 +197,7 @@ export const GET: EndpointHandler = async ({ url, setHeader }) => {
 export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) =>
   json(body.name.padEnd(4, '\u{1f389}')),
 )\n`,
-  // More exact than `[id]`, and not compiled: it reads a header list.
+  // More exact than `[id]`.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
   'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }: { request: Request }) => request.headers.get('x-key') === 'open'
@@ -425,6 +425,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
           'GET /api/new',
           'GET /api/text',
           'GET /api/users/[id]',
+          'GET /api/users/me',
           'POST /api/cut',
           'POST /api/forever',
           'POST /api/goods',
@@ -439,7 +440,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       )
       for (const [page, why] of Object.entries(server.stays))
         expect(built.split('\n').find((line) => line.startsWith(`  ${page}: `))).toMatch(why)
-      expect(built).toMatch(/\/api\/users\/me: line \d+: /)
+      expect(built).toMatch(/\/api\/who: line \d+: /)
     })
 
     /** What a visitor sees of an answer. */

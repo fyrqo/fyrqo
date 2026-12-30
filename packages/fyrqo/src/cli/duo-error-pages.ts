@@ -63,11 +63,14 @@ function pageOf(
   { page, layouts }: Boundary,
 ): ServedPage | string {
   const { head } = page
-  if (typeof head === 'function') return 'the `head` of its page is a function'
   const route: RouteDef = {
     id: '/',
     pattern: EVERY,
-    page: { ...(head && { head }), default: () => null },
+    // Only that it is a function counts here.
+    page: {
+      ...(head && { head: typeof head === 'function' ? () => ({}) : head }),
+      default: () => null,
+    },
     layouts,
   }
   const frame = manifest && frameOf({ manifest, options, routes: [] }, route, true)
@@ -82,7 +85,7 @@ function pageOf(
     const [loader, says] = [layout?.loader !== undefined, typeof layout?.head === 'function']
     return layout
       ? ({ kind: 'layout', file, loader, head: says } as const)
-      : ({ kind: 'page', file, loader, head: says, failure: true } as const)
+      : ({ kind: 'page', file, loader, head: typeof head === 'function', failure: true } as const)
   })
   return parts.every(({ file }) => existsSync(file)) ? { parts, frame } : 'it is no `.tsx` file'
 }

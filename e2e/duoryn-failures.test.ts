@@ -65,6 +65,24 @@ const APPS: readonly App[] = [
     options: 'plugins: [compression(), etag(), requestId(), sessions()]',
   },
   {
+    name: 'pages whose head is worked out',
+    files: {
+      ...PAGES,
+      'src/routes/+layout.tsx': layout(
+        'all',
+        "export const head = ({ data }: { data: { at: string } }) => ({ title: 'At ' + data.at, description: data.at })",
+      ),
+      'src/routes/+404.tsx': page('nothing').replace(
+        /^export const head .*$/m,
+        'export const head = ({ url, data: { status, message } }: { url: URL; data: ErrorProps }) => ({ title: `${status}: ${message} ${url.pathname}` })',
+      ),
+      'src/routes/+error.tsx': page('failed').replace(
+        /^export const head .*$/m,
+        "export const head = ({ data }: { data: ErrorProps }) => ({ title: `Error ${data.status} at ${data.url.pathname}`, meta: [{ name: 'robots', content: data.status === 403 ? 'none' : data.message }] })",
+      ),
+    },
+  },
+  {
     name: 'only a page for a 404, hooks and a guard that lets in',
     files: {
       ...PAGES,

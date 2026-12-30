@@ -851,6 +851,9 @@ fn askedHeader(name: Text) -> Option<Text> uses net {
     return Some(all.map(value => latin(value)).join(", "))
 }
 
+/// Headers that only this server says to the JavaScript beside it. A visitor who sends one says nothing with it.
+private const HIDDEN: List<Text> = ["x-fyrqo-acted", "x-fyrqo-counted", "x-fyrqo-peer"]
+
 /// All headers, those with one name as one. Each line is `name: value`.
 fn askedHeaders() -> List<List<Text>> uses net {
     var all = emptyList<List<Text>>()
@@ -858,6 +861,7 @@ fn askedHeaders() -> List<List<Text>> uses net {
     for line in requestHeaderLines() {
         let end = line.indexOf(58)
         let name = lossyText(line.slice(0, end))
+        if HIDDEN.contains(name) { continue }
         let value = latin(line.slice(end + 2, line.len))
         match places.get(name) {
             Some(at) { all[at][1] += (if name == "cookie" { "; " } else { ", " }) + value }

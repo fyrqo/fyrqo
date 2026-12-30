@@ -155,8 +155,7 @@ export default ({ children }: { children?: JSX.Element }) => <main>{children}</m
       ),
     },
     options: '',
-    stays: '+404.tsx: the `head` of its page is a function',
-    draws: false,
+    draws: true,
   },
   {
     name: 'only endpoints',

@@ -94,6 +94,20 @@ export function partsIn(source: Source, file: PageFile, refuse: Refuse): Parts {
   }
 }
 
+/** The `head` of an error page as a function of the error, which is the `data` that it is given beside the request. */
+function ofFailure(head: Node, refuse: Refuse): Node {
+  const [given]: Node[] = head.params
+  const properties: Node[] = given?.type === 'ObjectPattern' ? given.properties : []
+  const data = properties.find((one) => !one.computed && one.key?.name === 'data')
+  if (!given || (properties.length > 0 && !data)) return head
+  const others = properties.filter((one) => one !== data)
+  if (data?.value.type === 'Identifier' && others.length === 0)
+    return { ...head, params: [data.value] }
+  if (data?.value.type !== 'ObjectPattern')
+    return refuse(DUORYN.builtin('this form of the properties'), given.start)
+  return { ...head, params: [{ ...given, properties: [...others, ...data.value.properties] }] }
+}
+
 /** What a page or a layout adds to the page, as a function that is given the page inside of it. */
 export function partOf(
   ctx: EmitContext,
@@ -162,7 +176,9 @@ export function partOf(
     op: 'part',
     data,
     loader: loader && { value: load(loader.node), at: loader.at },
-    head: head && body(head.node, { data: loaded }),
+    head:
+      head &&
+      (failure ? body(ofFailure(head.node, refuse), FAILURE) : body(head.node, { data: loaded })),
     shown: alone
       ? { takes: [], gives: alone.filled ? CHILDREN : { op: 'undefined' } }
       : body(shown.node, props),
