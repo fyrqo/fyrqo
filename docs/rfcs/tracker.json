@@ -128,6 +128,9 @@
     },
     "0052": {
       "adds": "On Bun, Node and Deno, a route that calculates for long is answered beside the workers, so that nobody waits for it"
+    },
+    "0053": {
+      "adds": "`rust.cacheBytes`: the folder that all Rust builds share stays below a size, 10 GiB by default"
     }
   },
   "features": [
@@ -1557,6 +1560,12 @@
       "rfc": "0052",
       "id": "long-calculations",
       "feature": "Long calculations on Bun, Node and Deno in processes (Deno: threads) beside the workers, found by the server itself",
+      "status": "todo"
+    },
+    {
+      "rfc": "0053",
+      "id": "rust-cache-size",
+      "feature": "The shared folder of the Rust builds stays below `rust.cacheBytes`; what no build has used for the longest time goes first",
       "status": "todo"
     }
   ]

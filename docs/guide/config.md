@@ -385,6 +385,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `jobs.maxPayloadBytes` | `number` | `65536` | The largest payload, as JSON, in bytes. |
 | `rust` | `object` | — | Building the Rust runtime (`--runtime rust`). |
 | `rust.targetDir` | `string` | `"~/.cache/fyrqo/cargo-target"` | Cargo target dir, shared by projects so crates compile once. |
+| `rust.cacheBytes` | `number` | `10737418240` | How large `targetDir` may get, in bytes. After a build that finds it larger, what no build has used for the longest time is removed. A `targetDir` of your own is left alone unless you set this. `0` removes nothing. |
 | `rust.jobs` | `number` | — | Parallel compile jobs. Default: half the CPU cores (keeps memory use low). |
 | `rust.release` | `boolean` | `true` | Optimized build (`cargo build --release`). |
 | `rust.binary` | `string` | `"app"` | Name of the server binary written to `dist/server`. |
@@ -847,6 +848,7 @@ These can't be changed, and this is why.
 | `ENV_RUST_FOUND` | `"FYRQO_RUST_FOUND"` | The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |
+| `RUST_CACHE_REST` | `3600000` | How long the results of a build are safe from the cleaning, and how often it looks: `rust.cacheBytes` decides what stays. |
 | `RUST_WORKER_CRATE` | `"0.10"` | The version of workers-rs the generated Worker code is written for. |
 | `RUST_WORKER_FEATURES` | `["http","d1","queue"]` | The workers-rs features the generated Worker code uses. |
 | `CLOUDFLARE_CONFIG_FILES` | `["wrangler.json","wrangler.jsonc","wrangler.toml"]` | Wrangler's own file names, in the order Wrangler looks for them. |

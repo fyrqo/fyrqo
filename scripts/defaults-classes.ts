@@ -329,6 +329,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   ENV_HOST: fixed('The variable hosts set for the address to listen on.'),
   JS_EXTENSIONS: fixed('Fyrqo compiles TypeScript only, so that every app is typed.'),
+  RUST_CACHE_REST: fixed(
+    'How long the results of a build are safe from the cleaning, and how often it looks: `rust.cacheBytes` decides what stays.',
+  ),
   RUST_WORKER_CRATE: fixed('The version of workers-rs the generated Worker code is written for.'),
   RUST_WORKER_FEATURES: fixed('The workers-rs features the generated Worker code uses.'),
   CLOUDFLARE_CONFIG_FILES: fixed(

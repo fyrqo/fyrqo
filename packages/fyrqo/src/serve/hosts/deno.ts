@@ -6,6 +6,7 @@ import { type Deployed, withDeployArgs } from '../args.ts'
 import { hearFailures, watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
+import type { CpuClocks } from '../load.ts'
 import { keepLogging } from '../log.ts'
 import { validHost } from '../proxy.ts'
 import { workerLine, workerRelay } from '../relay.ts'
@@ -440,6 +441,17 @@ function boundText(ds: DenoServer | undefined, address: Address): string {
   return addressText({ ...address, port: ds?.addr.port ?? address.port })
 }
 
+/** The clocks of a server whose workers, and those beside them, are threads of this process. */
+function clocksOf(
+  options: ServeOptions,
+  cores: number,
+  line: Awaited<ReturnType<typeof joinThreads>> | undefined,
+): CpuClocks | undefined {
+  const clocks = cpuClocks(options, cores)
+  if (!clocks || !line) return clocks
+  return { ...clocks, threads: { apart: () => line.asides.any, used: line.used } }
+}
+
 /**
  * Runs `app` with `Deno.serve`. With `workers` above 1 (on Linux), worker threads serve the same port beside this
  * one, and the `Running` it returns stops them all.
@@ -471,15 +483,11 @@ export async function serveDeno(
   const others = inThread || count < 2 ? undefined : new Others(opts, count)
   const line = count > 1 ? await joinThreads(app, inThread?.id ?? 1, others) : undefined
   if (inThread?.aside) return serveAsideThread(app, opts, inThread.aside, cores / count, deno)
-  const clocks = cpuClocks(opts, cores)
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: clocks && {
-      ...clocks,
-      threads: line && { apart: () => line.asides.any, used: line.used },
-    },
+    cpu: clocksOf(opts, cores, line),
     worker: line,
     asides: line?.asides,
   })

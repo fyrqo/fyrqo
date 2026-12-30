@@ -42,6 +42,10 @@ export const RUNTIME = 'ts' as const
 export const RUST_CRATE = 'server'
 /** Cargo target dir shared by every project, so crates compile once (`~` is the home dir). */
 export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
+/** How large that folder may get before what no build has used for the longest time is removed, in bytes. */
+export const RUST_CACHE_BYTES = 10 * 1024 ** 3
+/** What a build has used in this time stays, and the folder is looked through no more often (ms). */
+export const RUST_CACHE_REST = 3_600_000
 /** Name of the native server binary in `dist/server`. */
 export const RUST_BINARY = 'app'
 /** Build the Rust runtime with optimizations (`cargo build --release`). */

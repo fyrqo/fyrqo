@@ -3964,6 +3964,7 @@ Building the Rust runtime.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `targetDir?` | `string` | Cargo target dir, shared by projects so crates compile once. Default `~/.cache/fyrqo/cargo-target`. |
+| `cacheBytes?` | `number` | How large `targetDir` may get, in bytes. After a build that finds it larger, what no build has used for the longest time is removed. Default 10 GiB for the shared folder; a `targetDir` of your own is left alone unless you set this. `0` removes nothing. |
 | `jobs?` | `number` | Parallel compile jobs. Default: half the CPU cores. |
 | `release?` | `boolean` | `cargo build --release`. Default `true`. |
 | `binary?` | `string` | Server binary name in `dist/server`. Default `app`. |

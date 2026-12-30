@@ -59,6 +59,7 @@ import { rustPlugins } from './plugins.ts'
 import { leaveOut, prerenderPages } from './prerender.ts'
 import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { cleanCache, markUsed, unitsOf, whileBuilding } from './rust-cache.ts'
 import { RustHalfError } from './rust-plugins.ts'
 import { type RustTarget, WASM_TARGET } from './rust-source.ts'
 import { bindgen, cargoBin, run } from './rust-tools.ts'
@@ -203,11 +204,20 @@ async function cargoBuild(
   config: ResolvedConfig,
   crates: readonly CrateInfo[],
   dir: string,
-  options: { release: boolean; target: RustTarget; label?: string; env?: Record<string, string> },
+  options: {
+    release: boolean
+    target: RustTarget
+    label?: string
+    env?: Record<string, string>
+    log?: ((message: string) => void) | undefined
+  },
 ): Promise<void> {
   const { release, target, label } = options
   const manifest = join(dir, 'Cargo.toml')
-  const args = ['build', '--manifest-path', manifest, '-j', String(config.rust.jobs)]
+  const { targetDir, cacheBytes, jobs } = config.rust
+  const args = ['build', '--manifest-path', manifest, '-j', String(jobs)]
+  // What it says of its work for programs; errors are printed as ever.
+  args.push('--message-format=json-render-diagnostics')
   if (release) args.push('--release')
   if (target === 'wasm') args.push('--target', WASM_TARGET)
   else if (target !== 'host') args.push('--target', TRIPLES[target])
@@ -215,14 +225,26 @@ async function cargoBuild(
   writeFiles(dir, { [FOUND_FILE]: foundList(dirs, crates) })
   const what = `cargo build${label ? ` (${label})` : ''}`
   try {
-    await run([cargoBin(), ...args], { ...cargoEnv(config, dir), ...options.env }, what)
+    const env = { ...cargoEnv(config, dir), ...options.env }
+    const said = await whileBuilding(targetDir, () => run([cargoBin(), ...args], env, what))
+    const triple = target === 'wasm' ? WASM_TARGET : target === 'host' ? '' : TRIPLES[target]
+    const profile = join(targetDir, triple, release ? 'release' : 'debug')
+    markUsed(unitsOf(said), profile, packageOf(readFileSync(manifest, 'utf8')))
   } catch (error) {
     if (target === 'host' || target === 'wasm' || !(error instanceof Error)) throw error
     throw new Error(
       `${error.message}\nFor ${target} it needs a linker and a C compiler for ${TRIPLES[target]} on this machine. Without them, build on ${target}, for example while the container image is made.`,
     )
   }
+  const freed = await cleanCache(targetDir, cacheBytes)
+  if (freed)
+    options.log?.(
+      `rust: removed ${(freed / 1e9).toFixed(1)} GB of old build results from ${targetDir} (rust.cacheBytes)`,
+    )
 }
+
+/** The name of the crate that a manifest of ours describes. */
+const packageOf = (manifest: string): string => /^name = "(.*)"/m.exec(manifest)?.[1] ?? ''
 
 /** Where cargo writes: a build for another system has a folder of its own. */
 const cargoOut = (targetDir: string, system: System | undefined): string =>
@@ -417,7 +439,7 @@ export async function buildRustServer(
     log(line)
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
-  await cargoBuild(config, crates, dir, { release, target: system ?? 'host' })
+  await cargoBuild(config, crates, dir, { release, target: system ?? 'host', log })
   const ending = isWindows(system ?? thisSystem()) ? '.exe' : ''
   const built = join(
     cargoOut(targetDir, system),
@@ -592,6 +614,7 @@ export async function buildAddon(
     target: system ?? 'host',
     label: 'addon',
     env: addonEnv(options.system ?? thisSystem()),
+    log: options.log,
   })
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(cdylibFile(cargoOut(targetDir, system), name, options.release, system), out)
