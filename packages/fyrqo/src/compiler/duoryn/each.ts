@@ -11,6 +11,7 @@ import { itemsOf, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { braces, over, passed, statements } from './steps.ts'
+import { asList } from './tuples.ts'
 import { type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
@@ -234,7 +235,7 @@ export function rowsWritten(
 
 /** The value as a list, which no other kind of value is taken for. */
 function listed(p: Printer, code: Code, way: string, at: number): Code & { type: ListType } {
-  const from = there(p, code)
+  const from = asList(p, there(p, code))
   p.here = at
   // Each of these gives bytes again.
   const isBytes = from.type.is === 'bytes' && !/^(map|filter)$/.test(way)

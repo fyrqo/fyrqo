@@ -25,6 +25,30 @@ pub fn process_env() -> impl Iterator<Item = (String, Value)> {
     vars.filter_map(|(name, value)| Some((name.into_string().ok()?, Value::str(value.into_string().ok()?))))
 }
 
+/// The clock of the system, for code that runs without a host. WebAssembly has none of its own.
+pub(crate) fn system_ms() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    #[cfg(target_arch = "wasm32")]
+    return 0.0;
+}
+
+/// `process.env.NAME` in compiled code: the variable of the host, or `undefined`.
+#[must_use]
+pub fn variable(name: &str) -> Value {
+    if let Some(host) = current() {
+        return host.env_var(name);
+    }
+    // Before the first request, for the constants of a module.
+    #[cfg(not(target_arch = "wasm32"))]
+    let value = std::env::var(name).ok();
+    #[cfg(target_arch = "wasm32")]
+    let value: Option<String> = None;
+    Value::from(value)
+}
+
 /// What [`Platform::place`] gives.
 pub type Place = Box<dyn Send>;
 
@@ -76,9 +100,10 @@ pub trait Platform: MaybeSend + MaybeSync {
         call();
     }
     /// Runs a piece of a route's work. A host that has other requests on this thread lets them go on when it takes long.
-    /// `usual` is for the host, one number for each route.
-    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        let _ = usual;
+    /// `usual` is for the host, one number for each route, and so is `longest`, one for each request, 0 at its start.
+    /// `call` says whether the request is done with it.
+    fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+        let _ = (usual, longest);
         call();
     }
     /// The place that a route needs for its next [`Platform::compute`], when it computes for long as a rule. It has to be
@@ -279,14 +304,7 @@ impl Platform for TestPlatform {
         drop(task);
     }
     fn now_ms(&self) -> f64 {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            0.0
-        }
+        system_ms()
     }
     fn sleep(&self, _ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(futures_util::future::pending())

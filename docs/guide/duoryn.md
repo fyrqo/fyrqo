@@ -279,12 +279,13 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 
 **What of TypeScript has a form**, in endpoints, pages and your own functions:
 
-- Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type.
+- Values that may be missing, where `null` and `undefined` stay two things. Trees, whose objects hold others of their own type (`interface Comment { replies: Comment[] }`). Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type. Where only the JSON of a value is shown, the two sides of a choice need no type in common: `json(row ? [row] : [])`, `json(ok ? { user } : { error, details })`. A field that may be left out (`price?: number`) can be spread over another one, as a change over a row (`{ ...row, ...patch }` with a `Partial<Row>`) or options over their defaults, and such an object can be filled step by step (`if (name) patch.name = name`). `Object.keys()`, `Object.entries()`, `Object.values()`, `in` and the JSON have the fields that are there, in the order of JavaScript. A field that may be `undefined` as well stays JavaScript there.
 - `{ ...(note && { note }) }`, `const { id, ...rest } = row` of an object that your code made, and a `reduce()` that fills an object or a list.
-- `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. An order by `localeCompare()` stays JavaScript.
+- `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. What it sorts by, and which way, may be known only when the request comes: `rows.toSorted((a, b) => (a[key] < b[key] ? -1 : 1) * (down ? -1 : 1))` with `key: 'name' | 'city'`. An order by `localeCompare()` stays JavaScript.
+- A list of texts and numbers, `[row.id, row.name].join(',')`.
 - `findLast()` and `reduceRight()` whose function does not ask for the index, `Object.assign({}, a, b)`, and values that change places: `[a, b] = [b, a]`.
 - `try`, `catch` and `finally`, where no `return`, `break` or `continue` leaves a `try` that has a `finally`.
-- Your own classes of errors, also from another file: `class NotFound extends Error`, one that extends another of yours, fields as parameters (`readonly status: number`), as properties or set in the constructor, and `name`. `error instanceof NotFound` finds them, and `error.status` has its type behind that test. `HttpError` is what `error()` throws. An error may stand in a variable, come from a function, and go to one: `catch (e) { return answered(e) }` with `answered(e: unknown)`. It has its `name`, its `message` and its text, `String(e)`. A class with methods, getters or a `cause`, and `error.stack`, stay JavaScript.
+- Your own classes of errors, also from another file: `class NotFound extends Error`, one that extends another of yours, fields as parameters (`readonly status: number`), as properties or set in the constructor, and `name`. `error instanceof NotFound` finds them, and `error.status` has its type behind that test. `HttpError` is what `error()` throws. An error may stand in a variable, come from a function, and go to one: `catch (e) { return answered(e) }` with `answered(e: unknown)`. It has its `name`, its `message` and its text, `String(e)`. A class with methods, getters or a `cause`, `error.stack` and `json(error)` of a whole one, stay JavaScript.
 - Your own classes, `new Orders(rows)`, also from another file: a constructor, fields, `#private` ones too, methods, getters and `static` methods, which may be `async`. The program knows an object of a class by its fields and methods. To send one or to copy it, make an object of what you need: `json({ id: cart.id, total: cart.total })`. A class that `extends` another, has type parameters, or has a method that sets a field of `this` stays JavaScript.
 - Objects with functions, also from another file and one in another: `const users = { find(id: number) { … }, count: () => rows.length }`, called as `users.find(id)`, given on as in `ids.map(users.find)`, and with `this.all()` in a method. So are those that a function makes, `const repo = makeRepo(rows)`, there without `this`. An object that your code changes while the server runs, `users.find = …`, stays JavaScript, and so does code that takes one as a whole, `json(users)` or `{ ...users }`, when a method of it says `this`.
 - `RangeError`, `TypeError` and the other classes of errors that JavaScript has, thrown and found with `instanceof`.
@@ -342,7 +343,7 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. `duoryn.waiting` is how many of them can wait for the JavaScript at once. Without it that depends on the machine or the container: as many as fit into a quarter of the memory, which is about 1,990 requests for each GB, and into half of the processes that the system allows (`ulimit -u`, the `pids` limit of a container), and at least 256. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. Event streams count too, and leave one of eight places free, so that other requests find one. An open WebSocket takes none of these places, only two of the files that the system lets the server open (`ulimit -n`). An eighth of those stays free for requests, and the next WebSocket gets a 503. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-The app's JavaScript runs in [`server.workers`](/docs/deployment) processes beside the program. Without a number there is one for each processor, and a single one when the program answers every route itself: only pages of errors are left to it then, and a small server needs a fraction of the memory.
+The app's JavaScript runs in [`server.workers`](/docs/deployment) processes beside the program. Without a number there is one for each processor, and a single one when the program answers every route itself: only pages of errors are left to it then, and a small server needs a fraction of the memory. A route in JavaScript that calculates for long gets [processes of its own](/docs/deployment#capacity), so that the others do not wait for it.
 
 `duoryn.workers` is how many requests can compute at once: one for each processor of the machine that the server runs on, and at least 8, or what you set. More only take the processors from each other. Long calculations do not hold them all: a route that usually needs a processor for more than a millisecond is slow, and on a full machine the quick ones keep at least half of the processors. What the JavaScript answers and the calculations share the rest. So many calculations run at once as there is room for, one of each route always, and the others wait in turn for [`server.queueTime`](/docs/deployment#capacity) at most. A calculation that never ends is stopped when its time is over. With `reserve: 0` all of them run at the same time.
 
@@ -383,7 +384,8 @@ The package says so in its `package.json`:
       "duoryn": "./native/shelf.duo",
       "exports": ["DB"],
       "parts": ["collection"],
-      "asks": ["collection.get"]
+      "asks": ["collection.get"],
+      "calls": ["collection.remove"]
     }
   }
 }
@@ -392,6 +394,7 @@ The package says so in its `package.json`:
 - `exports`: what the package exports of the object. A function that gives the object when it is called without arguments counts too: `export const DB = shelf<Schema>()`.
 - `parts`: the methods that give a part of the object at once. Everything else gives a promise.
 - `asks`: the methods that change nothing. Only after these the JavaScript may do the request again when the program can't go on.
+- `calls`: the other methods that the file has. A method in neither list leaves its route to the JavaScript, and the build names it. Without `calls` the file is asked for every method.
 
 The file has one function, which gets the path of the method and the arguments of each call as JSON, here `collection.get` and `[["notes"],["first"]]`:
 
@@ -400,6 +403,10 @@ fn call(path: Text, given: Text) -> Result<Text> uses files {
     let args = fromJson<List<List<Text>>>(given)?
     let file = "data/" + args[0][0] + "-" + args[1][0] + ".json"
     if path == "collection.get" { return Ok(readText(file).getOr("")) }
+    if path == "collection.remove" {
+        let _ = deleteFile(file)
+        return Ok("")
+    }
     return Err("there is no " + path)
 }
 ```

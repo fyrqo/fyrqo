@@ -324,6 +324,12 @@ export interface DuorynOptions {
 export interface RustOptions {
   /** Cargo target dir, shared by projects so crates compile once. Default `~/.cache/fyrqo/cargo-target`. */
   targetDir?: string
+  /**
+   * How large `targetDir` may get, in bytes. After a build that finds it larger, what no build has used for the longest
+   * time is removed. Default 10 GiB for the shared folder; a `targetDir` of your own is left alone unless you set this.
+   * `0` removes nothing.
+   */
+  cacheBytes?: number
   /** Parallel compile jobs. Default: half the CPU cores. */
   jobs?: number
   /** `cargo build --release`. Default `true`. */
@@ -1468,6 +1474,7 @@ function resolveRust(
 ): ResolvedConfig['rust'] {
   return {
     targetDir: expandHome(rust?.targetDir ?? d.RUST_TARGET_DIR),
+    cacheBytes: rust?.cacheBytes ?? (rust?.targetDir ? 0 : d.RUST_CACHE_BYTES),
     jobs: rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
     release: rust?.release ?? d.RUST_RELEASE,
     binary: rust?.binary ?? d.RUST_BINARY,

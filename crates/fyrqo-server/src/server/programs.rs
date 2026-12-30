@@ -25,7 +25,9 @@ pub(super) fn beside_of(app: &dyn Fetch, options: &ServeOptions) -> (Option<Arc<
         let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
         // One that is started later has one process of the program for itself.
         let shares = [format!("{most}/{pools}"), format!("{most}/{most}")];
-        Beside::new(file, setting(options, d::ENV_BUN), pause, (processes, up_to), shares)
+        // Where one process has the app's state to itself, it stays the only one.
+        let apart = if up_to > 1 && grows && options.aside.unwrap_or(d::SERVER_ASIDE) { up_to } else { 0 };
+        Beside::new(file, setting(options, d::ENV_BUN), pause, (processes, up_to), apart, shares)
     });
     let turns = program.map(|program| {
         let most = program.processes.unwrap_or(most);

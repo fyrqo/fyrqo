@@ -28,6 +28,18 @@ export const hasNames = (a: RecordType, b: RecordType): boolean =>
 export const hasNeeded = (a: RecordType, b: RecordType): boolean =>
   [...b.fields].every(([name, of]) => a.fields.has(name) || mayLack(of))
 
+/** Whether an object of this type may have others of the same type in it, as those of a tree have. */
+export function holdsItself(type: RecordType): boolean {
+  const seen = new Set<Type>()
+  const leadsBack = (to: Type): boolean => {
+    if (seen.has(to)) return to === type
+    seen.add(to)
+    if ('of' in to) return leadsBack(to.of)
+    return to.is === 'record' && [...to.fields.values()].some(leadsBack)
+  }
+  return leadsBack(type)
+}
+
 /** The Duoryn of a type that has one. */
 export function typeCode(around: Around, type: Type): string {
   switch (type.is) {

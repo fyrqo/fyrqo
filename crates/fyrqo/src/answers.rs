@@ -2,6 +2,7 @@
 //! and what `catch (e)` binds. An answer counts the same returned or thrown, in every place that takes a value back
 //! from the app, as on the TypeScript runtime (`packages/fyrqo/src/router/answers.ts`).
 
+pub use crate::own_error::{extended, is_error, is_own, made, own};
 use crate::{Body, Error, Response, Result, Value};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -55,6 +56,7 @@ impl From<Error> for ErrorValue {
         let text = match &error {
             Error::Response(_) => None,
             Error::Thrown { name, message, .. } => Some((*name, message.clone())),
+            Error::Own(own) => Some((own.name(), own.message().into())),
             Error::Http { .. } | Error::Timeout | Error::Other(_) => Some(("Error", error.to_string())),
         };
         ErrorValue { text, status: error.status(), failed: error.failed(), error: Mutex::new(Some(error)) }
@@ -64,7 +66,13 @@ impl From<Error> for ErrorValue {
 /// `String(e)`.
 impl fmt::Display for ErrorValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.owned(|own| own.field("name").map(Value::to_js_string));
         match &self.text {
+            Some((_, message)) if let Some(name) = &name => match (name.as_str(), message.as_str()) {
+                (name, "") => f.write_str(name),
+                ("", message) => f.write_str(message),
+                (name, message) => write!(f, "{name}: {message}"),
+            },
             Some((name, message)) if message.is_empty() => f.write_str(name),
             Some((name, message)) => write!(f, "{name}: {message}"),
             None => f.write_str("[object Response]"),
@@ -78,8 +86,38 @@ impl ErrorValue {
         self.text.is_none()
     }
 
-    /// `e.name`, `e.message`, `e.status`, `e.failed`.
+    /// The error of a class of the app that it is.
+    fn owned<T>(&self, read: impl FnOnce(&crate::error::OwnError) -> Option<T>) -> Option<T> {
+        match &*self.error.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(Error::Own(own)) => read(own),
+            _ => None,
+        }
+    }
+
+    /// Whether both are the one error of a class of the app, which was thrown and caught in between.
+    pub(crate) fn is_same(&self, other: &ErrorValue) -> bool {
+        let own = |e: &ErrorValue| match &*e.error.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(Error::Own(own)) => Some(own.clone()),
+            _ => None,
+        };
+        own(self).zip(own(other)).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b))
+    }
+
+    /// Whether it is of the class that `mark` stands for ([`is_own`]).
+    pub(crate) fn is_of(&self, mark: &str) -> bool {
+        match &*self.error.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(Error::Own(own)) => own.is_of(mark),
+            Some(Error::Thrown { name, .. }) => *name == mark,
+            Some(Error::Http { .. } | Error::Timeout) => mark.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// `e.name`, `e.message`, `e.status`, `e.failed`, and the fields of a class of the app.
     pub fn get(&self, key: &str) -> Value {
+        if let Some(value) = self.owned(|own| own.field(key).cloned()) {
+            return value;
+        }
         match (key, &self.text) {
             ("name", Some((name, _))) => Value::str(*name),
             ("message", Some((_, message))) => Value::str(message.as_str()),
@@ -91,6 +129,9 @@ impl ErrorValue {
 
     /// The fields `Object.keys(e)`, `{ ...e }` and `JSON.stringify(e)` see: the status of `error()`, no message.
     pub fn own(&self) -> Value {
+        if let Some(fields) = self.owned(|own| Some(own.fields())) {
+            return fields;
+        }
         if let (Some(failed), Some((name, _))) = (self.failed, &self.text) {
             return Value::object([("failed", Value::from(failed)), ("name", Value::str(*name))]);
         }
@@ -115,6 +156,7 @@ fn copy(error: &Error) -> Option<Error> {
         Error::Thrown { name, message, cause } => {
             Error::Thrown { name, message: message.clone(), cause: cause.clone() }
         }
+        Error::Own(own) => Error::Own(own.clone()),
     })
 }
 

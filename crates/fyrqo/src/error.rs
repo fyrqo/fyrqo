@@ -1,9 +1,11 @@
 //! Errors loaders, actions and endpoints return: HTTP errors, redirects, anything else.
 
 use crate::Response;
+pub use crate::own_error::OwnError;
 use futures_util::FutureExt;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 
 /// What a handler can fail with. `?` converts any `std::error::Error` into a 500.
 pub enum Error {
@@ -21,6 +23,8 @@ pub enum Error {
     /// The error of a Duoryn function has one when the function stopped, and none when it gave the error back
     /// ([`Error::failed`]).
     Thrown { name: &'static str, message: String, cause: Option<String> },
+    /// An error of a class of the app, `class NotFound extends Error`: what `catch` sees with its fields.
+    Own(Arc<OwnError>),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -31,7 +35,7 @@ impl Error {
         match self {
             Error::Http { status, .. } => Some(*status),
             Error::Response(r) => Some(r.status().as_u16()),
-            Error::Timeout | Error::Other(_) | Error::Thrown { .. } => None,
+            Error::Timeout | Error::Other(_) | Error::Thrown { .. } | Error::Own(_) => None,
         }
     }
 
@@ -74,6 +78,7 @@ impl fmt::Debug for Error {
             Error::Timeout => f.write_str("Timeout"),
             Error::Other(m) => write!(f, "Error({m:?})"),
             Error::Thrown { name, message, cause } => write!(f, "{name}({message:?}, cause: {cause:?})"),
+            Error::Own(own) => write!(f, "{}({:?})", own.name(), own.message()),
         }
     }
 }
@@ -83,6 +88,7 @@ impl fmt::Display for Error {
         match self {
             Error::Http { message, .. } | Error::Other(message) => f.write_str(message),
             Error::Thrown { name, message, .. } => write!(f, "{name}: {message}"),
+            Error::Own(own) => write!(f, "{}: {}", own.name(), own.message()),
             Error::Response(r) => write!(f, "response {}", r.status()),
             Error::Timeout => f.write_str("The page took too long to load"),
         }

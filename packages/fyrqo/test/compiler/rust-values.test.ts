@@ -529,7 +529,7 @@ export default function Page(props) { return <p>{props.data}</p> }`
     for (const args of [
       'new Date()',
       'new Date().toLocaleTimeString()',
-      'JSON.stringify(url.pathname, null, 2)',
+      'url.pathname.normalize()',
       'url.pathname.localeCompare("/a")',
       'process.memoryUsage().heapUsed',
       "new Intl.NumberFormat('en').format(made)",
@@ -557,10 +557,10 @@ export default function Page(props) { return <p>{props.data}</p> }`
   test('any other one stops the build', () => {
     for (const args of [
       'new Date(count(1))',
-      'JSON.stringify(count(1), null, 2)',
-      'Object.keys({ a: 1 }).map(count).toSorted()',
+      'count(1).toLocaleString()',
+      'Object.keys({ a: 1 }).map(count).copyWithin(0, 1)',
       'new Intl.NumberFormat(count(1))',
-      'structuredClone((made = 2))',
+      'queueMicrotask((made = 2))',
       'globalThis.start()',
     ])
       expect(refused(log(args))).toStartWith(`/app/${PAGE}:4:`)

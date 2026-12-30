@@ -14,15 +14,15 @@ import { findIslands, nameDefault, ownName } from '../islands.ts'
 import type { Node } from '../rust/emit.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
+import { respellClasses } from '../targets/classes.ts'
+import { respellEnums } from '../targets/enum-objects.ts'
 import { PortableError } from '../targets/errors.ts'
+import { respellObjects } from '../targets/objects.ts'
 import { respellInput } from './checked-input.ts'
-import { respellClasses } from './classes.ts'
 import { givesAnswers, respellLoader } from './early-answers.ts'
-import { respellEnums } from './enums.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
 import { respellExports } from './handed-on.ts'
-import { respellObjects } from './objects.ts'
 import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
 import { respellWholeFiles } from './whole-files.ts'
@@ -285,6 +285,7 @@ export function questionsOf(
   const claims: number[] = []
   const waits: number[] = []
   const members = [...more]
+  const keys: { at: number; name: number }[] = []
   for (const { at } of imports.values()) if (at !== undefined) names.add(at)
   for (const { at, node } of [...functions.values(), ...constants.values(), ...classes.values()]) {
     if (!classes.has(nameOf(node.id)) || node.type !== 'ClassDeclaration') names.add(at)
@@ -293,6 +294,11 @@ export function questionsOf(
       if (part.type === 'Identifier' && part.start >= 0) names.add(part.start)
       const property = part.type === 'MemberExpression' && !part.computed && asNode(part.property)
       if (property && property.start >= 0) members.push(property.start)
+      const key =
+        part.type === 'MemberExpression' && part.computed ? asNode(part.property) : undefined
+      const name = key?.type === 'MemberExpression' ? asNode(key.property) : key
+      if (key && name?.type === 'Identifier' && name.start >= 0)
+        keys.push({ at: key.start, name: name.start })
       // A name in the place of a pattern: TypeScript has a type for the pattern, and none for its key.
       if (part.type === 'Identifier' && part.ofPattern) waits.push(part.start)
       // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.
@@ -307,13 +313,13 @@ export function questionsOf(
       if (type && !isSafeClaim(part)) claims.push(type.start)
       const says = part.type === 'VariableDeclarator' ? patternType(part) : undefined
       if (says) claims.push(says.start)
-      const name = asNode(part.type === 'JSXOpeningElement' ? part.name : part.callee)
+      const callee = asNode(part.type === 'JSXOpeningElement' ? part.name : part.callee)
       const isCall = part.type === 'JSXOpeningElement' || part.type === 'CallExpression'
       // What Fyrqo and packages have is never compiled.
-      const called = isCall && name && nameOf(name)
+      const called = isCall && callee && nameOf(callee)
       if (!called || !(functions.has(called) || imports.has(called))) return
       if (!imports.get(called)?.source.startsWith('fyrqo'))
-        calls.push({ at: part.start, name: name.start })
+        calls.push({ at: part.start, name: callee.start })
     })
   }
   const all = [...functions.values()]
@@ -327,6 +333,7 @@ export function questionsOf(
     claims,
     waits,
     members,
+    keys,
   }
 }
 

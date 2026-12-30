@@ -32,6 +32,7 @@ import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
 import type { TlsPeer } from '#spec'
 import { Arrival } from './arrival.ts'
+import { AsideError, type Asides, type Handed, LongRoutes, takeOver } from './aside.ts'
 import { type LimitedBody, limitBody } from './body-limit.ts'
 import { busy, type Capacity, clientLeft } from './capacity.ts'
 import { compressor } from './compress.ts'
@@ -119,6 +120,8 @@ export interface Connection {
   /** What the action of the page came to, as JSON, when such a server has run it. */
   readonly acted?: (() => Promise<unknown>) | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
+  /** A worker of this server has handed the request on (RFC 0052), and knows this of it. */
+  readonly handed?: Handed | undefined
 }
 
 export interface ServerInternals {
@@ -146,6 +149,8 @@ export interface ServerInternals {
   worker?: (ServerLine & { id: number }) | undefined
   /** What a server of ours in front has counted: the requests that it answers itself. */
   front?: (() => Counts) | undefined
+  /** The processes that do long calculations for this worker. */
+  asides?: Asides | undefined
 }
 
 /** Two lines of `Host` (RFC 9112 §3.2) are one with a comma here. */
@@ -269,7 +274,11 @@ export function serverWith(
   const marks = idHeader !== null || clocked || telemetry !== null
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
-  const { capacity, unwatch } = gateOf(options, internals)
+  const long =
+    internals.asides &&
+    app.route &&
+    new LongRoutes((path) => app.route?.(path, env), internals.asides)
+  const { capacity, unwatch } = gateOf(options, { ...internals, looked: long?.looked })
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 
   let draining = false
@@ -439,6 +448,10 @@ export function serverWith(
 
   function handle(a: Arrival): Maybe<Response> {
     const { connection, path } = a
+    if (connection?.handed) {
+      takeOver(a, connection.handed)
+      return admitted(a)
+    }
     const refusal = methodRefusal(a.request.method)
     if (wantsAddress) void connection?.remoteAddress
     if (connection?.gone) return clientLeft()
@@ -465,11 +478,14 @@ export function serverWith(
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. A place is held
     // until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
+    return admitted(a)
+  }
+  const admitted = (a: Arrival): Maybe<Response> => {
     if (!capacity) return run(a)
-    const admitted = capacity.admit(request)
-    return admitted instanceof Promise
-      ? admitted.then((runs) => admittedTo(runs, a))
-      : admittedTo(admitted, a)
+    const place = capacity.admit(a.seen)
+    return place instanceof Promise
+      ? place.then((runs) => admittedTo(runs, a))
+      : admittedTo(place, a)
   }
   const admittedTo = (runs: boolean, a: Arrival): Maybe<Response> => {
     if (!runs) return a.seen.signal.aborted ? clientLeft() : busy(retryAfter)
@@ -558,8 +574,23 @@ export function serverWith(
     )
   }
 
-  /** The app's answer. */
+  /** The app's answer, of a process beside this one when its route calculates for long. */
   function asked(a: Arrival, body: LimitedBody): Maybe<Response> {
+    const away = long && !long.calm ? long.answer(a, body.request) : undefined
+    if (!away) return askedHere(a, body)
+    return away.then(
+      (made) => body.refused() ?? made ?? askedHere(a, body),
+      (e) => {
+        const refused = body.refused()
+        if (refused) return refused
+        // Some hosts end the request with a reason of their own.
+        if (body.request.signal.aborted) return clientLeft()
+        return e instanceof AsideError ? busy(retryAfter) : unhandled(e)
+      },
+    )
+  }
+
+  function askedHere(a: Arrival, body: LimitedBody): Maybe<Response> {
     try {
       // A client that has left has no address any more, which the plain one asks for at once.
       const lazy = new RequestPlatform(hostPart, a)
@@ -603,7 +634,7 @@ export function serverWith(
     a.timed = import.meta.fyrqoHostProfile !== false && timingAllowed(profile, request)
     if (wantsRoute || a.timed)
       a.observe = { route: wantsRoute, timing: a.timed || slow !== undefined }
-    return whenHere(handle(a), finished, a)
+    return connection?.handed ? handle(a) : whenHere(handle(a), finished, a)
   }
 
   /** Counts the answer, compresses it and writes the server's own headers on it. */

@@ -2,10 +2,11 @@ import { DENO_DRAIN_INTERVAL, LISTEN_BACKLOG } from '#config/defaults-hosts'
 import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
 import { noteResponses } from '#config/made'
-import { withDeployArgs } from '../args.ts'
-import { hearFailures } from '../failures.ts'
+import { type Deployed, withDeployArgs } from '../args.ts'
+import { hearFailures, watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
+import type { CpuClocks } from '../load.ts'
 import { keepLogging } from '../log.ts'
 import { validHost } from '../proxy.ts'
 import { workerLine, workerRelay } from '../relay.ts'
@@ -22,8 +23,17 @@ import {
 import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
-import { type Machine, perProcessWarning, restartDelay, workerCount } from '../workers.ts'
+import {
+  type Machine,
+  mayHandOn,
+  perProcessWarning,
+  restartDelay,
+  workerCount,
+} from '../workers.ts'
 import { availableCpu, cpuClocks } from './allowance.ts'
+import { asideMessage, KnownAsides } from './aside.ts'
+import { serveAside } from './aside-server.ts'
+import { Beside } from './aside-supervisor.ts'
 import { loadTls } from './certs.ts'
 import { startNotes } from './connections.ts'
 import { useDenoContext } from './deno-context.ts'
@@ -101,12 +111,15 @@ const STOPPED = 'fyrqo:stopped'
 /** What a thread says that has ended by itself, after an error that nobody caught. */
 const FAILED = 'fyrqo:failed'
 
-/** The count and its own number, in a worker thread this server started; `undefined` in the main thread. */
-function thread(): { count: number; id: number } | undefined {
+/**
+ * The count and its own number, in a worker thread this server started; `undefined` in the main thread. `aside`: the
+ * socket of one beside the workers.
+ */
+function thread(): { count: number; id: number; aside: string | undefined } | undefined {
   const name: unknown = Reflect.get(globalThis, 'name')
   if (typeof name !== 'string' || !name.startsWith(WORKER_NAME)) return undefined
-  const [count, id] = name.slice(WORKER_NAME.length).split(':').map(Number)
-  return { count: count ?? 1, id: id ?? 1 }
+  const [count, id, ...aside] = name.slice(WORKER_NAME.length).split(':')
+  return { count: Number(count) || 1, id: Number(id) || 1, aside: aside.join(':') || undefined }
 }
 
 /** Whether servers in several threads can share a port. Without its flag, Deno ends a process that asks for it. */
@@ -158,15 +171,46 @@ type Peer = Pick<Worker, 'postMessage'>
  * Gives the app of this thread its line to the other threads, before anybody can ask it something, and returns the
  * server's own. The main thread is one of them, and passes on what any of them tells: it has the `relay`.
  */
-async function joinThreads(app: AppLike, relay?: ReturnType<typeof workerRelay<Peer>>) {
-  const line = workerLine((m) => (relay ? relay.receive(main, m) : scope('postMessage', m)))
-  const main: Peer = { postMessage: line.receive }
-  if (!relay)
+async function joinThreads(app: AppLike, id: number, others?: Others) {
+  const send = (m: unknown): void => (others ? others.heard(main, m) : scope('postMessage', m))
+  const line = workerLine(send)
+  const asides = new KnownAsides(() => send({ fyrqo: 'aside' }))
+  const receive = (m: unknown): void => {
+    const said = asideMessage(m)
+    if (said?.fyrqo === 'asides') asides.are(said.paths, id)
+    else line.receive(m)
+  }
+  const main: Peer = { postMessage: receive }
+  if (!others)
     globalThis.addEventListener('message', (e) => {
-      if (e instanceof MessageEvent) line.receive(e.data)
+      if (e instanceof MessageEvent) receive(e.data)
     })
   await app.workers?.(line)
-  return line
+  return { ...line, id, asides }
+}
+
+/** The main thread's end of the lines to all threads: what the workers tell each other, and those beside them. */
+class Others {
+  readonly relay = workerRelay<Peer>((peer, m) => peer.postMessage(m))
+  readonly beside: Beside<Peer> | undefined
+  /** The threads that answer visitors, this one too. */
+  readonly workers = new Set<Peer>()
+  /** Starts a thread that listens at a socket. */
+  start: (path: string) => void = () => {}
+
+  constructor(opts: Deployed, count: number) {
+    if (mayHandOn(opts))
+      this.beside = new Beside<Peer>(
+        count,
+        (path) => this.start(path),
+        (peer, m) => peer.postMessage(m),
+      )
+  }
+
+  heard(from: Peer, message: unknown): void {
+    if (!this.beside?.own.has(from)) this.workers.add(from)
+    if (!this.beside?.heard(from, message, this.workers)) this.relay.receive(from, message)
+  }
 }
 
 /**
@@ -178,33 +222,41 @@ function threads(
   main: string,
   timeout: number,
   delay: number,
-  relay: ReturnType<typeof workerRelay<Peer>>,
+  others: Others,
 ): { stop(): Promise<void> } {
   let stopping = false
   const live = new Set<Worker>()
   let started = 1
-  const start = (): void => {
+  const { relay, beside } = others
+  const start = (aside?: string): void => {
     if (stopping) return
-    const name = `${WORKER_NAME}${count}:${++started}`
+    const name = `${WORKER_NAME}${count}:${++started}${aside ? `:${aside}` : ''}`
     const worker = new Worker(main, { type: 'module', name })
     live.add(worker)
-    const failed = (): void => {
+    if (aside) beside?.own.add(worker)
+    else beside?.greet(worker)
+    const failed = (how: string | number = 'an error'): void => {
       live.delete(worker)
+      others.workers.delete(worker)
       relay.gone(worker)
       worker.terminate()
-      if (stopping) return
+      if (beside?.ended(worker, stopping ? undefined : 'a thread', how) || stopping) return
       console.error('[fyrqo] a worker thread failed: starting another')
       setTimeout(start, delay)
     }
     worker.addEventListener('message', (e) => {
       if (e.data === FAILED) failed()
-      else relay.receive(worker, e.data)
+      // One beside the workers ends by itself, for want of work.
+      else if (e.data === STOPPED) {
+        if (!stopping) failed(0)
+      } else others.heard(worker, e.data)
     })
     worker.addEventListener('error', (e) => {
       e.preventDefault()
       failed()
     })
   }
+  others.start = start
   for (let i = 1; i < count; i++) start()
   const ended = (worker: Worker): Promise<void> =>
     new Promise<void>((resolve) => {
@@ -223,6 +275,7 @@ function threads(
     stop: async () => {
       stopping = true
       await Promise.all([...live].map(ended))
+      beside?.done()
     },
   }
 }
@@ -354,6 +407,26 @@ function denoHandler(
     }
 }
 
+/** A thread beside the workers (RFC 0052): it answers what they hand on, until nobody has asked for a while. */
+async function serveAsideThread(
+  app: AppLike,
+  opts: Deployed,
+  path: string,
+  cores: number,
+  deno: DenoLike,
+): Promise<Running> {
+  const { running, server } = await serveAside(
+    app,
+    opts,
+    path,
+    { host: 'deno', memory: { read: () => deno.memoryUsage() }, watchBody, cores },
+    (m) => scope('postMessage', m),
+    () => void running.stop().finally(() => scope('postMessage', STOPPED)),
+  )
+  stopWithMain(server, running.stop, opts.shutdown?.signals !== false)
+  return running
+}
+
 /** The URL of the first TCP address (`localhost` for one on every interface). */
 function firstUrl(first: DenoServer | undefined, secure: boolean): URL {
   const name = first?.addr.hostname
@@ -366,6 +439,17 @@ function firstUrl(first: DenoServer | undefined, secure: boolean): URL {
 function boundText(ds: DenoServer | undefined, address: Address): string {
   if (address.kind === 'unix') return addressText(address)
   return addressText({ ...address, port: ds?.addr.port ?? address.port })
+}
+
+/** The clocks of a server whose workers, and those beside them, are threads of this process. */
+function clocksOf(
+  options: ServeOptions,
+  cores: number,
+  line: Awaited<ReturnType<typeof joinThreads>> | undefined,
+): CpuClocks | undefined {
+  const clocks = cpuClocks(options, cores)
+  if (!clocks || !line) return clocks
+  return { ...clocks, threads: { apart: () => line.asides.any, used: line.used } }
 }
 
 /**
@@ -396,14 +480,16 @@ export async function serveDeno(
   // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
   // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process:
   // its CPU time is measured against every core, and that of each thread against one.
-  const relay = workerRelay<Peer>((peer, m) => peer.postMessage(m))
-  const line = count > 1 ? await joinThreads(app, inThread ? undefined : relay) : undefined
+  const others = inThread || count < 2 ? undefined : new Others(opts, count)
+  const line = count > 1 ? await joinThreads(app, inThread?.id ?? 1, others) : undefined
+  if (inThread?.aside) return serveAsideThread(app, opts, inThread.aside, cores / count, deno)
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: cpuClocks(opts, cores),
-    worker: line && { ...line, id: inThread?.id ?? 1 },
+    cpu: clocksOf(opts, cores, line),
+    worker: line,
+    asides: line?.asides,
   })
   if (inThread === undefined) startNotes(opts)
   const tls = opts.tls
@@ -474,7 +560,7 @@ export async function serveDeno(
           // Stops accepting and resolves when in-flight requests are done.
           await Promise.all([
             ...[...servers, ...(admin ? [admin] : [])].map((ds) => ds.shutdown()),
-            others?.stop(),
+            threadsBeside?.stop(),
           ])
         },
         // Not `abort`: after `shutdown()` that is an error nobody can catch. What else is open ends with the process.
@@ -482,9 +568,9 @@ export async function serveDeno(
         () => answers.count,
       ),
   }
-  const others =
-    inThread === undefined && count > 1 && deno.mainModule
-      ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts), relay)
+  const threadsBeside =
+    others && deno.mainModule
+      ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts), others)
       : null
   if (inThread === undefined) removeSignals = onSignals(opts, running.stop, { server })
   else stopWithMain(server, running.stop, opts.shutdown?.signals !== false)

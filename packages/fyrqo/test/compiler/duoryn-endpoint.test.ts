@@ -318,7 +318,7 @@ export const POST = async ({ params }: Ctx) => {\n${body}\n}`
   ).toBe(refused)
 }, 60_000)
 
-test('input that an endpoint shows has the order of its schema and nothing more', async () => {
+test('input that an endpoint shows is the JSON that was checked', async () => {
   const file = join(root, 'src/routes/api/echo/+server.ts')
   const source = `type Body = { [K in 'id' | 'at' | 'name']: K extends 'at' ? { y: number; x: number } : string }
 export const POST = (_ctx: Ctx, { body }: { body: Body }) => json(Object.keys(body))
@@ -332,18 +332,26 @@ export const PATCH = (_ctx: Ctx, { body }: { body: Body }) => json(body)
     schemas: (of, method) => (of === file && method !== 'GET' ? { body } : undefined),
   })
   expect(made.stays).toEqual([])
-  const [post, put, patch] = ['POST', 'PUT', 'PATCH'].map(
-    (method) => made.endpoints.find((e) => e.method === method)?.inputs[0],
-  )
-  const [type] = [post?.type]
+  const type = made.endpoints.find((e) => e.method === 'POST')?.inputs[0]?.type
   expect(type?.is === 'record' && [...type.fields.keys()]).toEqual(['name', 'id', 'at'])
-  expect(made.code).toContain(`fn ${post?.exact}(_x: Json) -> Bool`)
-  expect(made.code).toContain('inOrder(_n, ["name", "id", "at"])')
-  // One that shows a field alone takes whatever else is sent.
-  expect(put?.exact).toBeUndefined()
-  // One that shows all of it has the JSON itself.
-  expect(patch?.exact).toBeUndefined()
+  // Its names are read there, with those that the type does not have.
+  expect(made.code).toContain('js_names(')
   expect(made.code).toContain('json_text: js_written(_x)')
+}, 30_000)
+
+test('a tree has a form, and one that would have to be made anew at any depth stays JavaScript', async () => {
+  const types = `interface Tree { id: number; kids: Tree[]; more: string }
+interface Lean { id: number; kids: Lean[] }
+const tree: Tree = { id: 1, kids: [], more: '' }
+`
+  const { code, endpoints, stays } = await compile([
+    `${types}export const GET = () => json(tree)`,
+    `${types}const sum = (from: Lean): number => from.id + from.kids.map(sum).length
+export const GET = () => json(sum(tree))`,
+  ])
+  expect(code).toMatch(/fn (j_\w+)\(_from: \w+\) -> Text \{.*\1\(/)
+  expect(endpoints).toHaveLength(1)
+  expect(stays.map((e) => e.message)).toEqual([expect.stringContaining('`{ id, kids, more }`')])
 }, 30_000)
 
 test('a function that is a value has copies of what it reads, and only works something out', async () => {

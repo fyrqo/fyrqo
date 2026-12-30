@@ -68,12 +68,16 @@ impl Drop for Way {
 
 impl Beside {
     /// Begins the call of a route with its first frame. It is never sent twice.
-    pub fn route(self: &Arc<Self>, payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
+    pub fn route(
+        self: &Arc<Self>,
+        id: &'static str,
+        payload: Vec<u8>,
+    ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
         let beside = self.clone();
         Box::pin(async move {
             loop {
-                let (line, at_work) = beside.line()?;
-                let Ok(place) = line.frames.reserve().await else { continue };
+                let (line, at_work, trial) = beside.line(id)?;
+                let Some(place) = line.place(trial).await else { continue };
                 let Some((call, frames)) = line.calls.open().begin_route() else { continue };
                 place.send(Frame { call, payload: payload.into() });
                 let to = Way { call, calls: line.calls.clone(), frames: line.frames.clone(), _at_work: at_work };

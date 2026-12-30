@@ -37,6 +37,7 @@ import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { cpuClocks } from './allowance.ts'
+import { asAside, serveAsideWorker } from './aside-worker.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { type ConnectionLimit, connectionLimit, startNotes } from './connections.ts'
@@ -47,7 +48,6 @@ import {
   adminFront,
   adminUrl,
   boundText,
-  type ConnectionRequest,
   clearSocketFiles,
   closeAdmin,
   closeFront,
@@ -357,7 +357,7 @@ export async function writeResponse(
 }
 
 /** A request's connection as the server sees it: the socket's peer, by default. */
-type ConnectionOf = (req: ConnectionRequest) => Connection | Promise<Connection>
+type ConnectionOf = (req: NodeRequest) => Connection | Promise<Connection>
 const plainConnection: ConnectionOf = connectionOf()
 
 export function nodeListener(
@@ -648,6 +648,8 @@ export async function serveNode(
   }
   if (first) await refuseTaken(opts)
   const others = await joinOthers(app)
+  const aside = asAside(opts, role.cores)
+  if (aside) return serveAsideWorker(app, aside, { host: 'node', memory: nodeMemory, watchBody })
   const server = serverWith(app, opts, {
     host: 'node',
     // `requestHref` refuses the others.
@@ -657,6 +659,7 @@ export async function serveNode(
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),
     worker: others,
+    asides: others?.asides,
   })
   const answers = new Answers()
   const limit = connectionLimit(opts.limits)

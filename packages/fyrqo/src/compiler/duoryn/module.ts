@@ -8,13 +8,13 @@ import { relative, sep } from 'node:path'
 import { SEVERAL } from '../rust/request.ts'
 import type { EnvBound } from '../rust/typed-bound.ts'
 import { askTypes, type Types } from '../targets/checker.ts'
+import { OF_CLASS } from '../targets/classes.ts'
 import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
 import { present, type RecordType, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
 import { Blanks } from './blank.ts'
 import { mayChange } from './changes.ts'
-import { OF_CLASS } from './classes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
@@ -81,8 +81,6 @@ export class App {
   readonly carrying: RecordType[] = []
   /** What elements say that are empty texts. */
   readonly blanks = new Blanks()
-  /** The endpoints that show all fields of their input. */
-  readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
   /** What functions with the context say of an answer, by their path. */
@@ -428,7 +426,6 @@ export class App {
     return (
       this.shared.size +
       this.cuts.size +
-      this.exact.size +
       this.loose.size +
       this.carrying.length +
       this.blanks.learned +
@@ -738,6 +735,7 @@ export const UNKNOWN: Types = {
   field: () => false,
   given: () => undefined,
   claimed: () => undefined,
+  chosen: () => undefined,
   errors: [],
 }
 

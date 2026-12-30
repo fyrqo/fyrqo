@@ -47,6 +47,7 @@ import {
   fieldsOf,
   hasNames,
   hasNeeded,
+  holdsItself,
   sameNames,
   typeCode,
   widens,
@@ -169,14 +170,6 @@ export class Printer {
 
   refuse(refusal: Refusal, at = this.here): never {
     return this.around.refuse(refusal, at)
-  }
-
-  /**
-   * What is written shows all fields of an object that came from outside. Of the checked input of an endpoint, the program
-   * can make sure that it has those of its type and no others, before the endpoint begins.
-   */
-  needsExact(): void {
-    if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
   }
 
   /** What is written shows all of the JSON of a `type` that may have come from outside: its records carry that. */
@@ -435,7 +428,7 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
+    this.showing = showing && /^(record|list|choice|bound|together)$/.test(value.op)
     if (value.op === 'each') this.repeats(value)
     try {
       const before = this.loose
@@ -542,6 +535,9 @@ export class Printer {
 
   /** A record with the fields of `to` in their order. */
   private reordered(from: Code, type: RecordType, to: RecordType, parts: boolean): string {
+    // Each object in it would have to be turned as well, however deep the tree is.
+    if (holdsItself(type) && holdsItself(to))
+      this.refuse(DUORYN.otherType(fieldsOf(type), fieldsOf(to)))
     const all = this.fresh('all')
     const fields = [...to.fields].map(([name, wants]) => {
       const has = type.fields.get(name)

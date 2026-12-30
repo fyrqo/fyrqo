@@ -5,6 +5,7 @@
  */
 
 import { unwrapTs } from '../ast.ts'
+import { isDateMethod } from '../targets/dates.ts'
 import type { Known } from '../targets/form.ts'
 import { methodOf } from '../targets/methods.ts'
 import type { Node, Scope } from './emit.ts'
@@ -46,6 +47,8 @@ function called(e: Node, scope: Scope): Known | undefined {
     if (of.name === 'Math' || of.name === 'Date') return 'number'
     return undefined
   }
+  const isDate = isNewDate(of) || (of.type === 'Identifier' && scope.get(of.name)?.kind === 'date')
+  if (isDate && isDateMethod(name)) return name === 'toISOString' ? 'text' : 'number'
   const match = knownMatch(e, scope)
   if (match) return match
   const method = methodOf(name)
@@ -119,7 +122,6 @@ export function knownOf(node: Node, scope: Scope): Known | undefined {
 export const isFixed = (node: Node, scope: Scope): boolean =>
   /^(text|number|boolean)$/.test(knownOf(node, scope) ?? '')
 
-/** Whether an array is made where it is written, so that nothing else holds it. */
 /** `new Date(…)`, a date that nobody else has. */
 export function isNewDate(node: Node): boolean {
   const e = unwrapTs(node)
@@ -127,6 +129,7 @@ export function isNewDate(node: Node): boolean {
   return callee?.type === 'Identifier' && callee.name === 'Date'
 }
 
+/** Whether an array is made where it is written, so that nothing else holds it. */
 export function isFresh(node: Node, scope: Scope): boolean {
   const e = unwrapTs(node)
   if (e.type === 'ArrayExpression') return true

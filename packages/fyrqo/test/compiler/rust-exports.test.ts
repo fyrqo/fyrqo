@@ -103,9 +103,9 @@ test('a name that is not there is said where it is passed on', () => {
     compile({
       use: "import { A } from './index'\nexport const f = () => A.B",
       index: "export * from './a'",
-      a: 'export enum A { B }',
+      a: 'export enum A { B = "b".length }',
     }),
-  ).toThrow('Enums are not portable')
+  ).toThrow('An enum is portable when')
 })
 
 test('types passed on are nothing to compile', () => {

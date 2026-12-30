@@ -65,6 +65,7 @@ test('what a package says of its form, and nothing for one that says too little'
     exports: new Set(['DB']),
     parts: new Set(['of']),
     asks: new Set(['of.get']),
+    calls: undefined,
   })
   for (const name of ['plain', 'half', 'missing']) expect(nativeOf(app, name)).toBeUndefined()
 })

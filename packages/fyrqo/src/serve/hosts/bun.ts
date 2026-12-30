@@ -7,6 +7,7 @@ import { ACTED_HEADER, COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duor
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import { outcomeApart } from '../aside.ts'
 import type { Counts } from '../counts.ts'
 import { watchBody } from '../failures.ts'
 import { type FilePart, partOf } from '../files.ts'
@@ -26,6 +27,7 @@ import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, type SocketShim } from '../websocket.ts'
 import { cpuClocks } from './allowance.ts'
+import { asAside, serveAsideWorker } from './aside-worker.ts'
 import { BunConnection, type BunListener, bunUpgrader } from './bun-connection.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
@@ -147,17 +149,11 @@ class EventStreams {
   }
 }
 
-/**
- * A request as the app sees it, and what its action came to when a server of ours in front has run that: the body has it
- * in the place of the form, so it is none of the app's and no limit counts it.
- */
+/** A request as the app sees it, and what its action came to when a server of ours in front has run that. */
 function besideOutcome(request: Request): Pick<Connection, 'acted'> & { request: Request } {
   if (!request.headers.has(ACTED_HEADER)) return { request }
-  const { method, url, signal } = request
-  const headers = new Headers(request.headers)
-  headers.delete(ACTED_HEADER)
-  headers.delete('content-length')
-  return { request: new Request(url, { method, headers, signal }), acted: () => request.json() }
+  request.headers.delete(ACTED_HEADER)
+  return outcomeApart(request)
 }
 
 /** The connection that a server of ours in front has, which says who asks. */
@@ -409,6 +405,8 @@ export async function serveOn(
     return running
   }
   const others = await joinOthers(app)
+  const aside = asAside(opts, role.cores)
+  if (aside) return serveAsideWorker(app, aside, { host: 'bun', memory: bunMemory, watchBody })
   const server = serverWith(app, opts, {
     host: 'bun',
     // Older ones take the first of the lines for the address. HTTP/3 comes another way.
@@ -418,6 +416,7 @@ export async function serveOn(
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }, behind),
     worker: others,
+    asides: others?.asides,
     front,
   })
   const streams = new EventStreams()

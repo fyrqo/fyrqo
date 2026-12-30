@@ -373,7 +373,7 @@ describe('the build still stops', () => {
     ))
 
   test('for a change of a value of the program', async () => {
-    await stops(hook('const xs = [1]; xs.push(2); return json(xs)'), '`.push()`')
+    await stops(hook('const xs = [1]; const n = xs.push(2); return json([xs, n])'), '`.push()`')
     await stops(
       hook('let n = 1; return json(marked(() => { n = 2 }))', MARKED),
       '`marked` comes from',
@@ -494,7 +494,7 @@ describe('the modules of the JavaScript', () => {
 
   test('a class of the app', async () => {
     const lib =
-      'class Box {\n  constructor(readonly n: number) {}\n  get twice() { return this.n * 2 }\n}\nexport const twice = (n: number) => new Box(n).twice'
+      'class Box {\n  constructor(readonly n: number) {}\n  static readonly by = 2\n  get twice() { return this.n * Box.by }\n}\nexport const twice = (n: number) => new Box(n).twice'
     const { staying, source } = await compile({
       'lib/a.ts': lib,
       [ROUTE]: `${SERVER}import { twice } from '../../../lib/a.ts'\nexport const GET = async () => json(twice(2))`,

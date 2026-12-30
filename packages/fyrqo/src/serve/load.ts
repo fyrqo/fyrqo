@@ -7,6 +7,7 @@ import {
   SERVER_QUEUE_TIME,
   SERVER_RESERVE,
 } from '#config/defaults'
+import { unevenBeat } from './beat.ts'
 import { Capacity } from './capacity.ts'
 import type { ServeOptions } from './types.ts'
 
@@ -34,6 +35,11 @@ export interface CpuClocks {
   thread: CpuClock
   /** Where each worker is a process of its own: how many they are, and what all of them use. */
   workers?: { count: number; used: ShareSum } | undefined
+  /**
+   * Where the workers are threads of one process: while `apart()`, it has threads for long calculations too, whose time
+   * is not that of the workers. Then only their own counts, and `used` gives what all of them use of `cores`.
+   */
+  threads?: { apart(): boolean; used: ShareSum } | undefined
   /** The whole machine, other programs included. Without it the server knows its own use only. */
   machine?: Machine | undefined
 }
@@ -54,9 +60,15 @@ export function shareBeside(others: number, own: number, target: number): number
  * Measures every `interval` milliseconds (`server.reserveInterval`), and `CAPACITY_NEAR` times as often near the limit,
  * so that requests are let in again soon. The reserve is the machine's: a worker that has more to do than the others may
  * use what they leave, so the share is that of all of them. Returns a stop function; the timer never keeps the process
- * alive on its own.
+ * alive on its own. `looked` hears how late each look was, and says
+ * whether the next one should be soon.
  */
-export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: number): () => void {
+export function watchLoad(
+  capacity: Capacity,
+  clocks: CpuClocks,
+  interval: number,
+  looked?: (late: number) => boolean,
+): () => void {
   const { target } = capacity
   const { workers } = clocks
   const count = workers?.count ?? 1
@@ -73,15 +85,19 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
   let stopped = false
   let warned = false
   let timer: ReturnType<typeof setTimeout>
+  const beat = unevenBeat()
 
   const look = (): void => {
     const now = read()
     const load = clocks.machine?.()
     const wall = now.wall - last.wall
-    const share = (now.process - last.process) / (wall * Math.max(clocks.cores, 0.01))
+    const threads = clocks.threads?.apart() ? clocks.threads : undefined
+    const time = threads ? now.thread - last.thread : now.process - last.process
+    const share = time / (wall * Math.max(clocks.cores, 0.01))
     const thread = (now.thread - last.thread) / wall
     const late = wall / 1000 - asked
     last = now
+    const watching = looked?.(late) === true
     if (load?.memory !== undefined) {
       capacity.memory(load.memory)
       if (load.memory >= target && !warned) {
@@ -97,17 +113,18 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
         others = (others + Math.max(0, load.cpu.share - mine)) / 2
       }
       const seen = shareBeside(others, own, target)
-      every = capacity.holds || seen > target / 2 ? interval / CAPACITY_NEAR : interval
+      const near = capacity.holds || seen > target / 2 || watching
+      every = near ? interval / CAPACITY_NEAR : interval
       capacity.adjust(seen, thread, late)
     }
-    const sum = workers?.used(share)
+    const sum = threads ? threads.used(share) : workers?.used(share)
     // A thread that is late waits for no answer.
     if (!sum || late > CAPACITY_LATE) measured(share)
-    else void sum.then((all) => measured(all === undefined ? share : all / count))
+    else void sum.then((all) => measured(all === undefined ? share : all / (threads ? 1 : count)))
     if (!stopped) again()
   }
   const again = (): void => {
-    asked = every
+    asked = beat(every)
     timer = setTimeout(look, asked)
     // Node and Bun return an object with `unref`; Deno a number.
     const handle: unknown = timer
@@ -125,7 +142,11 @@ export function watchLoad(capacity: Capacity, clocks: CpuClocks, interval: numbe
 /** What new requests of a server wait at, and what stops its looks. Without a reserve and a limit there is nothing. */
 export function gateOf(
   options: ServeOptions,
-  given: { capacity?: Capacity; cpu?: CpuClocks | undefined },
+  given: {
+    capacity?: Capacity
+    cpu?: CpuClocks | undefined
+    looked?: ((late: number) => boolean) | undefined
+  },
 ): { capacity: Capacity | null; unwatch: (() => void) | null } {
   const reserve = options.reserve ?? SERVER_RESERVE
   const requests = options.limits?.requests ?? LIMIT_REQUESTS
@@ -138,5 +159,8 @@ export function gateOf(
       ? new Capacity(reserve, options.queue, requests || undefined, patience)
       : null)
   const interval = Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL)
-  return { capacity, unwatch: capacity && watched ? watchLoad(capacity, cpu, interval) : null }
+  return {
+    capacity,
+    unwatch: capacity && watched ? watchLoad(capacity, cpu, interval, given.looked) : null,
+  }
 }

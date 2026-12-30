@@ -122,7 +122,7 @@ describe.skipIf(!hasDuoryn)('functions in objects, in Duoryn', () => {
   test('what is changed while the server runs or needs the object as a whole stays JavaScript', () => {
     const told = both.log.split('JavaScript answers')[1]?.split('packaging')[0] ?? ''
     expect(told.match(/^ {2}\/.*$/gm)?.map((line) => line.split(':')[0]?.trim())).toEqual([
-      ...['/changed', '/copied', '/direct', '/keys', '/lost', '/madeKeys', '/passed', '/read'],
+      ...['/changed', '/copied', '/direct', '/keys', '/lost', '/passed', '/read'],
       ...['/swap', '/taken', '/unbound', '/usual', '/whole'],
     ])
   })

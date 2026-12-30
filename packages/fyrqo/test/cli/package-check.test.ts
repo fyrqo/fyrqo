@@ -135,11 +135,14 @@ describe('what compiles', () => {
 
   test('an export that nothing could import, and types, which nothing has to', () => {
     const exporting = (code: string) => result({ 'package.json': TS, 'src/index.ts': code })
-    for (const code of ['export enum A { B }', 'enum A { B }\nexport { A }'])
+    for (const code of [
+      'export enum A { B = "b".length }',
+      'enum A { B = "b".length }\nexport { A }',
+    ])
       expect(exporting(code)).toEqual({
         javascript: "src/index.ts exports the enum `A`, which Rust can't import",
       })
-    for (const code of ['export class A {}', 'export namespace A { export const b = 1 }'])
+    for (const code of ['export class A extends B {}', 'export namespace A { export const b = 1 }'])
       expect(exporting(code)).not.toBe('compiled')
     for (const types of [
       'export type A = number',

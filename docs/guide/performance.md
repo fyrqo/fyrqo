@@ -17,7 +17,7 @@ Bad numbers are here too. The tables are made from the [results in the repositor
 
 | What | Measured with |
 | --- | --- |
-| Fyrqo | 0.37.0 and 38 later commits, up to [7785e81](https://github.com/fyrqo/fyrqo/commit/7785e8179e992ab2fcb4eb9d756d44164f9724b2) |
+| Fyrqo | 0.38.0 and 26 later commits, up to [cd454d3](https://github.com/fyrqo/fyrqo/commit/cd454d33ed7539bde19fd07e8e93988b7cb06c11) |
 | Date | 2026-12-30 |
 | Machine | a virtual machine with encrypted memory: AMD EPYC 7763 64-Core Processor, 12 processors, 15 GB of memory, linux-x64 |
 | For the server | 4 of the processors |
@@ -51,12 +51,12 @@ The runtimes of Fyrqo only, without the bare servers.
 
 | Route | Requests per second, the most first | Least processor time | Lowest p99 | Least memory |
 | --- | --- | --- | --- | --- |
-| Small JSON | Duoryn 160,000, Rust 140,000, Bun 109,000, Deno 65,400, Node 42,000 | Duoryn | Rust | Rust |
-| Checked JSON body | Duoryn 130,000, Rust 84,700, Bun 56,200, Deno 37,400, Node 26,300 | Duoryn | Rust | Rust |
-| Page with 50 rows | Duoryn 82,800, Rust 58,100, Bun 36,700, Deno 25,500, Node 22,000 | Duoryn | Rust | Rust |
-| Static file | Duoryn 128,000, Rust 126,000, Bun 43,100, Deno 18,400, Node 18,100 | Rust | Rust | Rust |
-| Asks another server | Rust 37,500, Duoryn 32,200, Bun 20,900, Deno 14,400, Node 5,640 | Rust | Rust | Rust |
-| Stays JavaScript | Bun 98,400, Rust 86,300, Deno 65,600, Node 41,800, Duoryn 33,500 | Bun | Rust | Rust |
+| Small JSON | Duoryn 165,000, Rust 139,000, Bun 109,000, Deno 67,200, Node 42,900 | Duoryn | Rust | Rust |
+| Checked JSON body | Duoryn 130,000, Rust 83,300, Bun 53,900, Deno 38,700, Node 26,000 | Duoryn | Rust | Rust |
+| Page with 50 rows | Duoryn 82,300, Rust 56,200, Bun 37,800, Deno 25,100, Node 22,100 | Duoryn | Rust | Rust |
+| Static file | Duoryn 130,000, Rust 120,000, Bun 42,300, Deno 18,200, Node 18,000 | Duoryn | Rust | Rust |
+| Asks another server | Rust 36,500, Duoryn 31,100, Bun 21,100, Deno 14,300, Node 5,450 | Rust | Rust | Rust |
+| Stays JavaScript | Bun 99,600, Rust 85,200, Deno 65,300, Node 40,500, Duoryn 32,800 | Bun | Rust | Rust |
 
 <!-- best:end -->
 
@@ -79,25 +79,25 @@ Every route where Fyrqo answers less than 50% of the requests per second of the 
 
 | Runtime and route | Of the bare server | Fyrqo, µs a request | Bare, µs a request |
 | --- | ---: | ---: | ---: |
-| Duoryn: Stays JavaScript | 16% | 109 | 19 |
-| Deno: Checked JSON body | 30% | 95 | 32 |
-| Deno: Page with 50 rows | 35% | 140 | 55 |
-| Deno: Static file | 35% | 194 | 76 |
-| Node: Page with 50 rows | 36% | 161 | 66 |
-| Deno: Small JSON | 36% | 55 | 22 |
-| Node: Static file | 36% | 196 | 80 |
-| Deno: Stays JavaScript | 37% | 54 | 23 |
-| Bun: Static file | 42% | 82 | 39 |
-| Bun: Checked JSON body | 42% | 64 | 30 |
-| Rust: Stays JavaScript | 43% | 37 | 19 |
-| Node: Checked JSON body | 43% | 135 | 65 |
-| Node: Asks another server | 44% | 617 | 309 |
-| Bun: Asks another server | 44% | 162 | 74 |
-| Deno: Asks another server | 44% | 246 | 122 |
-| Node: Small JSON | 45% | 85 | 43 |
-| Node: Stays JavaScript | 46% | 85 | 44 |
-| Bun: Page with 50 rows | 46% | 96 | 50 |
-| Rust: Checked JSON body | 47% | 42 | 22 |
+| Duoryn: Stays JavaScript | 16% | 112 | 19 |
+| Deno: Checked JSON body | 32% | 92 | 33 |
+| Deno: Page with 50 rows | 35% | 142 | 56 |
+| Deno: Static file | 35% | 196 | 77 |
+| Node: Page with 50 rows | 36% | 161 | 64 |
+| Node: Static file | 37% | 196 | 81 |
+| Deno: Small JSON | 37% | 53 | 22 |
+| Deno: Stays JavaScript | 38% | 55 | 23 |
+| Bun: Checked JSON body | 41% | 66 | 30 |
+| Rust: Stays JavaScript | 42% | 37 | 18 |
+| Bun: Static file | 42% | 84 | 40 |
+| Node: Checked JSON body | 42% | 137 | 65 |
+| Deno: Asks another server | 43% | 248 | 119 |
+| Node: Asks another server | 43% | 645 | 317 |
+| Node: Stays JavaScript | 43% | 88 | 43 |
+| Bun: Asks another server | 45% | 162 | 77 |
+| Node: Small JSON | 45% | 83 | 42 |
+| Rust: Checked JSON body | 47% | 43 | 22 |
+| Bun: Page with 50 rows | 50% | 94 | 53 |
 
 <!-- behind:end -->
 
@@ -113,12 +113,12 @@ Browsers and proxies keep their connections open between two requests. A server 
 
 | Server | Further open connections | Requests per second | Of those without | p50 ms | p99 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fyrqo on Rust | 0 | 86,300 | 100% | 0.7 | 1.7 | 37 | 56 | 4% |
-| Fyrqo on Rust | 1,000 | 85,200 | 99% | 0.71 | 1.7 | 37 | 75 | 6% |
-| Fyrqo on Rust | 10,000 | 79,900 | 93% | 0.75 | 1.9 | 39 | 236 | 4% |
-| Fyrqo on Duoryn | 0 | 33,500 | 100% | 1.6 | 6.4 | 109 | 132 | 3% |
-| Fyrqo on Duoryn | 1,000 | 32,700 | 98% | 1.6 | 6.4 | 112 | 134 | 2% |
-| Fyrqo on Duoryn | 10,000 | 31,500 | 94% | 1.7 | 6.7 | 116 | 135 | 3% |
+| Fyrqo on Rust | 0 | 85,200 | 100% | 0.71 | 1.7 | 37 | 55 | 3% |
+| Fyrqo on Rust | 1,000 | 83,900 | 98% | 0.72 | 1.7 | 37 | 76 | 5% |
+| Fyrqo on Rust | 10,000 | 80,200 | 94% | 0.75 | 1.8 | 39 | 236 | 3% |
+| Fyrqo on Duoryn | 0 | 32,800 | 100% | 1.6 | 6.6 | 112 | 135 | 3% |
+| Fyrqo on Duoryn | 1,000 | 32,900 | 100% | 1.6 | 6.5 | 112 | 135 | 3% |
+| Fyrqo on Duoryn | 10,000 | 31,100 | 95% | 1.7 | 6.7 | 118 | 137 | 2% |
 
 <!-- open:end -->
 
@@ -135,91 +135,91 @@ Browsers and proxies keep their connections open between two requests. A server 
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 109,000 | 58% | 0.48 | 2.6 | 6.4 | 32 | 167 | 11% |
-| Bun, bare | 189,000 |  | 0.31 | 0.89 | 1.6 | 21 | 71 | 3% |
-| **Fyrqo on Node** | 42,000 | 45% | 1.3 | 4.7 | 8.5 | 85 | 499 | 5% |
-| Node, bare | 93,700 |  | 0.64 | 1.5 | 1.8 | 43 | 257 | 5% |
-| **Fyrqo on Deno** | 65,400 | 36% | 0.81 | 3.5 | 13 | 55 | 245 | 10% |
-| Deno, bare | 180,000 |  | 0.35 | 0.59 | 1.1 | 22 | 94 | 11% |
-| **Fyrqo on Rust** | 140,000 | 68% | 0.41 | 1.8 | 2.1 | 25 | 19 | 10% |
-| Rust, bare | 207,000 |  | 0.3 | 0.55 | 0.87 | 18 | 2.4 | 7% |
-| **Fyrqo on Duoryn** | 160,000 | 75% | 0.09 | 10 | 20 | 23 | 77 | 9% |
-| Duoryn, bare | 214,000 |  | 0.17 | 0.56 | 24 | 19 | 1.8 | 6% |
+| **Fyrqo on Bun** | 109,000 | 55% | 0.46 | 2.5 | 6.2 | 33 | 164 | 13% |
+| Bun, bare | 197,000 |  | 0.3 | 0.83 | 1.6 | 20 | 70 | 13% |
+| **Fyrqo on Node** | 42,900 | 45% | 1.3 | 4.4 | 7.7 | 83 | 540 | 3% |
+| Node, bare | 94,900 |  | 0.66 | 1.5 | 1.9 | 42 | 257 | 5% |
+| **Fyrqo on Deno** | 67,200 | 37% | 0.79 | 3.5 | 13 | 53 | 253 | 2% |
+| Deno, bare | 180,000 |  | 0.34 | 0.56 | 1.3 | 22 | 94 | 10% |
+| **Fyrqo on Rust** | 139,000 | 67% | 0.42 | 1.8 | 2.1 | 25 | 20 | 10% |
+| Rust, bare | 208,000 |  | 0.3 | 0.56 | 0.94 | 18 | 2.3 | 9% |
+| **Fyrqo on Duoryn** | 165,000 | 75% | 0.091 | 10 | 21 | 22 | 79 | 14% |
+| Duoryn, bare | 220,000 |  | 0.17 | 0.48 | 24 | 18 | 1.7 | 8% |
 
 ### Checked JSON body
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 56,200 | 42% | 0.98 | 3.9 | 7.6 | 64 | 191 | 5% |
-| Bun, bare | 134,000 |  | 0.45 | 1.4 | 1.9 | 30 | 78 | 8% |
-| **Fyrqo on Node** | 26,300 | 43% | 2.2 | 6.9 | 11 | 135 | 740 | 4% |
-| Node, bare | 61,400 |  | 0.93 | 2.4 | 2.9 | 65 | 254 | 1% |
-| **Fyrqo on Deno** | 37,400 | 30% | 1.5 | 4.6 | 14 | 95 | 303 | 8% |
-| Deno, bare | 126,000 |  | 0.48 | 0.8 | 1.5 | 32 | 95 | 4% |
-| **Fyrqo on Rust** | 84,700 | 47% | 0.67 | 2.3 | 2.9 | 42 | 21 | 9% |
-| Rust, bare | 181,000 |  | 0.34 | 0.71 | 0.99 | 22 | 2.4 | 16% |
-| **Fyrqo on Duoryn** | 130,000 | 70% | 0.098 | 10 | 22 | 27 | 79 | 15% |
-| Duoryn, bare | 185,000 |  | 0.2 | 0.84 | 24 | 21 | 2.2 | 14% |
+| **Fyrqo on Bun** | 53,900 | 41% | 0.99 | 3.9 | 7.2 | 66 | 188 | 4% |
+| Bun, bare | 131,000 |  | 0.45 | 1.2 | 1.9 | 30 | 78 | 10% |
+| **Fyrqo on Node** | 26,000 | 42% | 2.2 | 6.7 | 12 | 137 | 734 | 3% |
+| Node, bare | 61,300 |  | 0.96 | 2.3 | 2.8 | 65 | 260 | 4% |
+| **Fyrqo on Deno** | 38,700 | 32% | 1.4 | 4.7 | 14 | 92 | 292 | 2% |
+| Deno, bare | 122,000 |  | 0.49 | 0.88 | 1.1 | 33 | 95 | 10% |
+| **Fyrqo on Rust** | 83,300 | 47% | 0.68 | 2.4 | 2.9 | 43 | 21 | 8% |
+| Rust, bare | 178,000 |  | 0.35 | 0.71 | 1 | 22 | 2.4 | 8% |
+| **Fyrqo on Duoryn** | 130,000 | 66% | 0.099 | 10 | 27 | 28 | 81 | 7% |
+| Duoryn, bare | 198,000 |  | 0.19 | 0.7 | 24 | 20 | 2.1 | 9% |
 
 ### Page with 50 rows
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 36,700 | 46% | 1.3 | 6.7 | 10 | 96 | 208 | 2% |
-| Bun, bare | 79,300 |  | 0.74 | 2.2 | 2.9 | 50 | 83 | 5% |
-| **Fyrqo on Node** | 22,000 | 36% | 2.6 | 7.9 | 13 | 161 | 720 | 5% |
-| Node, bare | 61,000 |  | 0.99 | 2.4 | 4.6 | 66 | 376 | 6% |
-| **Fyrqo on Deno** | 25,500 | 35% | 2.1 | 7.4 | 16 | 140 | 355 | 3% |
-| Deno, bare | 73,000 |  | 0.83 | 1.5 | 4.5 | 55 | 187 | 5% |
-| **Fyrqo on Rust** | 58,100 | 53% | 1 | 3 | 3.8 | 61 | 21 | 12% |
-| Rust, bare | 109,000 |  | 0.58 | 1.1 | 1.3 | 36 | 2.5 | 11% |
-| **Fyrqo on Duoryn** | 82,800 | 72% | 0.12 | 11 | 28 | 44 | 84 | 5% |
-| Duoryn, bare | 115,000 |  | 0.32 | 15 | 27 | 35 | 3 | 17% |
+| **Fyrqo on Bun** | 37,800 | 50% | 1.3 | 6.2 | 9.8 | 94 | 208 | 5% |
+| Bun, bare | 75,900 |  | 0.79 | 2.2 | 2.9 | 53 | 82 | 10% |
+| **Fyrqo on Node** | 22,100 | 36% | 2.6 | 8 | 13 | 161 | 743 | 5% |
+| Node, bare | 62,100 |  | 0.97 | 2.3 | 5.1 | 64 | 380 | 6% |
+| **Fyrqo on Deno** | 25,100 | 35% | 2.1 | 7.2 | 16 | 142 | 377 | 4% |
+| Deno, bare | 71,800 |  | 0.85 | 1.5 | 4.3 | 56 | 184 | 9% |
+| **Fyrqo on Rust** | 56,200 | 52% | 1 | 3 | 3.6 | 64 | 21 | 6% |
+| Rust, bare | 108,000 |  | 0.59 | 1.1 | 1.3 | 36 | 2.5 | 12% |
+| **Fyrqo on Duoryn** | 82,300 | 73% | 0.12 | 11 | 39 | 45 | 85 | 7% |
+| Duoryn, bare | 112,000 |  | 0.33 | 15 | 27 | 36 | 3 | 9% |
 
 ### Static file
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 43,100 | 42% | 1.3 | 4.8 | 8.2 | 82 | 157 | 5% |
-| Bun, bare | 103,000 |  | 0.56 | 1.6 | 2.1 | 39 | 60 | 5% |
-| **Fyrqo on Node** | 18,100 | 36% | 3.3 | 10 | 15 | 196 | 680 | 6% |
-| Node, bare | 49,900 |  | 1.2 | 2.7 | 3.1 | 80 | 256 | 3% |
-| **Fyrqo on Deno** | 18,400 | 35% | 3.1 | 9.6 | 17 | 194 | 314 | 3% |
-| Deno, bare | 52,300 |  | 1.2 | 1.9 | 2.4 | 76 | 108 | 3% |
-| **Fyrqo on Rust** | 126,000 | 113% | 0.46 | 1.9 | 2.2 | 28 | 20 | 7% |
-| Rust, bare | 111,000 |  | 0.57 | 1 | 1.2 | 36 | 2.3 | 7% |
-| **Fyrqo on Duoryn** | 128,000 | 111% | 0.1 | 10 | 28 | 28 | 78 | 8% |
-| Duoryn, bare | 115,000 |  | 0.32 | 15 | 24 | 35 | 2.2 | 9% |
+| **Fyrqo on Bun** | 42,300 | 42% | 1.3 | 4.9 | 8.3 | 84 | 156 | 7% |
+| Bun, bare | 101,000 |  | 0.58 | 1.6 | 2.1 | 40 | 60 | 6% |
+| **Fyrqo on Node** | 18,000 | 37% | 3.2 | 9.5 | 14 | 196 | 740 | 4% |
+| Node, bare | 49,100 |  | 1.2 | 2.8 | 3.3 | 81 | 262 | 2% |
+| **Fyrqo on Deno** | 18,200 | 35% | 3.1 | 9.5 | 17 | 196 | 313 | 5% |
+| Deno, bare | 51,800 |  | 1.2 | 1.9 | 2.5 | 77 | 108 | 4% |
+| **Fyrqo on Rust** | 120,000 | 109% | 0.48 | 1.9 | 2.2 | 30 | 20 | 6% |
+| Rust, bare | 110,000 |  | 0.58 | 1.1 | 1.3 | 36 | 2.3 | 3% |
+| **Fyrqo on Duoryn** | 130,000 | 111% | 0.1 | 10 | 29 | 28 | 79 | 8% |
+| Duoryn, bare | 117,000 |  | 0.32 | 15 | 27 | 34 | 2.1 | 8% |
 
 ### Asks another server
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 20,900 | 44% | 21 | 77 | 83 | 162 | 158 | 7% |
-| Bun, bare | 47,400 |  | 10 | 19 | 23 | 74 | 76 | 5% |
-| **Fyrqo on Node** | 5,640 | 44% | 83 | 184 | 228 | 617 | 979 | 4% |
-| Node, bare | 12,900 |  | 33 | 129 | 192 | 309 | 1,031 | 4% |
-| **Fyrqo on Deno** | 14,400 | 44% | 34 | 61 | 72 | 246 | 498 | 16% |
-| Deno, bare | 32,700 |  | 16 | 30 | 41 | 122 | 404 | 3% |
-| **Fyrqo on Rust** | 37,500 | 57% | 13 | 24 | 28 | 95 | 56 | 8% |
-| Rust, bare | 66,100 |  | 7.7 | 9.6 | 12 | 59 | 30 | 6% |
-| **Fyrqo on Duoryn** | 32,200 | 78% | 16 | 30 | 42 | 123 | 159 | 21% |
-| Duoryn, bare | 41,300 |  | 11 | 19 | 264 | 95 | 52 | 12% |
+| **Fyrqo on Bun** | 21,100 | 45% | 18 | 63 | 71 | 162 | 167 | 5% |
+| Bun, bare | 46,800 |  | 10 | 19 | 23 | 77 | 78 | 6% |
+| **Fyrqo on Node** | 5,450 | 43% | 87 | 196 | 239 | 645 | 1,082 | 7% |
+| Node, bare | 12,600 |  | 34 | 138 | 183 | 317 | 1,016 | 6% |
+| **Fyrqo on Deno** | 14,300 | 43% | 34 | 60 | 67 | 248 | 505 | 5% |
+| Deno, bare | 33,300 |  | 15 | 29 | 38 | 119 | 401 | 2% |
+| **Fyrqo on Rust** | 36,500 | 56% | 13 | 25 | 29 | 98 | 66 | 7% |
+| Rust, bare | 65,400 |  | 7.8 | 10 | 13 | 59 | 29 | 5% |
+| **Fyrqo on Duoryn** | 31,100 | 72% | 16 | 33 | 204 | 123 | 159 | 36% |
+| Duoryn, bare | 43,000 |  | 11 | 18 | 296 | 93 | 42 | 7% |
 
 ### Stays JavaScript
 
 | Server | Requests per second | Of the bare server | p50 ms | p99 ms | p99.9 ms | Processor µs a request | Memory MiB | Rounds apart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Fyrqo on Bun** | 98,400 | 52% | 0.53 | 2.8 | 6.7 | 36 | 169 | 7% |
-| Bun, bare | 190,000 |  | 0.32 | 0.81 | 1.6 | 21 | 69 | 17% |
-| **Fyrqo on Node** | 41,800 | 46% | 1.3 | 4.7 | 8.4 | 85 | 523 | 7% |
-| Node, bare | 91,400 |  | 0.68 | 1.5 | 1.9 | 44 | 251 | 5% |
-| **Fyrqo on Deno** | 65,600 | 37% | 0.83 | 3.5 | 13 | 54 | 252 | 8% |
-| Deno, bare | 176,000 |  | 0.37 | 0.55 | 1.3 | 23 | 93 | 3% |
-| **Fyrqo on Rust** | 86,300 | 43% | 0.7 | 1.7 | 2.3 | 37 | 56 | 4% |
-| Rust, bare | 201,000 |  | 0.31 | 0.57 | 1.1 | 19 | 2.4 | 13% |
-| **Fyrqo on Duoryn** | 33,500 | 16% | 1.6 | 6.4 | 8.7 | 109 | 132 | 3% |
-| Duoryn, bare | 215,000 |  | 0.18 | 0.46 | 24 | 19 | 1.8 | 13% |
+| **Fyrqo on Bun** | 99,600 | 54% | 0.53 | 2.8 | 6.6 | 36 | 172 | 9% |
+| Bun, bare | 185,000 |  | 0.31 | 0.9 | 1.6 | 21 | 71 | 11% |
+| **Fyrqo on Node** | 40,500 | 43% | 1.4 | 4.6 | 8.4 | 88 | 521 | 8% |
+| Node, bare | 93,300 |  | 0.67 | 1.5 | 1.8 | 43 | 253 | 3% |
+| **Fyrqo on Deno** | 65,300 | 38% | 0.84 | 3.5 | 13 | 55 | 255 | 4% |
+| Deno, bare | 172,000 |  | 0.36 | 0.62 | 1.2 | 23 | 95 | 14% |
+| **Fyrqo on Rust** | 85,200 | 42% | 0.71 | 1.7 | 2.3 | 37 | 55 | 3% |
+| Rust, bare | 205,000 |  | 0.31 | 0.57 | 0.89 | 18 | 2.4 | 11% |
+| **Fyrqo on Duoryn** | 32,800 | 16% | 1.6 | 6.6 | 9 | 112 | 135 | 3% |
+| Duoryn, bare | 210,000 |  | 0.18 | 0.68 | 24 | 19 | 1.7 | 12% |
 
 <!-- routes:end -->
 

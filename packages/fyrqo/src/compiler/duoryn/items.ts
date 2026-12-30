@@ -23,7 +23,7 @@ import type { Printer } from './print.ts'
 import { pairList } from './queries.ts'
 import { DUORYN } from './rules.ts'
 import { chosen, looked } from './tables.ts'
-import { placeOf, tuple } from './tuples.ts'
+import { asList, placeOf, tuple } from './tuples.ts'
 import { numeric, type Of, there } from './values.ts'
 
 /** What a spread, a pattern or a loop reads from a value. */
@@ -32,6 +32,8 @@ export function iterated(p: Printer, code: Code): Code {
   if (code.type.is === 'text')
     return { code: `${code.code}.chars()`, type: listOf(TEXT), own: true }
   if (code.type.is === 'list') return code
+  const list = asList(p, code)
+  if (list !== code) return list
   if (code.type.is === 'keyed') return listed(p, code)
   if (code.type.is === 'search') return pairList(p, code)
   if (code.type.is === 'headers') return headerList(p, code)
@@ -59,9 +61,10 @@ export function list(p: Printer, items: readonly Item[], want: Type | undefined)
     const codes = items.map(({ value }, i) => p.value(value, wants[i]))
     return tuple(p, codes, wanted)
   }
-  const of = wanted?.is === 'list' ? wanted.of : undefined
+  // `[]` on the other side of a choice says nothing of the items here.
+  const of = wanted?.is === 'list' && wanted.of.is !== 'never' ? wanted.of : undefined
   // Without a type that is wanted, each item is taken for one like those before it.
-  let like = of
+  let like: Type | undefined = of
   const parts = items.map(({ spread, value }): Part => {
     // The objects of a list that has no type may each lack a field that others have.
     const want = value.op === 'record' ? of : like
@@ -175,7 +178,7 @@ export function item(p: Printer, { of, index, at }: Of<'item'>, compared: boolea
   if (on.type.is === 'table') return looked(p, on, on.type, key)
   if (on.type.is === 'record' && on.type.tuple)
     return placeOf(p, on, on.type, Number(key.whole ?? Number.NaN))
-  if (on.type.is === 'record') return chosen(p, on, on.type, key)
+  if (on.type.is === 'record') return chosen(p, on, on.type, key, at)
   if (on.type.is === 'bytes') return at0(p, byteList(p, on), key)
   if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
   return at0(p, on, key)

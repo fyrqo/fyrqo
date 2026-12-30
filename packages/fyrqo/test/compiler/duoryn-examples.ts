@@ -1,10 +1,11 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
 export const EXAMPLES = `enum Size { Small, Large = 5, Huge }
 enum Tone { Soft = 'soft', Loud = 'loud' }
+enum Right { Read = 1 << 0, Write = 1 << 1, All = Read | Write }
 export function enums(ns: number[], text: string): string {
   const size: Size = ns.length > 2 ? Size.Huge : Size.Small
   const tone = Object.values(Tone).find((one) => one === text) ?? Tone.Loud
-  return JSON.stringify([size, tone, tone === Tone.Loud, Size, Tone, Object.keys(Size), { 0: 'a', 7: text, b: size }])
+  return JSON.stringify([size, tone, tone === Tone.Loud, Size, Tone, Object.keys(Size), Right, Right.All & ns.length, { 0: 'a', 7: text, b: size }])
 }
 interface Fruit { name: string; kind: string; n: number }
 const joined = (a: string, b: string) => a + b
@@ -18,6 +19,18 @@ export function backwards(ns: number[], text: string): string {
   const more = Object.assign({ a: 1, b: 'x' }, { b: text })
   return JSON.stringify([a, b, row, last ?? null, ns.reduceRight((t, n) => t + n + ',', ''), all, more])
 }
+export function sortedBy(all: Fruit[], key: 'name' | 'kind', asked: number) {
+  const way = asked === 3 ? Number.NaN : asked
+  const list = (rows: Fruit[]): string => rows.map((row) => [row.name, row.n, row[key]].join('/')).join()
+  const own = [...all]
+  own.sort((a, b) => (a.n - b.n) * way)
+  return [
+    list(own),
+    list(all.toSorted((a, b) => (a[key] < b[key] ? -1 : 1) * (way < 0 ? -1 : 1))),
+    list([...all].sort((a, b) => way * (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) || b.n - a.n)),
+    list(all.toSorted((a, b) => (key === 'name' ? a.n - b.n : b.n - a.n))),
+  ]
+}
 export function sortedWays(all: Fruit[]) {
   const names = (rows: Fruit[]): string => rows.map((row) => row.name + row.kind + row.n).join()
   return [
@@ -26,6 +39,8 @@ export function sortedWays(all: Fruit[]) {
     names([...all].sort((a, b) => (b.name > a.name ? 1 : -1))),
     names([...all].sort((a, b) => (a.name === b.name ? 0 : a.name > b.name ? -1 : 1))),
     names(all.toSorted((a, b) => { if (a.kind < b.kind) return -1; if (a.kind > b.kind) return 1; return b.n - a.n })),
+    Object.entries({ x: 3, y: 1, z: 2 }).sort(([, a], [, b]) => b - a).map(([key]) => key).join(),
+    names([...all].sort(({ n: a }, { n: b }) => a - b)),
     names(all.toSorted((a, b) => a.n - b.n || (a.kind < b.kind ? 1 : -1))),
   ]
 }
@@ -689,6 +704,13 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [[1], ''],
     [[3, -9, 2], 'x y'],
     [[4, -51], 'b'],
+  ],
+  sortedBy: [
+    [FRUITS, 'name', 1],
+    [FRUITS, 'kind', -1],
+    [FRUITS, 'kind', 0],
+    [FRUITS, 'name', 3],
+    [[], 'name', 2],
   ],
   sortedWays: [[[]], [FRUITS]],
   closes: [[0], [2], [-1]],

@@ -1,5 +1,6 @@
 //! One process beside the server: its calls, and the task that starts it again when it ends.
 
+use super::long::Verdicts;
 use super::process::{Process, Program};
 use super::routes;
 use super::turns::Lane;
@@ -24,8 +25,9 @@ const QUEUE: usize = 256;
 /// The number of a frame that takes calls back, and of the answer to that.
 #[allow(clippy::cast_possible_truncation)]
 pub(super) const TAKE_BACK: u32 = d::DUORYN_TAKE_BACK as u32;
-/// The number of a frame that says that its process computes without a pause. The first one says that it is ready.
-const BUSY: u32 = 0;
+/// The number of a frame of no call. The first one says that its process is ready, and each further one that it computes
+/// without a pause, or what it knows of its calls ([`Verdicts`]). To a process it says that the next call is measured.
+pub(super) const BUSY: u32 = 0;
 /// Frames up to this size are written together.
 const TOGETHER: usize = 64 * 1024;
 /// How long a process whose socket is closed has to end by itself: then the log says how it ended.
@@ -38,6 +40,16 @@ pub(super) struct Peers {
     running: AtomicUsize,
     /// One of them computes without a pause.
     pub busy: Notify,
+    /// Which calls compute for long.
+    pub verdicts: Arc<Verdicts>,
+}
+
+impl Peers {
+    /// Those of the processes apart: they say what they know of the calls to the same place. One counts for the others
+    /// of the program, which take the calls when none of these runs.
+    pub fn apart(&self) -> Peers {
+        Peers { verdicts: self.verdicts.clone(), running: AtomicUsize::new(1), ..Peers::default() }
+    }
 }
 
 /// One process of a program.
@@ -98,6 +110,17 @@ impl Line {
     pub fn takes_one(&self) -> AtWork {
         self.0.at_work.fetch_add(1, Relaxed);
         AtWork { count: self.0.at_work.clone() }
+    }
+
+    /// A place for the first frame of a call, once there is one. `measured`: the process hears of that before.
+    /// `None` when it has ended.
+    pub async fn place(&self, measured: bool) -> Option<mpsc::Permit<'_, Frame>> {
+        if !measured {
+            return self.frames.reserve().await.ok();
+        }
+        let mut places = self.frames.reserve_many(2).await.ok()?;
+        places.next()?.send(Frame { call: BUSY, payload: Bytes::new() });
+        places.next()
     }
 
     /// Whether its process still takes calls.
@@ -363,7 +386,8 @@ impl Runner {
         let (read, write) = process.stream.take()?.into_split();
         let idle = AtomicBool::default();
         let answers = read_answers(read, self.program.name, &idle, |call, payload| match call {
-            BUSY => self.peers.busy.notify_one(),
+            BUSY if payload.is_empty() => self.peers.busy.notify_one(),
+            BUSY => self.peers.verdicts.said(&payload),
             call => line.calls.answer(call, payload),
         });
         let sending = async {

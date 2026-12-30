@@ -667,6 +667,7 @@ impl Call {
 fn error(out: &mut Writer, e: &Error) {
     let name = match e {
         Error::Thrown { name, .. } => name,
+        Error::Own(own) => own.name(),
         _ => "Error",
     };
     let (how, first) = match e.status() {
@@ -675,6 +676,7 @@ fn error(out: &mut Writer, e: &Error) {
     };
     let message = match e {
         Error::Thrown { message, .. } | Error::Http { message, .. } | Error::Other(message) => message.clone(),
+        Error::Own(own) => own.message().into(),
         e => e.to_string(),
     };
     let failed = e.failed().map(|failed| ("failed", Value::from(failed)));

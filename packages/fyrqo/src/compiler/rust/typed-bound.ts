@@ -19,6 +19,8 @@ export interface BoundObject {
   readonly parts: ReadonlySet<string>
   /** Those that change nothing: `collection.get`. */
   readonly asks: ReadonlySet<string>
+  /** The others that its Duoryn file has. `undefined`: the package doesn't say, so it has all. */
+  readonly calls: ReadonlySet<string> | undefined
 }
 
 /** The object, or a part of it: what `DB.collection('users')` is. */
@@ -45,6 +47,10 @@ export const BOUND = {
   waited: refusedElsewhere(
     'a call of an object of `bindings` without `await`',
     (path: string) => `\`${path}()\` gives a promise: write \`await\` before the call.`,
+  ),
+  absent: refusedElsewhere(
+    'a method of an object of `bindings` that its Duoryn file does not have',
+    (path: string, of: string) => `The Duoryn file of \`${of}\` has no \`${path}()\`.`,
   ),
   argument: refusedElsewhere(
     'spread arguments of a call of an object of `bindings`',
@@ -115,6 +121,8 @@ export function boundWait(
   if (!part?.path) return undefined
   const { of, path, args } = part
   if (of.parts.has(path)) return em.fail(arg, BOUND.value())
+  if (of.calls && !of.calls.has(path) && !of.asks.has(path))
+    return em.fail(arg, BOUND.absent(path, of.to))
   return { op: 'bound', to: of.to, path, args, asks: of.asks.has(path), says, at: arg.start }
 }
 

@@ -56,29 +56,39 @@ For portable JSON input use finite numbers, well-formed Unicode strings and fewe
 
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway. [What compiles to Rust](/docs/rust-rules) has every rule with an example and what the build says; these need more words:
 
-- `const`/`let`, `if`, `for…of`, `for (let i = 0; …; i++)`, `while`, `do…while` (with `break`, `continue` and labels), `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
+- `const`/`let`, `if`, `for…of`, `for…in` over the names of an object, `[a, b] = [b, a]`, `for (let i = 0; …; i++)`, `while`, `do…while` (with `break`, `continue` and labels), `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - a call of an `async` function where something waits for it: `await load()`, `return load()`, `await Promise.all([load(), count()])`, `defer(load())`, `<Await value={load()}>`, a page that shows what it gives (`<p>{load()}</p>`, `{ids.map((id) => row(id))}`), or `ctx.defer(notify())` for work that goes on after the answer. A call that nothing waits for stops the build: `notify()` on a line of its own, `const user = load()`, `if (isBanned())`, or `return load()` in a `try`, whose `catch` would not hear of its error. JavaScript goes on without such a call, and the Rust server can't
 - `error()`, `notFound()` and `redirect()`: thrown, returned (also as one side of `a ? b : c`), or in a variable that the function returns or throws. One written anywhere else (a constant of the module, a field, an argument, what a store's action returns) stops the build, because it would answer nothing. When a function of yours returns one, the function that called it ends with that answer too, whether it looks at the result or not, and no `catch` on the way gets it. On the TypeScript runtime the caller has to return or throw it. `throw error(403)` works the same on both, from any depth
 - objects, arrays, destructuring, spread, template literals, `??`, and optional chaining: a `?.` that finds `null` or `undefined` ends the whole chain with `undefined`, so in `city?.trim().toLowerCase() ?? 'all'` nothing after it runs, its arguments included. `?.()` stops the build: every function portable code can call exists
 - a value that is not there: a member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, and so does a method the value does not have. The request ends with a 500, or your `catch` gets the error. Write `user?.name` where `user` may be missing
-- iteration over arrays and strings: `for…of`, `[...value]` and `const [a, b] = value` read an array by item and a string by code point, as in JavaScript, and `xs.keys()`, `xs.values()` and `xs.entries()` work on arrays. These three give iterators, so they are portable in those places only: `[...xs.keys()]` makes an array of one. So do a `Map` and a `Set`. Nothing else is iterable in compiled code: an object literal, `Array.from()`, `ctx.url.searchParams` or a `FormData` in one of those places stops the build, and a value that turns out not to be an array or a string when the code runs throws, as it does in JavaScript
+- iteration over arrays and strings: `for…of`, `[...value]` and `const [a, b] = value` read an array by item and a string by code point, as in JavaScript, and `xs.keys()`, `xs.values()` and `xs.entries()` work on arrays. These three give iterators, so they are portable in those places only: `[...xs.keys()]` makes an array of one. So do a `Map` and a `Set`. Nothing else is iterable in compiled code: an object literal, `ctx.url.searchParams` or a `FormData` in one of those places stops the build, and a value that turns out not to be an array or a string when the code runs throws, as it does in JavaScript
 - `Map` and `Set`, in the function that makes them: `new Map(pairs)`, `new Set(list)`, `size`, `get`, `has`, `set`, `add`, `delete`, `clear`, and `keys()`, `values()` and `entries()` where something reads them. They change in place, so nothing hands them on: give `[...seen]` to a function, a component or an answer. One at the top of a module (`const LABELS = new Map([['de', 'Preis']])`) is there to be read. A function that changes it stays JavaScript, and so does all that reads it
 - regular expressions, where they stand or as a `const`: `/^\d+$/.test(id)`, `text.replace(/\s+/g, '-')`, `match`, `matchAll` (in `for…of` or `[...text.matchAll(re)].map(…)`), `replaceAll`, `search`, `split`, and `exec` without the flag `g`. The flags are `g`, `i`, `s`, `u`, and `m` in one without `^` and `$`. A replacement can be a text (`$1`, `$<name>`, `$&`) or a function that is written there. They give what JavaScript gives. The time for one match grows only with the length of the text, so no text can make the server hang, as it can with `/^(a+)+$/` in JavaScript. The server of an app that has one is about 1 MB larger. `new RegExp()` takes texts that are written there too. A few stop the build:
   - `(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)` and `\1`, a part that repeats and may be empty (`(a*)*`), and a group that repeats and that not every round has (`(?:(a)|b)+`)
   - one that can end in the middle of an emoji where you use what it finds. Without the flag `u`, JavaScript counts an emoji as two characters, so `text.match(/^.{1,20}/)` can give half of one. Write `/^.{1,20}/u`. `/^.{1,20}$/.test(text)` works as it is
   - what `match` gives without the flag `g`, handed on as a whole. Read `found[1]`, `found.groups?.year`, `found.index` or `const [, year] = found ?? []`, or ask `if (found)`
   - `test` and `exec` of a `const` with the flag `g`, which remembers where it stopped. Leave out the `g`
-- array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
-- arrays: `at`, `slice`, `concat`, `flat` (one level), `includes`, `indexOf`, `lastIndexOf`, `join`, `toReversed`, and `reverse` on an array made in place (`[...xs].reverse()`). A method that changes the array itself stops the build (`push`, `pop`, `shift`, `unshift`, `splice`, `fill`, `sort`, and `reverse` on an array that has a name): everybody who holds the array would see the change. Make a new one: `xs = [...xs, item]`, `xs.slice(1)`
-- strings: `at`, `charAt`, `slice`, `substring`, `concat`, `includes`, `indexOf`, `lastIndexOf`, `split`, `trim`, `trimStart`, `trimEnd`, `replace`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`; `toString` on all of them. A power (`a ** b`, `Math.pow`) has the digits Node gives; on Bun the last one can be another
-- the bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`, `Number.isInteger`, `isSafeInteger`, `isFinite` and `isNaN`, and `Object.keys`, `values`, `entries`, `fromEntries`, `hasOwn` and `freeze`
+- array callbacks: `map`, `filter`, `find`, `findIndex`, `findLast`, `some`, `every`, `reduce`, `reduceRight`, `flatMap`, `forEach`. The function is written there or passed by its name: `rows.map(line)`, `list.filter(Boolean)`, `sizes.map(Math.round)`
+- arrays: `at`, `slice`, `concat`, `flat` (one level), `includes`, `indexOf`, `lastIndexOf`, `join`, `toReversed`, `toSorted`, `toSpliced`, `with`, `Array.from`, `new Array(n).fill(0)`, and `reverse` and `sort` on an array made in place (`[...xs].reverse()`). `sort` takes numbers of the items (`(a, b) => a.price - b.price || b.id - a.id`), texts (`(a, b) => (a.name < b.name ? -1 : 1)`), or no function at all. Its direction may be known only at run time: `(a, b) => (a.price - b.price) * (down ? -1 : 1)`. Another comparison stops the build, as what JavaScript makes of one that is no order depends on the engine
+- changes of an array or an object that is made in the same block and that nothing else has yet: `push`, `unshift`, `pop`, `shift`, `splice`, `sort` and `reverse` as statements of their own, `rows[0] = first`, `sums[kind] = 1`, `sums.all += 1`, `order.address.city = city`, `(byKind[kind] ??= []).push(row)` and `delete sums[kind]`. `const next = queue.shift()` and `const last = stack.pop()` take an item out, and `rows.reduce((all, row) => { all[row.id] = row; return all }, {})` fills an object. They happen in place, without a copy. A list has a value in every place: `rows[rows.length + 1] = row` is a `TypeError`, and so is `delete rows[0]`. Of an array or an object that something else has too, such as a parameter, they stop the build: everybody who holds it would see the change. Make a new one: `xs = [...xs, item]`, `xs.slice(1)`
+- strings: `at`, `charAt`, `charCodeAt`, `codePointAt`, `String.fromCharCode`, `slice`, `substring`, `concat`, `includes`, `indexOf`, `lastIndexOf`, `split`, `trim`, `trimStart`, `trimEnd`, `replace`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`; `toString` on all of them, with a base for a number (`n.toString(16)`). A power (`a ** b`, `Math.pow`) has the digits Node gives; on Bun the last one can be another
+- the bit operators `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`, `Number.isInteger`, `isSafeInteger`, `isFinite` and `isNaN`, and `Object.keys`, `values`, `entries`, `fromEntries`, `groupBy`, `hasOwn` and `freeze`, `key in object`
+- `structuredClone`, `atob`, `btoa`, `encodeURI`, `encodeURIComponent` and their opposites, `crypto.randomUUID()`, and `JSON.stringify(value, null, 2)`
+- functions with a rest parameter, called by their name: `cx('row', isOpen && 'open', ...more)`, and tags of your own: `` sql`select ${id}` ``
+- functions in an object at the top of a file, `const users = { limit: 20, find(id) { … } }`, also with `this` and in objects inside it. A function of the file may stand there by its name, `{ find, all: findAll }`. Call them, `users.find(id)`, pass one by its name, `ids.map(users.name)`, and read the values, `users.limit`. The object as a whole is no value: `Object.keys(users)` stays JavaScript or stops the build
+- classes at the top of a file that are objects with functions: a constructor that sets the fields, also as `constructor(private readonly rows: Row[])`, and methods, getters and `static` methods that only read them. Call them where the code says the class: `new Orders(rows).total()`, a `const` with it, a parameter or a field with the type, `orders: Orders`. An instance as plain data, `json(orders)`, a class that extends another, one that changes itself, and `#` fields stay JavaScript
+- your own classes of errors, also from another file: `class NotFound extends Error`, one that extends another of yours, and fields as parameters, `readonly id: string`. `throw new NotFound(id)`, `e instanceof NotFound` and `e.id` work as in JavaScript, and so do `e instanceof Error`, `RangeError`, `TypeError` and the others that JavaScript has, and `HttpError`. A class that JavaScript beside the program throws or asks for is known there only
+- an `enum` whose values stand in the code, `Read = 1 << 0` too, with what JavaScript makes of it: `Level[0]`, `Object.values(Level)`
+- `process.env.NAME`, the variable of the host, as `ctx.platform.env.NAME`
+- `createHash` and `createHmac` of `node:crypto` for texts, with SHA-256 and SHA-512: `createHash('sha256').update(text).digest('hex')`, also as `base64` and `base64url`
 - functions inside others: `const add = (n: number) => { total += n }`. The build writes their code where they are called, so they can't call themselves and aren't `async`. Only calling one is portable: it is no value that you hand on
 - assignments that give a value: `while ((row = next()) !== null)`, `const id = last++`. Nothing beside them in the expression may read the variable
 - functions that call themselves, directly or through others, `async` functions and components too. One that goes too deep is a `RangeError`: the request ends with a 500, or your `catch` gets the error, and the server goes on. How deep that is differs between the engines too: the Rust server has room for more than ten thousand calls of a small function, a Rust Worker for more than a thousand. Data can be nested as deep as you build it, but `JSON.parse` reads only what the stack has room for, and a value in the session, the payload of a job or an argument of a `rust:` function may be nested 100 levels deep
 - the fields an object has of its own. JavaScript gives every value some members more, such as `toString`, `constructor` and `hasOwnProperty`. Reading one of them without calling it stops the build, and with a key only known when the code runs (`o[key]`) it is `undefined`. An object that has a field called `toString` or `valueOf` is `[object Object]` as text all the same, where JavaScript throws
 - `split('')` stops the build: it gives the UTF-16 units of the text, and an emoji (any character outside the Basic Multilingual Plane) is two of them, halves a Rust string can't hold. Split into characters with `[...text]`. A separator only known when the code runs that turns out empty throws where JavaScript would give such a half. `text[0]`, `text.slice(0, 1)` and `{ ...text }` count in those units too: a half of an emoji is `�` there
+- dates: `Date.now()`, `Date.UTC(…)`, and a `const` that holds `new Date()`, or `new Date(…)` of another date, a number or a text that stands in the code. It has `getTime()`, the `getUTC…()` methods, `toISOString()`, `end - start` and `start < end`. The date itself is no value: hand on its time or its text
 - `new Date(value).toISOString()` and `new Date().toISOString()`. A number is milliseconds since the epoch. A string is read in the [ECMAScript date-time format](https://tc39.es/ecma262/#sec-date-time-string-format): `2026-12-12`, `2026-12`, `2026-12-12T09:45:30.000Z`, `2026-12-12T15:15:30+05:30`, years as `±YYYYYY` too. A date alone is UTC. A date-time without an offset (`2026-12-12T10:00`) is local time in JavaScript, and the Rust runtime does not know the server's time zone, so it throws there, as it does for text outside the format, which each JavaScript engine reads its own way; written as a literal, either one stops the build. An Invalid Date throws a RangeError on both runtimes. `new Date(year, month, …)` (local time again) stops the build
-- with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
+- with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (the list of names in `JSON.stringify(v, ['id'])`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
 - `ctx.params`, `ctx.search`, `ctx.url`, `ctx.path`, `ctx.request.json()`, `text()` and `formData()`, cookies, headers, `ctx.kv`, `ctx.db`, `href()`. `ctx.url.searchParams.get(name)`, `ctx.request.headers.get(name)` and `await ctx.kv.get(key)` are `null` when there is nothing, as in JavaScript
 - a URL: `ctx.url`, `conn.url` in a channel, and the `url` of a page, a layout, an error page and `head`. It has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams.get(name)`, and `String(url)`, `` `${url}` `` and JSON give its address. Keep it in a variable, destructure it or pass it to a function of yours. `hash`, `username`, `password`, `searchParams.has(name)` and the rest stop the build
@@ -94,8 +104,8 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 Anything else is a compile error with a code frame and a way out. That includes a member that only the TypeScript runtime has, on a value Fyrqo gives you (`ctx`, `conn`, a URL, a hook's argument, an error, a D1 result): the build stops, so your code never reads `undefined` there. A function of your own that takes a URL can use the same members. The compiler can't check them there, and `searchParams` without `.get(name)` throws when it runs.
 
 ```text
-src/routes/+page.tsx:4:10: `Object.assign()` is not portable: write `{ ...a, ...b }`.
->    4 |   return Object.assign({}, DEFAULTS, saved)
+src/routes/+page.tsx:4:10: `new Intl.NumberFormat()` is not portable: `number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes.
+>    4 |   return new Intl.NumberFormat('de').format(total)
        |          ^
 ```
 
@@ -108,19 +118,15 @@ until then, and for a visitor or a crawler without JavaScript, its place is empt
 the line and what to write instead:
 
 ```text
-rust: island rendered in the browser only: src/components/Table.tsx#Table: src/components/Table.tsx:4:32: `.sort()` is not portable: sort in the query that reads the data, or in a `rust:` function.
+rust: island rendered in the browser only: src/components/Table.tsx#Table: src/components/Table.tsx:4:32: `.sort()` changes the array itself, for everybody who holds it, which the Rust build does not do. Call it on a copy: `[...xs].sort()`.
 ```
 
 `fyrqo build` of an app on the TypeScript runtime prints the same lines with `portable: true`. What is met most often:
 
 | In the island's HTML | Write |
 | --- | --- |
-| `rows.sort(…)`, `rows.toSorted(…)` | Sort in the loader's query, and pass the sorted list |
+| `rows.sort(…)` of a list from outside | `rows.toSorted(…)`, or `[...rows].sort(…)` |
 | `n.toLocaleString()`, `new Intl.NumberFormat(…)`, `new Date()` | `number()` and `date()` of `fyrqo/fmt`, and a time from the loader |
-| `Array.from({ length: n })` | `[...'.'.repeat(n)].map((_, i) => …)` |
-| `Math.max(...sizes)` | `sizes.reduce((a, b) => Math.max(a, b), 0)` |
-| `list.filter(Boolean)` | `list.filter((x) => x)` |
-| `crypto.randomUUID()` | An id from the loader, or one made in `onMount` |
 | `{label(row)}`, where `label` is made in the component | `label` at the top level of the file, or a `computed` |
 | `const save = debounce(send, 200)` | The call in the attribute: `onInput={debounce(send, 200)}` |
 
@@ -630,6 +636,10 @@ starts another, and so on, up to the processors that it uses itself. A call goes
 Calls that only wait, for a database or another server, need no second one. In our tests each
 further process took 13 to 40 MB of memory, by what it did.
 
+A function or a route that keeps its process for ten milliseconds or more would hold up all other calls there. The server
+finds it, and gives such calls processes of their own, as many as above at most and with a lower priority. They end after
+five minutes without work, and [`server.aside: false`](/docs/deployment#capacity) turns them off.
+
 `backend: { processes: 4 }` in `fyrqo.config.ts` starts that many at once, and no more. With a limit for a program that
 both the server and this JavaScript call (`duoryn.processes`), there is one unless you set a number. What more of them
 bring depends on what the function does. Measured on a machine with 12 cores, 64 requests at once:
@@ -643,7 +653,7 @@ bring depends on what the function does. Measured on a machine with 12 cores, 64
 A process that ends takes only its own calls with it, and the others
 go on, so the 503 below comes only when none runs.
 
-Each process loads the modules of the app for itself. What they keep in a variable (a cache, a counter, a pool of
+Each process loads the modules of the app for itself, those for long calculations too. What they keep in a variable (a cache, a counter, a pool of
 connections) is there once for each process, as with several [workers](/docs/deployment#capacity) of the TypeScript
 server. Keep what all of them need in `ctx.kv` or `ctx.db`, or set
 `backend: { processes: 1 }`.
@@ -771,6 +781,6 @@ FYRQO_WORK_DIR = { value = "node_modules/.fyrqo", relative = true }
 
 ## Build options
 
-`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. Projects and services can build at the same time: each writes and takes files of its own there. See [Configuration](/docs/config).
+`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. That folder stays below `rust.cacheBytes` (default: 10 GiB): after a build that finds it larger, what no build has used for the longest time goes. A `targetDir` of your own is left alone unless you set the size too. Projects and services can build at the same time: each writes and takes files of its own there. See [Configuration](/docs/config).
 
 On Alpine and other systems with musl, Fyrqo compiles `rust:` functions for a Bun, Node or Deno server with `-C target-feature=-crt-static`, because a library that these load has to use their C library. It adds the flag to yours: to `RUSTFLAGS`, or to those of your target in `.cargo/config.toml`. Cargo ignores `build.rustflags` once a target has flags, so put yours under the target there: `[target.x86_64-unknown-linux-musl]`.

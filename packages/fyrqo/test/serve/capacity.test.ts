@@ -78,6 +78,10 @@ describe('admission (RFC 0026)', () => {
     c.adjust(0.6)
     expect(c.limit).toBeGreaterThan(9)
     expect(c.waiting).toBe(0)
+    // Those that run may wait for their data: what they cost shows once they end.
+    c.adjust(0.6)
+    expect(c.limit).toBeLessThan(20)
+    for (let i = 0; i < 5; i++) c.release()
     c.adjust(0.6)
     expect(c.limit).toBe(Number.POSITIVE_INFINITY)
   })
@@ -118,9 +122,25 @@ describe('admission (RFC 0026)', () => {
       return c.limit
     })
     expect(limits).toEqual([Number.POSITIVE_INFINITY, 32, 16, 8, 4, 4])
-    // In time again, with time to spare.
+    // In time again, with time to spare, and most of them have ended.
+    for (let i = 0; i < 40; i++) c.release()
     c.adjust(1 / 16, 0.5, 0)
     expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('a look at requests that all wait for their data proves nothing', () => {
+    const c = new Capacity(0.1, 100)
+    for (let i = 0; i < 60; i++) c.admit()
+    c.adjust(1 / 16, 1, 1500)
+    // Nobody waits, and the thread rests: all sixty still have to compute.
+    c.adjust(0, 0, 0)
+    expect(c.admit()).toBeInstanceOf(Promise)
+    c.adjust(1 / 16, 1, 1500)
+    const { limit } = c
+    expect(limit).toBeLessThan(60)
+    // Three looks into one wait: the limit does not go up by what an idle thread could do.
+    for (let i = 0; i < 3; i++) c.adjust(0, 0, 0)
+    expect(c.limit).toBeLessThan(2 * limit + 3)
   })
 
   test('a late loop is busy whatever part of its core it got: other programs may have the rest', () => {
@@ -380,6 +400,15 @@ describe('admission (RFC 0026)', () => {
     expect(await beside(undefined)).toBe(true)
   })
 
+  test('threads for long calculations in the same process are not the load of its workers', async () => {
+    const beside = (apart: boolean, sum: number) =>
+      holds({ threads: { apart: () => apart, used: async () => sum } })
+    expect(await beside(true, 0.2)).toBe(false)
+    expect(await beside(true, 0.95)).toBe(true)
+    // Without such threads, all that the process uses is.
+    expect(await beside(false, 0.2)).toBe(true)
+  })
+
   test('it goes by the whole machine: a busy program beside it counts, and so does the memory', async () => {
     // Half of two processors is its own.
     const one = { cores: 2 }
@@ -485,6 +514,7 @@ describe.each([...RUNTIMES])('one worker on a machine with more cores, on %s', (
   test.each([
     ['only compute', pages('')],
     ['wait for data first', pages('await sleep(20)')],
+    ['wait for data for longer than a look', pages('await sleep(60)')],
   ])(
     'health checks are answered beside more pages that %s than it can serve',
     async (_, app) => {

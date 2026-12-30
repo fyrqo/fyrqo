@@ -1,7 +1,7 @@
 /** The options of the languages besides TypeScript: `rust` and `duoryn`. */
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
-import { bool, str } from './schema-fields.ts'
+import { bool, str, whole } from './schema-fields.ts'
 
 export const rustSpec: Spec = {
   type: 'object',
@@ -10,6 +10,11 @@ export const rustSpec: Spec = {
     targetDir: str(
       'Cargo target dir, shared by projects so crates compile once.',
       d.RUST_TARGET_DIR,
+    ),
+    cacheBytes: whole(
+      'How large `targetDir` may get, in bytes. After a build that finds it larger, what no build has used for the longest time is removed. A `targetDir` of your own is left alone unless you set this. `0` removes nothing.',
+      d.RUST_CACHE_BYTES,
+      0,
     ),
     jobs: {
       type: 'number',

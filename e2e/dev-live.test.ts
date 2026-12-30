@@ -232,6 +232,19 @@ test('generator inputs outside src update the page without restarting dev', asyn
   expect(await notReloaded()).toBe(true)
   expect(await text('button')).toContain('2')
 })
+test('a file that is saved as it was changes nothing: no build, and the page is not asked for again', async () => {
+  const before = await documents()
+  const answer = async () => (await fetch(origin, { headers: { accept: 'text/html' } })).text()
+  const was = await answer()
+  for (const file of [pageFile, join(app, 'src/generated.ts')]) {
+    writeFileSync(file, await Bun.file(file).text())
+    await Bun.sleep(700)
+  }
+  expect(await documents()).toBe(before)
+  expect(await answer()).toBe(was)
+  expect(await notReloaded()).toBe(true)
+})
+
 test('an asset used only by CSS swaps the stylesheet without fetching the page', async () => {
   const requests = await documents()
   const tile = () => page.$eval('h1', (el) => getComputedStyle(el).getPropertyValue('--tile'))

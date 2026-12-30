@@ -109,7 +109,7 @@ export function functionOnce(
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER
     const code = p.fresh(nameIn(fn.body.takes, name, name))
-    p.hold(name, { code, type, made: called.exact === true })
+    p.hold(name, { code, type })
     return `${code}: ${p.typed(type)}`
   })
   p.tells = called.tells

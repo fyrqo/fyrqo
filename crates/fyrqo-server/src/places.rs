@@ -61,6 +61,11 @@ impl Places {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        self.state().size
+    }
+
     /// So many may compute from now on. Those that do go on.
     pub fn resize(self: &Arc<Self>, size: usize) {
         self.state().size = size;

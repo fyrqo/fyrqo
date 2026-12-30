@@ -147,7 +147,7 @@ export class Takers {
    * The name of the function that tells whether checked JSON has the fields of the type in its order and no others, or none
    * when there is no object in it.
    */
-  exact(type: Type): string | undefined {
+  private exact(type: Type): string | undefined {
     if (!holdsRecord(type)) return undefined
     const key = this.key(type)
     const known = this.exacts.get(key)

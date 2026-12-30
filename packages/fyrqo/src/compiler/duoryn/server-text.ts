@@ -124,8 +124,6 @@ export interface EndpointInput {
   readonly part: InputPart
   /** The function that makes it of checked JSON. */
   readonly taker: string
-  /** The function that tells whether JSON has the fields of the type alone, where the endpoint shows them all. */
-  readonly exact?: string | undefined
   readonly type: Type
   /** What Duoryn calls the type, and those in it: `typeCode()`. */
   readonly named: (type: Type) => string

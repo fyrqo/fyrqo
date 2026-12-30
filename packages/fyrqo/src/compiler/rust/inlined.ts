@@ -10,7 +10,7 @@ import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { isAlone, partsOf } from './assigned.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
-import { paramsOf } from './functions.ts'
+import { argumentsFor, paramsOf, restOf } from './functions.ts'
 import { isChanging } from './lists-alone.ts'
 
 /** How often functions may be written once more in one function: each one may call others twice. */
@@ -108,9 +108,9 @@ export class Inlines {
     if (early.some((one) => names.includes(one))) no(LANGUAGE.functionEarly(name))
     if (!changesAround(node, changesInside(around)).every((one) => isAlone(this.em, e, one)))
       no(LANGUAGE.assignmentValue())
-    const params = paramsOf(node)
-    this.em.arity(e, params.length, `${name}()`)
-    const given = this.em.args(e, scope)
+    const params = paramsOf(node, true)
+    if (restOf(node) === undefined) this.em.arity(e, params.length, `${name}()`)
+    const given = this.em.args({ ...e, arguments: argumentsFor(e, node) }, scope)
     const keeps = given.map((value, i): Step & { op: 'keep' } => {
       const { param } = params[i] ?? {}
       const says = param?.type === 'Identifier' ? param.start : undefined

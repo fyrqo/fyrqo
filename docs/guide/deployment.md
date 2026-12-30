@@ -345,8 +345,40 @@ For requests that take longer there is a limit on how many run at once, which fo
 *Long calculations* hold up nobody on a Rust server and on one in Duoryn. A route that usually keeps a processor for more
 than a millisecond leaves the threads of the short requests, and only as many run at once as there are processors for, one
 of each route always. On four processors a Rust server gave 76,000 small answers a second beside 4, 16 or 64 connections
-that asked for a calculation of 100 ms all the time, the slowest 1% of them after 2.5 ms. A JavaScript process has one thread for all of its requests: put such work into a function in
-[Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
+that asked for a calculation of 100 ms all the time, the slowest 1% of them after 2.5 ms.
+
+On Bun, Node and Deno a process has one thread for all of its requests. A server with more than one worker finds the
+routes that keep that thread for ten milliseconds or more, and answers them in processes beside the workers (threads on
+Deno), as many as there are workers at most. Nothing changes for the app or its visitors: the same address, headers,
+cookies, body and request id arrive, and the worker writes the log line. Such a process
+
+- starts when a route needs it, and ends when none has for five minutes. Meanwhile it has the memory of one more worker;
+- has a lower priority on Bun and Node, so that small answers come first;
+- keeps its own copy of what the app holds in memory, as each worker does. An app with channels, event streams kept by
+  `realtime()` or jobs in the server is therefore left as it is, and so is one with `server.reserve: 0`;
+- may be ended by the system. A `GET` is then answered by the worker. A `POST` gets a `503`, as nobody knows how far it
+  came.
+
+Small answers a second with four workers on four processors, and after how long the slowest 1% of them came, while other
+connections asked for a calculation of 100 ms all the time (one run each, on a virtual machine):
+
+| Connections with calculations | Bun | Node | Deno |
+| --- | --- | --- | --- |
+| None | 118,000, 2.7 ms | 43,400, 4.7 ms | 67,700, 3.7 ms |
+| 16 | 93,800, 4.1 ms | 32,600, 6.6 ms | 46,300, 4.4 ms |
+| 64 | 76,300, 4.6 ms | 27,900, 6.4 ms | 62,000, 4.2 ms |
+| 64, with `server.aside: false` | 41, 2.1 s | 40, 2.3 s | 41, 2.3 s |
+
+The server gave about 37 calculations a second beside 64 connections, with and without these processes. It takes a second or two to find
+such a route, and in that time the others wait as before.
+
+Behind a server in [Duoryn](/docs/duoryn) this holds for the routes that stay JavaScript. Beside 16 connections with such
+calculations in JavaScript it gave 19,300 small JavaScript answers a second (30,600 beside none), and 150,000 compiled ones.
+Beside a [Rust](/docs/rust-backend) server it holds for these and for single functions: with 16 connections that asked
+for 75 ms it gave 20,800 small JavaScript answers a second (66,300 beside none), and 68,800 compiled ones.
+
+`server.aside: false` turns it off. With a single worker, and for a calculation that has to be fast itself, put the work
+into a function in [Rust](/docs/rust-backend) or [Duoryn](/docs/duoryn), or into a [background job](/docs/jobs).
 
 *Other programs.* What they use leaves less for the server, down to half of its part: with a reserve of 0.1 it keeps 45%
 of the processors, however much the others want. It would not help the machine to give up more, as they would take that

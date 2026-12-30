@@ -27,6 +27,9 @@ export class Place extends Error {
   readonly at: { x: number; y: number }
   constructor(x: number, y: number, message?: string) { super(message); this.at = { x, y } }
 }
+export class Maybe extends Error {
+  constructor(message: string, readonly extra?: number, readonly row?: { id: number; tags: string[] }, readonly none: string | null = null) { super(message) }
+}
 export function find(id: number): string {
   if (id === 7) throw new NotFound('order', id)
   if (id === 8) throw new Taken('Ada \u{1f34e}')
@@ -69,6 +72,23 @@ const ROUTES: Readonly<Record<string, string>> = {
   outOfRange: `if (n === 7) throw new RangeError('out of ' + n); return json(n)`,
   http: `try { if (n === 7) throw error(418, 'tea'); if (n === 8) notThere(); if (n === 9) throw new HttpError(409, 'own'); return json(find(n)) } catch (e) { if (e instanceof HttpError) return json([e.status, e.message, e.name]); return json(e instanceof AppError ? 'app' : 'other') }`,
   later: `try { if (n > 6) await failsLater(n); return json(1) } catch (e) { if (e instanceof Plain) return json('later'); if (e instanceof AppError) { const { status, message } = e; return json([status, message]) } return json('other') }`,
+  maybe: `try {
+  if (n === 7) throw new Maybe('a', 1)
+  if (n === 8) throw new Maybe('b', undefined, { id: 1, tags: ['x', '"'] }, 'text')
+  if (n === 9) throw new Maybe('c', n > 9 ? n : undefined, undefined, '')
+  return json(find(n))
+} catch (e) { return json(e instanceof Maybe ? [String(e.extra), e.extra ?? 'no extra', e.row?.tags.join() ?? 'no row', e.none, e.message] : []) }`,
+  empty: `return json({ a: n > 8 ? [] : [n], b: n > 8 ? [n] : [], c: [n > 7 ? [] : [[n]], []], d: n > 7 ? { a: 1 } : { b: [n], c: null }, e: n > 7 ? [1, 'x'] : [], f: n > 7 ? [n] : 'none', g: n > 7 ? n : { n } })`,
+  sides: `interface Named { id: number; name?: string }
+const named: Named = n > 9 ? { id: n } : { id: n, name: 'x' }
+const rows: Named[] = [named, { id: 2 }]
+return json({
+  a: n > 7 ? { list: [1] } : null, b: n > 7 ? undefined : { x: [n], y: undefined }, c: n > 7 ? named : [named],
+  d: n > 12 ? rows : n > 9 ? { rows } : n > 7 ? 'text' : false, e: [n > 7 ? rows : {}, n > 7 ? [] : { a: [] }],
+  f: { ...(n > 7 ? { a: 1 } : { b: ['x'] }) }, g: (n > 7 ? rows : []).length, h: (n > 7 ? [1, 2] : []).map((x) => x * n),
+  i: n > 7 ? new Date(n) : [n], j: n > 7 ? { a: 1, b: 2 } : { b: 2, a: 1 }, k: [n > 7 ? [1] : [1, 'x'], [n > 8 ? null : [n]]],
+})`,
+  top: `return json(n > 9 ? [n, 'x'] : n > 7 ? { n } : null)`,
   chosen: `try { return json(find(n)) } catch (e) { const status = e instanceof AppError ? e.status : 500; const known = e instanceof NotFound || (e instanceof Coded && e.retry); return json({ status, known }, { status: known ? status : 200 }) }`,
   handed: `try { return json(find(n)) } catch (e) { return answered(e) }`,
   told: `try { return json(find(n)) } catch (e) { return json([statusOf(e), textOf(e instanceof Error ? e : new Error('?')), e instanceof AppError ? short(e) : '-']) }`,
@@ -89,7 +109,7 @@ return json(steps)`,
 
 const endpoint = (body: string): string => `import type { EndpointHandler } from 'fyrqo/router'
 import { error, HttpError, json, notFound } from 'fyrqo/server'
-import { AppError, Below, Coded, find, NotFound, Place, Plain, Taken } from '../../errors'
+import { AppError, Below, Coded, find, Maybe, NotFound, Place, Plain, Taken } from '../../errors'
 function answered(e: unknown): Response {
   if (e instanceof NotFound) return json({ missing: e.details }, { status: 404 })
   if (e instanceof AppError) return new Response(e.message, { status: e.status })
@@ -106,7 +126,7 @@ export const GET: EndpointHandler = async (ctx) => {
   const n = Number(ctx.url.searchParams.get('n') ?? 0)
   ${body.replaceAll('\n', '\n  ')}
 }
-void [AppError, Below, Coded, NotFound, Place, Plain, Taken, HttpError, error, notThere, failsLater, answered, statusOf, textOf, short, made]
+void [AppError, Below, Coded, Maybe, NotFound, Place, Plain, Taken, HttpError, error, notThere, failsLater, answered, statusOf, textOf, short, made]
 `
 const PAGE = `import type { RequestContext } from 'fyrqo/server'
 import { AppError, find } from '../../errors'

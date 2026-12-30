@@ -63,6 +63,25 @@ export async function writtenIn(
   return written.length === all.length ? written : []
 }
 
+/** The texts that the keys of `value[key]` are one of, by where each key begins. */
+export async function keysAt(
+  checker: Checker,
+  file: string,
+  keys: readonly { readonly at: number; readonly name: number }[],
+): Promise<ReadonlyMap<number, readonly string[]>> {
+  const types = await checker.getTypeAtPosition(
+    file,
+    keys.map(({ name }) => name),
+  )
+  const found = new Map<number, readonly string[]>()
+  for (const [i, type] of types.entries()) {
+    const at = keys[i]?.at
+    const written = type ? await writtenIn(checker, type) : []
+    if (at !== undefined && written.length) found.set(at, written.map(String))
+  }
+  return found
+}
+
 /** Names that a list, a text, a `Map` or a form have for methods. */
 const isCallable = (name: string): boolean =>
   isMethod(name) || /^(get|getAll|has|set|add|delete|append|clear|text|json)$/.test(name)

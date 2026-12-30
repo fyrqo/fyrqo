@@ -11,7 +11,6 @@ import {
   nothing,
   present,
   same,
-  TEXT,
   type Type,
   typeText,
 } from '../targets/types.ts'
@@ -23,6 +22,7 @@ import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './c
 import { callsIn } from './deeds.ts'
 import { AWAY, HALF } from './errors.ts'
 import { failure } from './failures.ts'
+import { asWritten } from './fields.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
 import { change, keyValues } from './keyed.ts'
@@ -36,6 +36,7 @@ import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { sessionSet } from './session.ts'
 import { math } from './sums.ts'
+import { unset } from './unset.ts'
 import { equals, type Of, truth } from './values.ts'
 import { loopIn, named } from './views.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
@@ -351,30 +352,6 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
   ]
 }
 
-/** What a variable without a value holds until it gets one. TypeScript sees to it that nothing reads it before. */
-function unset(p: Printer, type: Type): string {
-  switch (type.is) {
-    case 'text':
-      return '""'
-    case 'mixed':
-      return p.fit({ code: '""', type: TEXT }, { is: 'mixed', kinds: ['text', ...type.kinds] })
-    case 'number':
-    case 'date':
-      return '0.0'
-    case 'big':
-      return 'decimal(0)'
-    case 'flag':
-      return 'false'
-    case 'list':
-      return p.empty(type.of)
-    case 'markup':
-    case 'maybe':
-      return p.none(type)
-    default:
-      return p.refuse(DUORYN.unfinished())
-  }
-}
-
 /** Works `value` out now, for what asks for `name` later. */
 function kept(p: Printer, name: string, value: Code): string[] {
   const made = p.fresh('part')
@@ -397,7 +374,8 @@ function declared(
   }
   // A name that is not in the file (`respell.ts`).
   if (at < 0) return kept(p, place.name, p.value(value))
-  const known = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  const is = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
+  const known = changes ? is : asWritten(is, value)
   const isRest = value.op === 'function' && value.rests && known.is === 'function'
   const says = isRest ? (known.rests ?? known) : known
   const from = value.op === 'claimed' && value.value.op === 'received' ? value.value : value

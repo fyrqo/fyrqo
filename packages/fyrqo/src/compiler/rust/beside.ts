@@ -23,12 +23,13 @@ import {
   useOf,
 } from './beside-reach.ts'
 import { besideSource } from './beside-source.ts'
+import { declRust } from './decl-binding.ts'
 import { type Binding, type Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { PortableError, position } from './errors.ts'
 import type { Constant } from './fixed.ts'
 import { objectTypes, typeOf } from './form-types.ts'
 import { isFixed } from './known.ts'
-import { type Decl, declRust, type EmitOptions, type ModuleScan } from './module.ts'
+import type { Decl, EmitOptions, ModuleScan } from './module.ts'
 import { outline } from './outline.ts'
 import { Reads } from './read-again.ts'
 import { type Exported, exported, importOf } from './reexports.ts'
@@ -174,7 +175,7 @@ export class Beside {
    */
   again(scan: ModuleScan, call: AnyNode, value: AnyNode, scope: Scope): string | undefined {
     const at = [...scan.locals.values()].find(
-      ({ node }) => node.start <= call.start && call.end <= node.end,
+      ({ fn, node }) => fn && node.start <= call.start && call.end <= node.end,
     )
     if (!at?.fn) return undefined
     // The props of a component are of the page, which may show them again. Those of a page are its own.
@@ -453,9 +454,9 @@ export class Beside {
     return all
   }
 
-  private usesOf(scan: ModuleScan, { id, code, route }: Unit): readonly string[] {
-    if (!route) return this.used.get(id) ?? [code]
-    return this.routes.get(keyOf(scan, id.slice(id.lastIndexOf('#') + 1)))?.uses ?? []
+  private usesOf(scan: ModuleScan, { id, route }: Unit): readonly string[] {
+    const name = id.slice(id.lastIndexOf('#') + 1)
+    return route ? (this.routes.get(keyOf(scan, name))?.uses ?? []) : (this.used.get(id) ?? [name])
   }
 
   /** The units of each module that has some. An attempt that was given up left some that the program never calls. */
@@ -466,8 +467,8 @@ export class Beside {
         .filter((s) => s.scan === scan && s.decl.kind === 'fn')
         .map(({ decl, why }) => ({
           id: `${scan.id}#${decl.name}`,
-          code: decl.name,
-          label: `${decl.name}()`,
+          code: decl.of ? `(...all) => ${decl.of.path}(...all)` : decl.name,
+          label: `${decl.of?.path ?? decl.name}()`,
           line: position(scan.source, decl.node.start).line,
           reason: why.reason,
         }))
@@ -503,6 +504,9 @@ export class Beside {
       seen.add(key)
       out.push(from)
       const code = from.module && codeOf(from.module, from.local)
+      // `users.find` is called there as a member of its object.
+      const object = from.module?.locals.get(from.local)?.of?.name
+      if (from.module && object) waiting.push({ scan: from.module, name: object })
       if (from.module && code)
         for (const name of usedNames(code)) waiting.push({ scan: from.module, name })
     }
@@ -519,6 +523,14 @@ export class Beside {
    * and with it all that reads it.
    */
   settle(modules: readonly ModuleScan[], compiled: string): void {
+    // An error of the JavaScript comes without its class, so a class of errors is in one of the two only.
+    for (const { scan, uses } of this.users(this.units(modules, compiled)))
+      for (const { module, local } of this.reached(scan, uses).filter(ofApp)) {
+        const decl = module.locals.get(local)
+        if (decl?.error && decl.refused && !this.why(module, local))
+          this.keep(module, decl, decl.refused)
+      }
+    if (this.changed) return
     const byFile = new Map(modules.map((scan) => [scan.file, scan]))
     const changed = new Map<string, Shared>()
     for (const { scan, node, by, handler } of this.users(this.units(modules, compiled)))

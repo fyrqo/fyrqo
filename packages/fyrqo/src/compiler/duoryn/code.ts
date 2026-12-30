@@ -68,8 +68,6 @@ export interface Called {
   readonly halves?: boolean
   /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
-  /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
-  readonly exact?: boolean | undefined
   /** An object that it gives may not have all fields that it has in JavaScript, or in another order, or is from outside. */
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
@@ -101,6 +99,8 @@ export interface Around {
   given(path: string, fields: readonly string[], at: number): Code | undefined
   /** The name of a constant of the program with this `code`, which the build has worked out. */
   table(type: string, code: string): string
+  /** The name of a function with the JSON of a `record`, for which `write` has the code of the one in a variable. */
+  jsonBy(record: string, write: (from: string) => string): string
   /** What the function at `path`, which gets the request, reads and says of an answer, also through others. */
   says(path: string): Said
   /** Whether the function at `path` may throw a redirect, also through others. */
@@ -115,8 +115,6 @@ export interface Around {
   tooLate(): void
   /** Notes what the program leaves to the JavaScript, when a request gets there. */
   loses(error: PortableError): void
-  /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */
-  exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
   /** What the elements in fields say that are empty texts, and those that functions give. */

@@ -116,8 +116,8 @@ impl Platform for ServerPlatform {
     fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
         crate::lookout::block(quick, call);
     }
-    fn compute(&self, usual: &AtomicU32, call: &mut dyn FnMut()) {
-        self.host.apart.compute(usual, call);
+    fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+        self.host.apart.compute(usual, longest, call);
     }
     fn place(&self, usual: &AtomicU32) -> Option<BoxFuture<'static, Place>> {
         crate::lookout::computes(usual).then(|| {
@@ -145,9 +145,8 @@ impl Platform for ServerPlatform {
         id: &'static str,
         request: Vec<u8>,
     ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
-        let _ = id;
         match &self.host.beside {
-            Some(beside) => beside.route(request),
+            Some(beside) => beside.route(id, request),
             None => fyrqo::beside::no_route(),
         }
     }

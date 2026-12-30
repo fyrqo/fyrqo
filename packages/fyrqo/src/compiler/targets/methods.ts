@@ -32,6 +32,8 @@ const ITERATOR: Method = { on: LIST, max: 0, iterator: true }
 export const METHODS = {
   at: { on: BOTH, max: 1 },
   charAt: text(1),
+  charCodeAt: { on: TEXT, max: 1, gives: 'number' },
+  codePointAt: { on: TEXT, max: 1 },
   // `a.concat(b, c)` is `a.concat(b).concat(c)`; with no argument, a copy.
   concat: { on: BOTH, max: Number.POSITIVE_INFINITY, gives: 'same' },
   endsWith: HOLDS,
@@ -63,12 +65,13 @@ export const METHODS = {
   toFixed: { on: ['number'], max: 1, gives: 'text' },
   toLowerCase: text(0),
   toReversed: { on: LIST, max: 0, gives: 'list' },
-  toString: { on: ANY, max: 0, gives: 'text' },
+  toString: { on: ANY, max: 1, gives: 'text' },
   toUpperCase: text(0),
   trim: text(0),
   trimEnd: text(0),
   trimStart: text(0),
   values: ITERATOR,
+  with: { on: LIST, max: 2, gives: 'list' },
 } as const satisfies Readonly<Record<string, Method>>
 
 export type MethodName = keyof typeof METHODS

@@ -87,7 +87,7 @@ pub(crate) async fn thrown_json(e: Error) -> Result<Json, String> {
         Error::Http { status, message } => json!({ "status": status, "message": message }),
         Error::Timeout => json!({ "status": 504, "message": e.to_string() }),
         Error::Response(r) => json!({ "response": response_json(r).await? }),
-        Error::Other(_) | Error::Thrown { .. } => json!({ "message": e.to_string() }),
+        Error::Other(_) | Error::Thrown { .. } | Error::Own(_) => json!({ "message": e.to_string() }),
     })
 }
 

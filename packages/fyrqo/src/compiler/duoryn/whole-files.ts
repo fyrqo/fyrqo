@@ -5,7 +5,7 @@
 
 import { type AnyNode, asNode, asNodes, isNode } from '../ast.ts'
 import { nameOf } from '../routes.ts'
-import { made, named } from './made.ts'
+import { made, named } from '../targets/made.ts'
 
 /** The parts of a node that run: a type has names of its own. */
 function* running(node: AnyNode): Generator<AnyNode> {

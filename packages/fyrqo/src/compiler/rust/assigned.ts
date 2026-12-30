@@ -37,11 +37,12 @@ const inTurn = ({ type, operator }: AnyNode): boolean =>
 
 /**
  * Notes for each assignment and call in `statements` what else is worked out in the same expression. A block in an
- * expression has what is around that too, so what is noted stays.
+ * expression has what is around that too, so what is noted stays. `around`: what else is worked out with all of it.
  */
 export function besideIn(
   statements: readonly AnyNode[],
   found: Map<AnyNode, readonly AnyNode[]>,
+  around: readonly AnyNode[] = [],
 ): void {
   const visit = (node: AnyNode, beside: readonly AnyNode[]): void => {
     if (isStep(node.type) || /^(Assignment|Update|Call)Expression$/.test(node.type))
@@ -50,7 +51,7 @@ export function besideIn(
     for (const part of parts)
       visit(part, inTurn(node) ? beside : [...beside, ...parts.filter((other) => other !== part)])
   }
-  for (const statement of statements) if (!found.has(statement)) visit(statement, [])
+  for (const statement of statements) if (!found.has(statement)) visit(statement, around)
 }
 
 /** What asks for the parts of an expression around a node. */

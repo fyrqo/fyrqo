@@ -35,6 +35,8 @@ const iterator =
 const PRINT: Readonly<Record<Exclude<MethodName, Way>, Print>> = {
   at: (v, [at = U]) => `${v}.item_at(&${at})`,
   charAt: (v, [at = U]) => `${v}.char_at(&${at})`,
+  charCodeAt: (v, [at = U]) => `${v}.char_code_at(&${at})`,
+  codePointAt: (v, [at = U]) => `${v}.code_point_at(&${at})`,
   concat: (v, args) =>
     args.length
       ? args.reduce((all, one) => `${all}.concat(&${one})`, v)
@@ -63,12 +65,14 @@ const PRINT: Readonly<Record<Exclude<MethodName, Way>, Print>> = {
   toFixed: (v, [digits = U]) => `${v}.try_to_fixed(&${digits})?`,
   toLowerCase: plain('to_lower_case'),
   toReversed: plain('reverse'),
-  toString: (_value, _args, ref) => `fyrqo::js::string(${ref})`,
+  toString: (_value, [radix], ref) =>
+    radix ? `fyrqo::js::radix::based(${ref}, &${radix})?` : `fyrqo::js::string(${ref})`,
   toUpperCase: plain('to_upper_case'),
   trim: plain('trim'),
   trimEnd: plain('trim_end'),
   trimStart: plain('trim_start'),
   values: iterator('values'),
+  with: (v, [at = U, value = U]) => `${v}.with_item(&${at}, ${value})?`,
 }
 
 /** A method with its Rust. One without `emit` takes a callback. */

@@ -41,6 +41,28 @@ export const WORKER_TELL_TIMEOUT = 1000
 export const WORKER_STORE_INTERVAL = 50
 /** Milliseconds from one message about all changed `app` stores of a worker to the next. */
 export const WORKER_CHANGES_INTERVAL = 10
+
+// Long calculations beside a JavaScript server (RFC 0052)
+/** The Unix socket of a process beside the workers, in its environment. */
+export const ENV_ASIDE = 'FYRQO_ASIDE'
+/** The event loop of a worker is this many milliseconds late: something calculates there. */
+export const ASIDE_LATE = 25
+/** Milliseconds that a worker watches which routes it answers, after its event loop was late. */
+export const ASIDE_WATCH = 10_000
+/** Milliseconds of processor time from which an answer is a long calculation. A small answer takes a hundredth of it. */
+export const ASIDE_LONG = 10
+/** So many quick answers in a row bring a route back to the workers. */
+export const ASIDE_ANSWERS = 20
+/** Milliseconds that a trial has a process beside the workers for itself, at most. */
+export const ASIDE_HOLD = 1000
+/** Milliseconds until a route that was found quick may be tried again. */
+export const ASIDE_AGAIN = 300_000
+/** Milliseconds without a request after which a process beside the workers ends. */
+export const ASIDE_IDLE = 300_000
+/** Milliseconds between two calls of such a process for one more. */
+export const ASIDE_WANT = 1000
+/** By how much its priority is lower (`nice`): small answers come first, and a machine with room gives it all. */
+export const ASIDE_PRIORITY = 5
 /**
  * Milliseconds in which a signal may still reach the main process after it ended a worker that starts. It goes to all
  * processes of a group at once, and a busy machine may tell of the worker's end first.

@@ -136,6 +136,10 @@ export const serverSpec: Spec = {
       d.CAPACITY_INTERVAL,
       1,
     ),
+    aside: bool(
+      'Bun, Node and Deno, with more than one worker: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. They start when a route needs them and end after five minutes without one. It goes by the looks of `reserve`, so `reserve: 0` turns it off too. The JavaScript beside a server in Duoryn or Rust gets them too, there also for a single function.',
+      d.SERVER_ASIDE,
+    ),
     retryAfter: whole(
       '`Retry-After` seconds of the `503` a full `queue` answers.',
       d.CAPACITY_RETRY_AFTER,

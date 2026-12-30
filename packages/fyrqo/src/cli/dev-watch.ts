@@ -138,6 +138,33 @@ export function changesStores(files: readonly (string | null)[], graph: ImportGr
 
 export type Schedule = (file: string | null) => void
 
+/**
+ * What the last build had of the files that change. The system can tell of one save twice, and later than the build that
+ * had it: a file with the same content is no change, so nothing is built and no open page asks for itself again.
+ */
+export class BuiltFiles {
+  private readonly had = new Map<string, number | bigint | undefined>()
+
+  private static contentOf(file: string): number | bigint | undefined {
+    try {
+      return Bun.hash(readFileSync(file))
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Before a build reads them: one that changes while it runs differs from what is noted here. */
+  note(files: Iterable<string | null>): void {
+    for (const file of files) if (file !== null) this.had.set(file, BuiltFiles.contentOf(file))
+  }
+
+  /** Whether the last build had `file` as it is now. */
+  has(file: string | null): boolean {
+    const had = file === null ? undefined : this.had.get(file)
+    return file !== null && had !== undefined && had === BuiltFiles.contentOf(file)
+  }
+}
+
 /** Watch the nearest existing parent too. Replacing a directory can leave a watcher on its old inode. */
 function watchRoot(dir: string, workDir: string, schedule: Schedule): () => void {
   let parent: FSWatcher | undefined

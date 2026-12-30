@@ -3,7 +3,7 @@ import { asNodes } from '../ast.ts'
 import type { MethodOf, OwnFn } from '../rust/methods-of.ts'
 import { answersTaken } from '../rust/web-objects.ts'
 import type { Contexts, Method } from '../targets/checker.ts'
-import { madeName, methodName } from './classes.ts'
+import { madeName, methodName } from '../targets/classes.ts'
 import type { Found, Source } from './links.ts'
 
 /** The one name that a function has in the form. */

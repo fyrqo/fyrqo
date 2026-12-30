@@ -125,6 +125,12 @@
     },
     "0051": {
       "adds": "A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself"
+    },
+    "0052": {
+      "adds": "On Bun, Node and Deno, and in the JavaScript beside Duoryn and Rust, what calculates for long runs beside the workers, so that nobody waits for it"
+    },
+    "0053": {
+      "adds": "`rust.cacheBytes`: the folder that all Rust builds share stays below a size, 10 GiB by default"
     }
   },
   "features": [
@@ -1549,6 +1555,18 @@
       "status": "done",
       "commit": "59fc573",
       "date": "2026-12-30"
+    },
+    {
+      "rfc": "0052",
+      "id": "long-calculations",
+      "feature": "Long calculations on Bun, Node and Deno, and in the JavaScript beside Duoryn and Rust, in processes (Deno: threads) beside the workers, found by the server itself",
+      "status": "todo"
+    },
+    {
+      "rfc": "0053",
+      "id": "rust-cache-size",
+      "feature": "The shared folder of the Rust builds stays below `rust.cacheBytes`; what no build has used for the longest time goes first",
+      "status": "todo"
     }
   ]
 }

@@ -21,6 +21,7 @@ const PACKAGE = {
         exports: ['DB', 'shelf'],
         parts: ['collection'],
         asks: ['version', 'collection.get', 'collection.find', 'collection.has', 'collection.odd'],
+        calls: ['collection.put', 'collection.remove', 'collection.bump'],
       },
     },
   }),
@@ -34,6 +35,8 @@ const PACKAGE = {
   odd(id: string): Promise<string>
   /** The same after a change. */
   bump(id: string): Promise<number>
+  /** Its Duoryn file doesn't have it. */
+  clear(id: string): Promise<boolean>
 }
 export interface Shelf<S = Record<string, unknown>> {
   version(): Promise<string>
@@ -60,6 +63,7 @@ const collection = (name) => ({
   async remove(id) { note('remove'); rmSync(at(name + '-' + id), { force: true }) },
   async odd(id) { note('odd'); return 'odd ' + id },
   async bump(id) { note('bump'); return 1 },
+  async clear(id) { note('clear'); return true },
 })
 export const DB = { async version() { note('version'); return '1' }, collection }
 export const shelf = () => DB
@@ -138,6 +142,10 @@ export const notes = DB.collection('notes')
 `,
   'src/routes/version/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const GET = async (ctx: RequestContext<'/version'>) => json({ version: await ctx.platform.env.DB.version() })
+`,
+  'src/routes/clear/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+export const POST = async (ctx: RequestContext<'/clear/[id]'>) =>
+  json({ cleared: await ctx.platform.env.DB.collection('users').clear(ctx.params.id) })
 `,
   'src/routes/users/[id]/+server.ts': `import { error, json, type RequestContext } from 'fyrqo/server'
 import type { User } from '../../../db.ts'

@@ -42,6 +42,8 @@ export class Capacity {
   /** How many start in a row, while `#slow`, and when the last one that has ended did. */
   #batch = 1
   #ended = 0
+  /** Requests that ended since the last measurement. */
+  #done = 0
   /** Requests that started since the last measurement, and when that was. */
   #started = 0
   #measured = performance.now()
@@ -162,6 +164,7 @@ export class Capacity {
   /** A request that `admit` let in has finished. */
   release(): void {
     this.#running--
+    this.#done++
     if (this.#slow) this.#ended = performance.now()
     this.#wake()
   }
@@ -184,6 +187,7 @@ export class Capacity {
    * and it goes when nothing waits. `thread` is the part of one core that the answering thread used, and `late` how
    * many milliseconds after its time the measurement came: a thread that is late starts requests one after the other,
    * whatever `thread` says. When it is late all the same, they are too much for it once they run, and half as many may.
+   * What requests cost shows once they end: a look may fall into a moment in which all of them wait for their data.
    */
   adjust(share: number, thread = 0, late = 0): void {
     this.#measure()
@@ -201,20 +205,20 @@ export class Capacity {
       const base = Math.min(this.#limit, Math.max(1, this.#running))
       const part = Math.min(this.target / share, slow ? 0.5 : 1)
       this.#limit = Math.max(1, Math.floor(base * part))
-    } else if (this.#waiting.size === 0 && !busy) {
+    } else if (this.#waiting.size === 0 && !busy && this.#done >= this.#running) {
       this.#limit = this.most
       this.#slow = false
     } else if (this.#limit !== Number.POSITIVE_INFINITY && !busy) {
       // Only `most` keeps them waiting now, not the thread.
       if (this.#limit === this.most) this.#slow = false
+      const more = Math.max(this.#done, Math.ceil(this.#limit / 4))
+      const fits = Math.ceil((this.#limit * this.target) / Math.max(share, thread, 0.01))
       this.#limit = Math.min(
         this.most,
-        Math.max(
-          this.#limit + 1,
-          Math.ceil((this.#limit * this.target) / Math.max(share, thread, 0.01)),
-        ),
+        Math.max(this.#limit + 1, Math.min(fits, this.#limit + more)),
       )
     }
+    this.#done = 0
     if (slow) this.#slow = true
     this.#wake()
   }

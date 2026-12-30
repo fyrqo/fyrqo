@@ -42,6 +42,10 @@ export const RUNTIME = 'ts' as const
 export const RUST_CRATE = 'server'
 /** Cargo target dir shared by every project, so crates compile once (`~` is the home dir). */
 export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
+/** How large that folder may get before what no build has used for the longest time is removed, in bytes. */
+export const RUST_CACHE_BYTES = 10 * 1024 ** 3
+/** What a build has used in this time stays, and the folder is looked through no more often (ms). */
+export const RUST_CACHE_REST = 3_600_000
 /** Name of the native server binary in `dist/server`. */
 export const RUST_BINARY = 'app'
 /** Build the Rust runtime with optimizations (`cargo build --release`). */
@@ -133,6 +137,8 @@ export const WEBSOCKET_IDLE_TIMEOUT = 120
 export const SERVER_WORKERS = 'auto' as const
 /** The part of the machine's CPU and memory that stays free for what already runs: above `1 - reserve`, new requests wait. */
 export const SERVER_RESERVE = 0.1
+/** `server.aside`: long calculations of a JavaScript server with several workers run in processes beside them (RFC 0052). */
+export const SERVER_ASIDE = true
 /** Requests that may wait while the server is at its limit; past it, 503 with `Retry-After`. */
 export const SERVER_QUEUE = 1024
 /** Overrides `server.workers` where the server runs, as `PORT` does the port. */

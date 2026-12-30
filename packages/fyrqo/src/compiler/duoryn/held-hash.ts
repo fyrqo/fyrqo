@@ -7,7 +7,7 @@ import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { LOOPS, literal, namesIn } from '../rust/nodes.ts'
 import { usesOf } from '../rust/uses.ts'
-import { called, made, member, methodCall, NOWHERE } from './made.ts'
+import { called, made, member, methodCall, NOWHERE } from '../targets/made.ts'
 
 /** The calls of `update()` behind `node`, and what they begin with. */
 function updates(node: AnyNode): { on: AnyNode; calls: AnyNode[] } {

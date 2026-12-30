@@ -53,6 +53,86 @@ const either = new Map<string, Row[]>(); for (const row of rows) { const list = 
 const asked = new Map<string, number[]>(); for (const row of rows) { if (!asked.has(row.kind)) asked.set(row.kind, []); asked.get(row.kind)!.push(row.id) }
 const some = new Map<string, number[]>(); some.set('a', []); for (const row of rows) some.get(row.kind)?.push(row.id)
 return json({ plain: [...plain], made: [...made], short: [...short], either: [...either], asked: [...asked].map(([kind, all]) => kind + all.join()), some: [...some], sizes: [plain.size, short.size] })`,
+  chosen: `${ROWS}
+const by = q === '2' ? 'kind' : 'name'
+const order = (all: Row[], key: 'name' | 'kind', down = false): number[] => all.toSorted((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * (down ? -1 : 1)).map((row) => row.id)
+const asked: { sort: 'id' | 'n'; keys: ('name' | 'kind')[] } = { sort: q === 'abc' ? 'n' : 'id', keys: ['kind', 'name'] }
+return json([[...rows].sort((a, b) => (a[by] < b[by] ? -1 : 1)).map((row) => row[by]), order(rows, by), order(rows, 'kind', true),
+  rows.map((row) => row[asked.sort]), rows.toSorted((a, b) => b[asked.sort] - a[asked.sort]).map((row) => row.name), asked.keys.map((key) => rows[0]?.[key] ?? '')])`,
+  directions: `${ROWS}
+const down = q === '2'; const way = q === 'abc' ? -1 : q === '' ? 0 : 1; const asked = { way: down ? -1 : 1, down }
+const ids = (all: Row[]): number[] => all.map((row) => row.id)
+const by = q === 'abc' ? 'name' : 'kind'
+const own = [...rows]; own.sort((a, b) => (a.n - b.n) * way)
+return json([ids(rows.toSorted((a, b) => (down ? b.n - a.n : a.n - b.n))), ids(rows.toSorted((a, b) => (a.n - b.n) * way)), ids([...rows].sort((a, b) => way * (a.n - b.n))),
+  ids(rows.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) * (down ? -1 : 1))), ids(rows.toSorted((a, b) => (a[by] < b[by] ? -1 : 1) * asked.way)),
+  ids(rows.toSorted((a, b) => (a.n - b.n) * asked.way || b.id - a.id)), ids(rows.toSorted((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || (a.id - b.id) * way)),
+  ids(rows.filter((row) => row.id > 1).sort((a, b) => (asked.down ? (a.name < b.name ? 1 : -1) : a.id - b.id))), ids(own), ids(rows)])`,
+  patched: `${ROWS}
+const patch: Partial<Row> = { ...(q.includes('n') ? { n: 9 } : {}), ...(q.includes('t') ? { note: 'new' } : {}), ...(q.includes('m') ? { name: '' } : {}) }
+const [first, second] = [rows[0]!, rows[1]!]
+const next = { ...first, ...patch }
+const typed: Row = { ...second, ...patch }
+const options: { limit?: number; sort?: string } = { ...(q.includes('n') ? { limit: 0 } : {}), ...(q.includes('t') ? { sort: '' } : {}) }
+const settings = { limit: 10, sort: 'id', ...options }
+return json({
+  direct: json({ ...first, ...patch }).status, next, typed, over: { ...first, ...patch }, last: { ...second, ...patch, id: 7 },
+  under: { ...patch, ...second }, list: rows.map((row) => (row.id < 3 ? { ...row, ...patch } : row)), defaults: rows.map((row) => ({ note: 'none', ...row })),
+  settings, sum: settings.limit + settings.sort, names: [next.name, typed.note ?? 'no'], text: JSON.stringify({ limit: 10, ...options, page: 1 }),
+})`,
+  leftout: `${ROWS}
+const patch: Partial<Row> = {}
+if (q.includes('m')) patch.name = 'new'
+if (q.includes('t')) patch.note = q
+if (q.includes('n')) patch.n = 0
+if (q.includes('a')) patch.id = 9
+patch.kind ??= 'z'
+const read = JSON.parse('{"note":"r","id":5}') as Partial<Row>
+if (q.includes('n')) read.n = 1
+if (q.includes('t')) delete read.note
+const has = (row: Partial<Row>) => ({ keys: Object.keys(row), entries: Object.entries(row).map(([name, value]) => name + '=' + value), size: Object.values(row).length, note: 'note' in row, n: 'n' in row, name: Object.hasOwn(row, 'name') })
+const one: { a?: number; b: string; c?: string[] } = q ? { b: 'x', c: [q] } : { a: 1, b: 'y' }
+const names: Row = { n: 1, kind: 'k', name: q, id: 2 }
+const all: Record<string, boolean> = {}
+for (const [name, value] of Object.entries(patch)) if (value !== '') all[name] = true
+return json({ patch, read, next: { ...rows[0]!, ...patch }, last: { ...rows[1]!, ...read, name: 'end' }, has: [has(patch), has(read), has(rows[1]!), has(names)], one, keys: Object.keys(one), names, text: JSON.stringify(patch), empty: Object.keys(patch).length === 1, all, own: { all, ...patch } })`,
+  tree: `interface Comment { id: number; text: string; replies: Comment[]; by?: string }
+interface Folder { name: string; files: number[]; folders: Record<string, Folder>; up: { of: Folder | null } }
+const all = [{ id: 1, parent: 0 }, { id: 2, parent: 1 }, { id: 3, parent: 1 }, { id: 4, parent: 3 }, { id: 5, parent: 0 }]
+const under = (parent: number): Comment[] => all.filter((row) => row.parent === parent).map((row) => ({ id: row.id, text: q + row.id, replies: under(row.id), ...(row.id > 3 ? { by: 'x' } : {}) }))
+const count = (list: Comment[]): number => list.reduce((sum, one) => sum + 1 + count(one.replies), 0)
+const deepest = (one: Comment): number => 1 + Math.max(0, ...one.replies.map(deepest))
+const comments = under(0)
+const read = JSON.parse('{"replies":[{"text":"in","id":2,"replies":[],"more":1}],"id":1,"text":"out"}') as Comment
+const folder: Folder = { name: 'a', files: [1], folders: { b: { name: 'b', files: [], folders: {}, up: { of: null } } }, up: { of: { name: 'c', files: [q.length], folders: {}, up: { of: null } } } }
+return json({ comments, count: count(comments), deepest: comments.map(deepest), read, folder, text: JSON.stringify(folder.folders), first: { ...comments[0]!, text: 'new' } })`,
+  chain: `interface A { id: number; next?: A }
+interface B { id: number; next: B | null }
+interface C { id: number; kids: C[] }
+interface D { kids: D[]; id: number }
+const last = (a: A): number => (a.next ? last(a.next) : a.id)
+const a: A = q ? { id: 1, next: { id: 2, next: { id: q.length } } } : { id: 1 }
+let b: B = { id: 1, next: null }
+for (let i = 2; i < 5; i++) b = { id: i, next: b }
+const c: C = { id: 1, kids: [{ id: 2, kids: [] }] }
+const d: D = c
+return json({ last: last(a), a, b, c, d, under: b.next?.next?.id ?? null })`,
+  withitem: `${ROWS}
+const at = rows.findIndex((row) => row.name === q)
+const list = at < 0 ? rows : rows.with(at, { ...rows[at]!, name: 'z' })
+return json([list, rows.with(1, rows[0]!).length, [1, 2, 3].with(q.length % 3, 9), rows.map((row) => row.id)])`,
+  labels: `type State = 'open' | 'closed' | 'late'
+const LABELS: Record<State, string> = { open: 'Open', closed: 'Closed', late: 'Late' }
+const COUNTS: { b: number; a: number } = { a: 1, b: 2 }
+const states: State[] = ['late', 'open']
+return json({ LABELS, COUNTS, all: states.map((state) => ({ state, label: LABELS[state] })), entries: Object.entries(LABELS).map(([name, label]) => name + label), keys: Object.keys(COUNTS), more: { ...COUNTS, c: 3 }, texts: JSON.stringify(LABELS), sum: Object.values(COUNTS).reduce((a, b) => a * 10 + b, 0), is: q in LABELS, one: LABELS[q === 'n' ? 'closed' : 'open'] })`,
+  mixed: `${ROWS}
+const line = (row: Row): string => [row.id, row.name, row.note ?? '', row.n > 1].join(',')
+const all = [1, 'a', true, q]
+const seen: string[] = []; for (const one of [2, 'b', q]) seen.push(typeof one + one)
+const none = [q || null, 1, undefined, 'x']
+return json([rows.map(line), [rows[1]?.id, rows[1]?.note].join('|'), all.map((one) => String(one)), all.filter((one) => typeof one === 'string').length,
+  all.includes('a'), all.includes(1), seen, none.join('-'), none.filter((one) => one !== null && one !== undefined).map(String), [...all, 2], [q, 1].some((one) => one === '2')])`,
   'groups-none': `const by = new Map<string, number[]>(); by.set('2', []); by.get(q)!.push(3); return json([...by])`,
   cases: `let n = 0; let t = ''
 switch (q) { case '2': n += 1; case 'abc': n += 10; break; case '': n = 5 }
@@ -133,6 +213,9 @@ const LOGS: Readonly<Record<string, string>> = {
 const QUERIES = [
   '',
   '?q=a',
+  '?q=n',
+  '?q=tm',
+  '?q=ntm',
   '?q=x',
   '?q=12',
   '?q=%7B%22a%22%3A1%7D',

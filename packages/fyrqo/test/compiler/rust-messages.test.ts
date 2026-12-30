@@ -14,7 +14,11 @@ const emit = (source: string): string =>
   emitModule(scanModule(`/app/${ID}`, ID, source), {
     resolve: (_, from) => {
       const id = `src/${from.replace(/^[./]+/, '')}.ts`
-      return scanModule(`/app/${id}`, id, 'export enum Level { Low, High }\nexport const low = 0')
+      return scanModule(
+        `/app/${id}`,
+        id,
+        'export enum Level { Low = "low".length, High }\nexport const low = 0',
+      )
     },
   })
 
@@ -31,11 +35,6 @@ function refused(source: string): PortableError {
 /** A sentence of the message, the code it is about, what to write instead, and declarations either one needs. */
 const CASES: [message: string, code: string, instead: string, top?: string, topInstead?: string][] =
   [
-    [
-      '`Array.from()` is not portable',
-      'return json(Array.from({ length: n }, (_, i) => i))',
-      "return json([...'.'.repeat(n)].map((_, i) => i))",
-    ],
     [
       '`Array()` is not portable: ',
       'return json(Array(n))',
@@ -57,19 +56,16 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const s = new Set(xs); return json(s)',
       'const s = new Set(xs); return json([...s])',
     ],
-    ['`Object.assign()`', 'return json(Object.assign({}, o))', 'return json({ ...o, c: 3 })'],
-    ['The `in` operator', "return json('a' in o)", 'return json(o.a !== undefined)'],
+    ['`Object.assign()`', 'return json(Object.assign(o, { c: 3 }))', 'return json({ ...o, c: 3 })'],
     [
       'The `instanceof` operator',
+      'try { return json(o) } catch (e) { return json(e instanceof Response ? 0 : 1) }',
       'try { return json(o) } catch (e) { return json(e instanceof Error ? e.message : 0) }',
-      'try { return json(o) } catch (e) { return json((e as Error).message) }',
     ],
-    ['`structuredClone()` is not portable: ', 'return json(structuredClone(o))', 'return json(o)'],
-    ['`delete`', 'delete o.a; return json(o)', 'const { a, ...rest } = o; return json(rest)'],
     [
-      '`for … in`',
-      'for (const key in o) return json(key)',
-      'for (const key of Object.keys(o)) return json(key)',
+      '`delete`',
+      'const p = o; delete p.a; return json(o)',
+      'const { a, ...rest } = o; return json(rest)',
     ],
     [
       'A `for…of` loop needs a variable of its own',
@@ -82,17 +78,17 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'for (var x of xs) if (x > 1) return json(x); return json(0)',
     ],
     [
-      'needs an inline arrow function: `xs.filter((x) => …)`',
+      'needs a function that is written there or has a name of its own',
+      'return json(xs.filter(o.isBig))',
       'return json(xs.filter(isBig))',
-      'return json(xs.filter((x) => isBig(x)))',
       'const isBig = (x: number) => x > 1',
     ],
     [
       'A rest parameter',
-      'return json(0)',
-      'return json(count(xs))',
+      'return json(xs.map((...all) => all.length))',
+      'return json(count(...xs, 1))',
+      '',
       'const count = (...xs: number[]) => xs.length',
-      'const count = (xs: number[]) => xs.length',
     ],
     [
       'Spread arguments',
@@ -101,14 +97,18 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const add = (a: number, b: number) => a + b',
     ],
     [
-      'Declare another one by its own name',
+      '`api` holds functions',
+      'return json(Object.keys(api))',
       'return json(api.all())',
-      'return json(all())',
       'const api = { all: () => [1] }',
-      'const all = () => [1]',
+      'const api = { all: () => [1] }',
     ],
     ['Declare the function by its own name', 'return json({ a() { return 1 } })', 'return json(o)'],
-    ['give the function a name', 'return json((() => 1)())', 'const f = () => 1; return json(1)'],
+    [
+      'give the function a name',
+      'return json(((a) => a)(1))',
+      'const f = (a) => a; return json(f(1))',
+    ],
     [
       'What a constant of the module would wait for',
       'return json(RATES)',
@@ -117,14 +117,14 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const rates = async () => [1]',
     ],
     [
-      'Enums are not portable',
+      'An enum is portable when',
       'return json(Size.Low)',
       'return json(Size.Low)',
-      'enum Size { Low, High }',
-      'const Size = { Low: 0, High: 1 } as const',
+      'enum Size { Low = "low".length, High }',
+      'enum Size { Low = 3, High }',
     ],
     [
-      'Enums are not portable',
+      'An enum is portable when',
       'return json(Level.Low)',
       'return json(low)',
       "import { Level } from '../level'",
@@ -152,9 +152,9 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       '',
     ],
     [
-      '`.slice(0, 4)` is the year in UTC',
+      'use `.getUTCFullYear()`',
       'return json(new Date().getFullYear())',
-      'return json(new Date().toISOString().slice(0, 4))',
+      'return json(new Date().getUTCFullYear())',
     ],
     [
       'declare each name',
@@ -176,7 +176,7 @@ test('what the Rust build lacks is named in the words of the app, with what to w
 
 test('an enum and a whole module may be there for the types and the browser', () => {
   const top =
-    "import { Level } from '../level'\nimport * as level from '../level'\nenum Size { Low }"
+    "import { Level } from '../level'\nimport * as level from '../level'\nenum Size { Low = 'low'.length }"
   expect(emit(app('return json(1)', `${top}\nexport { Size }`))).toContain('pub mod ')
 })
 

@@ -15,11 +15,10 @@ export const NPM =
   'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).'
 const CLOSURE =
   'Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that.'
-const CLASS = 'Classes are not portable: use plain objects and functions.'
+const CLASS =
+  'A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others.'
 
 const RANGE = "`[...'.'.repeat(n)].map((_, i) => …)`"
-const HAS_KEY =
-  'ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`'
 const LIST = `\`n\` items are ${RANGE}, and a copy of a list is \`[...xs]\``
 
 /** What portable code lacks, by its name in JavaScript or its kind of statement, and what to write instead. */
@@ -27,22 +26,25 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
   (
     [
       ['Array', LIST, 'const a = Array(n)'],
-      ['Array.from', LIST, 'const a = Array.from({ length: n })'],
       [
         'Intl',
         '`number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes',
         "const f = new Intl.NumberFormat('en')",
       ],
       ['Map', 'use an object, `o[key]`', 'const m = [new Map()]'],
-      ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign({}, o)'],
+      ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign(o, { b: 1 })'],
       ['Set', 'use a list, `xs.includes(x)`', 'const s = [new Set(xs)]'],
       [
         'URL',
         'read `ctx.url`, or pass the address on as text',
         "const u = new URL('https://example.com')",
       ],
-      ['crypto', 'make it in a `rust:` function', 'const id = crypto.randomUUID()'],
-      ['delete', 'make an object without the field, `const { field, ...rest } = o`', 'delete o.a'],
+      ['crypto', 'make it in a `rust:` function', 'const k = crypto.getRandomValues(xs)'],
+      [
+        'delete',
+        'make an object without the field, `const { field, ...rest } = o`',
+        'const a = o; delete a.a',
+      ],
       [
         'fyrqo/client',
         'call the address itself, `await fetch(url)`, or set `portable: false` (TS runtime only)',
@@ -50,21 +52,10 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
           "import { createClient } from 'fyrqo/client'\nexport const api = () => createClient()",
         ),
       ],
-      ['in', HAS_KEY, "const a = 'a' in o"],
       [
         'instanceof',
-        'what `catch` gives is always an error in portable code: read `(e as Error).message`, or ask for its `name`',
-        'const a = o instanceof Error',
-      ],
-      [
-        'structuredClone',
-        'leave it out, as portable code never changes an object',
-        'const a = structuredClone(o)',
-      ],
-      [
-        'ForInStatement',
-        'loop over the keys, `for (const key of Object.keys(o))`',
-        'for (const key in o) {}',
+        'it asks for `Error`, for the errors that JavaScript has and for classes of errors of the app. Of what a package throws ask for the `name`',
+        'const a = o instanceof Date',
       ],
       [
         'ImportExpression',
@@ -81,7 +72,6 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
 /** Statements and expressions as the code has them, where the name of their kind does not say it. */
 function written(type: string): string {
   const names: Readonly<Record<string, string>> = {
-    ForInStatement: 'for … in',
     ImportExpression: 'import()',
   }
   return Object.hasOwn(names, type) ? (names[type] ?? type) : type
@@ -116,11 +106,16 @@ export const LANGUAGE = {
       `\`${name}\` comes from "${source}", which is a path alias. The Rust build does not read these: import the file by its relative path, such as \`'../${source.replace(/^[#~$@]\/?/, '')}'\`.`,
   ),
   enumValue: refused(
-    'enums',
-    inModule('enum Level { Low, High }\nexport const low = () => Level.Low'),
-    () => 'Enums are not portable: write `const Level = { Low: 0, High: 1 } as const`.',
+    'enums with a value that code works out',
+    inModule('enum Level { Low = "low".length, High }\nexport const low = () => Level.Low'),
+    () =>
+      'An enum is portable when its values stand in the code: write `const Level = { Low: 3, High: 4 } as const`.',
   ),
-  classDeclaration: refused('classes', inModule('export class Cart {}'), () => CLASS),
+  classDeclaration: refused(
+    'classes that change themselves, extend others or have static or private `#` fields',
+    inModule('export class Cart { total = 0; add(n: number) { this.total += n } }'),
+    () => CLASS,
+  ),
   customElement: refused(
     'custom elements in server code',
     inModule('export class Clock extends HTMLElement {}'),
@@ -192,13 +187,7 @@ export const LANGUAGE = {
     '`process`',
     'const p = [process]',
     () =>
-      '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`.',
-  ),
-  processEnv: refused(
-    '`process.env`',
-    'const key = process.env.KEY',
-    (name: string) =>
-      `\`process.env.${name}\` is not portable: read a server variable as \`ctx.platform.env.${name}\`, which is the host's environment on the TS runtime too.`,
+      '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `process.env.NAME` or `ctx.platform.env.NAME`.',
   ),
   global: refused(
     'other globals of a JavaScript engine',
@@ -207,7 +196,7 @@ export const LANGUAGE = {
   ),
   globalCall: refused(
     'functions of a JavaScript engine',
-    'const a = btoa(text)',
+    'const a = reportError(text)',
     (name: string) => `\`${name}()\` is not available in portable code. ${NPM}`,
   ),
   timers: refused(
@@ -240,12 +229,12 @@ export const LANGUAGE = {
   optionalChain: internal('an optional chain', () => 'This optional chain is not portable here.'),
   spreadArguments: refused(
     'spread arguments',
-    'const a = Math.max(...xs)',
+    'const a = text.concat(...xs)',
     () => 'Spread arguments are not portable: pass each one, `f(xs[0], xs[1])`.',
   ),
   extraArgument: refused(
     'arguments that Rust has no way to pass on',
-    'const a = JSON.stringify(o, null, 2)',
+    'const a = JSON.stringify(o, [], 2)',
     (call: string, takes: string) =>
       `\`${call}\` takes ${takes} in portable code; the Rust build has no way to pass this one.`,
   ),
@@ -277,8 +266,9 @@ export const LANGUAGE = {
   ),
   restParameter: refused(
     'rest parameters',
-    inModule('export function sum(...xs: number[]) { return xs.length }'),
-    () => 'A rest parameter is not portable: take a list, `(xs: string[])`.',
+    'const a = xs.map((...all) => all.length)',
+    () =>
+      'A rest parameter is portable in a function of the file that is called by its name, `const sum = (...xs: number[]) => …` and `sum(1, 2)`. Here name each parameter.',
   ),
   pattern: internal('another pattern', () => 'This pattern is not portable.'),
   awaitOutside: refused(
@@ -328,8 +318,9 @@ export const LANGUAGE = {
   ),
   changeObject: refused(
     'changing an object or a list',
-    'o.a = 2',
-    () => 'Mutating objects is not portable: build a new object (`{ ...obj, key: value }`).',
+    'const a = o; a.a = 2',
+    () =>
+      'This changes an object or a list for everybody who has it, and here each one has a copy. It works on one that is made in the same block, as in `const sums = {}`, as a statement of its own, and before it is given to something else. Or make a new one: `{ ...obj, key: value }`.',
   ),
   assignPattern: refused(
     'destructuring into variables that exist',

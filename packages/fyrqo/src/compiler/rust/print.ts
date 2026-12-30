@@ -18,6 +18,7 @@ import { METHODS, type Method } from '../targets/methods.ts'
 import type { Assignment, Comparison, UnaryOperator } from '../targets/operators.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
+import { changedHere, dropPart, setPart, sort, spliced } from './changes.ts'
 import { markup } from './markup.ts'
 import { rustMethod } from './methods.ts'
 import { isBorrowed, isLent, reading } from './names.ts'
@@ -74,7 +75,7 @@ const list = (values: readonly Value[]): string => values.map(rust).join(', ')
 /** Where what is read is a value of the reader's own, made for it. */
 const MADE: ReadonlySet<Place['is']> = new Set(['module', 'number'])
 
-type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
+export type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
 /** The walk for a target with types came to a place that knows Rust alone, with a value that only such a target has. */
 export class NotInRust extends Error {
@@ -106,13 +107,6 @@ type TypedOnly =
   | 'shown'
   | 'rows'
   | 'region'
-  | 'isError'
-  | 'clone'
-  | 'isOwn'
-  | 'carries'
-  | 'sort'
-  | 'spliced'
-  | 'texts'
   | 'dateSet'
   | 'log'
   | 'request'
@@ -123,26 +117,18 @@ type TypedOnly =
   | 'function'
   | 'apply'
   | 'bigint'
-  | 'date'
-  | 'dateMethod'
   | 'localText'
   | 'formatted'
   | 'keyed'
-  | 'grouped'
   | 'query'
   | 'asked'
   | 'address'
-  | 'bytes'
   | 'headers'
   | 'audit'
   | 'paged'
-  | 'places'
   | 'browser'
   | 'lost'
-  | 'in'
-  | 'randomId'
   | 'entry'
-  | 'mostOf'
   | 'sure'
   | 'claimed'
   | 'holds'
@@ -157,6 +143,11 @@ type TypedOnly =
   | 'bound'
   | 'received'
   | 'spoken'
+
+/** The functions of `js/globals.rs`. */
+const GLOBALS = 'fyrqo::js::globals'
+const DATES = 'fyrqo::js::dates'
+const HASHES = 'fyrqo::js::hashes'
 
 /** An expression that gives a `fyrqo::Value`. */
 export function rust(value: Value): string {
@@ -233,14 +224,93 @@ export function rust(value: Value): string {
       return iterable(rust(value.value))
     case 'error':
       return `fyrqo::answers::caught(${failure(value.error)})`
+    case 'isError':
+      return `fyrqo::answers::is_error(&${rust(value.value)})`
+    case 'isOwn':
+      return `fyrqo::answers::is_own(&${rust(value.value)}, ${rustStr(value.mark)})`
+    case 'carries':
+      return ownError(value)
     case 'caught':
       return `fyrqo::answers::caught(${value.name})`
     case 'markup':
       return markup(value.pieces)
+    case 'bytes':
+      return digest(value)
+    case 'date':
+      return time(value)
+    case 'dateMethod':
+      return dateMethod(value)
+    case 'texts':
+      return texts(value)
+    case 'clone':
+      return `${GLOBALS}::structured_clone(&${rust(value.value)})?`
+    case 'in':
+      return `${V}::Bool(${GLOBALS}::has_key(&${rust(value.key)}, &${rust(value.of)})?)`
+    case 'randomId':
+      return `${GLOBALS}::random_uuid()`
+    case 'places':
+      return `${GLOBALS}::places(&${rust(value.count)})?`
+    case 'mostOf':
+      return `fyrqo::js::math::${value.way}(${rust(value.of)}.items())`
+    case 'sort':
+      return sort(value)
+    case 'spliced':
+      return `{ let mut __list = ${rust(value.of)}; ${spliced('__list', value)} __list }`
+    case 'grouped':
+      if (value.map) throw new NotInRust('grouped', value.at)
+      return `{ let ${value.list} = ${iterable(rust(value.of))}; ${GLOBALS}::grouped(&${value.list}, &${rust(value.names)}) }`
     default: {
       const op: TypedOnly = value.op
       throw new NotInRust(op, 'at' in value ? value.at : undefined)
     }
+  }
+}
+
+/** `createHash('sha256').update(text).digest('hex')`, the only bytes that Rust has. */
+function digest({ way, args: [of], at }: Of<'bytes'>): string {
+  const as = { hex: 'Hex', base64: 'Base64', base64url: 'Base64Url' }[String(way)]
+  if (!as || of?.op !== 'bytes' || (of.way !== 'digest' && of.way !== 'sealed'))
+    throw new NotInRust('bytes', at)
+  const args = of.args.map(rust)
+  const key = of.way === 'sealed' ? `Some(&${args.shift()})` : 'None'
+  return `${HASHES}::digest(${HASHES}::Hash::Sha${of.hash}, ${key}, &[${args.join(', ')}], ${HASHES}::As::${as})?`
+}
+
+/** The time of a date: `new Date(ms)`, `Date.UTC(2026, 0)`. */
+function time({ way, args, at }: Of<'date'>): string {
+  const given = args.map(rust)
+  if (way === 'UTC') return `${DATES}::utc_of(&[${given.join(', ')}])`
+  if (way === 'new' && given[0]) return `${DATES}::clipped(&${given[0]})`
+  throw new NotInRust('date', at)
+}
+
+/** `date.getUTCDay()` of a time. */
+function dateMethod({ of, name }: Of<'dateMethod'>): string {
+  const on = rust(of)
+  if (name === 'getTime' || name === 'valueOf') return on
+  if (name === 'toISOString') return `fyrqo::js::date_iso(&${on})?`
+  return `${DATES}::part(&${on}, ${DATES}::Part::${name.slice('getUTC'.length)})`
+}
+
+/** `atob(text)`, `String.fromCharCode(97)`, `JSON.stringify(value, null, 2)` */
+function texts({ way, args, at }: Of<'texts'>): string {
+  const [on = `${V}::Undefined`, second] = args.map(rust)
+  switch (way) {
+    case 'atob':
+    case 'btoa':
+      return `${GLOBALS}::${way}(&${on})?`
+    case 'decodeURI':
+      return `${GLOBALS}::decode_uri(&${on})?`
+    case 'decodeURIComponent':
+      return `${GLOBALS}::decode_uri_component(&${on})?`
+    case 'encodeURI':
+      return `${GLOBALS}::encode_uri(&${on})`
+    case 'fromCharCode':
+      return `${GLOBALS}::from_char_codes(&${on})`
+    case 'indented':
+      return `${GLOBALS}::indented(&${on}, &${second ?? `${V}::str("")`}.to_js_string())`
+    default:
+      throw new NotInRust('texts', at)
   }
 }
 
@@ -266,7 +336,7 @@ function logical({ operator, left, right, name }: Of<'logical'>): string {
   return `{ let ${name} = ${first}; if ${name}.${test}() { ${yes} } else { ${no} } }`
 }
 
-function array(items: readonly Item[]): string {
+export function array(items: readonly Item[]): string {
   if (!items.some(({ spread }) => spread))
     return `${V}::array(vec![${list(items.map(({ value }) => value))}])`
   const parts = items.map(({ spread, value }) =>
@@ -488,6 +558,13 @@ export function redirectTo({ to, status }: Extract<Failure, { is: 'redirect' }>)
   return `&${given(to)}.to_js_string(), ${code}`
 }
 
+/** An error of a class of the app with its fields, before it has the name of its class. */
+function ownError({ names, values, first, above }: Extract<Value, { op: 'carries' }>): string {
+  const fields = values.map((one, i) => `(${rustStr(names[i] ?? '')}, ${rust(one)})`).join(', ')
+  const says = first ? rust(first) : `${V}::Undefined`
+  return `fyrqo::answers::${above ? 'extended' : 'made'}(&${says}, vec![${fields}])`
+}
+
 /** The `fyrqo::Error` of what is thrown. */
 export function failure(error: Failure): string {
   switch (error.is) {
@@ -500,7 +577,7 @@ export function failure(error: Failure): string {
     case 'redirect':
       return `fyrqo::redirect(${redirectTo(error)})`
     case 'own':
-      throw new NotInRust('own')
+      return `fyrqo::answers::own(${rustStr(error.label)}, &[${error.marks.map(rustStr).join(', ')}], &${rust(error.text)})`
     case 'value':
       return `fyrqo::answers::thrown(&${rust(error.value)})`
     case 'call':
@@ -532,7 +609,13 @@ const isAt = (value: Value, { name }: Place & { is: 'variable' }): boolean =>
   value.op === 'name' && value.place.is === 'variable' && value.place.name === name
 
 /** `place = value`, `place += value` and the like. */
-function set({ place, operator, value }: Extract<Step, { op: 'set' }>): string {
+function set(of: Extract<Step, { op: 'set' }>): string {
+  const { place, operator, value } = of
+  if (of.key !== undefined) return setPart(of, of.key)
+  if (place.is === 'variable') {
+    const changed = changedHere(place.name, value, (one) => isAt(one, place))
+    if (changed !== undefined) return changed
+  }
   if (place.is === 'number') return setNumber(place, operator, value)
   // The place is borrowed to add to it: its own value is read before.
   if (operator === '+' && place.is === 'variable')
@@ -640,9 +723,10 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
-    case 'drop':
     case 'view':
       throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
+    case 'drop':
+      return dropPart(of)
     case 'do':
       return `let _ = ${rust(of.value)};`
     case 'if': {
@@ -652,7 +736,11 @@ function step(of: Step): string {
     case 'block':
       return `{ ${block(of.steps)} }`
     case 'loop': {
-      const { list: arr, item } = of.helpers
+      const { list: arr, item, index } = of.helpers
+      if (of.view) throw new NotInRust('view', of.at)
+      // `list.forEach(…)`, a `return` of which ends the turn.
+      if (index)
+        return `{ let ${arr} = ${rust(of.over)}; ${arr}.on(fyrqo::js::kind::LIST, "forEach")?; for (${index}, ${item}) in ${arr}.items().iter().enumerate() { let _ = ${index}; ${taking(of.takes)} let _: ${V} = '${of.label}: { ${block(of.steps)} #[allow(unreachable_code)] ${V}::Undefined }; } }`
       return `{ let ${arr} = ${iterable(rust(of.over))}; ${labelled(of.label)}for ${item} in ${arr}.items().iter() { ${taking(of.takes)} { ${block(of.steps)} } } }`
     }
     case 'switch':

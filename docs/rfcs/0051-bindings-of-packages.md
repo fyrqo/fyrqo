@@ -56,6 +56,9 @@ export default defineConfig({ bindings: { DB: 'some-package' } })
 - `Ok` has the result as JSON, and an empty text for `undefined`. `Err` has the message of an error that the call throws.
 - `asks` names the paths that change nothing. An empty `Err` of one of these says that the function can't tell the result.
   The JavaScript then runs the route from its start, as it does wherever the program can't go on.
+- `calls` (optional) names the other paths that the file has. A path in neither list stays JavaScript, which the build
+  decides and says. Without `calls` the file has every path. So a method that a package adds later and leaves out here costs
+  speed, and never a wrong answer.
 - After any other call there is no second run: the change is made. An empty `Err` there throws an error of Fyrqo's, which
   says that the change may have been made and that its answer can't be told.
 - An argument that JSON can't hold, such as a `Date` or a `bigint`, is found by the build. The route stays JavaScript.

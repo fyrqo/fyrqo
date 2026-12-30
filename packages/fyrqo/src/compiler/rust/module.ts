@@ -5,18 +5,21 @@
  */
 
 import { type Program, parseSync } from 'oxc-parser'
-import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import { respellEnums } from '../targets/enum-objects.ts'
 import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { type Beside, bindingBeside, orStays, stayingFn } from './beside.ts'
+import { builtinName } from './builtin-names.ts'
 import { isCodecLiteral } from './codecs.ts'
-import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
+import { fileConstant, TopLevel } from './constants.ts'
+import { crateHookPath } from './crate-hooks.ts'
+import { bindingFor, declRust, exportedAs } from './decl-binding.ts'
 import {
   type Binding,
   type EmitContext,
@@ -26,13 +29,33 @@ import {
   Scope,
   unwrapTs,
 } from './emit.ts'
+import {
+  declareError,
+  type ErrorClass,
+  type ErrorsOf,
+  errorFields,
+  failingIn,
+  nameAbove,
+} from './error-classes.ts'
 import { objectTypes } from './form-types.ts'
 import { bodyOf, boxedFn, param, plainFn } from './functions.ts'
 import { handler } from './handler.ts'
 import { checkHooks } from './hook-sources.ts'
+import {
+  type ClassParts,
+  declareClass,
+  declared,
+  handOn,
+  type Instance,
+  instanceAt,
+  instanceOf,
+  madeOf,
+  makerIn,
+} from './instances.ts'
 import { enumsOf, jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
-import { OWN, rustName } from './names.ts'
+import { OWN } from './names.ts'
+import { declareFunctions, functionsOf, isOwnData, type OfObject } from './object-functions.ts'
 import {
   checkOptions,
   describesApi,
@@ -43,6 +66,7 @@ import {
   routeHandler,
   routeHooks,
 } from './options.ts'
+import { HTTP_ERROR } from './own-errors.ts'
 import { functionBody, taking } from './print.ts'
 import type { Programs } from './programs.ts'
 import { boxedName, callsItself } from './recursion.ts'
@@ -116,6 +140,16 @@ export interface Decl {
   params?: number
   /** Why Rust has nothing for it, for what stays JavaScript (a class). */
   refused?: PortableError
+  /** For a function in an object at the top of the file, `users.find`: the object. */
+  of?: OfObject
+  /** For an object with such functions: all of it. `init` is what is left without them. */
+  whole?: Node
+  /** The functions of the file that the object has under names of its own, by their paths. */
+  named?: ReadonlyMap<string, string>
+  /** For a class of errors. */
+  error?: ErrorClass
+  /** For a class whose methods are functions of the module: what they are. */
+  parts?: ClassParts
 }
 
 export function scanModule(
@@ -136,6 +170,7 @@ export function scanModule(
     const named = nameDefault(program, source)
     if (named !== source) return scanModule(file, id, named, kind, reactive, beside)
   }
+  respellEnums(program)
   const scan: ModuleScan = {
     file,
     id,
@@ -232,8 +267,11 @@ export function scanModule(
       const why = element ? LANGUAGE.customElement() : LANGUAGE.classDeclaration()
       const refused = new PortableError(why, file, source, d.start)
       const name = nameOf(d.id)
-      if (!beside || element || !name) throw refused
-      scan.locals.set(name, { name, kind: 'const', node: d, init: d, refused })
+      const isKnown = !element && (declareError(scan, d, refused) || declareClass(scan, d, refused))
+      if (!name || !isKnown) {
+        if (!beside || element || !name) throw refused
+        scan.locals.set(name, { name, kind: 'const', node: d, init: d, refused })
+      }
       if (exported) scan.exports.set(isDefault ? 'default' : name, name)
     }
   }
@@ -312,86 +350,18 @@ export function scanModule(
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
   checkOptions(scan, kind)
+  declareFunctions(scan)
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
   const found = { clientPage: scan.clientOnly, file, reactive }
   scan.islands = findIslands(program, source, found).sites.map((i) => i.name)
   return scan
 }
 
-/** The enums a module exports. The module compiles with them, and an import of one doesn't. */
+/** The enums a module exports whose values only running code gives: an import of one doesn't compile. */
 export function exportedEnums({ program, exports }: ModuleScan): string[] {
   const enums = enumsOf(program)
   return [...exports.values()].filter((name) => enums.has(name))
 }
-
-/** Rust identifiers for declarations. */
-export const declRust = (d: Decl): string => {
-  if (d.kind === 'component') return `c_${rustName(d.name, OWN.body)}`
-  const safe = rustName(d.name)
-  if (d.kind === 'fn') return `f_${safe}`
-  if (d.kind === 'const') return `k_${safe}`
-  if (d.kind === 'rust') return d.rust as string
-  return `S_${safe}`
-}
-
-/** The name a declaration is exported under. */
-const exportedAs = (scan: ModuleScan, d: Decl): string | undefined =>
-  [...scan.exports].find(([, local]) => local === d.name)?.[0]
-
-/** The binding another module (or this one) sees for a declaration. */
-export function bindingFor(scan: ModuleScan, d: Decl): Binding {
-  const pref = preferenceName(scan, d)
-  if (pref !== undefined) return { kind: 'preference', name: pref }
-  const store = storeOf(scan, d)
-  if (store) return { kind: 'storeDef', shape: store.shape }
-  const path = `super::${scan.rust}::${declRust(d)}`
-  switch (d.kind) {
-    case 'rust': {
-      const segs = (d.rust as string).split('::')
-      const last = segs.pop() as string
-      return {
-        kind: 'rust',
-        path: d.rust as string,
-        wrapper: [...segs, `${EXPORT_WRAPPER_PREFIX}${last}`].join('::'),
-      }
-    }
-    case 'component':
-      return { kind: 'component', path }
-    case 'fn': {
-      const runs = given(scan.kind, exportedAs(scan, d))
-      // It takes a context, which only the runtime has.
-      if (runs?.ctx) return { kind: 'closure', node: d.node }
-      const params = Math.max(d.params ?? 0, runs ? 1 : 0)
-      const source = d.fn && { fn: d.fn, file: scan.file, source: scan.source }
-      return { kind: 'fn', path, async: !!d.async, params, ...(source ? { source } : {}) }
-    }
-    case 'const':
-      return constantBinding(scan, d.name, d.init)
-    case 'state':
-      return stateBinding(scan.rust, d.name, d.init)
-  }
-}
-
-const FYRQO_SOURCES = new Set([
-  'fyrqo',
-  '@fyrqo/core',
-  'fyrqo/server',
-  '@fyrqo/server',
-  'fyrqo/store',
-  '@fyrqo/store',
-  // `href` (and the client navigation functions, which fail as not portable).
-  'fyrqo/navigation',
-  'fyrqo/router',
-  '@fyrqo/router',
-])
-
-/** `s`, `Problem`, `route`…: describe endpoints; only `problem()` runs in handlers. */
-const OPENAPI_SOURCES = new Set([
-  'fyrqo/openapi',
-  '@fyrqo/openapi',
-  'fyrqo/realtime',
-  '@fyrqo/realtime',
-])
 
 export interface Resolved {
   /** The scanned module a relative import points to. */
@@ -434,39 +404,8 @@ export interface EmitOptions {
 const isHooksCodecs = (scan: ModuleScan, name: string): boolean =>
   scan.kind === 'hooks' && scan.exports.get('codecs') === name
 
-/**
- * The Rust path of a hook `name` imports from a crate (`import { auth } from 'rust:server'`, a `#[fyrqo::before]`
- * function), from its wrapper's path when the crates are known; `undefined` when `name` is no such import.
- */
-export function crateHookPath(
-  scan: ModuleScan,
-  name: string,
-  rustExports?: Map<string, string>,
-): string | undefined {
-  for (const imp of scan.imports) {
-    const src = imp.source
-    if (!src.startsWith('rust:') || imp.node.importKind === 'type') continue
-    const specs: Node[] = imp.node.specifiers ?? []
-    for (const spec of specs) {
-      if (spec.local.name !== name || spec.type !== 'ImportSpecifier') continue
-      const imported: unknown = spec.imported.name ?? spec.imported.value
-      if (typeof imported !== 'string') continue
-      const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
-      const wrapper = rustExports?.get(`${crate}.${imported}`)
-      return wrapper
-        ? wrapper.replace(new RegExp(`${EXPORT_WRAPPER_PREFIX}${imported}$`), imported)
-        : `${crate}::${imported}`
-    }
-  }
-  return undefined
-}
-
-/** The name of what Fyrqo exports as `imported`, in the emitter's table of them. */
-function builtinName(source: string, imported: string): string | undefined {
-  if (FYRQO_SOURCES.has(source)) return imported
-  if (OPENAPI_SOURCES.has(source)) return imported === 'problem' ? 'problem' : `openapi.${imported}`
-  const area = /^@?fyrqo\/(fmt|image|i18n)$/.exec(source)?.[1]
-  return area && `${area}.${imported}`
+const raise = (error: unknown): never => {
+  throw error
 }
 
 const HEADER =
@@ -496,17 +435,49 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const loads = new Set<ModuleScan>()
   const boxed = (m: ModuleScan, d: Decl): boolean =>
     (d.kind === 'component' || (d.kind === 'fn' && !!d.async)) &&
-    callsItself(m, d.name, options.resolve)
+    (d.of?.hasThis || callsItself(m, d.of?.name ?? d.name, options.resolve))
+  /** The class of the app that `name` is in `m`, unless one of its methods has no form in Rust. */
+  const classNamed = (m: ModuleScan, name: string): Instance | undefined => {
+    const found = declared(m, name, options.resolve)
+    const decl = found?.module.locals.get(found.local)
+    if (!found || !decl?.parts || beside?.why(found.module, decl.name)) return undefined
+    return instanceOf(found.module, decl, bind, classNamed)
+  }
+  ctx.classNamed = (name) => classNamed(scan, name)
   const bind = (m: ModuleScan, d: Decl): Binding => {
-    const beyond = beside && bindingBeside(m, d, beside)
-    if (beyond) return beyond
-    const b = bindingFor(m, d)
-    return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d)
-      ? { ...b, boxed: `super::${m.rust}::${boxedName(declRust(d))}` }
-      : b
+    const failing = d.error && failingIn(m, d, errors)
+    if (failing) return { kind: 'failing', of: failing }
+    const of = d.parts && classNamed(m, d.name)
+    const make = of && makerIn(m, d, bind)
+    if (make) return { kind: 'class', make, of }
+    const b = (beside && bindingBeside(m, d, beside)) ?? bindingFor(m, d)
+    const { whole } = d
+    if (whole && (b.kind === 'value' || b.kind === 'stays')) {
+      const member = functionsOf(m, d, bind)
+      return b.kind === 'stays'
+        ? { ...b, member }
+        : { ...b, member, has: (names) => isOwnData(unwrapTs(whole), names) }
+    }
+    if (b.kind === 'fn' && b.stays) return b
+    if (b.kind === 'value') {
+      const instance = madeOf(d.init, (name) => classNamed(m, name))
+      return instance ? { ...b, instance } : b
+    }
+    if (b.kind !== 'fn' && b.kind !== 'component') return b
+    const own = boxed(m, d) ? { boxed: `super::${m.rust}::${boxedName(declRust(d))}` } : {}
+    return b.kind === 'fn'
+      ? { ...b, ...own, classNamed: (name) => classNamed(m, name) }
+      : { ...b, ...own }
+  }
+  const errors: ErrorsOf = {
+    resolve: options.resolve,
+    stays: (m, name) => beside?.why(m, name) !== undefined,
+    bind: (m, d) => bind(m, d),
   }
   /** What the name `imported` of `src` is here. */
   const bindImport = (src: string, imported: string, fail: (why: Refusal) => never): Binding => {
+    if (src === 'fyrqo/server' && imported === 'HttpError')
+      return { kind: 'failing', of: HTTP_ERROR }
     const builtin = builtinName(src, imported)
     if (builtin) return { kind: 'builtin', name: builtin }
     if (src.startsWith('rust:')) {
@@ -581,6 +552,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   for (const name of enumsOf(scan.program)) scope.set(name, { kind: 'enum' })
   for (const d of scan.locals.values()) scope.set(d.name, bind(scan, d))
   checkHooks(scan, scope)
+  nameAbove(scan, scope, errors)
+  ctx.errorFields = errorFields(scan, errors)
   const top = new TopLevel(
     ctx,
     scope,
@@ -647,14 +620,33 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         out.push(...emitStore(store, ctx, scope))
         continue
       }
+      // The functions of a class of which one has no form in Rust: it stays JavaScript as a whole.
+      const ofClass = d.of?.isClass ? scan.locals.get(d.of.name) : undefined
+      if (ofClass && beside?.why(scan, ofClass.name)) continue
       if (beside && bindingBeside(scan, d, beside)) {
         out.push(...stayingFn(scan, d, beside))
         continue
       }
+      if (d.error) {
+        // It extends one that stays: only the JavaScript has such.
+        if (!failingIn(scan, d, errors)) orStays(scan, d, beside, () => raise(d.refused))
+        continue
+      }
+      if (d.parts) {
+        // One with a field for an instance of a class that stays: only the JavaScript has such.
+        const other = [...d.parts.fields.values()].some((type) => {
+          const of = declared(scan, type, options.resolve)
+          const isClass = of?.module.locals.get(of.local)?.node.type === 'ClassDeclaration'
+          return isClass && !classNamed(scan, type)
+        })
+        if (other && d.refused) orStays(scan, d, beside, () => raise(d.refused))
+        continue
+      }
       if (d.kind === 'const' || d.kind === 'state') {
+        if (d.init && instanceAt(d.init, scope)) handOn(d.init)
         out.push(
           ...orStays(scan, d, beside, () => {
-            if (d.refused) throw d.refused
+            if (d.refused) raise(d.refused)
             return d.kind === 'const' ? top.constant(d.name, d.init) : top.state(d.name, d.init)
           }),
         )
@@ -768,7 +760,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       } else {
         const runs = given(scan.kind, exported)
         const emit = () => plainFn(ctx, scope, fn, made, !!d.async, runs, boxed(scan, d))
-        out.push(...(runs ? emit() : orStays(scan, d, beside, emit)))
+        out.push(...(runs ? emit() : orStays(scan, ofClass ?? d, beside, emit)))
       }
     } catch (error) {
       held.hold(error)

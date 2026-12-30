@@ -75,12 +75,13 @@ describe("the list of portable methods agrees with JavaScript's prototypes", () 
   })
 
   test('every other method of every kind stops the build', () => {
+    // One that gives a copy with a change is written as that change.
     for (const [, prototype] of kinds)
       for (const name of methodsOf(prototype))
-        if (!methodOf(name))
+        if (!methodOf(name) && name !== 'toSpliced')
           expect([name, refused(`return d.x.${name}(d.y)`)]).toEqual([
             name,
-            expect.stringContaining('is not portable'),
+            expect.stringMatching(/is not portable|changes the array itself|needs a function/),
           ])
   })
 
@@ -139,14 +140,39 @@ describe('a method that changes the array itself', () => {
       'xs.reverse(); return xs',
       'return xs.reverse()',
       'return d.items.reverse()',
-      'const ys = [1, 2]; ys.reverse(); return ys',
       'return d.items.reverse().map((x) => x)',
       'return d.items?.reverse()',
     ])
       expect(refused(code)).toMatch(/`\.reverse\(\)` changes the array itself.*`\[\.\.\.xs\]/)
-    for (const name of ['push', 'unshift', 'splice', 'fill', 'copyWithin', 'pop', 'shift'])
+    for (const name of ['push', 'unshift', 'splice', 'pop', 'shift'])
+      expect(refused(`xs.${name}(1); return xs`)).toContain('changes the list for everybody')
+    for (const name of ['fill', 'copyWithin'])
       expect(refused(`xs.${name}(1); return xs`)).toContain('changes the array itself')
-    expect(refused('xs.sort(); return xs')).toContain('sort in the query')
+    expect(refused('xs.sort(); return xs')).toContain('Call it on a copy: `[...xs].sort()`')
+  })
+
+  test('works on the list itself where only its own variable has it', () => {
+    const on = (code: string): string => emit(`const ys = [2, 1]; ${code}; return ys`)
+    for (const [code, change] of [
+      ['ys.push(d.a)', 'push(&mut v_ys, __new)?'],
+      ['ys.push(...xs)', 'push_all(&mut v_ys, &__more)?'],
+      ['ys.unshift(0)', 'unshift(&mut v_ys, &__more)?'],
+      ['ys.pop()', 'pop(&mut v_ys)?'],
+      ['ys.shift()', 'shift(&mut v_ys)?'],
+      ['ys.splice(0, 1)', 'splice(&mut v_ys, &__from, Some(&__skip), &__more)?'],
+      ['ys.reverse()', 'reverse(&mut v_ys)?'],
+      ['ys[0] = 3', 'set(&mut v_ys, fyrqo::js::changes::At::Key(&__at0), __new)?'],
+      ['d.items.forEach((x) => { ys.push(x) })', 'push(&mut v_ys, __new)?'],
+    ] as const)
+      expect([code, on(code)]).toEqual([code, expect.stringContaining(`changes::${change}`)])
+    expect(on('ys.sort((a, b) => b - a)')).toContain('descending: true, compared: false')
+    // One sort for each direction, and none where the factor says that all are the same.
+    const either = on('ys.sort((a, b) => (a - b) * d.way)')
+    expect(either.match(/changes::to_sort/g)).toHaveLength(2)
+    expect(either).toMatch(/js::lt\([^;]*way[^;]*Number\(0\.0\)/)
+    // Something else has the list, so it would see the change.
+    for (const code of ['const zs = ys', 'const zs = { ys }', 'xs.map(() => ys)'])
+      expect(refused(`const ys = [2, 1]; ${code}; ys.push(3); return ys`)).toContain('`ys.push()`')
   })
 
   test('is portable on one that nothing else holds', () => {

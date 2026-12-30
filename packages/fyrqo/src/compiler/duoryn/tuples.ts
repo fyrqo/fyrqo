@@ -2,14 +2,17 @@
 
 import {
   listOf,
+  mix,
   NEVER,
   NUMBER,
+  present,
   type RecordType,
   TEXT,
   type Type,
   tupleOf,
 } from '../targets/types.ts'
 import type { Code } from './code.ts'
+import { listOfFields, thoseThere } from './fields.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -34,6 +37,21 @@ export function tuple(p: Printer, items: readonly Code[], type: RecordType): Cod
   return { code: `${p.typed(type)} { ${fields.join(', ')} }`, type, ...originOf(...items) }
 }
 
+/** `[id, name]` with a number and a text as a list, `(string | number)[]`. Any other value as it is. */
+export function asList(p: Printer, on: Code): Code {
+  if (on.type.is !== 'record' || !on.type.tuple) return on
+  const fields = [...on.type.fields]
+  const of = fields.reduce((all: Type | undefined, [, type]) => all && mix(all, type), NEVER)
+  if (!of || present(of).is !== 'mixed') return on
+  const type = listOf(of)
+  p.typed(type)
+  const all = p.fresh('all')
+  const items = fields.map(([name, own]) =>
+    p.fit({ code: `${all}.${fieldName(name)}`, type: own }, of),
+  )
+  return { code: p.block([`let ${all} = ${on.code}`], `[${items.join(', ')}]`), type }
+}
+
 /** `[first, second]` as the type that both have together. */
 export function pair(p: Printer, first: Code, second: Code): string {
   const type = pairType(first.type, second.type)
@@ -51,18 +69,14 @@ export function entriesOf(p: Printer, on: Code, fields: RecordType | undefined):
     const code = tableItems(p, on, of, (name, value) => pair(p, { code: name, type: TEXT }, value))
     return { code, type, ...originOf(on) }
   }
-  const own = [...(fields?.fields ?? [])]
-  const of = own.reduce((all: Type, [, type]) => p.both(all, type), NEVER)
+  const of = fields ? thoseThere(p, fields) : NEVER
   const type = pairType(TEXT, of)
   p.typed(type)
-  if (own.length === 0) return { code: p.after(on.code, p.empty(type)), type: listOf(type) }
-  const all = p.fresh('all')
-  const items = own.map(([name, has]) => {
-    const value = p.fit({ code: `${all}.${fieldName(name)}`, type: has }, of)
-    return pair(p, { code: text(name), type: TEXT }, { code: value, type: of })
-  })
+  if (!fields?.fields.size) return { code: p.after(on.code, p.empty(type)), type: listOf(type) }
   return {
-    code: p.block([`let ${all} = ${on.code}`], `[${items.join(', ')}]`),
+    code: listOfFields(p, on, fields, type, (name, value) =>
+      pair(p, { code: text(name), type: TEXT }, { code: p.fit(value, of), type: of }),
+    ),
     type: listOf(type),
     ...originOf(on),
   }

@@ -1,4 +1,4 @@
-import { ENV_WORKERS, WORKER_RESTART_DELAY } from '#config/defaults'
+import { ENV_WORKERS, SERVER_ASIDE, SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
 
 /** `server.workers`: `'auto'` (every core the process may use) or a count. */
 export type Workers = 'auto' | number
@@ -57,6 +57,20 @@ export function workerCount(
         }
   return { count: wanted }
 }
+
+/** What reaches the clients, the jobs or the streams of its own process only: from a process beside, it reaches nobody. */
+const OWN_ONLY = ['channels', 'sse', 'jobs']
+
+/** Whether the workers may hand long calculations to processes beside them (RFC 0052). */
+export const mayHandOn = (opts: {
+  aside?: boolean | undefined
+  reserve?: number | undefined
+  perProcess?: readonly string[] | undefined
+}): boolean =>
+  (opts.aside ?? SERVER_ASIDE) &&
+  // The same looks tell that a worker is late.
+  (opts.reserve ?? SERVER_RESERVE) > 0 &&
+  !opts.perProcess?.some((kept) => OWN_ONLY.includes(kept))
 
 const SHARED_KV = "`data.kv: { driver: 'sqlite', path: 'state.db' }`"
 const PUBSUB = '`drivers.pubsub` in src/hooks.ts'

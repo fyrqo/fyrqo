@@ -38,12 +38,28 @@ function changedIn(node: unknown, out = new Set<string>()): ReadonlySet<string> 
   return out
 }
 
-/** The function in `value`, as one with the name `path` at the top of the file. */
-function lifted(own: AnyNode, key: AnyNode, path: string): AnyNode | undefined {
+/** A function in an object at the top of a file. */
+export interface ObjectFunction {
+  /** Where it stands: `users.byId.find`. */
+  readonly path: string
+  readonly key: AnyNode
+  /** The function, in which the name of the object stands for `this`. */
+  readonly fn: AnyNode
+  readonly hasThis: boolean
+}
+
+/** The name that the function at `path` has at the top of the file. */
+export function functionName(path: string): string {
+  const [first = '', ...others] = path.split('.')
+  return others.reduce(methodName, first)
+}
+
+/** The function in `value`, as one that can stand by itself. */
+function lifted(own: AnyNode, key: AnyNode, path: string): ObjectFunction | undefined {
   if (!/^(Arrow)?FunctionExpression$/.test(own.type) || own.generator === true) return undefined
   // The object keeps its own: in `{ ...users, all }` its `this` is another one.
   const value = structuredClone(own)
-  if (asNode(value.id) || asNode(value.typeParameters)) return undefined
+  if (asNode(value.id)) return undefined
   const isArrow = value.type === 'ArrowFunctionExpression'
   const [root = '', ...names] = path.split('.').slice(0, -1)
   let hasThis = false
@@ -57,22 +73,28 @@ function lifted(own: AnyNode, key: AnyNode, path: string): AnyNode | undefined {
     )
     return true
   })
-  if (!isOwn) return undefined
-  const [first = '', ...others] = path.split('.')
-  const id = named(key, others.reduce(methodName, first))
+  return isOwn ? { path, key, fn: value, hasThis } : undefined
+}
+
+/** The function as a declaration at the top of the file. */
+function declaration({ path, key, fn, hasThis }: ObjectFunction): AnyNode[] {
+  if (asNode(fn.typeParameters)) return []
+  const id = named(key, functionName(path))
   // An arrow function stays one: its body may be a value.
-  return isArrow
-    ? {
-        ...key,
-        type: 'VariableDeclaration',
-        kind: 'const',
-        declarations: [{ ...key, type: 'VariableDeclarator', id, init: value }],
-      }
-    : { ...value, type: 'FunctionDeclaration', id, hasThis }
+  return [
+    fn.type === 'ArrowFunctionExpression'
+      ? {
+          ...key,
+          type: 'VariableDeclaration',
+          kind: 'const',
+          declarations: [{ ...key, type: 'VariableDeclarator', id, init: fn }],
+        }
+      : { ...fn, type: 'FunctionDeclaration', id, hasThis },
+  ]
 }
 
 /** The functions of the object `node`, which is `path`. */
-function functionsIn(node: AnyNode, path: string): AnyNode[] {
+function functionsIn(node: AnyNode, path: string): ObjectFunction[] {
   return asNodes(node.properties).flatMap((one) => {
     const [key, value] = [asNode(one.key), asNode(one.value)]
     if (one.type !== 'Property' || one.computed === true || one.kind !== 'init') return []
@@ -95,19 +117,27 @@ function asValues(node: unknown): void {
   for (const [key, part] of Object.entries(node)) if (key !== 'parent') asValues(part)
 }
 
-export function respellObjects(program: AnyNode): void {
-  if (!Array.isArray(program.body)) return
-  const changed = changedIn(program.body)
-  const more = asNodes(program.body).flatMap((one) => {
+/** The objects at the top of a file by their names, but for those that the file changes. */
+export function constantObjects(body: unknown): { name: string; object: AnyNode }[] {
+  const changed = changedIn(body)
+  return asNodes(body).flatMap((one) => {
     const node = one.type === 'ExportNamedDeclaration' ? asNode(one.declaration) : one
     if (node?.type !== 'VariableDeclaration' || node.kind !== 'const') return []
     return asNodes(node.declarations).flatMap(({ id, init }) => {
       const [name, value] = [nameIn(id), asNode(init)]
       const object = value && unwrapTs(value)
       if (!name || object?.type !== 'ObjectExpression' || changed.has(name)) return []
-      return functionsIn(object, name)
+      return { name, object }
     })
   })
-  program.body.push(...more)
+}
+
+/** The functions in the objects at the top of a file. */
+export const objectFunctions = (body: unknown): ObjectFunction[] =>
+  constantObjects(body).flatMap(({ name, object }) => functionsIn(object, name))
+
+export function respellObjects(program: AnyNode): void {
+  if (!Array.isArray(program.body)) return
+  program.body.push(...objectFunctions(program.body).flatMap(declaration))
   asValues(program.body)
 }

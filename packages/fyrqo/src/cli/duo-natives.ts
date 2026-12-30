@@ -19,6 +19,7 @@ interface Native {
   readonly exports: ReadonlySet<string>
   readonly parts: ReadonlySet<string>
   readonly asks: ReadonlySet<string>
+  readonly calls: ReadonlySet<string> | undefined
 }
 
 /** A `.duo` file of a package, compiled. */
@@ -56,6 +57,7 @@ export function nativeOf(root: string, name: string): Native | undefined {
     exports: names(own.exports),
     parts: names(own.parts),
     asks: names(own.asks),
+    calls: own.calls === undefined ? undefined : names(own.calls),
   }
 }
 

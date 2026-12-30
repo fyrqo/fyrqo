@@ -90,11 +90,14 @@ export function passedOn(scan: ModuleScan, stmt: Node): Reexport[] {
 export function importOf(
   scan: ModuleScan,
   local: string,
+  /** Also one of a type alone. */
+  types = false,
 ): { source: string; imported: string } | undefined {
   for (const { source, node } of scan.imports) {
-    if (node.importKind === 'type' || BUILD_FILE.test(source)) continue
+    if ((!types && node.importKind === 'type') || BUILD_FILE.test(source)) continue
     const spec = (node.specifiers ?? []).find((s: Node) => s.local.name === local)
-    if (!spec || spec.importKind === 'type' || spec.type === 'ImportNamespaceSpecifier') continue
+    if (!spec || (!types && spec.importKind === 'type') || spec.type === 'ImportNamespaceSpecifier')
+      continue
     const imported =
       spec.type === 'ImportDefaultSpecifier'
         ? 'default'

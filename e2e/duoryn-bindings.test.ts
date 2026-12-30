@@ -38,10 +38,18 @@ describe.skipIf(!hasDuoryn)('an object of a package in a server in Duoryn', () =
     rmSync(shelf, { recursive: true, force: true })
   })
 
-  test('only a route that passes the object on stays JavaScript', () => {
+  test('only what passes the object on, or calls what the file does not have, stays JavaScript', () => {
     const [, stays = ''] = both.log.split('JavaScript answers')
     expect(stays).toContain('/whole')
-    expect(stays.match(/^ {2,}\/\S+/gm)?.length).toBe(1)
+    expect(stays.match(/^ {2,}\/\S+/gm)?.length).toBe(2)
+    expect(stays).toContain('that its Duoryn file does not have')
+  })
+
+  test('a method that the file does not have is never asked of it', async () => {
+    const [alone, duo] = await answers('/clear/ann', { method: 'POST' })
+    expect(duo).toEqual(alone)
+    expect(duo?.body).toBe('{"cleared":true}')
+    expect(calls()).toEqual(['javascript clear'])
   })
 
   for (const [path, called, init] of BOUND_CASES)

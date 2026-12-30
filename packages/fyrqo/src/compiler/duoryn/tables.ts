@@ -5,7 +5,6 @@ import { INHERITED } from '../targets/rules/values.ts'
 import {
   FLAG,
   listOf,
-  missing,
   NEVER,
   type RecordType,
   type TableType,
@@ -16,9 +15,10 @@ import {
 } from '../targets/types.ts'
 import { blankAs, blankOfAll } from './blank.ts'
 import type { Code } from './code.ts'
+import { eachField } from './fields.ts'
 import { keysOf } from './json.ts'
 import { text } from './names.ts'
-import { made, originOf } from './origin.ts'
+import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
 import { DUORYN } from './rules.ts'
@@ -29,11 +29,31 @@ export const nameText = (p: Printer, key: Code): string =>
   /^(number|mixed)$/.test(key.type.is) ? asText(p, key) : p.fit(there(p, key), TEXT)
 
 /** `record[key]`, where TypeScript knows that `key` is the name of a field. */
-export function chosen(p: Printer, on: Code, type: RecordType, key: Code): Code {
-  const names = [...type.fields]
+export function chosen(p: Printer, on: Code, type: RecordType, key: Code, at: number): Code {
+  // `row[sort]` with `'name' | 'at'` is one of these two, whatever else a row has.
+  const only = p.around.types.chosen(at)
+  const names = [...type.fields].filter(([name]) => only?.includes(name) ?? true)
   const of = names.reduce((all: Type, [, field]) => p.both(all, field), NEVER)
   p.typed(of)
   const [all, name] = [p.fresh('all'), p.fresh('name')]
+  const before = [`let ${all} = ${on.code}`, `let ${name} = ${nameText(p, key)}`]
+  const [last] = only?.length === names.length ? names.slice(-1) : []
+  if (last) {
+    // TypeScript is sure of the name, and the program has looked at each that code only claims.
+    const field = ([own, has]: readonly [string, Type]): string =>
+      p.fit({ code: `${all}.${fieldName(own)}`, type: has }, of)
+    const code = names
+      .slice(0, -1)
+      .reduceRight(
+        (other, one) => `(if ${name} == ${text(one[0])} { ${field(one)} } else { ${other} })`,
+        field(last),
+      )
+    return {
+      code: p.block(names.length > 1 ? before : before.slice(0, 1), code),
+      type: of,
+      ...originOf(on),
+    }
+  }
   const code = names.reduceRight(
     (other, [field, has]) => {
       const value = p.fit({ code: `${all}.${fieldName(field)}`, type: has }, of)
@@ -42,7 +62,6 @@ export function chosen(p: Printer, on: Code, type: RecordType, key: Code): Code 
     // The brackets are for functions, as in `Printer.none`.
     `(None<${p.typed(of)}>())`,
   )
-  const before = [`let ${all} = ${on.code}`, `let ${name} = ${nameText(p, key)}`]
   // A name that no type speaks of is one for the JavaScript.
   return { code: p.cut(p.js('js_local', p.block(before, code))), type: of, ...originOf(on) }
 }
@@ -129,14 +148,10 @@ function copied(p: Printer, to: string, from: Code, of: Type): string[] {
     return [before, `for ${name} in ${all}.keys() { ${to}.put(${name}, ${value}) }`]
   }
   if (type.is !== 'record') return p.refuse(DUORYN.otherType(typeText(type), 'an object'))
-  if (!made(from)) p.needsExact()
   return [
     before,
-    ...[...type.fields].map(([field, has]) => {
-      // Whether the name is there, the type does not say.
-      if (missing(has) && missing(has) !== 'null') p.refuse(DUORYN.looseFields(field))
-      const value = p.fit({ ...originOf(from), code: `${all}.${fieldName(field)}`, type: has }, of)
-      return `${to}.put(${text(field)}, ${value})`
+    ...eachField(p, { ...from, code: all }, type, (field, value) => {
+      return `${to}.put(${text(field)}, ${p.fit({ ...originOf(from), ...value }, of)})`
     }),
   ]
 }
