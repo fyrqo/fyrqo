@@ -65,7 +65,7 @@
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":160},
     "benchmarks": {"about":"what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`","modules":13,"files":26},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":130},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":19},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":20},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":5,"files":23}
   },
@@ -933,6 +933,7 @@
     ".changeset/documents-without-a-type-on-duoryn.md": {"module":".changeset"},
     ".changeset/fields-by-name.md": {"module":".changeset"},
     ".changeset/lanes-to-the-javascript.md": {"module":".changeset"},
+    ".changeset/lengths-on-node.md": {"module":".changeset"},
     ".changeset/loops-and-points-on-duoryn.md": {"module":".changeset"},
     ".changeset/query-parameters-on-rust.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
