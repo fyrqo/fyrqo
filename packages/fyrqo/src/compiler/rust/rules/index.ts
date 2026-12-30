@@ -8,6 +8,7 @@ import { COMPONENTS, CONTEXT } from './context.ts'
 import { FETCH } from './fetch.ts'
 import { MODULES } from './modules.ts'
 import { PATTERNS } from './patterns.ts'
+import { QUERIES } from './queries.ts'
 import { STORES } from './stores.ts'
 
 /** The rules of one area, in the order the guide has them. */
@@ -27,6 +28,7 @@ export const RUST_RULES: readonly RuleArea[] = [
       ...COMPILED.values,
       ...rulesIn(PATTERNS),
       ...rulesIn(COLLECTIONS),
+      ...rulesIn(QUERIES),
       ...rulesIn(VALUES),
       ...methodRuleList(),
     ],

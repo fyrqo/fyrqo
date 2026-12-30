@@ -12,6 +12,7 @@ import { isAlone, partsOf } from './assigned.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { argumentsFor, paramsOf, restOf } from './functions.ts'
 import { isChanging } from './lists-alone.ts'
+import { giveQueries } from './queries.ts'
 
 /** How often functions may be written once more in one function: each one may call others twice. */
 const MOST = 64
@@ -110,7 +111,9 @@ export class Inlines {
       no(LANGUAGE.assignmentValue())
     const params = paramsOf(node, true)
     if (restOf(node) === undefined) this.em.arity(e, params.length, `${name}()`)
-    const given = this.em.args({ ...e, arguments: argumentsFor(e, node) }, scope)
+    const all = argumentsFor(e, node)
+    giveQueries(this.em, all, node.params, scope)
+    const given = this.em.args({ ...e, arguments: all }, scope)
     const keeps = given.map((value, i): Step & { op: 'keep' } => {
       const { param } = params[i] ?? {}
       const says = param?.type === 'Identifier' ? param.start : undefined

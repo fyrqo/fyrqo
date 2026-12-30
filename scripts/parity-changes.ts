@@ -93,6 +93,10 @@ const SPELLINGS = [
   'const m = new Map(); for (const x of d.xs) { const k = typeof x; let l = m.get(k); if (!l) { l = []; m.set(k, l) } l.push(x) } return [[...m], d.xs]',
   "const m = new Map(); m.set('a', [1]); m.get('a').push(d.n); m.get(d.s)?.push(1); try { m.get('none').push(1) } catch (e) { return [e.name, [...m]] } return 1",
   'const a = [1, 2, 3, 4]; const n = a.push(d.n, 6); const cut = a.splice(1, 2); const i = a.indexOf(9); const [one] = a.splice(i, 1); const m = a.unshift(0); const rest = a.splice(-1); return [n, cut, one, m, rest, a]',
+  "const p = new URLSearchParams(d.s); const seen = []; p.forEach((x, k) => { seen.push([k, x]) }); for (const [k, x] of p) seen.push(k + x); return [seen, p.size, p.get('a'), p.getAll(d.s), p.has('a'), [...p.keys()], [...p.values()], `${p}`, '?' + p, String(p)]",
+  "const p = new URLSearchParams('?a=1&b=2&a=3&c=%C3%A9+x&&=&d'); p.set('a', d.s); p.append(d.s, d.n); p.delete('b'); p.set(d.s, d.a); const o = new URLSearchParams(p); o.append('z', '~*()!\\''); return [p.toString(), o.toString(), Object.fromEntries(o), [...new Map(p)], new URLSearchParams().toString()]",
+  "const p = new URLSearchParams({ s: d.s, n: d.n, f: d.xs.length > 1, no: undefined }); try { const q = new URLSearchParams(d.xs); return [...q] } catch (e) { return [e.name, p.toString(), new URLSearchParams([['a', d.n], [1, d.s]]).toString()] }",
+  "const next = (p: URLSearchParams, n) => { const q = new URLSearchParams(p); q.set('page', n); return `?${q}` }; const all = (p: URLSearchParams) => Object.fromEntries(p); const p = new URLSearchParams(d.s); return [next(p, d.n), all(p), p.toString(), next(new URLSearchParams('a=1&page=3&b=2&page=4'), d.s)]",
   'const add = (a, b) => a + b; let count = 0; const note = (x) => { count += 1 }; d.xs.forEach(note); return [[1, 2, 3].reduce(add, 0), count]',
 ]
 

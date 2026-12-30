@@ -148,6 +148,9 @@ Not compiled:
 | Changing a `Map` or a `Set` while a loop goes over it |  | `seen` changes while this loop goes over it. Go over a copy: `for (const … of [...seen])`. |
 | A `Map` or a `Set` in `ctx.defer()`, or in a `computed()` when it changes after that |  | `seen` is used by code that runs later. Take what that needs out of it before: `const all = [...seen]`. |
 | Changing a `Map` or a `Set` in JSX |  | `seen` changes inside of JSX. Do that before the JSX. |
+| A `URLSearchParams` that leaves the function that uses it | `const params = ctx.url.searchParams; return json({ params })` | A `URLSearchParams` can only be used where it is: it is not passed on, returned or kept elsewhere. Give what is in it: `Object.fromEntries(params)`, `[...params]` or `params.toString()`. |
+| Other methods of a `URLSearchParams` | `const params = new URLSearchParams('b=1&a=2'); params.sort()` | `.sort()` of a `URLSearchParams` is not portable here. Portable are `size`, `get`, `getAll`, `has`, `toString` and `forEach`, `set`, `append` and `delete` as statements of their own, and `keys()`, `values()` and `entries()` where they are read, as in `[...]`. |
+| Changing the `searchParams` of an address | `ctx.url.searchParams.set('page', '2')` | `.set()` would change the address as well. Change a copy: `const params = new URLSearchParams(ctx.url.searchParams)`. |
 | Other methods of strings, lists and numbers | `const a = text.normalize()` | `.normalize()` is not portable. |
 | `.then()`, `.catch()` and `.finally()` | `const a = twice(n).then((x) => x)` | `.then()` is not portable: `await` the call, and go on with its value. |
 | An iterator kept as a value | `const a = xs.keys()` | `.keys()` gives an iterator, which is portable in `for…of`, in `const [a, b] = …` and in `[...xs.keys()]`, which makes an array of it. |
@@ -171,7 +174,7 @@ Not compiled:
 | Members every JavaScript value has, read without a call | `const a = o.constructor` | `constructor` is there on every value in JavaScript, and not in portable code, which reads the fields a value has of its own. |
 | A call of an async function that nothing waits for | `load()` | Nothing waits for `load()` here. JavaScript goes on without it, and the Rust server can't: write `await load(…)`. Work that goes on after the answer is `ctx.defer(load(…))`, data that a page streams is `defer(load(…))`, and several run at once in `await Promise.all([…])`. |
 | A call of an async function where nothing can wait |  | `load()` is async, and nothing can wait for it here: write `await load(…)` in an `async` function. What a constant of the module would wait for, load in the function that uses it. |
-| Members of a value from Fyrqo that only JavaScript servers have | `const a = ctx.url.hash` | `hash` of a URL is not portable: the Rust runtime has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams.get(name)`. |
+| Members of a value from Fyrqo that only JavaScript servers have | `const a = ctx.url.hash` | `hash` of a URL is not portable: the Rust runtime has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams`. |
 | A computed member of a value from Fyrqo | `const a = ctx.url[text]` | Read this value by the name of its member: a computed one is not portable. |
 | Passing on what a hook gets |  | `app` can't be passed on: use it where you need it, and pass on what its members give. |
 | `.copyWithin()` | `const a = xs.copyWithin(0, 1)` | `.copyWithin()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...]`. |

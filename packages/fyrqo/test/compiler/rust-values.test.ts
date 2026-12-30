@@ -257,7 +257,7 @@ test('a URL has the same members everywhere the app gets one', () => {
   // A page's `data` is what its loader returned: a `url` there is the app's own.
   expect(refused(errorHead('return { title: data.url.length }'))).toBeUndefined()
   expect(refused(loader('return ctx.url.hash'))).toMatch(
-    /\+page\.tsx:1:\d+: `hash` of a URL is not portable: the Rust runtime has `href`, .* and `searchParams\.get\(name\)`\./,
+    /\+page\.tsx:1:\d+: `hash` of a URL is not portable: the Rust runtime has `href`, .* and `searchParams`\./,
   )
 })
 
@@ -281,21 +281,27 @@ test('a URL is a value: assigned, destructured and passed on', () => {
   expect(helper.match(/fyrqo::url::search_params_of\(&/g)).toHaveLength(2)
 })
 
-test('the query of a URL is read by name, and nothing else of it', () => {
-  const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
+test('the query of a URL is used where it is, and one value of it is read by name', () => {
+  const only = /A `URLSearchParams` can only be used where it is/
   for (const use of [
-    'ctx.url.searchParams.has("q")',
-    'ctx.url.searchParams.getAll("q")',
-    '[...ctx.url.searchParams]',
-    'ctx.url.searchParams.size',
+    'ctx.url.searchParams',
     'ctx.url["searchParams"]',
+    '{ q: ctx.url.searchParams }',
   ])
     expect(refused(loader(`return ${use}`))).toMatch(only)
-  expect(refused(joined('return conn.url.searchParams.has("q")'), CHANNEL)).toMatch(only)
-  expect(refused(loader('const { searchParams } = ctx.url; return searchParams'))).toMatch(only)
-  expect(refused('export default function P({ url: { searchParams } }) { return <p /> }')).toMatch(
-    only,
+  expect(refused(joined('return conn.url.searchParams'), CHANNEL)).toMatch(only)
+  expect(emit(joined('return conn.url.searchParams.has("q")'), CHANNEL)).toContain(
+    'fyrqo::js::Pairs::of(&conn.url_value())?.has(',
   )
+  expect(emit(loader('return ctx.url.searchParams.has("q")'))).toContain(
+    'fyrqo::js::Pairs::from(&ctx.url).has(',
+  )
+  expect(refused(loader('const { searchParams } = ctx.url; return searchParams'))).toMatch(only)
+  expect(
+    emit(
+      'export default function P({ url: { searchParams } }) { return <p>{searchParams.size}</p> }',
+    ),
+  ).toContain('v_searchParams.size()')
   expect(refused(loader('return ctx.url.searchParams.get("a", "b")'))).toMatch(/takes one argument/)
   expect(refused(loader('return ctx.url[ctx.params.name]'))).toMatch(/by the name of its member/)
 })

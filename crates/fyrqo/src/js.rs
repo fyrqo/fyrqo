@@ -24,6 +24,7 @@ mod json;
 mod keyed;
 mod module;
 mod number;
+mod pairs;
 mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
@@ -44,6 +45,7 @@ pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};
 pub use number::number_to_string;
 pub(crate) use number::write_number;
+pub use pairs::Pairs;
 pub use part::Str;
 #[cfg(any(feature = "patterns", test))]
 pub use pattern::{Pattern, Replacing, groups};

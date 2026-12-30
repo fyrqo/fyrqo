@@ -146,7 +146,7 @@ export function collectionValue(em: CollectionEmitter, e: Node, scope: Scope): s
 }
 
 /** Where code uses the variable `name` in a way that the Rust build can't have, and what is wrong with it. */
-function misuse(
+export function misuse(
   name: string,
   statements: readonly AnyNode[],
 ): { at: AnyNode; why: Refusal } | undefined {
