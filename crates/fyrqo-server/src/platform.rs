@@ -145,9 +145,8 @@ impl Platform for ServerPlatform {
         id: &'static str,
         request: Vec<u8>,
     ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
-        let _ = id;
         match &self.host.beside {
-            Some(beside) => beside.route(request),
+            Some(beside) => beside.route(id, request),
             None => fyrqo::beside::no_route(),
         }
     }

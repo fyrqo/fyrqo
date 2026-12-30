@@ -14,6 +14,17 @@ serveBeside({
     while (performance.now() < until);
     return process.pid
   },
+  'a.ts#quick': () => process.pid,
+  'a.ts#sometimes': (ms) => {
+    // Its own time: on a full machine another program has a part of the clock's.
+    const since = process.threadCpuUsage()
+    const used = () => {
+      const { user, system } = process.threadCpuUsage(since)
+      return (user + system) / 1000
+    }
+    while (used() < ms);
+    return process.pid
+  },
   'a.ts#wait': async () => {
     await Bun.sleep(100)
     return process.pid
@@ -28,13 +39,17 @@ struct Server {
 
 impl Server {
     async fn start(name: &str, processes: Option<usize>) -> Server {
+        Server::with(name, processes, serde_json::json!({ "aside": false })).await
+    }
+
+    async fn with(name: &str, processes: Option<usize>, more: serde_json::Value) -> Server {
         let files = Files::new(name, JS);
         let mut app = App::builder().beside(files.beside());
         if let Some(count) = processes {
             app = app.beside_processes(count);
         }
         let app = Arc::new(app.build().unwrap());
-        let running = fyrqo_server::serve(app, options(serde_json::json!({})), Vec::new()).await.unwrap();
+        let running = fyrqo_server::serve(app, options(more), Vec::new()).await.unwrap();
         Server { files, running }
     }
 
@@ -61,7 +76,7 @@ impl Server {
 /// What the server lets run at most. The tests' machine can have too few processors for a second one.
 fn most() -> usize {
     let cores = std::thread::available_parallelism().unwrap().get();
-    (cores * 9 / 10).min(tokio::runtime::Handle::current().metrics().num_workers()).max(1)
+    ((cores * 9 + 5) / 10).min(tokio::runtime::Handle::current().metrics().num_workers()).max(1)
 }
 
 #[test]
@@ -124,5 +139,65 @@ fn a_server_that_stops_leaves_none_behind() {
             })
             .await;
         }
+    });
+}
+
+/// Which process answers `id`, and after how long.
+async fn asked(server: &Server, id: &'static str, args: Vec<fyrqo::Value>) -> (String, Duration) {
+    let since = std::time::Instant::now();
+    let by = call(&server.running, id, args).await.unwrap().to_js_string();
+    (by, since.elapsed())
+}
+
+#[test]
+fn calls_that_compute_for_long_leave_the_process_of_the_others() {
+    in_time(Duration::from_secs(60), async || {
+        if most() < 2 {
+            return;
+        }
+        let server = Server::with("apart", None, serde_json::json!({})).await;
+        let long = || vec![fyrqo::Value::from(60.0)];
+        let (first, _) = asked(&server, "a.ts#quick", vec![]).await;
+        until("long calls leave it", async || {
+            let calls = (0..4).map(|_| asked(&server, "a.ts#sometimes", long()));
+            futures_util::future::join_all(calls).await.iter().all(|(by, _)| *by != first)
+        })
+        .await;
+        // Quick ones are answered where they were, in no time, whatever waits. One of them may be measured first.
+        let waiting = futures_util::future::join_all((0..20).map(|_| asked(&server, "a.ts#sometimes", long())));
+        let quick = async {
+            let (mut slowest, mut measured) = (Duration::ZERO, 0);
+            for _ in 0..50 {
+                let (by, took) = asked(&server, "a.ts#quick", vec![]).await;
+                if by == first {
+                    slowest = slowest.max(took);
+                } else {
+                    measured += 1;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            (slowest, measured)
+        };
+        let (_, (slowest, measured)) = tokio::join!(waiting, quick);
+        assert!(slowest < Duration::from_millis(50) && measured < 2, "{slowest:?}, {measured} measured");
+        // One that has become quick comes back.
+        until("quick ones come back", async || {
+            asked(&server, "a.ts#sometimes", vec![fyrqo::Value::from(0.0)]).await.0 == first
+        })
+        .await;
+        let beside = server.files.beside();
+        server.running.stop().await;
+        let left = std::process::Command::new("pgrep").args(["-f", &beside]).output().unwrap();
+        assert!(left.stdout.is_empty(), "left: {}", String::from_utf8_lossy(&left.stdout));
+    });
+}
+
+#[test]
+fn an_app_that_says_how_many_run_gets_none_apart() {
+    in_time(Duration::from_secs(30), async || {
+        let server = Server::with("one-apart", Some(1), serde_json::json!({})).await;
+        let by = server.visit("a.ts#work", 12, Duration::from_millis(1200)).await;
+        assert_eq!((by.len(), server.processes()), (1, 1));
+        server.running.stop().await;
     });
 }

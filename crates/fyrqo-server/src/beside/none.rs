@@ -21,6 +21,7 @@ impl Beside {
         _bun: Option<String>,
         _pause: Duration,
         _processes: (usize, usize),
+        _apart: usize,
         _shares: [String; 2],
     ) -> Arc<Beside> {
         Arc::new(Beside::None)
@@ -34,7 +35,11 @@ impl Beside {
     pub fn call(self: &Arc<Self>, _id: &'static str, _payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
         Box::pin(async { Err(fyrqo::error::other(NOT_HERE)) })
     }
-    pub fn route(self: &Arc<Self>, _payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
+    pub fn route(
+        self: &Arc<Self>,
+        _id: &'static str,
+        _payload: Vec<u8>,
+    ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
         Box::pin(async { Err(fyrqo::error::other(NOT_HERE)) })
     }
     pub async fn stop(&self, _deadline: Instant) {}

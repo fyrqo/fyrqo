@@ -630,6 +630,10 @@ starts another, and so on, up to the processors that it uses itself. A call goes
 Calls that only wait, for a database or another server, need no second one. In our tests each
 further process took 13 to 40 MB of memory, by what it did.
 
+A function or a route that keeps its process for ten milliseconds or more would hold up all other calls there. The server
+finds it, and gives such calls processes of their own, as many as above at most and with a lower priority. They end after
+five minutes without work, and [`server.aside: false`](/docs/deployment#capacity) turns them off.
+
 `backend: { processes: 4 }` in `fyrqo.config.ts` starts that many at once, and no more. With a limit for a program that
 both the server and this JavaScript call (`duoryn.processes`), there is one unless you set a number. What more of them
 bring depends on what the function does. Measured on a machine with 12 cores, 64 requests at once:
@@ -643,7 +647,7 @@ bring depends on what the function does. Measured on a machine with 12 cores, 64
 A process that ends takes only its own calls with it, and the others
 go on, so the 503 below comes only when none runs.
 
-Each process loads the modules of the app for itself. What they keep in a variable (a cache, a counter, a pool of
+Each process loads the modules of the app for itself, those for long calculations too. What they keep in a variable (a cache, a counter, a pool of
 connections) is there once for each process, as with several [workers](/docs/deployment#capacity) of the TypeScript
 server. Keep what all of them need in `ctx.kv` or `ctx.db`, or set
 `backend: { processes: 1 }`.

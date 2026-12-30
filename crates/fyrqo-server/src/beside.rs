@@ -17,12 +17,14 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod front;
+mod long;
 mod process;
 mod routes;
 mod runner;
 mod said;
 mod turns;
 mod zone;
+use long::Apart;
 use process::Program;
 use runner::{AtWork, Frame, Line, Peers, Runner};
 pub(crate) use turns::Turns;
@@ -34,8 +36,10 @@ pub(crate) struct Beside {
     /// How many of them run from the start.
     first: usize,
     peers: Arc<Peers>,
-    /// Starts the others when they are needed.
-    grower: Mutex<Option<JoinHandle<()>>>,
+    /// Those for calls that compute for long, where there may be some.
+    apart: Option<Apart>,
+    /// Start the others when they are needed.
+    growers: Mutex<Vec<JoinHandle<()>>>,
     stop: CancellationToken,
     name: &'static str,
 }
@@ -47,18 +51,23 @@ fn away() -> Error {
 
 impl Beside {
     /// `file`: as the app names it, next to its program. `first` processes run from the start, and more when these are busy,
-    /// up to `most`. `shares`: what each of the first ones, and of the later ones, may start of a program that the server
+    /// up to `most`. As many as `apart` run beside them for calls that compute for long. `shares`: what each of the first ones, and of the later ones, may start of a program that the server
     /// calls too ([`d::BESIDE_SHARE_ENV`]).
     pub fn new(
         file: &str,
         bun: Option<String>,
         pause: Duration,
         (first, most): (usize, usize),
+        apart: usize,
         shares: [String; 2],
     ) -> Arc<Beside> {
         let file = crate::start::dist_dir().join("server").join(file);
         let command = bun.unwrap_or_else(|| "bun".into());
-        let programs = shares.map(|share| {
+        let program = |share: String, apart: bool| {
+            let mut env = vec![(d::BESIDE_SHARE_ENV, share)];
+            if apart {
+                env.push((d::ENV_ASIDE, "1".into()));
+            }
             Arc::new(Program {
                 name: "Bun",
                 runs: "the JavaScript of this app",
@@ -66,23 +75,30 @@ impl Beside {
                 // Bun sees that its input closes only between two turns of its loop. With this flag the system ends it
                 // also while it computes.
                 args: vec!["--no-orphans".into(), file.clone().into()],
-                env: vec![(d::BESIDE_SHARE_ENV, share)],
+                env,
                 file: file.clone(),
                 limit: Duration::from_millis(d::BESIDE_START_TIMEOUT),
                 why: "Some code of this app is JavaScript, which runs in Bun beside the server".into(),
                 help: format!("Install Bun where the server runs (https://bun.sh), or set {} to its path.", d::ENV_BUN),
                 one_call: false,
             })
-        });
+        };
         let (first, peers) = (first.max(1), Arc::<Peers>::default());
+        let of_apart = program(shares[1].clone(), true);
+        let programs = shares.map(|share| program(share, false));
+        let name = programs[0].name;
+        let theirs = Arc::new(peers.apart());
+        let make = move || Runner::new(of_apart.clone(), pause, theirs.clone(), None);
+        let apart = (apart > 0).then(|| Apart::new(&peers, apart, Box::new(make)));
         let runner = |at| Runner::new(programs[usize::from(at >= first)].clone(), pause, peers.clone(), None);
         Arc::new(Beside {
             runners: (0..most.max(first)).map(runner).collect(),
             first,
             peers,
-            grower: Mutex::default(),
+            apart,
+            growers: Mutex::default(),
             stop: CancellationToken::new(),
-            name: programs[0].name,
+            name,
         })
     }
 
@@ -96,9 +112,17 @@ impl Beside {
             self.stop(Instant::now()).await;
             return Err(why);
         }
+        let mut growers = self.growers.lock().unwrap_or_else(PoisonError::into_inner);
         if self.first < self.runners.len() {
-            let grower = tokio::spawn(self.clone().grow());
-            *self.grower.lock().unwrap_or_else(PoisonError::into_inner) = Some(grower);
+            growers.push(tokio::spawn(self.clone().grow()));
+        }
+        if self.apart.is_some() {
+            let beside = self.clone();
+            growers.push(tokio::spawn(async move {
+                if let Some(apart) = &beside.apart {
+                    apart.keep(&beside.stop).await;
+                }
+            }));
         }
         Ok(())
     }
@@ -135,13 +159,17 @@ impl Beside {
         self.runners.iter().any(|runner| runner.line().is_some())
     }
 
-    /// The way for one more call: to the process with the fewest at work, which has this one from now on. The first of
-    /// several, so one alone does the work as long as it keeps up.
-    fn line(&self) -> fyrqo::Result<(Line, AtWork)> {
+    /// The way for one more call of `id`: to the process with the fewest at work, which has this one from now on. The
+    /// first of several, so one alone does the work as long as it keeps up. A call that computes for long goes to one
+    /// apart, and may be measured there.
+    fn line(&self, id: &str) -> fyrqo::Result<(Line, AtWork, bool)> {
+        if let Some(way) = self.apart.as_ref().and_then(|apart| apart.line(id)) {
+            return Ok(way);
+        }
         let open = self.runners.iter().filter_map(|runner| runner.line()).filter(Line::is_open);
         let line = open.min_by_key(Line::at_work).ok_or_else(away)?;
         let at_work = line.takes_one();
-        Ok((line, at_work))
+        Ok((line, at_work, false))
     }
 
     /// Sends one call and waits for its answer. A call is never sent twice.
@@ -149,9 +177,9 @@ impl Beside {
         let beside = self.clone();
         Box::pin(async move {
             loop {
-                let (line, at_work) = beside.line()?;
+                let (line, at_work, trial) = beside.line(id)?;
                 // A process that ended before it was sent this call is not chosen again.
-                let Ok(place) = line.frames.reserve().await else { continue };
+                let Some(place) = line.place(trial).await else { continue };
                 let Some((call, mut waiting)) = line.calls.begin(at_work) else { continue };
                 place.send(Frame { call, payload: payload.into() });
                 return waiting.answer().await.ok_or_else(|| {
@@ -164,11 +192,14 @@ impl Beside {
     /// Ends every process: once no request is left that could call it, and by `deadline` whatever it does.
     pub async fn stop(&self, deadline: Instant) {
         self.stop.cancel();
-        let grower = self.grower.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(grower) = grower {
-            // It has nothing to wait for any more, and starts none after this.
-            let _ = grower.await;
-        }
-        join_all(self.runners.iter().map(|runner| runner.stop(deadline))).await;
+        let growers = std::mem::take(&mut *self.growers.lock().unwrap_or_else(PoisonError::into_inner));
+        // They have nothing to wait for any more, and start none after this.
+        join_all(growers).await;
+        let apart = async {
+            if let Some(apart) = &self.apart {
+                apart.stop(deadline).await;
+            }
+        };
+        tokio::join!(join_all(self.runners.iter().map(|runner| runner.stop(deadline))), apart);
     }
 }

@@ -3,11 +3,14 @@
  * that the server starts (`crates/fyrqo-server/src/beside.rs`). The build's `beside.js` gives `serveBeside` the
  * functions, and the server calls them over one socket: many at once, each answered when it is done.
  */
+import { setPriority } from 'node:os'
 import process from 'node:process'
 import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
+import { ASIDE_PRIORITY, ENV_ASIDE } from '#config/defaults-hosts'
 import { logError } from '#config/log'
 import { HttpError, isAnswer } from '#router/answers'
 import { busyWatch } from './beside-busy.ts'
+import { CallsApart, Holding, type Watch } from './beside-long.ts'
 import {
   HALF,
   HEAD,
@@ -18,6 +21,8 @@ import {
   TOO_DEEP,
   Writer,
 } from './beside-values.ts'
+import { threadClock } from './hosts/allowance.ts'
+import { Timed } from './timed.ts'
 
 /** The app's functions by the names the build gave them: `src/lib/slug.ts#slug`, or `src/routes/+page.tsx#0`. */
 export type Units = Record<string, (...args: unknown[]) => unknown>
@@ -26,6 +31,7 @@ export type Units = Record<string, (...args: unknown[]) => unknown>
 export interface Answers {
   readonly out: Writer
   send: () => void
+  readonly watch?: Watch | undefined
 }
 
 /** Runs the handlers of routes (`besideRoutes`): takes each frame that has the number of one. */
@@ -107,9 +113,11 @@ export class Beside {
   readonly out = new Writer()
   readonly #units: ReadonlyMap<string, Units[string]>
   readonly #send: () => void
-  constructor(units: Units, send: () => void) {
+  readonly #watch: Watch | undefined
+  constructor(units: Units, send: () => void, watch?: Watch) {
     this.#units = new Map(Object.entries(units))
     this.#send = send
+    this.#watch = watch
   }
 
   /** Runs the function that the frame of a call names. */
@@ -117,6 +125,7 @@ export class Beside {
     const reader = new Reader(payload)
     const id = reader.text()
     const call: Call = { number, id, given: undefined }
+    this.#watch?.began(number, id)
     let result: unknown
     let read = false
     try {
@@ -213,6 +222,7 @@ export class Beside {
       this.#error({ name: refused ? e.kind : 'Error', message: short })
     }
     out.end()
+    this.#watch?.ended(call.number, call.id)
     this.#send()
   }
 
@@ -289,6 +299,16 @@ export function frames(each: (call: number, payload: Buffer) => void): (chunk: B
   }
 }
 
+/** The clock of a process apart. Small answers come first: its priority is lower. */
+function timedApart(): Timed {
+  try {
+    setPriority(ASIDE_PRIORITY)
+  } catch {
+    // Not every system lets a program do that.
+  }
+  return new Timed(threadClock(), () => {})
+}
+
 /** Ends this process when the server's end of its standard input closes, however the server ended. */
 async function endWithServer(): Promise<void> {
   for await (const _ of Bun.stdin.stream()) {
@@ -341,19 +361,40 @@ export async function serveBeside(units: Units, routes?: RouteCalls): Promise<vo
     // The answers of one turn go together.
     queueMicrotask(flush)
   }
-  const beside = new Beside(units, send)
-  const route = routes?.({ out: beside.out, send })
-  // A frame with nothing in it, of no call: the first one says that this is ready, and the others that it is busy.
-  const said = (): void => {
+  // A frame of no call. With nothing in it the first one says that this is ready, and the others that it is busy.
+  const said = (what?: number, ids: Iterable<string> = []): void => {
     beside.out.begin(0)
+    if (what !== undefined) {
+      beside.out.byte(what)
+      beside.out.raw(Buffer.from([...ids].join('\n')))
+    }
     beside.out.end()
     send()
   }
-  const working = busyWatch(said)
-  const receive = frames((number, payload) => {
-    working()
+  const isApart = Boolean(process.env[ENV_ASIDE])
+  // It says so of this process alone, and not of those that the app starts.
+  delete process.env[ENV_ASIDE]
+  const run = (number: number, payload: Buffer): void => {
     if (route && number >= ROUTE) route(number, payload)
     else beside.call(number, payload)
+  }
+  const apart = isApart ? new CallsApart(timedApart(), run, said) : undefined
+  const holding = new Holding(said)
+  const watch = apart ?? holding
+  const beside = new Beside(units, send, watch)
+  const route = routes?.({ out: beside.out, send, watch })
+  const working = busyWatch(said, apart ? undefined : holding.looked)
+  // The server says so before a call that nobody knows.
+  let trial = false
+  const receive = frames((number, payload) => {
+    if (number === 0) {
+      trial = true
+      return
+    }
+    working()
+    if (apart) apart.take(number, payload, trial)
+    else run(number, payload)
+    trial = false
   })
   const socket = await Bun.connect({
     unix,

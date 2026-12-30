@@ -28,3 +28,19 @@ test('a process that computes the whole time says so, and one that waits does no
   }
   expect(told).toBe(0)
 })
+
+test('a process whose calls come one after the other hears that it is late', async () => {
+  const late: number[] = []
+  const called = busyWatch(
+    () => {},
+    (ms) => late.push(ms),
+  )
+  const end = performance.now() + BESIDE_BUSY_EVERY * 8
+  // Almost as long as the time between two looks: in an even beat none of them would come too late.
+  while (performance.now() < end) {
+    called()
+    compute(BESIDE_BUSY_EVERY - 10)
+    await Bun.sleep(1)
+  }
+  expect(late.filter((ms) => ms > 25).length).toBeGreaterThan(1)
+})

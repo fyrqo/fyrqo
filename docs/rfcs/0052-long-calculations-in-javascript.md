@@ -8,7 +8,7 @@
 
 On Bun, Node and Deno, a server with several workers answers a route that calculates for long in processes of their own.
 The other requests of a worker no longer wait for it. On a Rust server and one in Duoryn what is compiled does not wait
-since 0.34. The code beside a server in Duoryn that stays JavaScript runs in such workers, so it gets this too.
+since 0.34. The code beside them that stays JavaScript gets this too.
 
 ## Motivation
 
@@ -47,9 +47,13 @@ answer comes back as a stream. A visitor who leaves ends it there too. WebSocket
 
 **Behind a server in Duoryn.** The program passes a request on to a worker, which hands it on in the same way, together
 with what the program has done already: the counts of rate limits, and what the action of a page came to. With four
-workers, 16 connections that ask for 100 ms each left 169 of 28,000 small JavaScript answers a second. Now it is 19,300. A
-Rust server needs none of this: it gives each process one call after the other, and takes back what waits behind a long
-one.
+workers, 16 connections that ask for 100 ms each left 169 of 28,000 small JavaScript answers a second. Now it is 19,300.
+
+**Beside a Rust server.** Its processes run single functions as well as whole routes, each by its name. A process says
+which calls it had when it was held. The server sends the next call of each to a process apart, which measures it alone
+and says what it found. Such processes start and end as above. A call is sent once, so one whose process ends fails, as
+with every process beside the server. An app that says how many processes run its JavaScript (`backend.processes`) gets
+no further ones, and neither does a server with one processor: there the app may keep its state in one process.
 
 **When such a process ends.** A request whose method is safe is answered by the worker itself. Another one gets a 503
 with `Retry-After`, as nobody knows how far it came.

@@ -109,8 +109,13 @@ export function besideRoutes(handlers: Handlers, bindings?: Bindings): RouteCall
       refuse(answers, number, e)
       return
     }
-    const begun = new Call(number, head, env, answers, () => open.delete(number))
+    const { watch } = answers
+    const begun = new Call(number, head, env, answers, () => {
+      open.delete(number)
+      watch?.ended(number, head.id)
+    })
     open.set(number, begun)
+    watch?.began(number, head.id)
     void begun.run(known.get(head.id))
   }
 }

@@ -1468,7 +1468,7 @@ const ServeOptions = s
       .boolean()
       .optional()
       .describe(
-        'Bun, Node and Deno with several workers: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. Default true.',
+        'Bun, Node and Deno with several workers: a route that calculates for long is answered by processes beside the workers, so that the other requests of its worker do not wait. Rust: the same for the JavaScript beside the server. Default true.',
       ),
     retryAfter: u64()
       .optional()

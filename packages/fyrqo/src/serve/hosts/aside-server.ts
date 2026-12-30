@@ -1,17 +1,12 @@
 /** A process beside the workers of a JavaScript server (RFC 0052): it answers what they hand on. */
 import { createServer } from 'node:http'
 import { setPriority } from 'node:os'
-import {
-  ASIDE_HOLD,
-  ASIDE_IDLE,
-  ASIDE_LONG,
-  ASIDE_PRIORITY,
-  ASIDE_WANT,
-} from '#config/defaults-hosts'
+import { ASIDE_IDLE, ASIDE_PRIORITY, ASIDE_WANT } from '#config/defaults-hosts'
 import type { Deployed } from '../args.ts'
 import { HANDED_HEADER, outcomeApart, readHanded, TOOK_HEADER } from '../aside.ts'
 import { type FyrqoServer, type ServerInternals, serverWith } from '../server.ts'
 import { Answers, drainAndClose, type Running, shutdownTimeout, startOrClose } from '../shutdown.ts'
+import { Timed } from '../timed.ts'
 import type { AppLike } from '../types.ts'
 import { cpuClocks } from './allowance.ts'
 import type { AsideMessage } from './aside.ts'
@@ -29,57 +24,6 @@ const BY_WORKER = {
   trustProxy: false,
 } as const
 
-/** Who runs in this process: all at once, but for a trial, which is alone. */
-class Turns {
-  running = 0
-  /** Since the process began. */
-  begun = 0
-  #trials = 0
-  #last: Promise<void> = Promise.resolve()
-  #empty: () => void = () => {}
-
-  /** Waits until no trial runs, and counts the request. */
-  async begin(): Promise<void> {
-    while (this.#trials > 0) await this.#last
-    this.#enter()
-  }
-
-  /** Waits until nothing runs. Nothing else begins before the trial ends, or has had `ASIDE_HOLD` milliseconds. */
-  async beginAlone(): Promise<() => void> {
-    this.#trials++
-    const before = this.#last
-    let free = (): void => {}
-    this.#last = new Promise((resolve) => {
-      free = resolve
-    })
-    await before
-    if (this.running > 0)
-      await new Promise<void>((resolve) => {
-        this.#empty = resolve
-      })
-    this.#enter()
-    const release = (): void => {
-      clearTimeout(late)
-      if (!open) return
-      open = false
-      this.#trials--
-      free()
-    }
-    let open = true
-    const late = setTimeout(release, ASIDE_HOLD)
-    return release
-  }
-
-  #enter(): void {
-    this.running++
-    this.begun++
-  }
-
-  end(): void {
-    if (--this.running === 0) this.#empty()
-  }
-}
-
 /** `answer`, with the time. The same one where it lets us: a host knows how long the body of its own answers is. */
 function withTook(answer: Response, took: number): Response {
   try {
@@ -94,30 +38,19 @@ function withTook(answer: Response, took: number): Response {
   }
 }
 
-/**
- * `server`, whose answers say how long they took: what `clock` says when nothing else ran meanwhile, and as much at most
- * when that is little. `busy`: more run than one.
- */
-function timed(server: FyrqoServer, clock: () => number, busy: () => void): FyrqoServer['fetch'] {
-  const turns = new Turns()
+/** `server`, whose answers say how long they took (`Timed`). */
+function timed(server: FyrqoServer, times: Timed): FyrqoServer['fetch'] {
   return async (request, connection) => {
-    const release = connection?.handed?.trial ? await turns.beginAlone() : await turns.begin()
-    const alone = turns.running === 1
-    const { begun } = turns
-    if (!alone) busy()
-    const [from, since] = [clock(), performance.now()]
+    const done = await times.begin(connection?.handed?.trial === true)
     try {
       const apart = connection?.handed?.acted ? outcomeApart(request) : undefined
       const answer = await (apart
         ? server.fetch(apart.request, { ...connection, acted: apart.acted })
         : server.fetch(request, connection))
-      // Deno's clock counts in steps of ten milliseconds.
-      const took = Math.min((clock() - from) / 1000, performance.now() - since)
-      if (took >= ASIDE_LONG && !(alone && turns.begun === begun)) return answer
-      return withTook(answer, took)
+      const took = done()
+      return took === undefined ? answer : withTook(answer, took)
     } finally {
-      turns.end()
-      release?.()
+      done()
     }
   }
 }
@@ -153,7 +86,7 @@ export async function serveAside(
     told = now
     say({ fyrqo: 'aside' })
   }
-  const fetch = timed(server, cpu?.thread ?? (() => Number.NaN), busy)
+  const fetch = timed(server, new Timed(cpu?.thread ?? (() => Number.NaN), busy))
   let used = performance.now()
   const listener = nodeListener(
     { ...server, fetch },

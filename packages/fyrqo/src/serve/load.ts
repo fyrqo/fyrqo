@@ -7,6 +7,7 @@ import {
   SERVER_QUEUE_TIME,
   SERVER_RESERVE,
 } from '#config/defaults'
+import { unevenBeat } from './beat.ts'
 import { Capacity } from './capacity.ts'
 import type { ServeOptions } from './types.ts'
 
@@ -84,8 +85,7 @@ export function watchLoad(
   let stopped = false
   let warned = false
   let timer: ReturnType<typeof setTimeout>
-  /** Between 0 and 1, spread evenly (by the golden ratio). */
-  let beat = 0
+  const beat = unevenBeat()
 
   const look = (): void => {
     const now = read()
@@ -124,9 +124,7 @@ export function watchLoad(
     if (!stopped) again()
   }
   const again = (): void => {
-    // Not in an even beat: calculations have one too, and each look could come at the same moment of one.
-    beat = (beat + 0.618) % 1
-    asked = every * (0.75 + beat / 2)
+    asked = beat(every)
     timer = setTimeout(look, asked)
     // Node and Bun return an object with `unref`; Deno a number.
     const handle: unknown = timer
