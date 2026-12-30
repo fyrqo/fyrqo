@@ -17,36 +17,43 @@ export interface Watch {
 
 type Say = (what: number, ids: Iterable<string>) => void
 
+/** What a process knows of a function: how many of its calls are at work, and whether one ended since the last look. */
+interface Seen {
+  open: number
+  ended: boolean
+}
+
 /** Finds the calls that hold up the others. */
 export class Holding implements Watch {
   readonly #say: Say
-  /** Those at work, with how many there are of each. */
-  readonly #open = new Map<string, number>()
-  /** Those that ended since the last look. */
-  #ended = new Set<string>()
+  /** By the names that the build gave them. */
+  readonly #seen = new Map<string, Seen>()
 
   constructor(say: Say) {
     this.#say = say
   }
 
   began(_call: number, id: string): void {
-    this.#open.set(id, (this.#open.get(id) ?? 0) + 1)
+    const seen = this.#seen.get(id)
+    if (seen) seen.open++
+    else this.#seen.set(id, { open: 1, ended: false })
   }
 
   ended(_call: number, id: string): void {
-    const others = (this.#open.get(id) ?? 1) - 1
-    if (others > 0) this.#open.set(id, others)
-    else this.#open.delete(id)
-    this.#ended.add(id)
+    const seen = this.#seen.get(id)
+    if (!seen) return
+    seen.open--
+    seen.ended = true
   }
 
   /** The event loop was so many milliseconds late: any of these may be the reason. */
   readonly looked = (late: number): void => {
-    if (late > ASIDE_LATE) {
-      const ids = new Set([...this.#open.keys(), ...this.#ended])
-      if (ids.size > 0) this.#say(SAID.HELD, ids)
+    const there: string[] = []
+    for (const [id, seen] of this.#seen) {
+      if (seen.open > 0 || seen.ended) there.push(id)
+      seen.ended = false
     }
-    if (this.#ended.size > 0) this.#ended = new Set()
+    if (late > ASIDE_LATE && there.length > 0) this.#say(SAID.HELD, there)
   }
 }
 
