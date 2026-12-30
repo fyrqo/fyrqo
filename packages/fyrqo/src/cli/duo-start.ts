@@ -119,7 +119,7 @@ private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
 }
 
 /// Whether a request has had its turn. False: the machine is full and too many wait.
-private fn hasTurn(slow: Bool) -> Bool uses clock, env, net, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
+private fn hasTurn(slow: Bool) -> Bool uses clock, env, workspace { return TARGET == 0 || mayStart(PATIENCE, MOST, slow) }
 
 /// Lets the JavaScript answer once the request has had its turn.
 private fn inTurn(request: Request, counted: Text) -> Response uses ${uses} { return if hasTurn(true) { beside(request, counted) } else { full() } }

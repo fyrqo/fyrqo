@@ -31,6 +31,9 @@ export const GET: EndpointHandler = ({ url }) => {
   'src/routes/page/+page.tsx': `export const rateLimit = { limit: 2, window: ${LONG} }\nexport default () => <h1>Page</h1>\n`,
   'src/routes/burst/+server.ts': `export const rateLimit = { limit: 50, window: ${LONG} }\n${text('burst')}`,
   'src/routes/free/+server.ts': text('free'),
+  'src/routes/open/+server.ts': `export const GET = () => new Response(
+  new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('open')) }),
+)\n`,
   // A limit by the session is the JavaScript's, with all that it shares a route with.
   'src/routes/mine/+server.ts': `export const rateLimit = { limit: 2, window: ${LONG}, key: 'session' }\n${text('mine')}`,
 }
@@ -149,6 +152,26 @@ describe.skipIf(!hasDuoryn)('rate limits in a server in Duoryn', () => {
     })
     expect(alone.status).toBe(200)
   })
+
+  test('on a full machine only what stands before a request is its queue, not all that wait for the JavaScript', async () => {
+    // One part of a hundred is less than two visitors need who ask all the time.
+    const { duo } = await app.serve('full', 'server: { queue: 2, reserve: 0.99 }')
+    const leaves = new AbortController()
+    const streams = Array.from({ length: 5 }, () => fetch(`${duo}/open`, { signal: leaves.signal }))
+    expect((await Promise.all(streams)).map(({ status }) => status)).toEqual(Array(5).fill(200))
+    const seen = new Set<number>()
+    const end = performance.now() + 3000
+    const visitor = async (): Promise<void> => {
+      while (performance.now() < end) {
+        const response = await fetch(`${duo}/free`)
+        await response.text()
+        seen.add(response.status)
+      }
+    }
+    await Promise.all([visitor(), visitor()])
+    leaves.abort()
+    expect([...seen]).toEqual([200])
+  }, 120_000)
 
   test('the program answers without the JavaScript, up to the limit', async () => {
     await both.withoutJavaScript(async () => {
