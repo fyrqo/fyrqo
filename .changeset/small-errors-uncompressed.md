@@ -2,4 +2,4 @@
 "fyrqo": patch
 ---
 
-Changes (Servers): with `compression()`, the JSON of an error is no longer compressed when it is smaller than `minBytes`, on Bun, Node and Deno. It was sent as a stream of a few bytes that took more room than the text itself.
+Changes (Servers): where an app compresses its answers, the JSON of an error under 512 bytes is sent as it is on Bun, Node and Deno, as every other small answer. It had a `content-encoding`, and took more room than the text itself.
