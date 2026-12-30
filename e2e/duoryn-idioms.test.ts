@@ -72,6 +72,12 @@ const check = (row: Row, at: number): void => { if (row.n > 2 && at > 3 && q ===
 let said = 'fine'
 try { rows.forEach(check) } catch (e) { said = e instanceof Error ? e.message : '' }
 return json({ said, last: rows.findLast((row) => row.kind === 'a')?.id, none: rows.findLast(({ id }) => id > 9) ?? null })`,
+  enums: `const level = q === 'x' ? Level.High : Level.Low
+const label = (l: Level): string => { switch (l) { case Level.Low: return 'low'; case Level.High: return 'high'; default: return 'none' } }
+const kind: Kind = q === 'a' ? Kind.Open : Kind.Closed
+const row: { kind: Kind; level?: Level } = { kind, level }
+return json({ level, name: label(level), row, is: kind === Kind.Open, all: Object.values(Kind), keys: Object.keys(Kind), levels: Object.keys(Level), Kind, Level, mixed: [Mixed.None, Mixed.One, Mixed['two words']], Same, own: Own.B + Own.A, up: Kind[q === 'a' ? 'Open' : 'Closed'], from: Object.values(Kind).find((k) => k === q) ?? 'none' })`,
+  waited: `await Promise.resolve(); const n = await Promise.resolve(q.length); return json(n)`,
   swapped: `${ROWS}
 let first = q; let second = 'b'; const list = [...rows]
 ;[first, second] = [second, first]
@@ -138,9 +144,18 @@ export const GET: EndpointHandler = async (ctx) => {
 }
 `
 const all = { ...COMPILED, ...SOMETIMES, ...LOGS }
-const FILES = Object.fromEntries(
+const ENUMS = `export enum Level { Low, High = 5, Top }
+export enum Kind { Open = 'open', Closed = 'closed' }
+export const enum Mixed { None = '', One = 1, 'two words' = 'x' }
+export enum Same { B = 3, A = 3, C = 1 }
+`
+const FILES: Record<string, string> = Object.fromEntries(
   Object.entries(all).map(([name, body]) => [`src/routes/${name}/+server.ts`, endpoint(body)]),
 )
+FILES['src/enums.ts'] = ENUMS
+FILES['src/routes/enums/+server.ts'] = `import { Kind, Level, Mixed, Same } from '../../enums'
+enum Own { A = 2, B }
+${endpoint(COMPILED.enums ?? '')}`
 
 for (const zone of ['UTC', 'Europe/Berlin', 'America/St_Johns', 'Asia/Kolkata'])
   describe.skipIf(!hasDuoryn)(`everyday code in Duoryn, in ${zone}`, () => {

@@ -27,6 +27,15 @@ const isWorkedOut = (part: RecordPart): boolean =>
 /** JavaScript puts names like `1` before all others, in the order of the numbers. */
 export const isIndex = (key: string): boolean => /^(0|[1-9]\d*)$/.test(key)
 
+/** Whether fields that are written in this order stay in it: numbers first, from the smallest on. */
+const staysInOrder = (keys: readonly string[]): boolean =>
+  keys.every((key, i) => {
+    const before = keys[i - 1]
+    return (
+      !isIndex(key) || before === undefined || (isIndex(before) && Number(before) < Number(key))
+    )
+  })
+
 /**
  * `unseen`: nobody can tell the order of its fields. `given`: it is made for a parameter, so its values may have more
  * fields than `want` has.
@@ -49,7 +58,11 @@ export function record(
   /** Fields that JavaScript may not have, though Duoryn has a missing value for them. */
   const loose = new Set<string>()
   const put = (key: string, code: Code): void => {
-    if (isIndex(key)) p.refuse(DUORYN.numberField(key), at)
+    if (
+      isIndex(key) &&
+      !(staysInOrder([...fields.keys(), key]) && staysInOrder([...(type?.fields.keys() ?? [])]))
+    )
+      p.refuse(DUORYN.numberField(key), at)
     // The place of the field depends on whether it was there.
     if (loose.has(key) && [...fields.keys()].at(-1) !== key) p.refuse(DUORYN.spreadOver(key), at)
     loose.delete(key)

@@ -1389,7 +1389,8 @@ export class Emitter {
     if (obj === 'Date' || obj === 'performance') this.fail(e, VALUES.dateMethod(global))
     const to = this.ctx.typed && obj === 'console' ? WRITERS.get(method) : undefined
     if (to) return { op: 'log', to, args: this.args(e, scope), at: e.start }
-    if (global === 'Promise.resolve' && this.ctx.typed && e.arguments[0]) {
+    if (global === 'Promise.resolve' && this.ctx.typed) {
+      if (!e.arguments[0]) return { op: 'undefined' }
       this.arity(e, 1, `${global}()`)
       return this.value(e.arguments[0], scope)
     }

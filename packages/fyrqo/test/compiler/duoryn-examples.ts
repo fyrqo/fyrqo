@@ -1,5 +1,12 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
-export const EXAMPLES = `interface Fruit { name: string; kind: string; n: number }
+export const EXAMPLES = `enum Size { Small, Large = 5, Huge }
+enum Tone { Soft = 'soft', Loud = 'loud' }
+export function enums(ns: number[], text: string): string {
+  const size: Size = ns.length > 2 ? Size.Huge : Size.Small
+  const tone = Object.values(Tone).find((one) => one === text) ?? Tone.Loud
+  return JSON.stringify([size, tone, tone === Tone.Loud, Size, Tone, Object.keys(Size), { 0: 'a', 7: text, b: size }])
+}
+interface Fruit { name: string; kind: string; n: number }
 const joined = (a: string, b: string) => a + b
 export function backwards(ns: number[], text: string): string {
   let [a, b] = [ns[0] ?? 0, ns.length]
@@ -673,6 +680,10 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [undefined, undefined],
   ],
   retold: ERRORS,
+  enums: [
+    [[1, 2, 3], 'soft'],
+    [[], 'none'],
+  ],
   backwards: [
     [[], 'a'],
     [[1], ''],

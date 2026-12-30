@@ -101,7 +101,7 @@ export const i = () => wrong
 export const ok = () => rate`,
     'src/data.json': '{"a":1}',
     'src/plain.js': 'export const plain = 1',
-    'src/kinds.ts': 'export enum Kind { One }',
+    'src/kinds.ts': "export enum Kind { One = 'one'.length }",
     'src/broken.ts': 'export const wrong = (',
     'src/rates.ts': RATES,
     'tsconfig.json':

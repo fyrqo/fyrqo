@@ -16,6 +16,7 @@ import type {
   TupleTypeReference,
 } from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
+import { nameByNumber } from './enums.ts'
 import {
   ADDRESS,
   ANSWER,
@@ -34,10 +35,12 @@ import {
   MARKUP,
   mix,
   NEVER,
+  NUMBER,
   nothing,
   openOrClosed,
   type RecordType,
   SEARCH,
+  TEXT,
   type Type,
   tableOf,
   tupleOf,
@@ -199,7 +202,6 @@ class Reader {
     if (type.isErrorType()) return unclear('a type that TypeScript does not find')
     if (has(flags.Any)) return unclear('`any`')
     if (has(flags.Unknown)) return unclear('`unknown`')
-    if (has(flags.EnumLike)) return unclear('an enum')
     if (has(flags.StringLike)) return { is: 'text' }
     if (has(flags.NumberLike)) return { is: 'number' }
     if (has(flags.BigIntLike)) return BIG
@@ -357,12 +359,37 @@ class Reader {
     )
   }
 
+  /** `type`, or that of the object of an enum where its name is declared: TypeScript gives that of its values there. */
+  async declaredAs(type: TsType, file: string, at: number): Promise<TsType> {
+    if (!(type.flags & this.flags.EnumLike)) return type
+    const symbol = await this.checker.getSymbolAtPosition(file, at)
+    if (!symbol || !(symbol.flags & this.symbols.Enum)) return type
+    return (await this.checker.getTypeOfSymbol([symbol]))[0] ?? type
+  }
+
+  /** The object of an enum. */
+  private async enumObject(properties: readonly TsSymbol[]): Promise<Type> {
+    const types = await this.checker.getTypeOfSymbol(properties)
+    const known = properties.flatMap(({ name }, i) => {
+      const of = types[i]
+      return of?.isStringLiteralType() || of?.isNumberLiteralType()
+        ? [[name, of.value] as const]
+        : []
+    })
+    const names = known.length === properties.length ? nameByNumber(known) : undefined
+    if (!names) return unclear('an enum with a value that has to be worked out')
+    const typed = ([name, value]: readonly [string, string | number]) =>
+      [name, typeof value === 'string' ? TEXT : NUMBER] as const
+    return { is: 'record', name: undefined, fields: new Map([...names, ...known].map(typed)) }
+  }
+
   private async record(type: TsType, way: readonly number[]): Promise<Type> {
     const signatures = await type.getCallSignatures()
     if (signatures.length > 0) return this.functionType(type, signatures)
     const properties = await type.getProperties()
-    const { Method, Class } = this.symbols
+    const { Method, Class, Enum } = this.symbols
     const symbol = await type.getSymbol()
+    if (symbol && symbol.flags & Enum) return this.enumObject(properties)
     // Where the server draws an island, a signal is the value that it begins with.
     const holds = /^(Readonly)?Signal$/.test(symbol?.name ?? '') && properties.some(isPeek)
     const value = holds ? properties.find((p) => p.name === 'value') : undefined
@@ -539,7 +566,7 @@ async function answers(
   for (const [i, type] of ofNames.entries()) {
     const at = names[i]
     if (!type || at === undefined) continue
-    types.set(at, await reader.read(type))
+    types.set(at, await reader.read(await reader.declaredAs(type, file, at)))
     if (await reader.holds(type)) signals.add(at)
     if (await reader.holdsEach(type)) ofSignals.add(at)
   }
