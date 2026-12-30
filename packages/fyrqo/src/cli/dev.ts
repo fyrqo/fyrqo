@@ -41,6 +41,7 @@ import { type DevApp, serveDev, stopOnSignals, withinLimit } from './dev-serve.t
 import { DevStack, STACK_PATH } from './dev-stack.ts'
 import { TargetWatch } from './dev-targets.ts'
 import {
+  BuiltFiles,
   changeKind,
   changesStores,
   DevConfig,
@@ -275,6 +276,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 
   /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
   const changed = new Set<string | null>()
+  const built = new BuiltFiles()
   const generatorInput = (file: string) =>
     config.types?.inputs?.some((input) => resolve(root, input) === file)
 
@@ -287,6 +289,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const generated = await generate(config)
       if (generated) {
         edits = []
+        built.note(inputs.filter((file) => inside(config.srcDir, file)))
         // The full build below sees source files written during generation. Keep any new
         // generator inputs, config changes and events that arrive once bundling has started.
         for (const file of changed) {
@@ -561,9 +564,15 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     if (rebuilding || !changed.size) return
     rebuilding = true
     try {
-      const files = [...changed]
+      const kindOf = (files: (string | null)[]) =>
+        changeKind(files, config.service?.entry, settings.files)
+      const all = [...changed]
       changed.clear()
-      let kind = changeKind(files, config.service?.entry, settings.files)
+      let kind = kindOf(all)
+      const files = buildError || kind === 'reload' ? all : all.filter((file) => !built.has(file))
+      if (!files.length) return
+      built.note(files)
+      if (kind !== 'reload') kind = kindOf(files)
       if (kind === 'reload') {
         try {
           const next = await settings.read()
