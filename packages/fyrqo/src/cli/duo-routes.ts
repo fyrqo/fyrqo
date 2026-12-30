@@ -29,6 +29,8 @@ export interface BuiltRoutes {
   /** What `src/hooks.ts` exports, when the app has one. */
   serverHooks?: App['hooks']
   options?: AppOptions
+  /** Its folders with error pages. */
+  fallbacks?: App['fallbacks'] | undefined
   serveOptions?: object
 }
 
@@ -51,6 +53,8 @@ export interface ServedRoute {
   readonly keyed?: boolean
   /** Of a page: why the rules leave its forms to the JavaScript. */
   readonly action?: string | undefined
+  /** It answers where no route does. */
+  readonly nowhere?: boolean
 }
 
 /** What a page has around it. */

@@ -222,13 +222,12 @@ export function withCookie(response: Response, cookie: string): Response {
   return out
 }
 
-export function plainError(status: number, message: string, headers = new Headers()): Response {
-  return htmlResponse(
-    `<!doctype html><html lang="${LANG}"><head><meta charset="utf-8"><meta name="viewport" content="${VIEWPORT}"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
-    status,
-    headers,
-  )
-}
+/** The page of an error in an app without one of its own. */
+export const plainErrorPage = (status: number, message: string): string =>
+  `<!doctype html><html lang="${LANG}"><head><meta charset="utf-8"><meta name="viewport" content="${VIEWPORT}"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`
+
+export const plainError = (status: number, message: string, headers = new Headers()): Response =>
+  htmlResponse(plainErrorPage(status, message), status, headers)
 
 /** Adds `field` to the response's `Vary` unless it's there (or `*`). */
 export function varyOn(response: Response, field: string): Response {

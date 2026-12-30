@@ -22,6 +22,8 @@ import type { ImageOptions } from '#spec'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { checkServerCompiler } from './duo-compiler.ts'
 import { sayingGiven } from './duo-given.ts'
+import { NOWHERE } from './duo-halves.ts'
+import { nowhereIn } from './duo-nowhere.ts'
 import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
 import type { DuoServer } from './duo-server.ts'
 import { speechOf } from './duo-speech.ts'
@@ -111,18 +113,24 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
   const dir = dirname(serverEntry)
   const rust = config.backend.runtime === 'rust'
   const now = `?duoryn=${Date.now()}`
-  const { serverHooks }: Pick<BuiltRoutes, 'serverHooks'> = await import(join(dir, 'app.js') + now)
+  const { serverHooks, fallbacks }: Pick<BuiltRoutes, 'serverHooks' | 'fallbacks'> = await import(
+    join(dir, 'app.js') + now
+  )
   const built: BuiltRoutes = await import(serverEntry + now)
-  const app = { ...built, ...given, serverHooks }
+  const app = { ...built, ...given, serverHooks, fallbacks }
   const { around, may, stays, files, ...more } = duoRoutes(config, app)
   const { limits } = config.server
   const own = config.duoryn?.workers
   const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
   const waiting = config.duoryn?.waiting
   const paged = app.routes.some(({ page }) => page)
+  const nowhere =
+    files && !given.options ? nowhereIn(config, app, more.packs !== undefined) : undefined
+  if (nowhere?.stays) stays.push({ pattern: NOWHERE, why: nowhere.stays })
   const parts = {
     patterns: app.routes.map(({ pattern }) => pattern),
-    routes: may,
+    routes: nowhere ? [...may, nowhere.route] : may,
+    nowhere,
     operations: operationSchemas(app.routes, config.api.validateResponses),
     files,
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
@@ -237,7 +245,8 @@ export async function buildDuoryn(
     const { i18n } = parts
     const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
     const own = [...withoutMade(stays, sends ? [...pages, ...answers] : []), ...server.stays]
-    whole &&= own.length === 0
+    // A page of errors alone needs no more of it than those that Fyrqo leaves to it.
+    whole &&= own.every(({ pattern }) => pattern === NOWHERE)
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
     if (server.losses.length)
       log(

@@ -83,7 +83,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
-export { runtime, sleep } from './responses.ts'
+export { plainErrorPage, runtime, sleep } from './responses.ts'
 export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,

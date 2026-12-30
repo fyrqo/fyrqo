@@ -26,6 +26,8 @@ export interface PageFile {
   readonly head: boolean
   /** It has a `+loading` page, which visitors see while a component of the page waits. */
   readonly loading?: boolean
+  /** It is the error page of addresses without a route. */
+  readonly nowhere?: boolean
 }
 
 /** The name in the form of what a page or a layout adds. No code can have it. */
@@ -35,6 +37,13 @@ export const PAGE_AFTER_NAME = '+after'
 
 /** Whether the function at `path` is what a page or a layout adds. */
 export const isPagePart = (path: string): boolean => /^\d+ \+(?:part|after)$/.test(path)
+
+/** What an error page gets where there is no route, besides what every page has of the request. */
+const NOT_FOUND: Readonly<Record<string, Value>> = {
+  status: { op: 'number', value: 404 },
+  message: { op: 'text', value: 'Not found' },
+  stack: { op: 'undefined' },
+}
 
 type PartValue = Extract<Value, { op: 'part' }>
 
@@ -89,7 +98,8 @@ export function partOf(
     island,
     after,
     apart,
-  }: Pick<PageFile, 'kind'> &
+    nowhere,
+  }: Pick<PageFile, 'kind' | 'nowhere'> &
     Pick<PartValue, 'island'> & {
       search: boolean
       /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
@@ -133,8 +143,9 @@ export function partOf(
     return { takes: [], gives: em.ownCall(call, fn, inner) }
   }
   const loaded: Value = loader ? held(data) : { op: 'undefined' }
-  const props: Readonly<Record<string, Value>> =
-    kind === 'page'
+  const props: Readonly<Record<string, Value>> = nowhere
+    ? NOT_FOUND
+    : kind === 'page'
       ? { data: loaded, [FORM]: sent ? held(form) : { op: 'undefined' }, ...searched }
       : { data: loaded, children: { op: 'helper', name: 'children', last: true } }
   const gives: Value = {

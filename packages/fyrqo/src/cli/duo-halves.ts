@@ -47,9 +47,16 @@ export const sharedBy = (routes: readonly RouteDef[]): Map<string, Shared> =>
     ),
   )
 
+/** What the build calls the addresses that no route has. */
+export const NOWHERE = 'addresses without a route'
+
 /** What the build calls a route when it says who answers. */
-export const nameOf = ({ pattern, half }: Pick<ServedRoute, 'pattern' | 'half'>): string =>
-  half?.of === 'endpoint' ? `${pattern} (the endpoint)` : pattern
+export const nameOf = ({
+  pattern,
+  half,
+  nowhere,
+}: Pick<ServedRoute, 'pattern' | 'half' | 'nowhere'>): string =>
+  nowhere ? NOWHERE : half?.of === 'endpoint' ? `${pattern} (the endpoint)` : pattern
 
 /** What the program has under one number. */
 export interface Place {
@@ -58,7 +65,7 @@ export interface Place {
   readonly route: ServedRoute | undefined
 }
 
-/** The numbers of the program: those of the addresses `sorted`, then one for each endpoint that shares one with a page. */
+/** The numbers of the program: those of the addresses `sorted`, then one for each endpoint that shares one with a page, and the one for all other addresses. */
 export function placesIn(
   sorted: readonly string[],
   routes: readonly ServedRoute[],
@@ -72,6 +79,7 @@ export function placesIn(
   return [
     ...sorted.map((pattern) => place(pattern, false)),
     ...sorted.filter((pattern) => shared.has(pattern)).map((pattern) => place(pattern, true)),
+    ...routes.filter(({ nowhere }) => nowhere).map((route) => ({ pattern: route.pattern, route })),
   ]
 }
 

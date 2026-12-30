@@ -97,8 +97,8 @@ function headOf(heads: Heads): HeadData {
   return all
 }
 
-/** The document of `route`, whose layouts and page are its parts. */
-export function frameOf(app: App, route: RouteDef): Frame | undefined {
+/** The document of `route`, whose layouts and page are its parts. `nowhere`: of an error page, which no address counts for. */
+export function frameOf(app: App, route: RouteDef, nowhere = false): Frame | undefined {
   const { page, layouts, pattern } = route
   if (!page) return undefined
   const heads = [...layouts, page].map(({ head }): HeadData | undefined => {
@@ -114,7 +114,7 @@ export function frameOf(app: App, route: RouteDef): Frame | undefined {
     trailingSlash: slashes = TRAILING_SLASH,
   } = app.options ?? {}
   // `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
-  const twice = slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
+  const twice = !nowhere && slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
   const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))

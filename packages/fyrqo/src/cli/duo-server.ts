@@ -70,7 +70,8 @@ import { limitsCode, type ServedLimits, type Trusted, trustCode } from './duo-li
 import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
-import { type Notes, notesCode, notesShared } from './duo-notes.ts'
+import { idCode, type Notes, notesCode, notesShared } from './duo-notes.ts'
+import { type Nowhere, nowhereCode } from './duo-nowhere.ts'
 import { callsOf, DRAWN, innerOf, runnersOf, whether, whetherOf } from './duo-own.ts'
 import { hasImages, ISLAND_SCRIPTS, preferencesCode } from './duo-pages.ts'
 import { partsOf } from './duo-parts.ts'
@@ -132,6 +133,8 @@ export interface MainParts {
   readonly tags?: boolean
   /** A query that does not fit the `search` of its route is refused (`routes.invalidSearch`). */
   readonly refusesSearch?: boolean
+  /** What it answers where no route does. */
+  readonly nowhere?: Nowhere | undefined
   /** `app.trailingSlash`. */
   readonly slashes: TrailingSlash
   /** The images that the build knows. */
@@ -216,6 +219,10 @@ private fn refused(status: Int, detail: Text) -> Response uses net {
     return failure(status, title(status), detail).response
 }`
 
+/** What a request gets before any code of the app sees it: where it was sent, and its session. */
+const firstCode = (site: boolean, session: ServerParts['session'], seen: string): string =>
+  `${site ? `    asked.site = askedSite()\n    if asked.site == "" { return inTurn(request, ${seen}) }\n` : ''}${session ? visitCode(session, seen) : ''}`
+
 /** The modules of the main beside those that each has. */
 function usedBy(
   { versions, packs, session, notes, tags, profiled, routes, duo, i18n }: MainParts,
@@ -294,11 +301,11 @@ const PLACED = (at: 'path' | 'sent'): string => `    let place = PLACES.getOr(${
 `
 
 /** The way from the `path` to a route. */
-const MATCHED = `    match matchPath(ROUTES, path) {
+const matched = (nowhere: Nowhere | undefined): string => `    match matchPath(ROUTES, path) {
         Err(_reason) { return inTurn(request, "") }
         Ok(found) {
             match found {
-                None { return inTurn(request, "") }
+                None { return ${nowhere ? 'nowhere(request, path)' : 'inTurn(request, "")'} }
                 Some(at) { return routed(at.route, askedFor(path, request.method, NAMES[at.route], at.params), request) }
             }
         }
@@ -319,8 +326,10 @@ function routeCode({
   i18n,
   versions,
   slashes,
-}: Pick<ServerParts, 'i18n' | 'versions' | 'slashes'>): string {
+  nowhere,
+}: Pick<ServerParts, 'i18n' | 'versions' | 'slashes' | 'nowhere'>): string {
   const path = PATHS[slashes]
+  const MATCHED = matched(nowhere)
   if (versions)
     return (
       path + versionRoute(i18n !== undefined) + (i18n ? SPOKEN_ROUTE : PLACED('path') + MATCHED)
@@ -392,7 +401,7 @@ function routedCode(
   return `/// The answer of this program to a request for one of its routes.
 private fn routed(${shared ? 'place' : 'route'}: Int, ${parts.session || site ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
 ${notes ? `    takesRoute(${shared ? 'place' : 'route'})\n` : ''}${shared ? '    let route = halfOf(place, request.method)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || ${keyed ? 'isRepeated(route, request.method) || ' : ''}!mayAsk(route, request.method) || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
-${parts.session || site ? '    var asked = came\n' : ''}${site ? `    asked.site = askedSite()\n    if asked.site == "" { return inTurn(request, ${seen}) }\n` : ''}${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
+${parts.session || site ? '    var asked = came\n' : ''}${firstCode(site, parts.session, seen)}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
@@ -435,6 +444,16 @@ function checksIn(operations: Json) {
   return { emitted, operations, roots, sure: new SureChecks(nodes) }
 }
 
+/** What the program reads once, when it starts: its settings, keys and files, and the constants that the JavaScript gave. */
+function startCode(
+  parts: ServerParts,
+  kept: boolean,
+  given: Parameters<typeof givenCode>[0],
+): string {
+  return `${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
+${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${kept ? `${shelfCode}\n` : ''}${parts.files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}`
+}
+
 /** The generated main of the server. */
 export function serverMain(
   { code, modules, endpoints, hooks, given }: Omit<ServerText, 'losses' | 'stays'>,
@@ -455,25 +474,23 @@ export function serverMain(
   const images = hasImages(code)
   const { live, scripts } = scriptsIn(parts, endpoints)
   const { emitted, ...checks } = checksIn(operations)
-  const { roots } = checks
   const sorted = [...patterns].sort(byPrecedence)
   const shared = parts.shared ?? new Map<string, Shared>()
   const places = placesIn(sorted, routes, shared)
   const around = hooksByRoute(places, endpoints)
   const searches = places.map(({ route }) => searchOf(operations, route))
-  const searched = parts.refusesSearch ? searchRefused(searches, roots) : undefined
+  const searched = parts.refusesSearch ? searchRefused(searches, checks.roots) : undefined
+  const runs = { uses, hooks: hooks.locals }
   const { own, runners } = runnersOf(
     places,
     endpoints,
     {
       ...parts,
-      uses,
+      ...runs,
       lasts,
-      hooks: hooks.locals,
       images,
       kept: {
-        uses,
-        hooks: hooks.locals,
+        ...runs,
         language: i18n && `${LANGUAGES}.codes[asked.lang]`,
         counts: notes?.counts === true,
       },
@@ -501,8 +518,7 @@ ${
 }${[...duo.code, ...emitted, ...checks.sure.code, ...runners].join('\n\n')}
 
 ${placesCode(sorted, places)}
-${parts.begins ? `private const BEGINS: Text uses env = environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_BEGUN}"\n` : ''}private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
-${parts.session ? `private const ${SESSION_KEYS}: List<Bytes> uses env = sessionKeys(${text(parts.session.secretEnv)})\n` : ''}${parts.profiled ? `/// The token of \`profile()\`.\nprivate const ${TIMED}: Text uses env = environment(${text(PROFILE_TOKEN_ENV)}).getOr("")\n` : ''}${givenCode(given)}${kept.length ? `${shelfCode}\n` : ''}${files ? `private const FILES: FileTable uses clock, env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}", environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_COPIES}", ${DUORYN_FILE_KEPT}, parseInt(environment("${DUORYN_FILES_KEPT_ENV}").getOr("")).getOr(0), ${parts.made ? '!ALL_BEHIND' : 'false'})\n` : ''}
+${startCode(parts, kept.length > 0, given)}
 ${REFUSED}
 
 /// Whether an endpoint in this program answers. The JavaScript has the others.
@@ -537,7 +553,10 @@ ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ?
 
 ${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts, says, shared: shared.size > 0 && (hooks.locals ? 'hooked' : 'plain'), keyed: places.some(({ route }) => route?.keyed) })}
 
-${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
+${nowhereCode(parts.nowhere, own, {
+  asks: `${wants.id ? `    asked.id = ${idCode(notes)}\n` : ''}${firstCode(site, parts.session, '""')}`,
+  ...runs,
+})}${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
 private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }
 
 /// Whether it brings a form, or what may be one, to an endpoint that reads none itself.
@@ -651,8 +670,8 @@ async function readDuoServer(
   const tried = routes.filter((route) => route.kept || !uncheckedOf(without, route))
   const pages = pagesIn(root, tried, parts.islands)
   const sources = new Map(
-    tried.flatMap(({ file, page, kept }) =>
-      page ? [] : [[file, kept ? KEPT_CODE : readFileSync(file, 'utf8')] as const],
+    tried.flatMap(({ file, page, kept, nowhere }) =>
+      page || nowhere ? [] : [[file, kept ? KEPT_CODE : readFileSync(file, 'utf8')] as const],
     ),
   )
   const read = ({ file, lists, method }: AppHooks): HookFile => ({

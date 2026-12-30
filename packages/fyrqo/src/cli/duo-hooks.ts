@@ -15,6 +15,9 @@ import { idCode, type Notes } from './duo-notes.ts'
 
 /** The parameter for what the hooks have left, of the functions that answer a route in an app that has some. */
 export const STATE = 'state'
+/** What a page gets where no hook has run. */
+export const NOTHING_PASSED =
+  'Passed { answer: None<Answer>(), locals: NO_LOCALS, given: nothingGiven() }'
 
 /** The file with the hooks of an app, and which it has. */
 export interface AppHooks {
@@ -249,7 +252,7 @@ ${all.map(step).join('')}    return Ok(state)
   ])
   return `${ownCode.join('')}/// What the hooks of the app do before the code of a route.
 private fn before(${leaves || routes.size ? 'route: Int, ' : ''}asked: Asked${handle ? ', begun: Passed' : ''}) -> Result<Passed> uses ${uses} {
-${most ? `    ${most}\n` : ''}    ${steps.length || known ? 'var' : 'let'} state = ${handle ? 'begun' : `Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }`}
+${most ? `    ${most}\n` : ''}    ${steps.length || known ? 'var' : 'let'} state = ${handle ? 'begun' : NOTHING_PASSED}
 ${known}${steps.join('')}${asking.all.length ? `    if state.answer.isSome() { return Ok(state) }\n    return ${inRoute}` : '    return Ok(state)'}
 }`
 }
@@ -322,7 +325,7 @@ ${calls}
     : `return Err(thrownAfter(reason, ${STATE}.given))`
   // It runs around all of them, so its own answer passes none. After an error of it the JavaScript does all of it.
   const begun = handle
-    ? `    var begun = Passed { answer: ${NONE}, locals: NO_LOCALS, given: nothingGiven() }
+    ? `    var begun = ${NOTHING_PASSED}
     match ${handle}(asked, NO_LOCALS) { Ok(next) { begun = next } Err(_reason) { return Ok(${NONE}) } }
     match begun.answer { Some(early) { return Ok(Some(${inside ? inLanguage('madeFor(early, begun.given)', true) : 'madeFor(early, begun.given)'})) } None { } }
 `

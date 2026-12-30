@@ -100,13 +100,15 @@ export function bothServers(
   const { create, remove } = projects()
   const work = mkdtempSync(join(tmpdir(), `${name}-`))
   const children: ChildProcess[] = []
-  const root = create({
+  const all = {
     'package.json': '{"name":"shop","private":true,"type":"module"}',
     'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
     'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
     ...(rust ? RUST : {}),
     ...files,
-  })
+  }
+  // An app that names the page of the start with nothing in it has none.
+  const root = create(Object.fromEntries(Object.entries(all).filter(([, code]) => code !== '')))
   linkFyrqo(root, { typescript: true })
 
   const start = async (build: string, env: Record<string, string>) => {
