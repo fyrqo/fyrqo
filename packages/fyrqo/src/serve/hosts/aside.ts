@@ -7,12 +7,10 @@ import {
   type Asides,
   HANDED_HEADER,
   type Handed,
+  HOP,
   TOOK_HEADER,
   writeHanded,
 } from '../aside.ts'
-
-/** Of the one connection that they were on (RFC 9110 §7.6.1). */
-const HOP = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
 
 function headersFrom(res: IncomingMessage): Headers {
   const headers = new Headers()
@@ -69,8 +67,9 @@ export function askAside(
   const { method, signal, body } = request
   const { pathname, search } = new URL(request.url)
   const headers: Record<string, string> = {}
-  for (const [name, value] of request.headers) if (!HOP.has(name)) headers[name] = value
-  headers[HANDED_HEADER] = writeHanded(handed)
+  const hop: Record<string, string> = {}
+  for (const [name, value] of request.headers) (HOP.has(name) ? hop : headers)[name] = value
+  headers[HANDED_HEADER] = writeHanded({ ...handed, hop })
   return new Promise((resolve, reject) => {
     let begun = false
     const out = open({ socketPath, method, path: pathname + search, headers }, (res) => {

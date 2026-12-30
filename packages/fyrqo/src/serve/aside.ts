@@ -22,6 +22,11 @@ export const HANDED_HEADER = 'x-fyrqo-handed'
 /** The processor time of an answer, in milliseconds. */
 export const TOOK_HEADER = 'x-fyrqo-took'
 
+/** Headers that a connection has of its own (RFC 9110 §7.6.1), and `host`, which a client adds where none was sent. */
+export const HOP: ReadonlySet<string> = new Set([
+  ...['connection', 'host', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade'],
+])
+
 /** What a worker has found out about a request before it hands it on. */
 export interface Handed {
   /** The address that the visitor asked for, behind any proxy. */
@@ -31,6 +36,8 @@ export interface Handed {
   trace?: Platform['trace']
   peer?: TlsPeer | undefined
   observe?: Observe | undefined
+  /** What the visitor sent of `HOP`: between the processes is a connection of its own. */
+  hop?: Record<string, string> | undefined
   /** Nobody knows yet whether its route calculates for long: it runs alone, so that its time is its own. */
   trial?: boolean | undefined
 }
@@ -170,7 +177,9 @@ const handedOf = (a: Arrival, trial: boolean): Handed => ({
 /** Gives `a` what the worker has found out that has handed it on. */
 export function takeOver(a: Arrival, handed: Handed): void {
   a.seen = readdressed(a.request, new URL(handed.url))
-  a.seen.headers.delete(HANDED_HEADER)
+  const { headers } = a.seen
+  for (const name of [HANDED_HEADER, ...HOP]) headers.delete(name)
+  for (const [name, value] of Object.entries(handed.hop ?? {})) headers.set(name, value)
   a.ip = handed.ip
   a.id = handed.id
   a.trace = handed.trace

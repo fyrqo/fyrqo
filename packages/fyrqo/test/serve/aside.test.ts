@@ -1,5 +1,6 @@
 /** Long calculations beside a JavaScript server (RFC 0052): who answers what, and that nobody sees a difference. */
 import { afterAll, describe, expect, test } from 'bun:test'
+import { connect } from 'node:net'
 import { join } from 'node:path'
 import { ASIDE_ANSWERS, ASIDE_LONG } from '../../src/config/defaults/hosts.ts'
 import { Arrival } from '../../src/serve/arrival.ts'
@@ -23,6 +24,33 @@ const meOf = async (url: string, init?: RequestInit): Promise<string> => {
   const answer: unknown = await (await fetch(url, init)).json()
   return String(Object(answer).me)
 }
+
+/** An answer as it comes over the wire, but for its date and what names the process and the request. */
+const answerOf = (port: number, request: string): Promise<object> =>
+  new Promise((resolve, reject) => {
+    let text = ''
+    const socket = connect(port, '127.0.0.1', () => socket.write(request))
+    socket.on('data', (data) => {
+      text += data
+    })
+    socket.once('error', reject)
+    socket.once('close', () => {
+      const [head = '', body = ''] = text.split('\r\n\r\n')
+      const [status, ...headers] = head.toLowerCase().split('\r\n')
+      // The order of headers says nothing. The length is that of a body with other names.
+      const same = headers.map((line) =>
+        line.replace(/^(date|x-request-id|content-length):.*/, '$1'),
+      )
+      const length = head.match(/^content-length: (\d+)$/im)?.[1]
+      const whole = length === undefined || body === '' || Number(length) === body.length
+      resolve({
+        status,
+        headers: same.sort(),
+        whole,
+        body: body.replace(/"(me|id)":"[^"]*"/g, '"$1"'),
+      })
+    })
+  })
 
 /** The workers of `server`, as its app names them. */
 async function workersOf(server: ServerProcess): Promise<Set<string>> {
@@ -90,6 +118,27 @@ describe.each([...RUNTIMES])('%s', (runtime) => {
     expect(workers.has(await meOf(`${url}/quick`))).toBe(true)
     server.signalAll('SIGTERM')
     expect(await server.exited).toBe(0)
+  }, 60_000)
+
+  test('its answers are those of a worker over the wire, and the app sees the same headers', async () => {
+    const server = await serveProcess(runtime, APP, OPTIONS)
+    const asks = [
+      'GET /long/40 HTTP/1.1\r\nhost: shop.test\r\nconnection: close\r\n\r\n',
+      'HEAD /long/40 HTTP/1.1\r\nhost: shop.test\r\nconnection: close, x-own\r\nx-own: 1\r\nte: trailers\r\n\r\n',
+      'POST /long/40 HTTP/1.1\r\nhost: shop.test\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok',
+      'GET /long/1 HTTP/1.0\r\n\r\n',
+    ]
+    const all = async (): Promise<object[]> => {
+      const answers: object[] = []
+      for (const ask of asks) answers.push(await answerOf(server.port, ask))
+      return answers
+    }
+    const workers = await workersOf(server)
+    const before = await all()
+    await movedAway(server, workers, '/long/40')
+    await movedAway(server, workers, '/long/40', { method: 'POST', body: 'x' })
+    expect(await all()).toEqual(before)
+    expect(before[0]).toMatchObject({ whole: true })
   }, 60_000)
 
   test('a route that only waits stays', async () => {

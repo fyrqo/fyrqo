@@ -80,6 +80,20 @@ class Turns {
   }
 }
 
+/** `answer`, with the time. The same one where it lets us: a host knows how long the body of its own answers is. */
+function withTook(answer: Response, took: number): Response {
+  try {
+    answer.headers.set(TOOK_HEADER, String(took))
+    return answer
+  } catch {
+    // One that the app has from `fetch()`: its headers can't change.
+    const { status, headers } = answer
+    const said = new Response(answer.body, { status, headers })
+    said.headers.set(TOOK_HEADER, String(took))
+    return said
+  }
+}
+
 /**
  * `server`, whose answers say how long they took: what `clock` says when nothing else ran meanwhile, and as much at most
  * when that is little. `busy`: more run than one.
@@ -96,10 +110,7 @@ function timed(server: FyrqoServer, clock: () => number, busy: () => void): Fyrq
       const answer = await server.fetch(request, connection)
       const took = (clock() - from) / 1000
       if (took >= ASIDE_LONG && !(alone && turns.begun === begun)) return answer
-      const { status, headers } = answer
-      const said = new Response(answer.body, { status, headers })
-      said.headers.set(TOOK_HEADER, String(took))
-      return said
+      return withTook(answer, took)
     } finally {
       turns.end()
       release?.()
