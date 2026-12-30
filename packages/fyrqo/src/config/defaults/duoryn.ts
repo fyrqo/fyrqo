@@ -51,10 +51,10 @@ export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
  * one part of `DUORYN_WAITING_PART` of the memory that the server may use, at least `DUORYN_WAITING_LEAST`.
  */
 export const DUORYN_WAITING_PART = 4
-/** Bytes that one of them takes: each waits in a process beside the workers. */
+/** Bytes that one of them takes when it waits in a process beside the workers: a large upload, or one for a Rust server. */
 export const DUORYN_WAITING_BYTES = 135_000
 export const DUORYN_WAITING_LEAST = 256
-/** Each is a process. Without the option they take no more than one part of so many of those that the system allows. */
+/** Each may be a process. Without the option they take no more than one part of so many of those that the system allows. */
 export const DUORYN_WAITING_PROCESSES = 2
 /** The most: Duoryn lets a million wait, and some are for `DUORYN_KEPT` and for two times `DUORYN_MOST_WORKERS`. */
 export const DUORYN_WAITING_MOST = 772_000

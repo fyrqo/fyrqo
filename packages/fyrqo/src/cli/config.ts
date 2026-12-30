@@ -303,7 +303,7 @@ export interface DuorynOptions {
   workers?: number
   /**
    * Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 772000.
-   * Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of
+   * Further ones get a 503 at once. One takes up to 135 KB of memory. Without it: as many as fit into a quarter of
    * the memory that the server may use, at least 256.
    */
   waiting?: number
