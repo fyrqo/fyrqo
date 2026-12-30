@@ -12,6 +12,7 @@ const HELPERS = {
   decodeURI: 'js_uri_unread',
   decodeURIComponent: 'js_uri_read',
 } as const
+const isHelped = (way: string): way is keyof typeof HELPERS => way in HELPERS
 
 export function texts(p: Printer, { way, args, at }: Of<'texts'>): Code {
   const [value, second] = args
@@ -27,10 +28,10 @@ export function texts(p: Printer, { way, args, at }: Of<'texts'>): Code {
     return { code: p.cut(p.js('js_from_units', units)), type: TEXT }
   }
   if (way === 'encodeURI') return { code: p.js('js_uri_whole', asText(p, on)), type: TEXT }
-  if (way !== 'charCodeAt' && way !== 'codePointAt' && way !== 'normalize')
-    return { code: p.cut(p.js(HELPERS[way], asText(p, on))), type: TEXT }
+  if (isHelped(way)) return { code: p.cut(p.js(HELPERS[way], asText(p, on))), type: TEXT }
   there(p, on)
   if (on.type.is !== 'text') return p.refuse(DUORYN.type(`${typeText(on.type)} with \`${way}()\``))
+  if (way === 'plain') return { code: p.cut(p.js('js_without_marks', on.code)), type: TEXT }
   if (way === 'normalize') return { code: p.cut(p.js('js_normal', on.code)), type: TEXT }
   const place = second ? numeric(p, p.value(second)) : '0.0'
   if (way === 'charCodeAt') return { code: p.js('js_code_at', on.code, place), type: NUMBER }

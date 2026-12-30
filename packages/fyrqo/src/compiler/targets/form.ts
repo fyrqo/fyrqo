@@ -184,6 +184,7 @@ export type Value =
         | 'fromCharCode'
         | 'indented'
         | 'normalize'
+        | 'plain'
       args: readonly Value[]
       at: number
     }

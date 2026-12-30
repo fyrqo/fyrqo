@@ -31,6 +31,9 @@ const mid = Math.floor(m.length / 2)
 if (q === 'a') return json(m[99])
 if (q === 'n') return json(undefined, { status: 203 })
 return json(m.length % 2 ? m[mid] : ((m[mid - 1] ?? 0) + (m[mid] ?? 0)) / 2)`,
+  slug: `const slug = (title: string) => title.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+const plain = (text: string) => text.normalize('NFD').replace(/\\p{M}/gu, '')
+return json(['Crème Brûlée & Co.', 'Ελλάδα Ώρα', 'Đặng Thị Ngọc Trâm', 'Ёлка', 'ÅÄÖ ßøł', '東京 2026', 'n\\u0303o\\u0308 e\\u0323\\u0302', '\\u{1f34e} ok', q].map((title) => [slug(title), plain(title)]))`,
   'sort-named': `${ROWS}
 const byName = (a: Row, b: Row) => (a.name < b.name ? -1 : 1)
 const byN = (a: Row, b: Row) => a.n - b.n || b.id - a.id

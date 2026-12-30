@@ -13,6 +13,7 @@ import { called, made, member, methodCall, named } from '../targets/made.ts'
 import { regrouped } from '../targets/regroup.ts'
 import { EXPRESSIONS, keysOver, swapped, takenOut } from '../targets/ways.ts'
 import { hashed } from './held-hash.ts'
+import { withoutMarks } from './plain-letters.ts'
 
 /** `rows.toSorted(compare)` */
 function sortedCopy(node: AnyNode): AnyNode | undefined {
@@ -104,7 +105,7 @@ function goingOn(node: AnyNode): void {
   }
 }
 
-const WAYS = [...EXPRESSIONS, sortedCopy, swapped, sortedInPlace, closing]
+const WAYS = [...EXPRESSIONS, withoutMarks, sortedCopy, swapped, sortedInPlace, closing]
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {

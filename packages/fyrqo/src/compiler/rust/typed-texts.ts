@@ -1,4 +1,5 @@
 /** Functions of JavaScript for texts that only a target with types has: `atob(text)`, `JSON.stringify(value, null, 2)`. */
+import { WITHOUT_MARKS } from '../duoryn/plain-letters.ts'
 import type { Value } from '../targets/form.ts'
 import type { Node, Scope } from './emit.ts'
 import { literal } from './nodes.ts'
@@ -53,6 +54,7 @@ export function textMethod(
   if (!way || e.arguments.length > 1) return undefined
   // Another name than one of these is an error of JavaScript.
   const form = way === 'normalize' && e.arguments[0] ? literal(e.arguments[0])?.value : 'NFC'
+  if (form === WITHOUT_MARKS) return { op: 'texts', way: 'plain', args: [on()], at: e.start }
   if (!/^NFK?[CD]$/.test(String(form))) return undefined
   return { op: 'texts', way, args: [on(), ...em.args(e, scope)], at: e.start }
 }
