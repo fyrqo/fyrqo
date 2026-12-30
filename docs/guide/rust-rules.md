@@ -102,7 +102,7 @@ Not compiled:
 | `crypto` | `const k = crypto.getRandomValues(xs)` | `crypto` is not defined in portable code: make it in a `rust:` function. |
 | `delete` | `const a = o; delete a.a` | `delete` is not portable: make an object without the field, `const { field, ...rest } = o`. |
 | `fyrqo/client` |  | `createClient` of "fyrqo/client" is not portable: call the address itself, `await fetch(url)`, or set `portable: false` (TS runtime only). |
-| `instanceof` | `const a = o instanceof Error` | The `instanceof` operator is not portable: what `catch` gives is always an error in portable code: read `(e as Error).message`, or ask for its `name`. |
+| `instanceof` | `const a = o instanceof Date` | The `instanceof` operator is not portable: it asks for `Error`, for the errors that JavaScript has and for classes of errors of the app. Of what a package throws ask for the `name`. |
 | `import()` | `const m = await import('./m.ts')` | `import()` is not portable: import the module at the top of the file. |
 
 ## Values and methods

@@ -85,6 +85,13 @@ const ANY = thrown('a caught error', 'status')
 export const CAUGHT: Shape = { ...ANY, members: { ...ANY.members, ...plain('failed') } }
 /** What is known of the name that a `catch` gives it. */
 export const THROWN = { shape: CAUGHT, known: 'some' } as const
+/** The same where the app has classes of errors with these fields. */
+export const thrownWith = (
+  fields: ReadonlySet<string> | undefined,
+): typeof THROWN | { shape: Shape } =>
+  fields?.size
+    ? { ...THROWN, shape: { ...CAUGHT, members: { ...CAUGHT.members, ...plain(...fields) } } }
+    : THROWN
 /** What `handleError` gets, and an `<Await>`. */
 export const FAILED = thrown('an error')
 const PEER = closed('`ctx.tls.peer`', plain('subject', 'sans', 'fingerprint256', 'notAfter'))

@@ -117,8 +117,8 @@ function asValues(node: unknown): void {
   for (const [key, part] of Object.entries(node)) if (key !== 'parent') asValues(part)
 }
 
-/** The functions in the objects at the top of a file, but for those of an object that the file changes. */
-export function objectFunctions(body: unknown): ObjectFunction[] {
+/** The objects at the top of a file by their names, but for those that the file changes. */
+export function constantObjects(body: unknown): { name: string; object: AnyNode }[] {
   const changed = changedIn(body)
   return asNodes(body).flatMap((one) => {
     const node = one.type === 'ExportNamedDeclaration' ? asNode(one.declaration) : one
@@ -127,10 +127,14 @@ export function objectFunctions(body: unknown): ObjectFunction[] {
       const [name, value] = [nameIn(id), asNode(init)]
       const object = value && unwrapTs(value)
       if (!name || object?.type !== 'ObjectExpression' || changed.has(name)) return []
-      return functionsIn(object, name)
+      return { name, object }
     })
   })
 }
+
+/** The functions in the objects at the top of a file. */
+export const objectFunctions = (body: unknown): ObjectFunction[] =>
+  constantObjects(body).flatMap(({ name, object }) => functionsIn(object, name))
 
 export function respellObjects(program: AnyNode): void {
   if (!Array.isArray(program.body)) return

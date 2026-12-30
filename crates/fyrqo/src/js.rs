@@ -715,7 +715,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
-        (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y),
+        (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y) || x.is_same(y),
         (Value::Children(x), Value::Children(y)) => Arc::ptr_eq(x, y),
         (Value::Promise(x), Value::Promise(y)) => x.0.ptr_eq(&y.0),
         // Every read of `ctx.url` makes a value, and compiled code gets a URL from its request only: one address, one URL.

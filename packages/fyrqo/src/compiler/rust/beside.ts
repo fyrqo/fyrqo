@@ -523,6 +523,14 @@ export class Beside {
    * and with it all that reads it.
    */
   settle(modules: readonly ModuleScan[], compiled: string): void {
+    // An error of the JavaScript comes without its class, so a class of errors is in one of the two only.
+    for (const { scan, uses } of this.users(this.units(modules, compiled)))
+      for (const { module, local } of this.reached(scan, uses).filter(ofApp)) {
+        const decl = module.locals.get(local)
+        if (decl?.error && decl.refused && !this.why(module, local))
+          this.keep(module, decl, decl.refused)
+      }
+    if (this.changed) return
     const byFile = new Map(modules.map((scan) => [scan.file, scan]))
     const changed = new Map<string, Shared>()
     for (const { scan, node, by, handler } of this.users(this.units(modules, compiled)))

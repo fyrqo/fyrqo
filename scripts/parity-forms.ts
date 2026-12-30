@@ -22,6 +22,34 @@ const ops = {
   steps: async (n) => (n <= 0 ? 0 : 1 + (await ops.steps(n - 1))),
   fail(n) { if (n > 0) throw new Error(\`no \${n}\`); return n },
 }
+class AppError extends Error {
+  readonly code: string = 'app'
+  constructor(message: string, readonly extra?: unknown) { super(\`app: \${message}\`); this.name = 'AppError' }
+}
+class Missing extends AppError {
+  constructor(readonly id, more = 2) { super(String(id), [id, more]); this.name = 'Missing' }
+}
+const grouped = { failing: (d) => failing(d), first: firstOf, by: { which: whichOf, max: 3 } }
+function firstOf(xs) { return xs[0] }
+function whichOf(xs, n = 1) { return [xs.length, n] }
+class Quiet extends Error { override name = 'Quiet' }
+class Bare extends Error {}
+class Later extends Missing {}
+const failing = (d) => {
+  const n = ((Math.trunc(Number(d.i)) || 0) % 8 + 8) % 8
+  if (n === 0) throw new Missing(d.s)
+  if (n === 1) throw new AppError('one')
+  if (n === 2) throw new Quiet(d.s)
+  if (n === 3) throw new Bare()
+  if (n === 4) throw new RangeError('four')
+  if (n === 5) throw new Later(d.n, 9)
+  if (n === 6) throw new Error('six')
+  return n
+}
+const which = (e: unknown) => [
+  e instanceof Error, e instanceof AppError, e instanceof Missing, e instanceof Quiet, e instanceof Bare,
+  e instanceof Later, e instanceof RangeError, e instanceof TypeError,
+]
 interface Row { id: number; name: string; tags: string[] }
 class Repo {
   private readonly limit = ROWS.length
@@ -89,6 +117,10 @@ export const FORMS: readonly string[] = [
   'const own = new Repo([...ROWS, ...ROWS]); const users = new Users(own); return [users.names(), users.at, users.repo.label, own.wide]',
   'const users = new Users(REPO); return [await users.deep(2), await users.deep(d.i % 5), await REPO.slow(1)]',
   'return [Repo.of(), Repo.of(d.s, d.t), new Repo([]).size, new Users(REPO, new Repo([], d.s)).repo.has(1)]',
+  'return [grouped.first(d.xs), grouped.by.which(d.xs), grouped.by.max, [d.xs, [1]].map(grouped.first)]',
+  'try { return failing(d) } catch (e) { return [which(e), e.name, e.message, String(e), { ...e }, Object.keys(e), JSON.stringify(e), e.id, e.code, e.extra] }',
+  'try { try { return failing(d) } catch (e) { if (e instanceof AppError) throw e; throw new Missing(e.message) } } catch (e) { return [which(e), \`\${e}\`, e.extra] } finally { d = null }',
+  'const e = new Missing(d.s); const same = e; try { throw same } catch (x) { return [x === e, which(e), which(d.t), which(null), e.id, e] }',
   'try { return ops.fail(d.i) } catch (e) { return e.message }',
   'return [Level.Low, Level.High, Level.Top, Level[5], Level[Level.Low], Level.Name, Object.keys(Level), Object.values(Level)]',
   'return [Right.Read, Right.Write, Right.All, Right.Less, Right[2], Right]',

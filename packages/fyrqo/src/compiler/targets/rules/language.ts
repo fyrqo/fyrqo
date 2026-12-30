@@ -54,8 +54,8 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
       ],
       [
         'instanceof',
-        'what `catch` gives is always an error in portable code: read `(e as Error).message`, or ask for its `name`',
-        'const a = o instanceof Error',
+        'it asks for `Error`, for the errors that JavaScript has and for classes of errors of the app. Of what a package throws ask for the `name`',
+        'const a = o instanceof Date',
       ],
       [
         'ImportExpression',

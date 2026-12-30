@@ -5,7 +5,6 @@
  */
 
 import { type Program, parseSync } from 'oxc-parser'
-import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { findIslands, nameDefault } from '../islands.ts'
@@ -19,6 +18,7 @@ import { type Beside, bindingBeside, orStays, stayingFn } from './beside.ts'
 import { builtinName } from './builtin-names.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { fileConstant, TopLevel } from './constants.ts'
+import { crateHookPath } from './crate-hooks.ts'
 import { bindingFor, declRust, exportedAs } from './decl-binding.ts'
 import {
   type Binding,
@@ -29,6 +29,14 @@ import {
   Scope,
   unwrapTs,
 } from './emit.ts'
+import {
+  declareError,
+  type ErrorClass,
+  type ErrorsOf,
+  errorFields,
+  failingIn,
+  nameAbove,
+} from './error-classes.ts'
 import { objectTypes } from './form-types.ts'
 import { bodyOf, boxedFn, param, plainFn } from './functions.ts'
 import { handler } from './handler.ts'
@@ -58,6 +66,7 @@ import {
   routeHandler,
   routeHooks,
 } from './options.ts'
+import { HTTP_ERROR } from './own-errors.ts'
 import { functionBody, taking } from './print.ts'
 import type { Programs } from './programs.ts'
 import { boxedName, callsItself } from './recursion.ts'
@@ -135,6 +144,10 @@ export interface Decl {
   of?: OfObject
   /** For an object with such functions: all of it. `init` is what is left without them. */
   whole?: Node
+  /** The functions of the file that the object has under names of its own, by their paths. */
+  named?: ReadonlyMap<string, string>
+  /** For a class of errors. */
+  error?: ErrorClass
   /** For a class whose methods are functions of the module: what they are. */
   parts?: ClassParts
 }
@@ -254,7 +267,8 @@ export function scanModule(
       const why = element ? LANGUAGE.customElement() : LANGUAGE.classDeclaration()
       const refused = new PortableError(why, file, source, d.start)
       const name = nameOf(d.id)
-      if (element || !name || !declareClass(scan, d, refused)) {
+      const isKnown = !element && (declareError(scan, d, refused) || declareClass(scan, d, refused))
+      if (!name || !isKnown) {
         if (!beside || element || !name) throw refused
         scan.locals.set(name, { name, kind: 'const', node: d, init: d, refused })
       }
@@ -390,33 +404,6 @@ export interface EmitOptions {
 const isHooksCodecs = (scan: ModuleScan, name: string): boolean =>
   scan.kind === 'hooks' && scan.exports.get('codecs') === name
 
-/**
- * The Rust path of a hook `name` imports from a crate (`import { auth } from 'rust:server'`, a `#[fyrqo::before]`
- * function), from its wrapper's path when the crates are known; `undefined` when `name` is no such import.
- */
-export function crateHookPath(
-  scan: ModuleScan,
-  name: string,
-  rustExports?: Map<string, string>,
-): string | undefined {
-  for (const imp of scan.imports) {
-    const src = imp.source
-    if (!src.startsWith('rust:') || imp.node.importKind === 'type') continue
-    const specs: Node[] = imp.node.specifiers ?? []
-    for (const spec of specs) {
-      if (spec.local.name !== name || spec.type !== 'ImportSpecifier') continue
-      const imported: unknown = spec.imported.name ?? spec.imported.value
-      if (typeof imported !== 'string') continue
-      const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
-      const wrapper = rustExports?.get(`${crate}.${imported}`)
-      return wrapper
-        ? wrapper.replace(new RegExp(`${EXPORT_WRAPPER_PREFIX}${imported}$`), imported)
-        : `${crate}::${imported}`
-    }
-  }
-  return undefined
-}
-
 const raise = (error: unknown): never => {
   throw error
 }
@@ -458,6 +445,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   }
   ctx.classNamed = (name) => classNamed(scan, name)
   const bind = (m: ModuleScan, d: Decl): Binding => {
+    const failing = d.error && failingIn(m, d, errors)
+    if (failing) return { kind: 'failing', of: failing }
     const of = d.parts && classNamed(m, d.name)
     const make = of && makerIn(m, d, bind)
     if (make) return { kind: 'class', make, of }
@@ -480,8 +469,15 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       ? { ...b, ...own, classNamed: (name) => classNamed(m, name) }
       : { ...b, ...own }
   }
+  const errors: ErrorsOf = {
+    resolve: options.resolve,
+    stays: (m, name) => beside?.why(m, name) !== undefined,
+    bind: (m, d) => bind(m, d),
+  }
   /** What the name `imported` of `src` is here. */
   const bindImport = (src: string, imported: string, fail: (why: Refusal) => never): Binding => {
+    if (src === 'fyrqo/server' && imported === 'HttpError')
+      return { kind: 'failing', of: HTTP_ERROR }
     const builtin = builtinName(src, imported)
     if (builtin) return { kind: 'builtin', name: builtin }
     if (src.startsWith('rust:')) {
@@ -556,6 +552,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   for (const name of enumsOf(scan.program)) scope.set(name, { kind: 'enum' })
   for (const d of scan.locals.values()) scope.set(d.name, bind(scan, d))
   checkHooks(scan, scope)
+  nameAbove(scan, scope, errors)
+  ctx.errorFields = errorFields(scan, errors)
   const top = new TopLevel(
     ctx,
     scope,
@@ -627,6 +625,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       if (ofClass && beside?.why(scan, ofClass.name)) continue
       if (beside && bindingBeside(scan, d, beside)) {
         out.push(...stayingFn(scan, d, beside))
+        continue
+      }
+      if (d.error) {
+        // It extends one that stays: only the JavaScript has such.
+        if (!failingIn(scan, d, errors)) orStays(scan, d, beside, () => raise(d.refused))
         continue
       }
       if (d.parts) {

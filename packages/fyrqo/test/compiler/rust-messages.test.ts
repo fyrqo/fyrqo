@@ -59,8 +59,8 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
     ['`Object.assign()`', 'return json(Object.assign(o, { c: 3 }))', 'return json({ ...o, c: 3 })'],
     [
       'The `instanceof` operator',
+      'try { return json(o) } catch (e) { return json(e instanceof Response ? 0 : 1) }',
       'try { return json(o) } catch (e) { return json(e instanceof Error ? e.message : 0) }',
-      'try { return json(o) } catch (e) { return json((e as Error).message) }',
     ],
     [
       '`delete`',

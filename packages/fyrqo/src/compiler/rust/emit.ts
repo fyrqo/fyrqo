@@ -118,7 +118,7 @@ import {
   type Shape,
   shapeAt,
   shapeIn,
-  THROWN,
+  thrownWith,
   unwrapChain,
   withContextFields,
 } from './members.ts'
@@ -481,6 +481,8 @@ export interface EmitContext {
   typed?: true
   /** The method or getter of a class that the name at an offset is one of, for a target with types. */
   method?: (at: number) => MethodOf | undefined
+  /** For Rust: the fields of the app's classes of errors. */
+  errorFields?: ReadonlySet<string>
   /** For Rust: the class of the app that the name of a type is. */
   classNamed?: (name: string) => Instance | undefined
   /** For a target with types: whether the name at an offset is a member of an object of the app. */
@@ -1677,7 +1679,7 @@ export class Emitter {
     if (callee.name === 'Error' && !b)
       return { is: 'error', text: text(this.args(e, scope), 0, '') }
     if (b?.kind === 'failing') return ownFailure(this, e, b.of, scope)
-    if (this.ctx.typed && isBuiltInError(callee.name, scope) && e.arguments.length < 2)
+    if (isBuiltInError(callee.name, scope) && e.arguments.length < 2)
       return builtInFailure(this, e, callee.name, scope)
     if (e.type === 'NewExpression') return undefined
     if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
@@ -1748,11 +1750,10 @@ export class Emitter {
   }
 
   private binary(e: Node, scope: Scope): Value {
-    if (this.ctx.typed && isErrorTest(e, scope))
+    if (isErrorTest(e, scope))
       return { op: 'isError', value: this.value(e.left, scope), at: e.start }
     const own = e.operator === 'instanceof' ? scope.get(e.right.name) : undefined
-    const isBuiltIn =
-      this.ctx.typed && e.operator === 'instanceof' && isBuiltInError(e.right.name, scope)
+    const isBuiltIn = e.operator === 'instanceof' && isBuiltInError(e.right.name, scope)
     const mark = own?.kind === 'failing' ? (own.of.marks[0] ?? '') : isBuiltIn && e.right.name
     if (typeof mark === 'string')
       return { op: 'isOwn', value: this.value(e.left, scope), mark, at: e.start }
@@ -2272,7 +2273,7 @@ export class Emitter {
     const handler = (at: Scope): Extract<Step, { op: 'try' }>['caught'] => {
       const thrown: Value = { op: 'caught', name: helpers.error }
       // What an own class of errors has more, TypeScript knows.
-      const about = this.ctx.typed ? ({ known: 'some' } as const) : THROWN
+      const about = this.ctx.typed ? ({ known: 'some' } as const) : thrownWith(this.ctx.errorFields)
       const takes = this.bind(s.handler.param, thrown, at, about)
       return { takes, steps: inside(s.handler.body.body, at, !s.finalizer) }
     }

@@ -2353,6 +2353,7 @@ impl Inner {
                 Error::Other(message) | Error::Thrown { message, .. } => {
                     (500, if self.dev() { message } else { "Something went wrong".into() })
                 }
+                Error::Own(own) => (500, if self.dev() { own.message() } else { "Something went wrong" }.into()),
             };
             #[cfg(feature = "renderer")]
             if route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform) {
@@ -2461,6 +2462,7 @@ fn report_failure(
 ) {
     let (name, message, cause) = match error {
         Error::Thrown { name, message, cause } => (*name, message.clone(), cause.as_deref()),
+        Error::Own(own) => (own.name(), own.message().into(), None),
         error => ("Error", error.to_string(), None),
     };
     let text = cause.map_or_else(|| error.to_string(), |cause| format!("{error} ({cause})"));

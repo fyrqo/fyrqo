@@ -107,9 +107,6 @@ type TypedOnly =
   | 'shown'
   | 'rows'
   | 'region'
-  | 'isError'
-  | 'isOwn'
-  | 'carries'
   | 'dateSet'
   | 'log'
   | 'request'
@@ -227,6 +224,12 @@ export function rust(value: Value): string {
       return iterable(rust(value.value))
     case 'error':
       return `fyrqo::answers::caught(${failure(value.error)})`
+    case 'isError':
+      return `fyrqo::answers::is_error(&${rust(value.value)})`
+    case 'isOwn':
+      return `fyrqo::answers::is_own(&${rust(value.value)}, ${rustStr(value.mark)})`
+    case 'carries':
+      return ownError(value)
     case 'caught':
       return `fyrqo::answers::caught(${value.name})`
     case 'markup':
@@ -555,6 +558,13 @@ export function redirectTo({ to, status }: Extract<Failure, { is: 'redirect' }>)
   return `&${given(to)}.to_js_string(), ${code}`
 }
 
+/** An error of a class of the app with its fields, before it has the name of its class. */
+function ownError({ names, values, first, above }: Extract<Value, { op: 'carries' }>): string {
+  const fields = values.map((one, i) => `(${rustStr(names[i] ?? '')}, ${rust(one)})`).join(', ')
+  const says = first ? rust(first) : `${V}::Undefined`
+  return `fyrqo::answers::${above ? 'extended' : 'made'}(&${says}, vec![${fields}])`
+}
+
 /** The `fyrqo::Error` of what is thrown. */
 export function failure(error: Failure): string {
   switch (error.is) {
@@ -567,7 +577,7 @@ export function failure(error: Failure): string {
     case 'redirect':
       return `fyrqo::redirect(${redirectTo(error)})`
     case 'own':
-      throw new NotInRust('own')
+      return `fyrqo::answers::own(${rustStr(error.label)}, &[${error.marks.map(rustStr).join(', ')}], &${rust(error.text)})`
     case 'value':
       return `fyrqo::answers::thrown(&${rust(error.value)})`
     case 'call':

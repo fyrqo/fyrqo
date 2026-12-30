@@ -501,6 +501,7 @@ fn again(e: &Mutex<Error>) -> Error {
         Error::Thrown { name, message, cause } => {
             Error::Thrown { name, message: message.clone(), cause: cause.clone() }
         }
+        Error::Own(own) => Error::Own(own.clone()),
         // A thrown response (a redirect). A streamed body is there once: the first request gets it.
         Error::Response(r) => {
             let body = if let Body::Full(b) = r.body() { Body::Full(b.clone()) } else { std::mem::take(r.body_mut()) };

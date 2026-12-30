@@ -171,3 +171,47 @@ export const users = { first: () => new Service(new Rows([1])).first() }`,
     }
   })
 })
+
+describe('a class of errors', () => {
+  const ERRORS = `export class AppError extends Error {
+  constructor(message: string, readonly code = 'app') { super(message); this.name = 'AppError' }
+}
+export class Missing extends AppError {
+  constructor(readonly id: number) { super('No row ' + id, 'missing') }
+}
+const find = (id: number) => { if (id > 1) throw new Missing(id); return id }
+const code = (id: number) => {
+  try { return String(find(id)) } catch (e) {
+    return e instanceof Missing ? e.code + e.id : e instanceof Error ? e.message : ''
+  }
+}
+export const users = { code, by: { id: find, max: 3 } }`
+
+  test('is thrown, caught and asked for in the program', async () => {
+    const { code, stays } = await built(
+      ERRORS,
+      '[users.code(3), users.by.id(1), users.by.max, ctx.search.ids.map(users.code)]',
+    )
+    expect(stays).toEqual([])
+    expect(code).toContain('fyrqo::answers::own("AppError", &["src/lib/users.ts#Missing", ')
+    expect(code).toContain('fyrqo::answers::is_own(')
+  })
+
+  test('one that the JavaScript throws is there only, with all that asks for it', async () => {
+    const { stays, code } = await built(
+      `import { marked } from 'marked'\n${ERRORS.replace('return id }', 'return marked(String(id)) }')}`,
+      'users.code(3)',
+    )
+    expect(stays).toEqual(['find(): find', 'code(): code'])
+    expect(code).not.toContain('fyrqo::answers::is_own(')
+  })
+
+  test('one that does more than to set its fields stays, and those that extend it', async () => {
+    const { stays, code } = await built(
+      ERRORS.replace("this.name = 'AppError' }", "this.name = 'AppError' } text() { return 1 }"),
+      'users.code(3)',
+    )
+    expect(stays).toEqual(['find(): find', 'code(): code'])
+    expect(code).not.toContain('Missing_0x2b_made')
+  })
+})

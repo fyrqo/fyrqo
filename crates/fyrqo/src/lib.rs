@@ -52,6 +52,7 @@ pub mod multipart;
 #[doc(hidden)]
 pub mod near;
 pub mod options;
+mod own_error;
 pub mod paths;
 pub mod platform;
 pub mod plugin;
