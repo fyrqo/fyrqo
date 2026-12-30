@@ -38,6 +38,10 @@ export interface Handed {
   observe?: Observe | undefined
   /** What the visitor sent of `HOP`: between the processes is a connection of its own. */
   hop?: Record<string, string> | undefined
+  /** What a server of ours in front has counted for each rate limit of the request. */
+  counted?: readonly number[] | undefined
+  /** Such a server has run the action of the page: the body is what that came to. */
+  acted?: boolean | undefined
   /** Nobody knows yet whether its route calculates for long: it runs alone, so that its time is its own. */
   trial?: boolean | undefined
 }
@@ -69,7 +73,28 @@ export class AsideError extends Error {
 
 /** The processes beside the workers. `ask` gives `undefined` while none is there, and has one started. */
 export interface Asides {
-  ask(request: Request, handed: Handed): Promise<AsideAnswer> | undefined
+  ask(request: Request, handed: Handed, acted?: Outcome): Promise<AsideAnswer> | undefined
+}
+
+/** What the action of a page came to, as JSON, when a server of ours in front has run it. */
+export type Outcome = () => Promise<unknown>
+
+/**
+ * A request as the app sees it, and the outcome that its body has in the place of the form: that is none of the app's,
+ * and no limit counts it.
+ */
+export function outcomeApart(request: Request): { request: Request; acted: Outcome } {
+  const { method, url, signal } = request
+  const headers = new Headers(request.headers)
+  headers.delete('content-length')
+  let outcome: Promise<unknown> | undefined
+  return {
+    request: new Request(url, { method, headers, signal }),
+    acted: () => {
+      outcome ??= request.json()
+      return outcome
+    },
+  }
 }
 
 /** A request whose answer changes nothing may be asked again. */
@@ -128,7 +153,7 @@ export class LongRoutes {
     this.#seen?.add(route)
     const trial = this.#suspects.has(route)
     if (!trial && !this.#long.has(route)) return undefined
-    const asked = this.#asides.ask(request, handedOf(a, trial))
+    const asked = this.#asides.ask(request, handedOf(a, trial), a.connection?.acted)
     if (!asked) return undefined
     // One is enough to know.
     this.#suspects.delete(route)
@@ -171,6 +196,8 @@ const handedOf = (a: Arrival, trial: boolean): Handed => ({
   id: a.id,
   trace: a.trace,
   peer: a.connection?.peer,
+  counted: a.connection?.counted,
+  acted: a.connection?.acted !== undefined,
   observe: a.observe,
 })
 

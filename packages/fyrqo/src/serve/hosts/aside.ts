@@ -8,6 +8,7 @@ import {
   HANDED_HEADER,
   type Handed,
   HOP,
+  type Outcome,
   TOOK_HEADER,
   writeHanded,
 } from '../aside.ts'
@@ -63,6 +64,7 @@ export function askAside(
   socketPath: string,
   request: Request,
   handed: Handed,
+  acted?: Outcome,
 ): Promise<AsideAnswer> {
   const { method, signal, body } = request
   const { pathname, search } = new URL(request.url)
@@ -89,6 +91,11 @@ export function askAside(
       out.destroy()
       reject(signal.reason)
     }
+    /** A body that breaks off, or is too large: its reader has the reason. */
+    const failed = (error: unknown): void => {
+      out.destroy()
+      reject(error)
+    }
     out.once('close', () => signal.removeEventListener('abort', leave))
     out.on('error', (cause) => reject(new AsideError(!begun, cause)))
     if (signal.aborted) return leave()
@@ -97,15 +104,12 @@ export function askAside(
       out.once('finish', () => {
         begun = true
       })
-      out.end()
+      if (acted) acted().then((outcome) => out.end(JSON.stringify(outcome)), failed)
+      else out.end()
       return
     }
     begun = true
-    // One that breaks off, or is too large: its reader has the reason.
-    send(body, out).catch((error) => {
-      out.destroy()
-      reject(error)
-    })
+    send(body, out).catch(failed)
   })
 }
 
@@ -151,7 +155,7 @@ export class KnownAsides implements Asides {
     for (const path of paths) if (!this.#running.has(path)) this.#running.set(path, 0)
   }
 
-  ask(request: Request, handed: Handed): Promise<AsideAnswer> | undefined {
+  ask(request: Request, handed: Handed, acted?: Outcome): Promise<AsideAnswer> | undefined {
     const paths = [...this.#running.keys()]
     let best: string | undefined
     for (let i = 0; i < paths.length; i++) {
@@ -162,7 +166,7 @@ export class KnownAsides implements Asides {
     if (best === undefined) return undefined
     const path = best
     this.#running.set(path, this.#at(path) + 1)
-    return askAside(path, request, handed).finally(() => {
+    return askAside(path, request, handed, acted).finally(() => {
       if (this.#running.has(path)) this.#running.set(path, this.#at(path) - 1)
     })
   }

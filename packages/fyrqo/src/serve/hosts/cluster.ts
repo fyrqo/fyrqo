@@ -174,14 +174,13 @@ export function supervise(
   let allGone = (): void => {}
   const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
   const places = new Map<Worker, number>()
-  const beside =
-    front || !mayHandOn(opts)
-      ? undefined
-      : new Beside<Worker>(
-          count,
-          (path) => fork(0, path),
-          (worker, message) => worker.send(message, () => {}),
-        )
+  const beside = !mayHandOn(opts)
+    ? undefined
+    : new Beside<Worker>(
+        count,
+        (path) => fork(0, path),
+        (worker, message) => worker.send(message, () => {}),
+      )
   const fork = (place: number, aside?: string): void => {
     const worker = forkOne(count, front?.env(place), aside)
     alive.add(worker)
@@ -255,13 +254,15 @@ export function supervise(
         else w.process.kill('SIGTERM')
       }
     })
+  const allDone = (): void => {
+    front?.done()
+    beside?.done()
+  }
   const stop = (): Promise<void> => {
     if (stopped) return stopped
     // It may still ask the workers while it answers what it has.
     if (front) for (const w of up) w.send(CLOSE_CHANNELS, () => {})
-    stopped = front
-      ? front.stop().then(endWorkers).finally(front.done)
-      : endWorkers().finally(() => beside?.done())
+    stopped = front ? front.stop().then(endWorkers).finally(allDone) : endWorkers().finally(allDone)
     return stopped
   }
   // Before there is a worker: from then on a signal ends them all, with the code of any other stop.

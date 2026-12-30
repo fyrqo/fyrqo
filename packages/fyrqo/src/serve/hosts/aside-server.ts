@@ -9,7 +9,7 @@ import {
   ASIDE_WANT,
 } from '#config/defaults-hosts'
 import type { Deployed } from '../args.ts'
-import { HANDED_HEADER, readHanded, TOOK_HEADER } from '../aside.ts'
+import { HANDED_HEADER, outcomeApart, readHanded, TOOK_HEADER } from '../aside.ts'
 import { type FyrqoServer, type ServerInternals, serverWith } from '../server.ts'
 import { Answers, drainAndClose, type Running, shutdownTimeout, startOrClose } from '../shutdown.ts'
 import type { AppLike } from '../types.ts'
@@ -107,7 +107,10 @@ function timed(server: FyrqoServer, clock: () => number, busy: () => void): Fyrq
     if (!alone) busy()
     const [from, since] = [clock(), performance.now()]
     try {
-      const answer = await server.fetch(request, connection)
+      const apart = connection?.handed?.acted ? outcomeApart(request) : undefined
+      const answer = await (apart
+        ? server.fetch(apart.request, { ...connection, acted: apart.acted })
+        : server.fetch(request, connection))
       // Deno's clock counts in steps of ten milliseconds.
       const took = Math.min((clock() - from) / 1000, performance.now() - since)
       if (took >= ASIDE_LONG && !(alone && turns.begun === begun)) return answer
@@ -157,7 +160,7 @@ export async function serveAside(
     (req) => {
       used = performance.now()
       const handed = readHanded(String(req.headers[HANDED_HEADER]))
-      return { handed, remoteAddress: handed.ip }
+      return { handed, remoteAddress: handed.ip, counted: handed.counted }
     },
     answers,
   )

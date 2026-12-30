@@ -61,7 +61,7 @@ import type { AppLike, CompressionOptions, ServeOptions } from '../types.ts'
 import { restartDelay } from '../workers.ts'
 import { availableCpu, availableMemory, availableProcesses } from './allowance.ts'
 import { serveBun, serveOn } from './bun.ts'
-import { type InFront, plan, supervise } from './cluster.ts'
+import { asideSocket, type InFront, plan, supervise } from './cluster.ts'
 import { frontCounts } from './duoryn-counts.ts'
 import { tellGiven } from './duoryn-given.ts'
 import { clearShelf, duorynShelf } from './duoryn-shelf.ts'
@@ -352,16 +352,17 @@ export async function serveDuoryn(
   if (cluster.isWorker && path) {
     const folder = dirname(path)
     tellBegun(app, join(folder, DUORYN_BEGUN))
-    tellGiven(folder)
+    // One beside the workers starts late: the program has these values by then, and keeps them.
+    const isAside = asideSocket() !== undefined
+    if (!isAside) tellGiven(folder)
     app.shelf?.(duorynShelf(folder))
     const { compress } = opts
     const copies = join(folder, DUORYN_COPIES)
     const packs = compress && {
       compress: (settings: CompressionOptions) => compress(settings, copies),
     }
-    return serveOn(app, { ...opts, ...packs, addresses: [{ kind: 'unix', path }] }, () =>
-      frontCounts(folder),
-    )
+    const addresses: Address[] = isAside ? [] : [{ kind: 'unix', path }]
+    return serveOn(app, { ...opts, ...packs, addresses }, () => frontCounts(folder))
   }
   if (opts.jobs === 'only') return serveBun(app, options, argv)
   const address = publicAddress(opts)
