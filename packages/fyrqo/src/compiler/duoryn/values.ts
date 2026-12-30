@@ -61,6 +61,7 @@ import { bodyValue } from './steps.ts'
 import { math } from './sums.ts'
 import { inside, looked } from './tables.ts'
 import { texts } from './texts.ts'
+import { asked, isUntyped, untypedIs } from './untyped.ts'
 import { web } from './web.ts'
 import { literalNumber, wholeCompare, wholeNumber, wholeText } from './whole.ts'
 
@@ -483,7 +484,11 @@ const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
   const loose = operator === '==' || operator === '!='
-  const [a, b] = [side(p, left, right, loose), side(p, right, left, loose)]
+  const sideOf = (of: Value, other: Value): Code =>
+    /^(null|undefined)$/.test(other.op)
+      ? asked(p, of, () => side(p, of, other, loose))
+      : side(p, of, other, loose)
+  const [a, b] = [sideOf(left, right), sideOf(right, left)]
   p.here = at
   const whole = wholeCompare(operator, a, b)
   if (whole) return flag(whole)
@@ -509,6 +514,7 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
   }
   if (a.type.is === 'nothing' || b.type.is === 'nothing') {
     const [value, other] = b.type.is === 'nothing' ? [a, b] : [b, a]
+    if (isUntyped(value.type)) return untypedIs(p, value, missing(other.type) ?? 'either', loose)
     if (value.type.is === 'markup') {
       const isNull = !loose && missing(other.type) !== 'undefined'
       // One that may be `null` may be left out as well.
@@ -557,6 +563,8 @@ export function truth(p: Printer, { code, type, blank }: Code): string {
       return `(${code} != decimal(0))`
     case 'mixed':
       return p.js('js_mixed_true', code)
+    case 'json':
+      return p.js('js_json_true', code)
     case 'maybe':
       return /^(list|record|table|keyed|function|date|address|search|answer)$/.test(
         present(type).is,
@@ -581,7 +589,10 @@ export function condition(p: Printer, value: Value): string {
   if (value.op === 'lost') return lost(p.lost(value.error))
   if (value.op === 'logical' && value.operator !== '??')
     return `(${p.test(value.left)} ${value.operator} ${p.side(() => p.test(value.right), lost)})`
-  return truth(p, perhaps(p, value))
+  return truth(
+    p,
+    asked(p, value, () => perhaps(p, value)),
+  )
 }
 
 function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
@@ -617,7 +628,7 @@ const falsy = (type: Type): Type => {
 
 /** Whether `test` is the name of what is always `null` here, so that the side for another value never runs. */
 export const isMissing = (p: Printer, test: Value): boolean =>
-  test.op === 'name' && p.value(test).type.is === 'nothing'
+  test.op === 'name' && asked(p, test, () => p.value(test)).type.is === 'nothing'
 
 function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Type): Code {
   const first = perhaps(p, left, want)

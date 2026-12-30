@@ -70,6 +70,12 @@ private fn js_mixed(_x: JsMixed) -> JsMixed { return _x }`,
 }`,
     needs: ['js_json', 'js_mixed_shown'],
   },
+  /** The same for JSON, as `js_written` writes it. */
+  js_json_true: {
+    code: `private fn js_json_true(_t: Text) -> Bool {
+    return !["null", "false", "0", "\\"\\""].contains(_t)
+}`,
+  },
   js_mixed_true: {
     code: `private fn js_mixed_true(_x: JsMixed) -> Bool {
     return match _x {

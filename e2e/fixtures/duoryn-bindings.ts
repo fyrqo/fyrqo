@@ -136,7 +136,9 @@ export const BOUND_FILES: Readonly<Record<string, string>> = {
   ),
   'src/db.ts': `import { shelf } from 'shelf'
 export interface User { name: string; age: number; tags: string[]; mail?: string }
-export interface Schema { users: User; notes: { text: string }; crews: { all: User[]; lead?: User } }
+export interface Schema { users: User; notes: { text: string }; crews: { all: User[]; lead?: User }; open: Open & { _key: string } }
+type Any = string | number | bigint | boolean | null | Date | Uint8Array | Any[] | { [name: string]: Any }
+export type Open = { [name: string]: Any }
 export const DB = shelf<Schema>()
 export const notes = DB.collection('notes')
 `,
@@ -166,6 +168,43 @@ export const PUT = async (ctx: Ctx) => {
 export const DELETE = async (ctx: Ctx) => {
   await ctx.platform.env.DB.collection('users').remove(ctx.params.id)
   return new Response(null, { status: 204 })
+}
+`,
+  // A document of any fields, alone in the answer.
+  'src/routes/open/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { DB } from '../../../db.ts'
+type Ctx = RequestContext<'/open/[id]'>
+export const GET = async (ctx: Ctx) => json(await DB.collection('open').find(ctx.params.id))
+export const POST = async (ctx: Ctx) => json(await DB.collection('open').get(ctx.params.id))
+export const PUT = async () => {
+  await DB.collection('open').put('new', { _key: 'new', n: 7 })
+  return json(await DB.collection('open').find('new'))
+}
+`,
+  'src/routes/tested/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { DB } from '../../../db.ts'
+type Ctx = RequestContext<'/tested/[id]'>
+export const GET = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  if (!one) return json({ error: 'nothing' }, { status: 404 })
+  return json(one)
+}
+export const PATCH = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  return one ? json(one) : json(null, { status: 404 })
+}
+export const POST = async (ctx: Ctx) => {
+  const one = await DB.collection('open').get(ctx.params.id)
+  return json({ one, is: [one === undefined, one == null, !!one], more: one !== undefined ? [one] : [] })
+}
+export const PUT = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  if (one === null) return json('none')
+  return json({ found: one ? { one } : null })
+}
+export const DELETE = async (ctx: Ctx) => {
+  const one = await DB.collection('open').get(ctx.params.id)
+  return json(one)
 }
 `,
   'src/routes/raw/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
@@ -382,7 +421,8 @@ export function fillShelf(shelf: string): void {
   writeFileSync(join(shelf, 'users-ada'), ADA)
   writeFileSync(join(shelf, 'notes-first'), '{ "text" : "é \\u00e9" }')
   writeFileSync(join(shelf, 'crews-all'), CREW)
-  for (const name of ['users-bob', 'notes-second', 'notes-new'])
+  writeFileSync(join(shelf, 'open-one'), '{"_key":"one","b":[1,{"a":null}],"2":1.50,"1":"x"}')
+  for (const name of ['users-bob', 'notes-second', 'notes-new', 'open-new'])
     rmSync(join(shelf, name), { force: true })
 }
 
@@ -394,6 +434,18 @@ const BOB = {
 /** What is asked, and which methods of the package that calls. */
 export const BOUND_CASES: readonly [path: string, calls: string[], init?: RequestInit][] = [
   ['/version', ['version']],
+  ['/open/one', ['find']],
+  ['/open/none', ['find']],
+  ['/open/one', ['get'], { method: 'POST' }],
+  ['/open/none', ['get'], { method: 'POST' }],
+  ['/open/new', ['put', 'find'], { method: 'PUT' }],
+  ...(['GET', 'PATCH', 'POST', 'PUT', 'DELETE'] as const).flatMap((method) =>
+    ['one', 'none'].map((id): [string, string[], RequestInit] => [
+      `/tested/${id}`,
+      [/GET|PUT|PATCH/.test(method) ? 'find' : 'get'],
+      { method },
+    ]),
+  ),
   ['/direct', ['version']],
   ['/users/ada', ['get']],
   ['/users/none', ['get']],

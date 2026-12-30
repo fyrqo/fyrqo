@@ -144,10 +144,6 @@ test('what stays JavaScript', async () => {
       get('return json((await (await fetch(url)).json()).name)'),
       'Say what this JSON has',
     ],
-    'whether JSON without a type is there': [
-      get('const d = await (await fetch(url)).json(); return json(d ? 1 : 2)'),
-      'Say what this JSON has',
-    ],
     'another value in its place': [
       get('const d = await (await fetch(url)).json(); return json(d ?? 1)'),
       'Say what this JSON has',

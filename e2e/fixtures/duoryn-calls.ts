@@ -49,6 +49,10 @@ export const GET: EndpointHandler = () => {
   'src/routes/out/json/+server.ts': asking(
     'const answer = await fetch(base + path)\n  return json({ of: path, data: await answer.json() })',
   ),
+  // JSON without a type, of which the code only asks whether there is any.
+  'src/routes/out/there/+server.ts': asking(
+    "const answer = await fetch(base + path)\n  const data = await answer.json()\n  if (data === null) return json('null')\n  if (!data) return json('false')\n  return data ? json({ data }) : json(1)",
+  ),
   // Functions that give what the other server sent, with fields that its type does not have.
   'src/lib/kept.ts': `import type { User } from './user'
 export const userOf = async (base: string, path: string): Promise<User> => {
@@ -181,6 +185,9 @@ const REPLIES: Readonly<Record<string, Reply>> = {
   '/spaces': { body: ' \n{ "a" : [ ] , "b" : { } }\t' },
   '/mark': { body: '\ufeff{"a":1}' },
   '/value': { body: 'null' },
+  '/no': { body: ' false' },
+  '/zero': { body: '-0.0e1' },
+  '/blank': { body: '""' },
   '/broken': { body: '{"a":1' },
   '/empty': { body: '' },
   '/bytes': { body: Buffer.from([0x22, 0xff, 0x22]) },
@@ -282,6 +289,7 @@ export const CALL_CASES: [string, RequestInit?][] = [
   ['/out/late?path=/slow'],
   ['/out/late?path=/slow', { headers: { accept: 'text/html' } }],
   ['/out/early'],
+  ...paths('/out/there', ['/user', '/value', '/no', '/zero', '/blank', '/spaces', '/broken']),
   ...paths('/out/json', [...USERS, ...JSONS, ...CODED, ...LED, '/missing', '/nothing', '/echo']),
   ...paths('/out/text', [...CODED, ...LED, '/headers', '/bytes', '/mark', '/nothing', '/down']),
   ...paths('/out/text', ['/echo', '/user?a=1&b=%20#c', '/a b/ü', '/./user', '/x/../user']),

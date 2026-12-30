@@ -9,6 +9,7 @@ import { holdsDate } from './origin.ts'
 import { outsideOf } from './outside.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
+import { heldUntyped } from './untyped.ts'
 import type { Of } from './values.ts'
 
 /** Whether the JavaScript may do all of the route again when the program can't go on after this call. */
@@ -102,11 +103,12 @@ export function keptBound(
   }
   const { lines, raw, json } = called(p, value, call)
   const { code, ...is } = read(p, value, raw, json, type)
-  if (is.type.is === 'json') {
-    p.hold(name, { code, ...is })
-    return lines
-  }
   const own = p.fresh(name)
+  if (is.type.is === 'json') {
+    const held = heldUntyped(p, own, raw, json)
+    p.hold(name, held.code)
+    return [...lines, held.line]
+  }
   p.hold(name, { code: own, ...is })
   return [...lines, `let ${own} = ${code}`]
 }
