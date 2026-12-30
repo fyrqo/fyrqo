@@ -230,7 +230,7 @@ export const DUORYN = {
   ),
   method: refused(
     'other methods of strings and lists',
-    fn('n: number', "return [n, 'a'].join()"),
+    fn('n: number', 'return [n, [n]].join()'),
     (name: string) => `\`.${name}()\` has no Duoryn form yet.`,
   ),
   keyedBy: refused(

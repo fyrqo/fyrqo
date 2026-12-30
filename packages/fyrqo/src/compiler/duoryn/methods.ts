@@ -24,7 +24,7 @@ import { cutOf, unitsOf } from './positions.ts'
 import type { Printer } from './print.ts'
 import { queryMethod } from './queries.ts'
 import { DUORYN } from './rules.ts'
-import { counted } from './tuples.ts'
+import { asList, counted } from './tuples.ts'
 import { asText, numeric, type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
@@ -310,7 +310,7 @@ function onNumber(given: Given): Code {
 }
 
 export function method(p: Printer, { on, name, args, at }: Of<'method'>): Code {
-  const code = p.value(on.value)
+  const code = asList(p, p.value(on.value))
   p.here = at
   there(p, code)
   const given: Given = { p, name, on: code, args }

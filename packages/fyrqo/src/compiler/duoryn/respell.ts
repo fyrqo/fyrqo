@@ -6,6 +6,7 @@
 
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { LOOPS } from '../rust/nodes.ts'
+import { sortedInPlace } from '../targets/directions.ts'
 import { called, made, member, methodCall, named } from '../targets/made.ts'
 import { EXPRESSIONS, keysOver, swapped, takenOut } from '../targets/ways.ts'
 import { hashed } from './held-hash.ts'
@@ -101,7 +102,7 @@ function goingOn(node: AnyNode): void {
   }
 }
 
-const WAYS = [sortedCopy, ...EXPRESSIONS, swapped, closing]
+const WAYS = [...EXPRESSIONS, sortedCopy, swapped, sortedInPlace, closing]
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {

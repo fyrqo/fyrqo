@@ -19,6 +19,17 @@ export function backwards(ns: number[], text: string): string {
   const more = Object.assign({ a: 1, b: 'x' }, { b: text })
   return JSON.stringify([a, b, row, last ?? null, ns.reduceRight((t, n) => t + n + ',', ''), all, more])
 }
+export function sortedBy(all: Fruit[], key: 'name' | 'kind', way: number) {
+  const list = (rows: Fruit[]): string => rows.map((row) => [row.name, row.n, row[key]].join('/')).join()
+  const own = [...all]
+  own.sort((a, b) => (a.n - b.n) * way)
+  return [
+    list(own),
+    list(all.toSorted((a, b) => (a[key] < b[key] ? -1 : 1) * (way < 0 ? -1 : 1))),
+    list([...all].sort((a, b) => way * (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) || b.n - a.n)),
+    list(all.toSorted((a, b) => (key === 'name' ? a.n - b.n : b.n - a.n))),
+  ]
+}
 export function sortedWays(all: Fruit[]) {
   const names = (rows: Fruit[]): string => rows.map((row) => row.name + row.kind + row.n).join()
   return [
@@ -692,6 +703,13 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [[1], ''],
     [[3, -9, 2], 'x y'],
     [[4, -51], 'b'],
+  ],
+  sortedBy: [
+    [FRUITS, 'name', 1],
+    [FRUITS, 'kind', -1],
+    [FRUITS, 'kind', 0],
+    [FRUITS, 'name', Number.NaN],
+    [[], 'name', 2],
   ],
   sortedWays: [[[]], [FRUITS]],
   closes: [[0], [2], [-1]],

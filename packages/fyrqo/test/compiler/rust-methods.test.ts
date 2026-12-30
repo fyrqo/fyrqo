@@ -166,6 +166,10 @@ describe('a method that changes the array itself', () => {
     ] as const)
       expect([code, on(code)]).toEqual([code, expect.stringContaining(`changes::${change}`)])
     expect(on('ys.sort((a, b) => b - a)')).toContain('descending: true, compared: false')
+    // One sort for each direction, and none where the factor says that all are the same.
+    const either = on('ys.sort((a, b) => (a - b) * d.way)')
+    expect(either.match(/changes::to_sort/g)).toHaveLength(2)
+    expect(either).toMatch(/js::lt\([^;]*way[^;]*Number\(0\.0\)/)
     // Something else has the list, so it would see the change.
     for (const code of ['const zs = ys', 'const zs = { ys }', 'xs.map(() => ys)'])
       expect(refused(`const ys = [2, 1]; ${code}; ys.push(3); return ys`)).toContain('`ys.push()`')

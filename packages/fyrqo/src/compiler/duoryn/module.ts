@@ -738,6 +738,7 @@ export const UNKNOWN: Types = {
   field: () => false,
   given: () => undefined,
   claimed: () => undefined,
+  chosen: () => undefined,
   errors: [],
 }
 

@@ -2,8 +2,10 @@
 
 import {
   listOf,
+  mix,
   NEVER,
   NUMBER,
+  present,
   type RecordType,
   TEXT,
   type Type,
@@ -32,6 +34,21 @@ export function tuple(p: Printer, items: readonly Code[], type: RecordType): Cod
     return `${fieldName(name)}: ${item ? p.fit(item, of) : p.none(of)}`
   })
   return { code: `${p.typed(type)} { ${fields.join(', ')} }`, type, ...originOf(...items) }
+}
+
+/** `[id, name]` with a number and a text as a list, `(string | number)[]`. Any other value as it is. */
+export function asList(p: Printer, on: Code): Code {
+  if (on.type.is !== 'record' || !on.type.tuple) return on
+  const fields = [...on.type.fields]
+  const of = fields.reduce((all: Type | undefined, [, type]) => all && mix(all, type), NEVER)
+  if (!of || present(of).is !== 'mixed') return on
+  const type = listOf(of)
+  p.typed(type)
+  const all = p.fresh('all')
+  const items = fields.map(([name, own]) =>
+    p.fit({ code: `${all}.${fieldName(name)}`, type: own }, of),
+  )
+  return { code: p.block([`let ${all} = ${on.code}`], `[${items.join(', ')}]`), type }
 }
 
 /** `[first, second]` as the type that both have together. */

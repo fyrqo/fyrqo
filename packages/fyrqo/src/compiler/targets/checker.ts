@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join as pathOf } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Expression, Node, TypeNode } from 'typescript/ast'
+import type { Node } from 'typescript/ast'
 import type {
   Checker,
   Program,
@@ -16,6 +16,7 @@ import type {
   TupleTypeReference,
 } from 'typescript/async'
 import { TSCONFIG } from '#config/defaults'
+import { claimedIn } from './claims.ts'
 import { nameByNumber } from './enums.ts'
 import {
   ANSWER_MEMBERS,
@@ -24,10 +25,10 @@ import {
   isAnswer,
   isFile,
   isOfApp,
+  keysAt,
   membersAt,
   partOfContext,
   STORE_MEMBERS,
-  writtenIn,
 } from './known-types.ts'
 import {
   ADDRESS,
@@ -83,6 +84,8 @@ export interface Questions {
   readonly claims?: readonly number[]
   /** The names behind a point, `total` of `cart.total()`, which may be those of methods. */
   readonly members?: readonly number[]
+  /** Each `key` of `value[key]` that is a name, or a field: where it begins, and where its name does. */
+  readonly keys?: readonly { readonly at: number; readonly name: number }[]
 }
 
 /** What `value as Type` says that the value is, where a program can look whether that is so. */
@@ -136,6 +139,8 @@ export interface Types {
   method(offset: number): Method | undefined
   /** Whether the name at an offset is a member of an object of the app, whatever else has methods with that name. */
   field(offset: number): boolean
+  /** The only texts that the key at an offset may be: `sort` of `row[sort]`, which is `'name' | 'at'`. */
+  chosen(offset: number): readonly string[] | undefined
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
 }
@@ -637,6 +642,7 @@ async function answers(
     waits = [],
     members = [],
     answering = [],
+    keys = [],
   }: Questions,
   is: Compiler['is'],
   tokenAt: Compiler['tokenAt'],
@@ -710,30 +716,11 @@ async function answers(
       node = node.parent
     if (node) types.set(at, await reader.given(await checker.getTypeAtLocation(node)))
   }
-  const claimed = new Map<number, Claimed>()
-  for (const at of tree ? claims : []) {
-    let node = tree && tokenAt(tree, at)
-    let said: { type: TypeNode; from: Expression } | undefined
-    for (; node && !said; node = node.parent) {
-      const { parent } = node
-      if (is.isAsExpression(parent) && parent.type === node)
-        said = { type: parent.type, from: parent.expression }
-      else if (is.isVariableDeclaration(parent) && parent.type === node && parent.initializer)
-        said = { type: parent.type, from: parent.initializer }
-    }
-    if (!said) continue
-    const { type, from: expression } = said
-    const says = await checker.getTypeFromTypeNode(type)
-    const has = await checker.getNonNullableType(await checker.getTypeAtLocation(expression))
-    const only = (await reader.fitsIn(has, says)) ? undefined : await writtenIn(checker, says)
-    if (only?.length !== 0) claimed.set(at, { type: await reader.read(says), only })
-    else if (await reader.isPlain(says))
-      claimed.set(at, { type: await reader.read(says), only: undefined, long: true })
-    else if (await reader.isFlat(await checker.getNonNullableType(says)))
-      claimed.set(at, { type: await reader.read(says), only: undefined, fields: true })
-  }
+  const claimed = tree ? await claimedIn(checker, reader, tree, claims, is, tokenAt) : new Map()
+  const chosen = await keysAt(checker, file, keys)
   return {
     at: (offset) => types.get(offset),
+    chosen: (offset) => chosen.get(offset),
     claimed: (offset) => claimed.get(offset),
     given: (offset) => given.get(offset),
     method: (offset) => methods.get(offset),

@@ -53,6 +53,28 @@ const either = new Map<string, Row[]>(); for (const row of rows) { const list = 
 const asked = new Map<string, number[]>(); for (const row of rows) { if (!asked.has(row.kind)) asked.set(row.kind, []); asked.get(row.kind)!.push(row.id) }
 const some = new Map<string, number[]>(); some.set('a', []); for (const row of rows) some.get(row.kind)?.push(row.id)
 return json({ plain: [...plain], made: [...made], short: [...short], either: [...either], asked: [...asked].map(([kind, all]) => kind + all.join()), some: [...some], sizes: [plain.size, short.size] })`,
+  chosen: `${ROWS}
+const by = q === '2' ? 'kind' : 'name'
+const order = (all: Row[], key: 'name' | 'kind', down = false): number[] => all.toSorted((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * (down ? -1 : 1)).map((row) => row.id)
+const asked: { sort: 'id' | 'n'; keys: ('name' | 'kind')[] } = { sort: q === 'abc' ? 'n' : 'id', keys: ['kind', 'name'] }
+return json([[...rows].sort((a, b) => (a[by] < b[by] ? -1 : 1)).map((row) => row[by]), order(rows, by), order(rows, 'kind', true),
+  rows.map((row) => row[asked.sort]), rows.toSorted((a, b) => b[asked.sort] - a[asked.sort]).map((row) => row.name), asked.keys.map((key) => rows[0]?.[key] ?? '')])`,
+  directions: `${ROWS}
+const down = q === '2'; const way = q === 'abc' ? -1 : q === '' ? 0 : 1; const asked = { way: down ? -1 : 1, down }
+const ids = (all: Row[]): number[] => all.map((row) => row.id)
+const by = q === 'abc' ? 'name' : 'kind'
+const own = [...rows]; own.sort((a, b) => (a.n - b.n) * way)
+return json([ids(rows.toSorted((a, b) => (down ? b.n - a.n : a.n - b.n))), ids(rows.toSorted((a, b) => (a.n - b.n) * way)), ids([...rows].sort((a, b) => way * (a.n - b.n))),
+  ids(rows.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) * (down ? -1 : 1))), ids(rows.toSorted((a, b) => (a[by] < b[by] ? -1 : 1) * asked.way)),
+  ids(rows.toSorted((a, b) => (a.n - b.n) * asked.way || b.id - a.id)), ids(rows.toSorted((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || (a.id - b.id) * way)),
+  ids(rows.filter((row) => row.id > 1).sort((a, b) => (asked.down ? (a.name < b.name ? 1 : -1) : a.id - b.id))), ids(own), ids(rows)])`,
+  mixed: `${ROWS}
+const line = (row: Row): string => [row.id, row.name, row.note ?? '', row.n > 1].join(',')
+const all = [1, 'a', true, q]
+const seen: string[] = []; for (const one of [2, 'b', q]) seen.push(typeof one + one)
+const none = [q || null, 1, undefined, 'x']
+return json([rows.map(line), [rows[1]?.id, rows[1]?.note].join('|'), all.map((one) => String(one)), all.filter((one) => typeof one === 'string').length,
+  all.includes('a'), all.includes(1), seen, none.join('-'), none.filter((one) => one !== null && one !== undefined).map(String), [...all, 2], [q, 1].some((one) => one === '2')])`,
   'groups-none': `const by = new Map<string, number[]>(); by.set('2', []); by.get(q)!.push(3); return json([...by])`,
   cases: `let n = 0; let t = ''
 switch (q) { case '2': n += 1; case 'abc': n += 10; break; case '': n = 5 }

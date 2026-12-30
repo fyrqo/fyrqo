@@ -6,6 +6,7 @@
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { LOOPS, literal, namesIn } from '../rust/nodes.ts'
+import { inEitherWay, sortedInPlace } from './directions.ts'
 import { called, made, member, methodCall, NOWHERE, named } from './made.ts'
 
 /** `[...list]`, turned round. */
@@ -137,7 +138,7 @@ function filledBy(node: AnyNode): AnyNode | undefined {
 }
 
 /** Each gives another way to write an expression, and leaves the node itself as it is, but for the last. */
-export const EXPRESSIONS = [fromTheEnd, assigned, filled, counted, filledBy]
+export const EXPRESSIONS = [inEitherWay, fromTheEnd, assigned, filled, counted, filledBy]
 
 /** Another way to write the expression `node`, which stays as it is. */
 export function otherWay(node: AnyNode): AnyNode | undefined {
@@ -216,7 +217,7 @@ export function takenOut(statement: AnyNode): AnyNode[] {
 function isOther(code: unknown): boolean {
   if (Array.isArray(code)) return code.some(isOther)
   if (!isNode(code)) return false
-  if (code.type === 'ForInStatement' || swapped(code)) return true
+  if (code.type === 'ForInStatement' || swapped(code) || sortedInPlace(code)) return true
   if (code.type === 'VariableDeclaration') {
     const taking = methodCall(asNode(asNodes(code.declarations)[0]?.init))?.name
     if (taking === 'pop' || taking === 'shift') return true
@@ -246,7 +247,7 @@ function rewrite(code: unknown): void {
       })
     keysOver(code)
   }
-  const other = swapped(code)
+  const other = swapped(code) ?? sortedInPlace(code)
   if (!other) return
   for (const key of Object.keys(code)) Reflect.deleteProperty(code, key)
   Object.assign(code, other)
