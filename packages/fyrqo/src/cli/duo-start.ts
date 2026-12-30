@@ -112,7 +112,7 @@ private fn failed(route: Int, reason: Text) -> Option<Answer> uses ${reports} {
     // The page of an error is made by the JavaScript, which knows all of the app's.
     if isPage(route) { return if isAlone(route) { ledAway(reason) } else { None<Answer>() } }
     match ledAway(reason) { Some(answer) { return Some(answer) } None { } }
-    let why = thrownWith(reason).reason
+${paged ? '    if !hasDone() && requestHeader("accept").contains("text/html") { return None<Answer>() }\n' : ''}    let why = thrownWith(reason).reason
     if why == ${text(HALF)} && hasDone() { return Some(thrown(route, ${text(`${PLAIN}Duoryn has no form for what this came to after a change, and the JavaScript would do that a second time.`)})) }
     // A cut may go through a character, and only the JavaScript has halves of one.
     return if why == ${text(HALF)}${told ? ` || !why.startsWith(${text(ANSWER)})` : ''} { None<Answer>() } else { Some(thrown(route, reason)) }

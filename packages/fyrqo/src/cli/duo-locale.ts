@@ -131,15 +131,15 @@ private fn told(place: Int, sent: Asked, spoken: Spoken, request: Request) -> Re
 }
 `
 
-/** The way from the `path` to a route, in an app with languages. */
-export const SPOKEN_ROUTE = `    let spoken = spokenAt(path)
+/** The way from the `path` to a route, in an app with languages. `nowhere`: the program answers where there is none. */
+export const spokenRoute = (nowhere: boolean): string => `    let spoken = spokenAt(path)
     let fixed = PLACES.getOr(spoken.path, -1)
     if fixed >= 0 { return told(fixed, askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>()), spoken, request) }
     match matchPath(ROUTES, spoken.path) {
         Err(_reason) { return inTurn(request, "") }
         Ok(found) {
             match found {
-                None { return inTurn(request, "") }
+                None { return ${nowhere ? 'nowhere(request, path, spoken)' : 'inTurn(request, "")'} }
                 Some(at) { return told(at.route, askedFor(path, request.method, NAMES[at.route], at.params), spoken, request) }
             }
         }

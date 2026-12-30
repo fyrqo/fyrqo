@@ -13,6 +13,7 @@ import { pageElements } from '#server/document'
 import type { ResolvedConfig } from './config.ts'
 import { NOWHERE, type Place } from './duo-halves.ts'
 import { NOTHING_PASSED, STATE, takenBy } from './duo-hooks.ts'
+import { inLanguage } from './duo-locale.ts'
 import type { OwnRoutes } from './duo-own.ts'
 import { frameOf } from './duo-pages.ts'
 import type { BuiltRoutes, ServedPage, ServedRoute, Stay } from './duo-routes.ts'
@@ -105,7 +106,7 @@ function rulesOfNone(
 ): Map<string, AnswerRules> | undefined {
   const isElsewhere =
     serverHooks?.handle !== undefined ||
-    [options.i18n, options.api?.version, options.cors].some(Boolean) ||
+    [options.api?.version, options.cors].some(Boolean) ||
     // A deployment that serves some of the routes says so of the others.
     Object.values(options.routes ?? {}).some((paths) => paths?.length)
   if (isElsewhere) return undefined
@@ -315,16 +316,25 @@ private fn pageFailed(route: Int, reason: Text, ${takenBy(hooks)}) -> Result<Ans
 /** The JavaScript draws the page. */
 const ELSEWHERE = -2
 
-/** The function of the program for a request that no route takes, whose place is the last one. `asks`: what a request gets before the code of the app sees it. */
-export function nowhereCode({ nowhere }: ErrorPages, asks: string, around: Around): string {
+/**
+ * The function of the program for a request that no route takes, whose place is the last one. `asks`: what a request gets
+ * before the code of the app sees it. `speaks`: the app has languages.
+ */
+export function nowhereCode(
+  { nowhere }: ErrorPages,
+  asks: string,
+  around: Around,
+  speaks: boolean,
+): string {
   if (!nowhere) return ''
   const { shown, paged, others } = nowhere
   const { places, hooks, uses } = around
   const place = places.length - 1
+  const at = speaks ? 'spoken.path' : 'path'
   const pages = shown.map(({ folder, file }) => {
     const page = String(numberOf(file, around) ?? ELSEWHERE)
     return folder
-      ? `if path == ${text(folder)} || path.startsWith(${text(`${folder}/`)}) { ${page} } else `
+      ? `if ${at} == ${text(folder)} || ${at}.startsWith(${text(`${folder}/`)}) { ${page} } else `
       : `{ ${page} }`
   })
   const json = `failure(404, title(404), "Not found")`
@@ -333,7 +343,7 @@ private const NOT_ROUTES: List<Text> = ${listText([...others])}
 
 /// The answer where no route has the \`path\`. The JavaScript answers for what only it knows: files that came after the
 /// start, its own addresses, and one that is written in an unusual form.
-private fn nowhere(request: Request, path: Text) -> Response uses ${uses} {
+private fn nowhere(request: Request, path: Text${speaks ? ', spoken: Spoken' : ''}) -> Response uses ${uses} {
     if !["GET", "HEAD"].contains(request.method) || !isPlainAddress(path) || path.startsWith(${text(ASSETS_PREFIX)}) || NOT_ROUTES.contains(path) || mayBeFile(FILES, path) { return inTurn(request, "") }
 ${
   paged
@@ -345,8 +355,8 @@ ${
     if page == ${ELSEWHERE} { return inTurn(request, "") }
     var asked = askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>())
     asked.failed = "404 Not found"
-${asks}    if !hasTurn(false) { return full() }
-    return match errorPage(page, 404, "Not found", asked, ${hooks ? `${NOTHING_PASSED}, ` : ''}request) { Ok(made) { own(${place}, request, made) } Err(_reason) { beside(request, "") } }`
+${speaks ? '    asked.lang = spoken.lang\n    asked.place = spoken.path\n    asked.vary = spoken.vary\n' : ''}${asks}    if !hasTurn(false) { return full() }
+    return match errorPage(page, 404, "Not found", asked, ${hooks ? `${NOTHING_PASSED}, ` : ''}request) { Ok(made) { own(${place}, request, ${speaks ? inLanguage('made') : 'made'}) } Err(_reason) { beside(request, "") } }`
     : `    if !hasTurn(false) { return full() }
     return own(${place}, request, withHeader(${json}, "cache-control", "no-store".asBytes()))`
 }

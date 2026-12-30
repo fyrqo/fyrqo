@@ -68,7 +68,7 @@ import {
 import { type AppHooks, asksFor, calledCode, type HooksByRoute, lastOf } from './duo-hooks.ts'
 import { KEPT_CODE, SHELF_SHARED, shelfCode, shelvesCode } from './duo-kept.ts'
 import { limitsCode, type ServedLimits, type Trusted, trustCode } from './duo-limits.ts'
-import { inLanguage, languageCode, SPOKEN_ROUTE } from './duo-locale.ts'
+import { inLanguage, languageCode, spokenRoute } from './duo-locale.ts'
 import { type DuoModules, duoModules } from './duo-modules.ts'
 import { type NativeFile, nativesOf } from './duo-natives.ts'
 import { idCode, type Notes, notesCode, notesShared } from './duo-notes.ts'
@@ -330,11 +330,10 @@ function routeCode({
 }: Pick<ServerParts, 'i18n' | 'versions' | 'slashes' | 'errors'>): string {
   const path = PATHS[slashes]
   const MATCHED = matched(errors?.nowhere)
+  const SPOKEN = spokenRoute(errors?.nowhere !== undefined)
   if (versions)
-    return (
-      path + versionRoute(i18n !== undefined) + (i18n ? SPOKEN_ROUTE : PLACED('path') + MATCHED)
-    )
-  if (i18n) return path + SPOKEN_ROUTE
+    return path + versionRoute(i18n !== undefined) + (i18n ? SPOKEN : PLACED('path') + MATCHED)
+  if (i18n) return path + SPOKEN
   // Most addresses are looked up as they were sent.
   return slashes === 'always' ? path + PLACED('path') + MATCHED : PLACED('sent') + path + MATCHED
 }
@@ -401,7 +400,7 @@ function routedCode(
   return `/// The answer of this program to a request for one of its routes.
 private fn routed(${shared ? 'place' : 'route'}: Int, ${parts.session || site ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
 ${notes ? `    takesRoute(${shared ? 'place' : 'route'})\n` : ''}${shared ? '    let route = halfOf(place, request.method)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || ${keyed ? 'isRepeated(route, request.method) || ' : ''}!mayAsk(route, request.method) || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
-${parts.session || site ? '    var asked = came\n' : ''}${firstCode(site, parts.session, seen)}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
+${parts.session || site ? '    var asked = came\n' : ''}${firstCode(site, parts.session, seen)}${paged ? `    // A browser gets a page for an error of an endpoint, which the JavaScript draws. One that changes something runs once.\n    if isOnce(route, request.method) && !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
     let begun = if TARGET > 0 { monotonicNanos() } else { 0 }
@@ -527,7 +526,7 @@ ${whetherOf('isMine', own, () => true)}
 ${whetherOf('takesForm', own, ({ forms }) => forms)}
 ${whether('isPage', own, ({ page }) => page)}
 ${whether('isAlone', own, ({ alone }) => alone)}
-${lastOf(hooks, around).some((hook) => hook.throws) || [...around.values()].some((one) => one.after.length) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
+${parts.paged || lastOf(hooks, around).some((hook) => hook.throws) || [...around.values()].some((one) => one.after.length) ? `/// Whether it does something that must not be done twice.\n${whetherOf('isOnce', own, ({ acts }) => acts)}\n` : ''}
 ${calledCode({
   hooks,
   routes: around,
@@ -554,7 +553,7 @@ ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ?
 
 ${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts, says, shared: shared.size > 0 && (hooks.locals ? 'hooked' : 'plain'), keyed: places.some(({ route }) => route?.keyed) })}
 
-${errors ? `${errorsCode(errors, drawn)}\n${nowhereCode(errors, `${wants.id ? `    asked.id = ${idCode(notes)}\n` : ''}${firstCode(site, parts.session, '""')}`, drawn)}\n` : ''}${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
+${errors ? `${errorsCode(errors, drawn)}\n${nowhereCode(errors, `${wants.id ? `    asked.id = ${idCode(notes)}\n` : ''}${firstCode(site, parts.session, '""')}`, drawn, i18n !== undefined)}\n` : ''}${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
 private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }
 
 /// Whether it brings a form, or what may be one, to an endpoint that reads none itself.
