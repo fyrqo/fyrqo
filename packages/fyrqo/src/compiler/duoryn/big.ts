@@ -1,6 +1,6 @@
 /** `BigInt`: whole numbers of any size, which are a `Decimal` in Duoryn. */
 
-import type { Comparison, MathOperator } from '../targets/form.ts'
+import type { Comparison, MathOperator } from '../targets/operators.ts'
 import { BIG, FLAG, type Type, typeText } from '../targets/types.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'

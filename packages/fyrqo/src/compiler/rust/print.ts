@@ -1,10 +1,8 @@
 /** Writes the form between TypeScript and a target (`targets/form.ts`) as Rust. */
 
 import type {
-  Assignment,
   Body,
   Call,
-  Comparison,
   Ending,
   Failure,
   Field,
@@ -14,10 +12,10 @@ import type {
   Reason,
   RecordPart,
   Step,
-  UnaryOperator,
   Value,
 } from '../targets/form.ts'
 import { METHODS, type Method } from '../targets/methods.ts'
+import type { Assignment, Comparison, UnaryOperator } from '../targets/operators.ts'
 import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { markup } from './markup.ts'
@@ -627,6 +625,7 @@ function step(of: Step): string {
     case 'give':
     case 'lost':
     case 'enter':
+    case 'view':
       throw new NotInRust(of.op, 'at' in of ? of.at : undefined)
     case 'do':
       return `let _ = ${rust(of.value)};`

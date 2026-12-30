@@ -1,14 +1,13 @@
 /** Writes what is calculated with variables that hold nothing but numbers (`counting.ts`) as numbers of Rust. */
 
+import type { Place, Value } from '../targets/form.ts'
 import {
   type Assignment,
   BIT_OPERATORS,
   type Comparison,
   type MathOperator,
   operatorIn,
-  type Place,
-  type Value,
-} from '../targets/form.ts'
+} from '../targets/operators.ts'
 import { COMPARISONS, lent, receiver, refer, rust, rustNum, rustStr } from './print.ts'
 
 export const V = 'fyrqo::Value'

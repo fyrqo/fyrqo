@@ -10,6 +10,13 @@ import type { HelperName } from './helpers.ts'
 import type { Locals } from './hooks.ts'
 import type { Speech } from './speech.ts'
 
+/** A field that is on the way to a part of an object, and the record that has it. */
+export interface Level {
+  readonly on: string
+  readonly type: RecordType
+  readonly name: string
+}
+
 /** An expression in Duoryn and what it always is. */
 export interface Code {
   readonly code: string
@@ -29,6 +36,9 @@ export interface Code {
   readonly blank?: Blank | undefined
   /** What `catch` gave: the text of the error. */
   readonly error?: true
+  /** Of another name for a part of an object: the variable with the object, and the records on the way (`parts.ts`). */
+  readonly root?: string | undefined
+  readonly levels?: readonly Level[] | undefined
   /** A text that has only ASCII. */
   readonly plain?: boolean
   /** What TypeScript knows of an object here: that it is one of several, and so has fields that others are without. */

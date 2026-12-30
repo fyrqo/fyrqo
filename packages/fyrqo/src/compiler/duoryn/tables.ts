@@ -1,6 +1,6 @@
 /** Objects that are read by a name that the program works out: tables (`Record<string, V>`), and fields of records. */
 
-import type { RecordPart, Step, Value } from '../targets/form.ts'
+import type { RecordPart } from '../targets/form.ts'
 import { INHERITED } from '../targets/rules/values.ts'
 import {
   FLAG,
@@ -15,7 +15,6 @@ import {
   typeText,
 } from '../targets/types.ts'
 import { blankAs, blankOfAll } from './blank.ts'
-import { carriedAfter } from './carried.ts'
 import type { Code } from './code.ts'
 import { keysOf } from './json.ts'
 import { text } from './names.ts'
@@ -23,7 +22,7 @@ import { made, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
 import { DUORYN } from './rules.ts'
-import { asText, numeric, type Of, there } from './values.ts'
+import { asText, type Of, there } from './values.ts'
 
 /** What JavaScript takes for the name of a field. */
 export const nameText = (p: Printer, key: Code): string =>
@@ -147,57 +146,6 @@ export function asTable(p: Printer, from: Code, { of }: TableType): string {
   const made = p.fresh('table')
   const steps = copied(p, made, from, of)
   return p.block([`var ${made} = ${emptyTable(p, of)}`, ...steps], made)
-}
-
-/** `sums[kind] = 1`, and `byKind[kind].push(row)` where the step `adds` something. */
-export function setPart(
-  p: Printer,
-  { place, operator, value, adds, sure, at }: Extract<Step, { op: 'set' }>,
-  key: string | Value,
-  { code: on, type }: Code,
-): string[] {
-  p.here = at
-  /** The value for a place of the type `of`. */
-  const given = (of: Type): string => {
-    const code = p.fitted(p.value(value, of), of)
-    if ('name' in place) p.sets(place.name, code)
-    return code.code
-  }
-  const grown = (list: Type): string =>
-    list.is === 'list' ? given(list.of) : p.refuse(DUORYN.method('push'), at)
-  if (type.is === 'record') {
-    const field = typeof key === 'string' ? type.fields.get(key) : undefined
-    if (typeof key !== 'string' || !field || type.tuple) return p.refuse(DUORYN.computedField(), at)
-    // The type does not say whether it had the name before, and so where among the others it stands.
-    if (missing(field) && missing(field) !== 'null') p.refuse(DUORYN.looseFields(key), at)
-    const place = `${on}.${fieldName(key)}`
-    const carries = carriedAfter(p, on, type, key)
-    if (adds) return [`${place}.push(${grown(field)})`, ...carries]
-    const set = [`${place} = ${given(field)}`, ...carries]
-    if (operator !== '??') return set
-    return missing(field) ? [`if ${place}.isNone() { ${set.join('; ')} }`] : []
-  }
-  if (type.is === 'list' && typeof key !== 'string' && !operator && !adds) {
-    const index = p.fresh('index')
-    const next = p.fresh('next')
-    return [
-      `let ${index} = ${p.cut(p.js('js_next', numeric(p, p.value(key)), `${on}.len`))}`,
-      `let ${next} = ${given(type.of)}`,
-      `if ${index} == ${on}.len { ${on}.push(${next}) } else { ${on}[${index}] = ${next} }`,
-    ]
-  }
-  if (type.is !== 'table') return p.refuse(DUORYN.computedField(), at)
-  if (key === '__proto__') p.refuse(DUORYN.method(key), at)
-  const name = p.fresh('name')
-  const before = `let ${name} = ${typeof key === 'string' ? text(key) : p.cut(p.js('js_own', nameText(p, p.value(key))))}`
-  if (adds) {
-    const there = sure ? [] : [`let _ = ${p.cut(p.js('js_in', on, name))}`]
-    return [before, ...there, `${on}[${name}].push(${grown(type.of)})`]
-  }
-  const set = `${on}.put(${name}, ${given(type.of)})`
-  if (operator !== '??') return [before, set]
-  if (missing(type.of)) p.refuse(DUORYN.whichMissing(), at)
-  return [before, `if !${on}.has(${name}) { ${set} }`]
 }
 
 /** `Object.fromEntries(list)` */

@@ -1,13 +1,13 @@
 /** The expressions of the form as Duoryn, each with its type. */
 
+import type { Value } from '../targets/form.ts'
 import {
   BIT_OPERATORS,
   type BitOperator,
   type Comparison,
   type MathOperator,
   operatorIn,
-  type Value,
-} from '../targets/form.ts'
+} from '../targets/operators.ts'
 import {
   BIG,
   type Empty,

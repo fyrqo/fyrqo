@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { block, functionBody, rust } from '../../src/compiler/rust/print.ts'
-import type { Assignment, Ending, Place, Value } from '../../src/compiler/targets/form.ts'
+import type { Ending, Place, Value } from '../../src/compiler/targets/form.ts'
+import type { Assignment } from '../../src/compiler/targets/operators.ts'
 
 const number = (value: number): Value => ({ op: 'number', value })
 const x: Value = { op: 'rust', code: 'x' }

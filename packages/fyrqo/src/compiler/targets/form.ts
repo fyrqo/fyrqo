@@ -9,8 +9,10 @@ import type { Builtin } from './builtins.ts'
 import type { DateMethod, DateSetter } from './dates.ts'
 import type { PortableError } from './errors.ts'
 import type { DateShape, Format, NumberStyle } from './formats.ts'
+import type { Assignment, Comparison, MathOperator, UnaryOperator } from './operators.ts'
 import type { Refusal } from './rule.ts'
 import type { SortWay } from './sort-way.ts'
+import type { Key, View } from './view.ts'
 
 /** A kind of value that has methods. */
 export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
@@ -37,20 +39,6 @@ export type Place =
 /** `copied`: a value of the reader's own. `shared`: one for the whole app. `localized`: one for each language. */
 export type Kept = 'copied' | 'shared' | 'localized'
 
-/** The operators that give a number, or a text for `+`. */
-export const BIT_OPERATORS = ['&', '|', '^', '<<', '>>', '>>>'] as const
-export type BitOperator = (typeof BIT_OPERATORS)[number]
-export const MATH_OPERATORS = ['+', '-', '*', '/', '%', '**', ...BIT_OPERATORS] as const
-export type MathOperator = (typeof MATH_OPERATORS)[number]
-
-/** The operators that give `true` or `false`. */
-export const COMPARISONS = ['===', '!==', '==', '!=', '<', '>', '<=', '>='] as const
-export type Comparison = (typeof COMPARISONS)[number]
-
-/** The operators with one side. */
-export const UNARY_OPERATORS = ['!', '-', '+', 'void', 'typeof'] as const
-export type UnaryOperator = (typeof UNARY_OPERATORS)[number]
-
 /** The methods of a list that call a function for each item. */
 export const WAYS = [
   'every',
@@ -63,12 +51,6 @@ export const WAYS = [
   'some',
 ] as const
 export type Way = (typeof WAYS)[number]
-
-/** `operator` as one of `list`, or `undefined` when it is another one. */
-export const operatorIn = <T extends string>(
-  list: readonly T[],
-  operator: unknown,
-): T | undefined => list.find((known) => known === operator)
 
 /**
  * An expression. Its parts run in the order they are written in here, as in JavaScript.
@@ -633,10 +615,6 @@ export interface Reason {
   or: string
 }
 
-/** The operators of an assignment, without its `=`. `++` counts, also when the variable holds text. */
-export const ASSIGNMENTS = [...MATH_OPERATORS, '??', '||', '&&'] as const
-export type Assignment = (typeof ASSIGNMENTS)[number] | '++'
-
 /** What a `return` leaves, and so what becomes of its value. */
 export type Ending =
   /** The body of a callback, a `body` of a value, which has this label. */
@@ -674,7 +652,9 @@ export type Step =
       place: Place
       operator: Assignment | undefined
       /** A field of the object in `place`, or what gives its name: that is what changes. */
-      key?: string | Value
+      key?: Key
+      /** What leads from `place` to that object. */
+      through?: readonly Key[]
       value: Value
       /** `list.push(item)`: `value` is the list of `place` with this behind it. */
       adds?: Value | undefined
@@ -713,8 +693,12 @@ export type Step =
       helpers: { list: string; item: string; index: string | undefined }
       takes: readonly Step[]
       steps: readonly Step[]
+      /** The loop changes its items where they are. */
+      view?: View
       at: number
     }
+  /** `const row = rows[i]`, which the lines behind it change. */
+  | { op: 'view'; view: View; at: number }
   /** `while`, and `for (;;)` in a block with its variables. `update`: runs after each turn, also one that a `next` ends. */
   | {
       op: 'while'

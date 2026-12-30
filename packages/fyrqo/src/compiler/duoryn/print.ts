@@ -388,7 +388,9 @@ export class Printer {
   }
 
   /** Notes that the variable `name` of the form holds `code` from here on. */
-  sets(name: string, code: Code): void {
+  sets(to: string, code: Code): void {
+    // By another name for a part of it, too.
+    const name = this.names.get(to)?.root ?? to
     if (!made(code)) this.mixed.made.add(name)
     if (!own(code)) this.mixed.own.add(name)
     if (hasBlanks(code.type)) this.mixed.blanks.notes(name, code.blank)

@@ -193,6 +193,11 @@ const HELPERS = apart(
     js_in: {
       code: 'private fn js_in<V>(_m: Map<Text, V>, _name: Text) -> Result<Bool> { return if _m.has(_name) { Ok(true) } else { Err("\\u0004") } }',
     },
+    /** The place of an item that is there. */
+    js_spot: {
+      code: 'private fn js_spot(_i: Float, _len: Int) -> Result<Int> { return if js_integer(_i) && _i >= 0.0 && _i < toFloat(_len) { Ok(toInt(_i)) } else { Err("\\u0004") } }',
+      needs: ['js_integer'],
+    },
     /** The place in a list that gets a value: one that has an item, or the next one. */
     js_next: {
       code: 'private fn js_next(_i: Float, _len: Int) -> Result<Int> { return if js_integer(_i) && _i >= 0.0 && _i <= toFloat(_len) { Ok(toInt(_i)) } else { Err("\\u0004") } }',

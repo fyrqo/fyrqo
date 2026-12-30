@@ -11,9 +11,7 @@ import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
 import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
-  ASSIGNMENTS,
   type Call,
-  COMPARISONS,
   type Ending,
   type Failure,
   type Field,
@@ -23,23 +21,28 @@ import {
   type Known,
   type Leave,
   leaf,
-  MATH_OPERATORS,
   type On,
-  operatorIn,
   type Place,
   type Reason,
   type RecordPart,
   type Step,
-  UNARY_OPERATORS,
   type Value,
   WAYS,
   type Way,
 } from '../targets/form.ts'
 import type { Format } from '../targets/formats.ts'
 import { fits, isMethod, METHODS, type Method, type MethodName } from '../targets/methods.ts'
+import {
+  ASSIGNMENTS,
+  COMPARISONS,
+  MATH_OPERATORS,
+  operatorIn,
+  UNARY_OPERATORS,
+} from '../targets/operators.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/language.ts'
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
+import type { Key, View } from '../targets/view.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
@@ -74,7 +77,16 @@ import { pageLocale } from './i18n.ts'
 import { changesAround, Inlines, type Inner } from './inlined.ts'
 import { isFresh, isNewDate, isPlain, isSteady, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
-import { ENTERING, GROWING, GROWS, listsAlone, ORDERS, orderedAlone, TAKES } from './lists-alone.ts'
+import {
+  type Alone,
+  aloneIn,
+  ENTERING,
+  GROWING,
+  GROWS,
+  ORDERS,
+  orderedIn,
+  TAKES,
+} from './lists-alone.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   asValue,
@@ -106,7 +118,8 @@ import {
   withContextFields,
 } from './members.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
-import { isClone, isFn, LOOPS, literal, namesIn } from './nodes.ts'
+import { isNewAt, isWhole } from './new-parts.ts'
+import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
@@ -169,6 +182,12 @@ export { namesIn } from './nodes.ts'
 export { rustStr } from './print.ts'
 
 export { unwrapTs }
+
+/** The part of an object that an assignment changes. `steady`: its place may be worked out twice. */
+interface Changing {
+  readonly part: { readonly place: Place; readonly key: Key; readonly through?: readonly Key[] }
+  readonly steady: boolean
+}
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
 // biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
@@ -503,7 +522,9 @@ export class Emitter {
   /** What is worked out together with an assignment or a call in an expression: see `assigned.ts`. */
   readonly beside = new Map<AnyNode, readonly AnyNode[]>()
   /** The declarators whose list nobody else has while it grows. */
-  private alone = new Set<AnyNode>()
+  private readonly alone = new Map<AnyNode, Alone>()
+  /** What gives a name to a part of such a list that changes: declarators and loops. */
+  private readonly views = new Set<AnyNode>()
   /** The calls that order such a list, of which nothing but what they give is seen after. */
   private ordered = new Set<AnyNode>()
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
@@ -1926,8 +1947,9 @@ export class Emitter {
     // A target with types of its own needs no help to tell a number.
     if (!this.ctx.typed) this.counted ??= counting(stmts, scope)
     for (const declarator of growing(stmts)) this.grows.add(declarator)
-    if (this.ctx.typed) for (const declarator of listsAlone(stmts)) this.alone.add(declarator)
-    if (this.ctx.typed) for (const call of orderedAlone(stmts)) this.ordered.add(call)
+    const alone = this.ctx.typed ? aloneIn(stmts) : []
+    for (const one of alone) this.alone.set(one.declarator, one)
+    for (const call of orderedIn(alone)) this.ordered.add(call)
     besideIn(stmts, this.beside)
     const around = this.standing
     this.standing = stmts
@@ -2172,9 +2194,13 @@ export class Emitter {
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
     const isKeyed = this.ctx.typed && madeBy(init, scope) !== undefined
-    const isMade = isNewDate(init) || isClone(init) || unwrapTs(init).type === 'ObjectExpression'
-    const isAlone = isKeyed || isMade || isFresh(init, scope)
-    if (name !== undefined && this.alone.has(d) && isAlone) {
+    const isMade = isNewDate(init) || isWhole(init) || unwrapTs(init).type === 'ObjectExpression'
+    const isAlone = isKeyed || isMade || isFresh(init, scope) || isNewAt(init, [])
+    const view = this.views.has(d) ? this.viewed(d.id, d.init, scope, scope) : undefined
+    if (view) return [{ op: 'view', view, at: d.start }]
+    const alone = this.alone.get(d)
+    if (name !== undefined && alone && isAlone) {
+      for (const node of alone.views) this.views.add(node)
       const steps = this.declare(d.id, init, scope, true)
       const b = scope.get(name)
       if (b?.kind === 'value')
@@ -2336,6 +2362,13 @@ export class Emitter {
       this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
     const { id } = own.declarations[0]
+    const view = this.views.has(s) ? this.viewed(id, s.right, scope, inner) : undefined
+    if (view) {
+      const helpers = { list: '', item: view.name, index: undefined }
+      const steps = this.inside(loop, () => this.inner(s.body, inner))
+      const over = this.value(s.right, scope)
+      return { op: 'loop', label: loop.label, over, helpers, takes: [], steps, view, at: s.start }
+    }
     const takes = bindFound(this, id, s.right, item, inner, s) ?? this.bind(id, itemOf(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
@@ -2466,8 +2499,10 @@ export class Emitter {
     const over = this.value(unwrapTs(e.callee).object, scope)
     const inner = scope.child()
     const [ofItem, ofIndex]: Node[] = cb.params
+    const list = unwrapTs(e.callee).object
+    const view = ofItem && this.views.has(e) ? this.viewed(ofItem, list, scope, inner) : undefined
     const takes = [
-      ...this.bind(ofItem, itemOf(item), inner),
+      ...(view ? [] : this.bind(ofItem, itemOf(item), inner)),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
     this.fn.ret.push({ kind: 'label', label, shown: false })
@@ -2477,7 +2512,16 @@ export class Emitter {
         ? this.steps(cb.body.body, inner.child())
         : [this.exprStmt(cb.body, inner)]
       const helpers = { list: this.uid('__arr'), item, index }
-      return { op: 'loop', label, over, helpers, takes, steps, at: e.start }
+      return {
+        op: 'loop',
+        label,
+        over,
+        helpers,
+        takes,
+        steps,
+        ...(view ? { view } : {}),
+        at: e.start,
+      }
     } finally {
       this.fn.ret.pop()
     }
@@ -2489,15 +2533,52 @@ export class Emitter {
     return b?.kind === 'value' && b.mutable && b.at.is !== 'text' ? b.at : undefined
   }
 
-  /** What of an object that nobody else has yet an assignment or a call changes. */
-  private partOf(node: Node, scope: Scope): { place: Place; key: string | Value } | undefined {
+  /** What leads to a part of an object that nobody else has yet. */
+  private wayTo(
+    node: Node,
+    scope: Scope,
+  ): { place: Place; keys: Key[]; steady: boolean } | undefined {
     const part = unwrapTs(node)
-    const on =
-      part.type === 'MemberExpression' && !part.optional ? unwrapTs(part.object) : undefined
-    const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
-    if (b?.kind !== 'value' || !b.grows) return undefined
-    const { property } = part
-    return { place: b.at, key: part.computed ? this.value(property, scope) : property.name }
+    if (part.type === 'Identifier') {
+      const b = scope.get(part.name)
+      return b?.kind === 'value' && b.grows ? { place: b.at, keys: [], steady: true } : undefined
+    }
+    if (part.type === 'CallExpression' && calledMethod(part) === 'get') {
+      const on = unwrapTs(unwrapTs(part.callee).object)
+      const b = on.type === 'Identifier' ? scope.get(on.name) : undefined
+      if (b?.kind !== 'value' || !b.keyed || !b.grows || unwrapTs(part.callee).optional)
+        return undefined
+      this.arity(part, 1, '.get()')
+      const [get] = this.args(part, scope)
+      return get && { place: b.at, keys: [{ get }], steady: isSteady(part.arguments[0], scope) }
+    }
+    if (part.type !== 'MemberExpression' || part.optional) return undefined
+    const to = this.wayTo(part.object, scope)
+    if (!to) return undefined
+    const key = part.computed ? this.value(part.property, scope) : part.property.name
+    const steady = to.steady && (!part.computed || isSteady(part.property, scope))
+    return { ...to, keys: [...to.keys, key], steady }
+  }
+
+  /** What of such an object an assignment or a call changes. */
+  private partOf(node: Node, scope: Scope): Changing | undefined {
+    const to = unwrapTs(node).type === 'MemberExpression' ? this.wayTo(node, scope) : undefined
+    const key = to?.keys.at(-1)
+    if (!to || key === undefined) return undefined
+    const through = to.keys.slice(0, -1)
+    return {
+      steady: to.steady,
+      part: { place: to.place, key, ...(through.length ? { through } : {}) },
+    }
+  }
+
+  /** `id` as another name, in `inner`, for the part `node` of such an object. */
+  private viewed(id: Node, node: Node, scope: Scope, inner: Scope): View | undefined {
+    const to = this.wayTo(node, scope)
+    if (!to || id.type !== 'Identifier') return undefined
+    const place = variable(ident(id.name))
+    inner.set(id.name, { kind: 'value', at: place, grows: true })
+    return { name: place.name, place: to.place, through: to.keys }
   }
 
   /** `sums[kind] = 1`, `sums.all += 1` and `sums.all++`: `right` is what stands behind it. */
@@ -2508,18 +2589,20 @@ export class Emitter {
     right: Node,
     scope: Scope,
   ): Step | undefined {
-    const part = this.partOf(target, scope)
-    if (!part) return undefined
-    const all = { ...part, op: 'set', at: e.start } as const
+    const changing = this.partOf(target, scope)
+    if (!changing) return undefined
+    const all = { ...changing.part, op: 'set', at: e.start } as const
     if (operator === '' || operator === '??') {
       const value = this.value(right, scope)
       return { ...all, operator: operator ? '??' : undefined, value }
     }
     // Its name is worked out once.
-    if (target.computed && !isSteady(target.property, scope)) this.fail(e, LANGUAGE.changeObject())
+    if (!changing.steady) this.fail(e, LANGUAGE.changeObject())
     const type = operator === '||' || operator === '&&' ? 'LogicalExpression' : 'BinaryExpression'
     const { start, end } = e
-    const value = this.value({ type, operator, left: target, right, start, end }, scope)
+    // With what `!` says of it: `row[x]! += 1`.
+    const left = e.left ?? e.argument
+    const value = this.value({ type, operator, left, right, start, end }, scope)
     return { ...all, operator: undefined, value }
   }
 
@@ -2531,17 +2614,13 @@ export class Emitter {
     const list = unwrapTs(callee.object)
     const makes = list.type === 'AssignmentExpression' && list.operator === '??='
     const target = makes ? unwrapTs(list.left) : list
-    const part = this.partOf(target, scope)
+    const changing = this.partOf(target, scope)
     const [item, more] = e.arguments
-    if (!part || !item) return undefined
-    if (
-      more ||
-      item.type === 'SpreadElement' ||
-      (target.computed && !isSteady(target.property, scope))
-    )
+    if (!changing || !item) return undefined
+    if (more || item.type === 'SpreadElement' || !changing.steady)
       this.fail(e, LANGUAGE.changeObject())
     const adds = this.value(item, scope)
-    const all = { ...part, op: 'set', at: e.start } as const
+    const all = { ...changing.part, op: 'set', at: e.start } as const
     const step: Step = { ...all, operator: undefined, value: adds, adds, sure: makes }
     if (!makes) return step
     const made: Step = { ...all, operator: '??', value: this.value(list.right, scope) }

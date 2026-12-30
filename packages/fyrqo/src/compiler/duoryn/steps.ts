@@ -29,12 +29,13 @@ import { change } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import { eachTogether, keptOutside } from './outside.ts'
+import { setPart } from './parts.ts'
 import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
-import { setPart } from './tables.ts'
 import { equals, math, type Of, truth } from './values.ts'
+import { loopIn, named } from './views.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */
@@ -157,7 +158,9 @@ function statement(p: Printer, step: Step): string[] {
     }
     case 'loop':
       p.repeats(step)
-      return loopOver(p, step)
+      return step.view ? loopIn(p, step, step.view) : loopOver(p, step)
+    case 'view':
+      return [...named(p, step.view, step.at)]
     case 'while':
       p.repeats(step)
       return repeat(p, step)
@@ -492,7 +495,7 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
-  if (step.key !== undefined) return setPart(p, step, step.key, held)
+  if (step.key !== undefined) return setPart(p, step, step.key)
   const assign = (code: string): string => `${held.code} = ${code}`
   if (step.adds && held.type.is === 'list') {
     const code = p.fitted(p.value(step.adds, held.type.of), held.type.of)

@@ -633,11 +633,18 @@ const start = (): Sums => ({ n: 0, list: [], by: {} })
       'const by: Record<string, number[]> = {}; for (const x of xs) (by[`k${x}`] ??= []).push(x); return Object.keys(by).length',
     reads: 'const a = { n: 0, m: 1 }; for (const x of xs) { a.n = a.m + x; a.m = a.n }; return a.m',
     later: 'const a = { n: 0 }; a.n = 1; const b = a; return b.n',
+    // Another name for the list means the place that it has in the object.
+    twoLists:
+      'const a: { list: number[] } = { list: [] }; const l = a.list; a.list.push(1); return l.length',
+    deeper: 'const a = { b: { n: 0 } }; a.b.n = 1; return a.b.n',
+    items: 'const a = xs.map((n) => ({ n })); for (const one of a) one.n *= 2; return a.length',
+    copied: 'const a = { b: { n: 0 } }; const c = structuredClone(a); a.b.n = 1; return c.b.n',
   }
   const stays = {
     twoNames: 'const a = { n: 0 }; const b = a; a.n = 1; return b.n',
-    twoLists:
-      'const a: { list: number[] } = { list: [] }; const l = a.list; a.list.push(1); return l.length',
+    moved: 'const a = { b: { n: 0 } }; const b = a.b; a.b = { n: 5 }; b.n = 1; return a.b.n',
+    sameItems: 'const one = { n: 0 }; const a = [one, one]; a[0]!.n = 1; return a[1]!.n',
+    notNew: 'const l = [{ n: 0 }]; const a = l.filter((x) => x.n < 1); a[0]!.n = 1; return l[0]!.n',
     before: 'const l = [1]; const a = { list: l }; a.list.push(2); return l.length',
     given:
       'const x = [1]; const a: Record<string, number[]> = {}; a.x = x; a.x!.push(2); return x.length',
@@ -645,7 +652,6 @@ const start = (): Sums => ({ n: 0, list: [], by: {} })
       'const all: { n: number }[] = []; const a = { n: 0 }; for (const x of xs) { a.n = x; all.push(a) }; return all.length',
     parameter: 'const s = start(); s.n = 1; return s.n',
     kept: 'const a = { n: 0 }; const f = () => a.n; a.n = 1; return f()',
-    deeper: 'const a = { b: { n: 0 } }; a.b.n = 1; return a.b.n',
   }
   const all = Object.entries({ ...works, ...stays })
   const module = await moduleOf(

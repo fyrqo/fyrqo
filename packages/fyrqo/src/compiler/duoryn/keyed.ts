@@ -27,7 +27,7 @@ import { type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 /** A key as the text that stands for it. */
-function keyText(p: Printer, type: KeyedType, key: Code): string {
+export function keyText(p: Printer, type: KeyedType, key: Code): string {
   const code = p.fit(key, type.key)
   if (type.key.is === 'text') return code
   return p.js(type.key.is === 'number' ? 'js_number' : 'js_flag', code)

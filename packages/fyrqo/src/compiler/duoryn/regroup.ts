@@ -5,6 +5,7 @@
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { literal, namesIn } from '../rust/nodes.ts'
+import { holds, methodOn, outerOf, type Path, partOf, usesOf } from '../rust/uses.ts'
 
 /** `map.name(…)` of a variable. */
 interface Call {
@@ -163,8 +164,87 @@ class Group {
     return { ...statement, expression: { ...push, callee, arguments: [item] } }
   }
 
+  /** `const group = by.get(k)!`, for the lines that change it where it is. */
+  private taken(at: AnyNode): AnyNode {
+    const [declarator] = asNodes(at.declarations)
+    const place = { start: declarator?.start ?? at.start, end: declarator?.end ?? at.end }
+    const init = { type: 'TSNonNullExpression', expression: this.call('get'), ...place }
+    return { ...at, kind: 'const', declarations: [{ ...declarator, init, ...place }] }
+  }
+
+  /** Whether the statements change a part of what the variable holds, and never the variable. */
+  private changes(statements: readonly AnyNode[]): boolean {
+    const paths = usesOf(this.name, statements)
+    const isSet = (path: Path): boolean => {
+      const { names, at } = partOf(path, false)
+      const [on, around] = [path[at], path[outerOf(path, at)]]
+      const target = asNode(around?.left) ?? asNode(around?.argument)
+      const isTarget = /^(Assignment|Update)Expression$/.test(around?.type ?? '')
+      return isTarget && !!on && !!target && holds(target, on) && names.length > 0
+    }
+    const isGone = (path: Path): boolean => {
+      const around = path[outerOf(path, path.length - 1)]
+      return around?.type === 'AssignmentExpression' && this.isIt(asNode(around.left))
+    }
+    const grows = (path: Path): boolean => methodOn(path, partOf(path, false).at)?.method === 'push'
+    return !!paths && paths.some((path) => isSet(path) || grows(path)) && !paths.some(isGone)
+  }
+
+  /** `if (group) group.count += 1; else by.set(k, { count: 1 })`: it is asked for, and then taken. */
+  private changedIn(at: AnyNode, statement: AnyNode | undefined): AnyNode | undefined {
+    const isThere = statement?.type === 'IfStatement' ? this.asks(statement) : undefined
+    if (!statement || isThere === undefined) return undefined
+    const [then, otherwise] = [asNode(statement.consequent), asNode(statement.alternate)]
+    const [there, away] = isThere ? [then, otherwise] : [otherwise, then]
+    if (!there || (away && this.knows(away)) || !this.changes(bodyOf(there))) return undefined
+    const { start, end } = there
+    const body = { type: 'BlockStatement', body: [this.taken(at), ...bodyOf(there)], start, end }
+    const has = this.call('has')
+    if (isThere) return { ...statement, test: has, consequent: body }
+    const test = { ...asNode(statement.test), argument: has }
+    return { ...statement, test, alternate: body }
+  }
+
+  /** What `if (!group) { group = { count: 0 }; by.set(k, group) }` puts there. */
+  private first(statement: AnyNode | undefined): AnyNode | undefined {
+    if (statement?.type !== 'IfStatement' || statement.alternate || this.asks(statement) !== false)
+      return undefined
+    const [made, put, more] = bodyOf(asNode(statement.consequent))
+    const set = expressionOf(made)
+    if (more || set?.type !== 'AssignmentExpression' || set.operator !== '=') return undefined
+    const value = this.isIt(asNode(set.left)) ? asNode(set.right) : undefined
+    return value && this.isIt(this.puts(put)) && !this.knows(value) ? value : undefined
+  }
+
+  /** The statements that change what is in the `Map` there, by a name for it. */
+  private named(
+    at: AnyNode,
+    behind: readonly AnyNode[],
+  ): { steps: AnyNode[]; count: number } | undefined {
+    const either = this.changedIn(at, behind[0])
+    if (either) return this.unless(behind, 1, [either])
+    const value = this.first(behind[0])
+    if (!value || !this.changes(behind.slice(1))) return undefined
+    return { steps: [this.unlessThere(at, value), this.taken(at)], count: 1 }
+  }
+
+  /** `if (!by.has(k)) by.set(k, value)` */
+  private unlessThere({ start, end }: AnyNode, value: AnyNode): AnyNode {
+    const none = { type: 'UnaryExpression', operator: '!', prefix: true, start, end }
+    const make = { type: 'ExpressionStatement', expression: this.call('set', value), start, end }
+    const test = { ...none, argument: this.call('has') }
+    return { type: 'IfStatement', test, consequent: make, alternate: null, start, end }
+  }
+
   /** The statements that let the list grow in the `Map`, and how many of `behind` they stand for. */
   within(at: AnyNode, behind: readonly AnyNode[]): { steps: AnyNode[]; count: number } | undefined {
+    return this.growing(at, behind) ?? (this.hasDefault ? undefined : this.named(at, behind))
+  }
+
+  private growing(
+    at: AnyNode,
+    behind: readonly AnyNode[],
+  ): { steps: AnyNode[]; count: number } | undefined {
     const either = this.hasDefault ? undefined : this.either(behind[0])
     if (either) return this.unless(behind, 1, [either])
     const isMade = !this.hasDefault && this.makes(behind[0])
@@ -182,11 +262,7 @@ class Group {
     if (!isPut || steps.length === 0) return undefined
     const { start, end } = at
     const list = { type: 'ArrayExpression', elements: [], start, end }
-    const none = { type: 'UnaryExpression', operator: '!', prefix: true, start, end }
-    const make = { type: 'ExpressionStatement', expression: this.call('set', list), start, end }
-    const test = { ...none, argument: this.call('has') }
-    const first = { type: 'IfStatement', test, consequent: make, alternate: null, start, end }
-    return this.unless(behind, count, [first, ...steps])
+    return this.unless(behind, count, [this.unlessThere(at, list), ...steps])
   }
 
   /** Nothing behind these statements may know the variable, which is gone. */
@@ -199,6 +275,24 @@ class Group {
   }
 }
 
+/** `const sum = (sums[kind] ??= { count: 0 })`: the assignment, and the name for what is there then. */
+function madeFirst(statement: AnyNode): AnyNode[] | undefined {
+  const [declarator, more] = asNodes(statement.declarations)
+  const set = asNode(declarator?.init)
+  const makes = set && unwrapTs(set)
+  if (statement.type !== 'VariableDeclaration' || !declarator || more) return undefined
+  if (makes?.type !== 'AssignmentExpression' || makes.operator !== '??=') return undefined
+  const target = asNode(makes.left)
+  if (target?.type !== 'MemberExpression' || !written(asNode(target.property))) return undefined
+  if (!written(asNode(target.object))) return undefined
+  const { start, end } = makes
+  const init = { type: 'TSNonNullExpression', expression: structuredClone(target), start, end }
+  return [
+    { type: 'ExpressionStatement', expression: makes, start, end },
+    { ...statement, declarations: [{ ...declarator, init }] },
+  ]
+}
+
 /** The statements of a block, in which the groups of a `Map` grow where they are. */
 export function regrouped(statements: readonly AnyNode[]): AnyNode[] {
   const out: AnyNode[] = []
@@ -206,7 +300,7 @@ export function regrouped(statements: readonly AnyNode[]): AnyNode[] {
     const statement = statements[i]
     if (!statement) continue
     const found = Group.of(statement)?.within(statement, statements.slice(i + 1))
-    out.push(...(found?.steps ?? [statement]))
+    out.push(...(found?.steps ?? madeFirst(statement) ?? [statement]))
     i += found?.count ?? 0
   }
   return out
