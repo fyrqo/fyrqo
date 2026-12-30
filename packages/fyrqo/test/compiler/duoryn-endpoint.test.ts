@@ -113,7 +113,7 @@ test('work after the answer that sets a local of the request stays JavaScript, a
     "export const GET = async (ctx: Ctx & { defer(work: () => Promise<void>): void; locals: { after: string } }) => {\n  ctx.defer(async () => {\n    ctx.locals.after = 'it'\n  })\n  return json({ at: 1 })\n}",
   ])
   expect(stays.map(({ message }) => message)).toEqual([
-    expect.stringContaining('This has no Duoryn form yet.'),
+    expect.stringContaining('has no Duoryn form yet.'),
   ])
 }, 30_000)
 

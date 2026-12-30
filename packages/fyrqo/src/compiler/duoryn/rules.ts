@@ -557,7 +557,9 @@ export const DUORYN = {
     (name: string) =>
       `\`${name}\` is worked out once in JavaScript, in the language of the code. Work it out in a function.`,
   ),
-  unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
+  unfinished: internal('something without a form', (code?: string) =>
+    code ? `\`${code}\` has no Duoryn form yet.` : 'This has no Duoryn form yet.',
+  ),
 } as const
 
 /** What is said of a rule that every target has. A mistake is one on every target, and its text names none. */

@@ -146,6 +146,16 @@ const namesOf = ({ scan }: Pick<Source, 'scan'>) => ({
   get: (name: string): unknown => topNames(scan).includes(name) || undefined,
 })
 
+/** The code at `at` for a message: `ctx.audit(…)`, or the start of its line. */
+function codeAt(source: string, at: number): string | undefined {
+  const [line = ''] = source.slice(at).split('\n', 1)
+  const called = /^[$\w.?]+(?=\()/.exec(line)?.[0]
+  if (called) return `${called}(…)`
+  const words = line.trim()
+  if (!words || words.includes('`')) return undefined
+  return words.length > 40 ? `${words.slice(0, 39)}…` : words
+}
+
 /** The regular expression that the constant `name` of a file is. */
 function patternOf({ scan }: Source, name: string): Written | undefined {
   const node = scan.constants.get(name)?.node
@@ -368,7 +378,10 @@ export class Unit {
 
   /** Why code of this file has no form. */
   error(refusal: Refusal, at: number): PortableError {
-    return new PortableError(refusal, this.source.file, this.source.text, at)
+    const { file, text } = this.source
+    const { rule } = DUORYN.unfinished()
+    const said = refusal.rule === rule ? DUORYN.unfinished(codeAt(text, at)) : refusal
+    return new PortableError(said, file, text, at)
   }
 
   /** Notes why `name` stays JavaScript when `run` finds a reason. */
