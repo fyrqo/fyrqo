@@ -1530,19 +1530,25 @@
       "rfc": "0049",
       "id": "dev-runtime",
       "feature": "fyrqo dev runs the app on the runtime that it is built for",
-      "status": "todo"
+      "status": "done",
+      "commit": "59fc573",
+      "date": "2026-12-30"
     },
     {
       "rfc": "0050",
       "id": "loading-after",
       "feature": "A +loading page shows only when the next page is slow: navigation.loadingAfter",
-      "status": "todo"
+      "status": "done",
+      "commit": "59fc573",
+      "date": "2026-12-30"
     },
     {
       "rfc": "0051",
       "id": "package-bindings",
       "feature": "Bindings of packages: `bindings` in the config, and a package's own form in Duoryn",
-      "status": "todo"
+      "status": "done",
+      "commit": "59fc573",
+      "date": "2026-12-30"
     }
   ]
 }

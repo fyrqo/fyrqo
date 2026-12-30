@@ -102,9 +102,9 @@ For production deployments, see [named services](/docs/services) and the
 | [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
 | [0047 Browser extensions for Chrome and Firefox](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0047-browser-extensions.md) | Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts | 3 of 3 |
 | [0048 One app in several forms](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0048-one-app-in-several-forms.md) | One app built as a site, a desktop app and an extension, from one source and one set of options | 1 of 1 |
-| [0049 Compiled targets in development](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0049-compiled-targets-in-dev.md) | Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build | 1 of 2 |
-| [0050 Placeholders only for slow pages](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0050-placeholders-of-slow-pages.md) | A placeholder takes the place of a page only when the next one is slow | 0 of 1 |
-| [0051 Bindings that a package brings](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0051-bindings-of-packages.md) | A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself | 0 of 1 |
+| [0049 Compiled targets in development](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0049-compiled-targets-in-dev.md) | Development says what would stay JavaScript on Duoryn and Rust, and can run on the runtime of the build | 2 of 2 |
+| [0050 Placeholders only for slow pages](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0050-placeholders-of-slow-pages.md) | A placeholder takes the place of a page only when the next one is slow | 1 of 1 |
+| [0051 Bindings that a package brings](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0051-bindings-of-packages.md) | A package's object in ctx.platform.env on every host, which a server in Duoryn calls itself | 1 of 1 |
 
 ### Every feature
 
@@ -396,15 +396,15 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0049: Compiled targets in development
 
 - ✅ fyrqo dev and fyrqo check --targets say what of an app stays JavaScript on Duoryn and on Rust, with place and reason ([dff7d2d](https://github.com/fyrqo/fyrqo/commit/dff7d2d), 2026-12-30)
-- fyrqo dev runs the app on the runtime that it is built for
+- ✅ fyrqo dev runs the app on the runtime that it is built for ([59fc573](https://github.com/fyrqo/fyrqo/commit/59fc573), 2026-12-30)
 
 #### RFC 0050: Placeholders only for slow pages
 
-- A +loading page shows only when the next page is slow: navigation.loadingAfter
+- ✅ A +loading page shows only when the next page is slow: navigation.loadingAfter ([59fc573](https://github.com/fyrqo/fyrqo/commit/59fc573), 2026-12-30)
 
 #### RFC 0051: Bindings that a package brings
 
-- Bindings of packages: `bindings` in the config, and a package's own form in Duoryn
+- ✅ Bindings of packages: `bindings` in the config, and a package's own form in Duoryn ([59fc573](https://github.com/fyrqo/fyrqo/commit/59fc573), 2026-12-30)
 
 <!-- tracker:end -->
 

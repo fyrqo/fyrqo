@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-29
 - Author(s): axxra
-- Status: accepted (2026-12-29; the founder asked for the flicker to be repaired at its root)
+- Status: implemented (2026-12-30; accepted on 2026-12-29, the founder asked for the flicker to be repaired at its root)
 
 ## Summary
 

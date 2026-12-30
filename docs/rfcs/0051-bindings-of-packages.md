@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-30
 - Author(s): axxra
-- Status: accepted (2026-12-30; the founder asked for a binding in `env` whose calls need no API between them)
+- Status: implemented (2026-12-30; accepted on 2026-12-30, the founder asked for a binding in `env` whose calls need no API between them)
 
 ## Summary
 

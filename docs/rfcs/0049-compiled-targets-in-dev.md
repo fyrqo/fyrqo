@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-29
 - Author(s): axxra
-- Status: accepted (2026-12-29, by the founder)
+- Status: implemented (2026-12-30; accepted by the founder on 2026-12-29)
 
 ## Summary
 
