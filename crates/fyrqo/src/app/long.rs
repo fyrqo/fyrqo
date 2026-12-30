@@ -13,8 +13,10 @@ use std::task::{Poll, ready};
 /// What the server knows of a route.
 #[derive(Default)]
 pub(super) struct Long {
-    /// For the host: how long it usually computes.
-    usual: AtomicU32,
+    /// For the host: how long it usually computes until it waits for something, or is done.
+    first: AtomicU32,
+    /// And after that. What only asks for the data would else stand behind all that compute with theirs.
+    later: AtomicU32,
 }
 
 impl Long {
@@ -22,10 +24,11 @@ impl Long {
     pub async fn run<T>(&self, platform: &Arc<dyn Platform>, work: impl Future<Output = T>) -> T {
         let mut work = pin!(work);
         let mut asked: Option<BoxFuture<'static, Place>> = None;
-        let mut longest = 0;
+        let (mut usual, mut longest) = (&self.first, 0);
         std::future::poll_fn(|cx| {
+            let first = std::ptr::eq(usual, &raw const self.first);
             if asked.is_none() {
-                asked = platform.place(&self.usual);
+                asked = platform.place(usual);
             }
             let place = match &mut asked {
                 Some(place) => Some(ready!(place.as_mut().poll(cx))),
@@ -33,10 +36,13 @@ impl Long {
             };
             asked = None;
             let mut out = Poll::Pending;
-            platform.compute(&self.usual, &mut longest, &mut || {
+            platform.compute(usual, &mut longest, &mut || {
                 out = work.as_mut().poll(cx);
-                out.is_ready()
+                first || out.is_ready()
             });
+            if first {
+                (usual, longest) = (&self.later, 0);
+            }
             drop(place);
             out
         })
@@ -90,6 +96,44 @@ mod tests {
                 }
             })))
         }
+    }
+
+    #[test]
+    fn what_comes_before_the_first_wait_is_known_by_itself() {
+        /// Notes which number each piece has, and whether it is the last one with it.
+        #[derive(Default)]
+        struct Notes(Mutex<Vec<(usize, u32, bool)>>);
+        impl Platform for Notes {
+            fn env(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn wait_until(&self, _: BoxFuture<'static, ()>) {}
+            fn now_ms(&self) -> f64 {
+                0.0
+            }
+            fn sleep(&self, _: u64) -> BoxFuture<'static, ()> {
+                Box::pin(pending())
+            }
+            fn compute(&self, usual: &AtomicU32, longest: &mut u32, call: &mut dyn FnMut() -> bool) {
+                let before = std::mem::replace(longest, *longest + 1);
+                let done = call();
+                self.0.lock().unwrap().push((std::ptr::from_ref(usual) as usize, before, done));
+            }
+        }
+        let notes = Arc::new(Notes::default());
+        let host: Arc<dyn Platform> = notes.clone();
+        let long = Long::default();
+        let mut left = 3;
+        let waits = std::future::poll_fn(|cx| {
+            cx.waker().wake_by_ref();
+            left -= 1;
+            if left == 0 { Poll::Ready(()) } else { Poll::Pending }
+        });
+        futures_executor::block_on(long.run(&host, waits));
+        futures_executor::block_on(long.run(&host, async {}));
+        let (first, later) = (&raw const long.first as usize, &raw const long.later as usize);
+        let said = notes.0.lock().unwrap();
+        assert_eq!(*said, [(first, 0, true), (later, 0, false), (later, 1, true), (first, 0, true)]);
     }
 
     #[test]
