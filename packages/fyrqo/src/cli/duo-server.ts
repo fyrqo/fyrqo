@@ -399,7 +399,8 @@ function routedCode(
     answering(
       parts.session !== undefined,
       'route',
-      made,
+      // With sessions `remembered` has told the router.
+      parts.session ? made : `toRouter(asked, ${made}, false)`,
       seen,
       (answer) => `${says ? 'tellsLines() ' : ''}return ${sent(whole(answer))}`,
     )

@@ -94,9 +94,9 @@ describe.skipIf(!hasDuoryn)('functions that take a part of the context, in Duory
   }, 600_000)
   afterAll(() => app?.end())
 
-  test('the program answers all but the one that signs in', () => {
+  test('the program answers all of them', () => {
     const told = both.log.split('JavaScript answers')[1]?.split('packaging')[0] ?? ''
-    expect(told.match(/^ {2}\/.*$/gm)?.map((line) => line.split(':')[0])).toEqual(['  /in'])
+    expect(told.match(/^ {2}\/.*$/gm) ?? []).toEqual([])
   })
   for (const path of [
     ...Object.keys(GET).map((name) => `/${name}/7%C3%A9`),

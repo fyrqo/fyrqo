@@ -42,4 +42,4 @@ export const answering = (
 ): string =>
   sessions
     ? `match remembered(${route}, asked, ${made}) { Some(whole) { ${then('whole')} } None { return inTurn(request, ${seen}) } }`
-    : then(`toRouter(asked, ${made}, false)`)
+    : then(made)
