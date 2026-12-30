@@ -56,7 +56,10 @@ export interface Questions {
   readonly unnamed?: number | undefined
   /** The calls of functions of the app that may have type parameters: where each begins, and its name. */
   readonly calls?: readonly { readonly at: number; readonly name: number }[]
-  /** Where each `await` begins, and each call that a `Promise.all()` waits for. What it gives is the type at that place. */
+  /**
+   * Where each `await` begins, each call that a `Promise.all()` waits for, and each `{ … }` in a pattern. What it gives
+   * or takes apart is the type at that place.
+   */
   readonly waits?: readonly number[]
   /** Where the types of `value as Type` begin. */
   readonly claims?: readonly number[]
@@ -564,7 +567,14 @@ async function answers(
   }
   for (const at of tree ? waits : []) {
     let node = tree && tokenAt(tree, at)
-    while (node && !is.isAwaitExpression(node) && !isWholeCall(is, node)) node = node.parent
+    while (
+      node &&
+      !is.isAwaitExpression(node) &&
+      !is.isObjectBindingPattern(node) &&
+      !is.isArrayBindingPattern(node) &&
+      !isWholeCall(is, node)
+    )
+      node = node.parent
     if (node) types.set(at, await reader.given(await checker.getTypeAtLocation(node)))
   }
   const claimed = new Map<number, Claimed>()

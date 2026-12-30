@@ -51,6 +51,9 @@ export function actionOf({ exports, functions, constants }: Scan): Item | undefi
   return name === undefined ? undefined : (functions.get(name) ?? constants.get(name))
 }
 
+/** What a function may not do with its checked input: only its parts have a form. */
+const INPUT_WHOLE = 'the checked input as a whole'
+
 type Refuse = (refusal: Refusal, at: number) => never
 
 export const isFunction = (node: Node | undefined): boolean =>
@@ -101,7 +104,7 @@ export function endpointOf(
   // What a name of `({ params }) => …` stands for is read from this one.
   inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, input, more] = fn.params
-  if (more) refuse(DUORYN.builtin('this form of the input'), more.start)
+  if (more) refuse(DUORYN.builtin('a third parameter of an endpoint'), more.start)
   const { inputs, takes } = inputsIn(em, input, inner, refuse)
   const asked = search ? searchOf([fn], refuse) : undefined
   const place = `p${inputs.length}`
@@ -123,11 +126,10 @@ export function inputsIn(
 ): { inputs: Input[]; takes: Step[] } {
   const inputs: Input[] = []
   const takes: Step[] = []
-  if (input && input.type !== 'ObjectPattern')
-    refuse(DUORYN.builtin('this form of the input'), input.start)
+  if (input && input.type !== 'ObjectPattern') refuse(DUORYN.builtin(INPUT_WHOLE), input.start)
   for (const { key, value } of input?.properties ?? []) {
     if (!isPart(key?.name) || value?.type !== 'Identifier')
-      return refuse(DUORYN.builtin('this form of the input'), input?.start ?? 0)
+      return refuse(DUORYN.builtin(INPUT_WHOLE), input?.start ?? 0)
     takes.push(...em.bind(value, param(`p${inputs.length}`), scope, {}))
     inputs.push({ part: key.name, at: value.start })
   }

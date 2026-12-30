@@ -15,6 +15,7 @@ import type { Node } from '../rust/emit.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
+import { respellInput } from './checked-input.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
 import { respell } from './respell.ts'
@@ -211,6 +212,7 @@ export function scan(file: string, source: string): Scan {
   const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
   respell(program)
   if (isNode(program)) {
+    respellInput(program)
     respellGroups(program)
     respellNames(program)
   }
@@ -270,6 +272,8 @@ export function questionsOf(
     names.add(at)
     each(node, (part) => {
       if (part.type === 'Identifier') names.add(part.start)
+      // A name in the place of a pattern: TypeScript has a type for the pattern, and none for its key.
+      if (part.type === 'Identifier' && part.ofPattern) waits.push(part.start)
       // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.
       if (part.type === 'JSXOpeningElement')
         each(part.name, (tag) => {

@@ -195,7 +195,15 @@ const OF_PAGE = new Set([
 ])
 
 /** What of an endpoint's file the program has. */
-const OF_ENDPOINT = new Set([...METHODS, ...ASKS, 'cache', 'docs', 'rateLimit', 'rules', 'search'])
+const OF_ENDPOINT = new Set([
+  ...ENDPOINT_METHODS,
+  ...ASKS,
+  'cache',
+  'docs',
+  'rateLimit',
+  'rules',
+  'search',
+])
 
 /** What of a layout only wraps pages. */
 const OF_LAYOUT = new Set([...ASKS, 'default', 'docs', 'head', 'loader', 'rules'])
@@ -392,6 +400,11 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
       stays.push({ pattern, why: 'a rule for `revalidate`' })
     else {
       const served = page ?? { pattern, file }
+      if (!page && route.endpoint?.OPTIONS)
+        stays.push({
+          pattern: `OPTIONS ${pattern}`,
+          why: 'browsers ask it once, and the JavaScript answers',
+        })
       const posts = route.page?.action ? rulesFor([ACTION]) : undefined
       may.push({
         ...served,
