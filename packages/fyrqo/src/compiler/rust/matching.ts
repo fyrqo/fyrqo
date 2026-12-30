@@ -310,8 +310,8 @@ function givesFound(e: Node, scope: Scope): Written | undefined {
   return written?.flags.includes('g') ? undefined : written
 }
 
-/** The names of the groups. What is refused is said where the expression is used. */
-function namesOf({ source, flags }: Written): Translated['groups'] {
+/** The names of the groups by their places. What is refused is said where the expression is used. */
+export function namesOf({ source, flags }: Written): Translated['groups'] {
   try {
     return translate(source, flags, { groups: true }).groups
   } catch (error) {

@@ -16,6 +16,7 @@ import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import { respellNames } from './file-names.ts'
+import { respellGroups } from './found-groups.ts'
 import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
 
@@ -209,7 +210,10 @@ export function scan(file: string, source: string): Scan {
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
   const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
   respell(program)
-  if (isNode(program)) respellNames(program)
+  if (isNode(program)) {
+    respellGroups(program)
+    respellNames(program)
+  }
   return new Scanner(program, islands)
 }
 

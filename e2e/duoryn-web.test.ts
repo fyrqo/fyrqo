@@ -75,6 +75,15 @@ const WORKS: Readonly<Record<string, string>> = {
   hh15: "ctx.setHeader('x-a', 'ctx'); const h = new Headers({ 'x-a': 'own' }); return json(1, { headers: h })",
   hh16: "const h: Record<string, string> = { 'x-a': '1' }; if (q) h['x-q'] = '2'; return json(1, { headers: h })",
   hh17: "const base = { 'x-a': '1' }; return json(1, { headers: { ...base, 'x-b': '2' } })",
+  rg1: "const m = q.match(/^(?<y>\\d+)-(?<m>\\d+)$/); if (!m) return json('none'); return json({ y: m.groups!.y, n: Number(m.groups?.m), all: m[0] })",
+  rg2: "const m = WHEN.exec(q); const { y, m: mo = 'x' } = m?.groups ?? {}; return json([y ?? null, mo])",
+  rg3: "const out: string[] = []; for (const m of q.matchAll(/(?<l>[a-z])(?<d>\\d)?/g)) out.push(`${m.groups!.l}${m.groups?.d ?? '-'}`); return json(out)",
+  rg4: "return json([...q.matchAll(/(?<l>[a-z])/g)].map((m) => m.groups?.l ?? ''))",
+  rg5: 'const m = WHEN.exec(q); if (m?.groups) { const { y, m: mo } = m.groups; return json([y, mo]) } return json(0)',
+  rg6: "const m = /(?<a>x)|(?<b>y)/.exec(q); const f = (m: { groups: { a: string } }) => m.groups.a; return json([m?.groups?.a ?? null, m?.groups?.b ?? null, f({ groups: { a: 'z' } })])",
+  rg7: 'const m = WHEN.exec(q); return json(m?.groups ? { ...m.groups } : null)',
+  rg8: "const m = WHEN.exec(q); if (!m?.groups) return json('no', { status: 400 }); return json([m.groups.y, m.groups.m, typeof m.groups.y])",
+  rg10: "const y = WHEN.exec(q)?.groups?.y; return json(y ?? 'none')",
   requrl2:
     "const { searchParams, pathname } = new URL(ctx.request.url); return json([pathname, searchParams.get('q'), searchParams.has('x')])",
   ctxurl:
@@ -137,6 +146,7 @@ const WORKS: Readonly<Record<string, string>> = {
     "try { throw new Error('no ' + q) } catch (e) { return json(e instanceof Error ? e.message : 'x') }",
   nullbody: 'return new Response(null, { status: 204 })',
   text: "return new Response(`a,b\\n1,${q}`, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename=\"a.csv\"' } })",
+  regexgroups: "const m = /^(?<y>\\d+)-(?<m>\\d+)$/.exec(q); return json(m?.groups?.y ?? 'none')",
   matchall: 'return json([...q.matchAll(/\\w/g)].map((m) => m[0]))',
   replfn: 'return json(q.replace(/[a-z]/g, (c) => c.toUpperCase()))',
   slug: "return json(q.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))",
@@ -220,6 +230,7 @@ const STAYS: Readonly<Record<string, string>> = {
   bc17: "const b = coder.encode('b'); const a = coder.encode('a'); return json([a < b, [b, a].length])",
   hh7: "const cache = (h: Headers, s: number) => { h.set('cache-control', `max-age=${s}`) }; const h = new Headers(); cache(h, 60); return json(1, { headers: h })",
   hh14: "return Response.json([1], { headers: new Headers({ a: 'b' }) })",
+  rg9: 'const m = q.match(WHEN)?.groups; return json(m?.y ?? null)',
   isarray:
     "const v: string | string[] = q ? [q] : 'one'; return json(Array.isArray(v) ? v.length : v)",
   unknownbody:
@@ -231,7 +242,6 @@ const STAYS: Readonly<Record<string, string>> = {
     'class P { constructor(readonly n: number) {} twice() { return this.n * 2 } } return json(new P(4).twice())',
   gen: 'function* g() { yield 1; yield 2 } return json([...g()])',
   timeout: 'const t = AbortSignal.timeout(1000); return json(t.aborted)',
-  regexgroups: "const m = /^(?<y>\\d+)-(?<m>\\d+)$/.exec(q); return json(m?.groups?.y ?? 'none')",
   sleep: 'await new Promise((r) => setTimeout(r, 1)); return json(1)',
 }
 
@@ -241,6 +251,7 @@ const code = (body: string): string => `import type { EndpointHandler } from 'fy
 import { json, redirect } from 'fyrqo/server'
 import node, { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 const coder = new TextEncoder()
+const WHEN = /^(?<y>\\d+)-(?<m>\\d+)$/
 interface Row { name: string; kind: string; n: number }
 function all(first: string, ...more: string[]) { return [first, more.join('+')].join() }
 export const GET: EndpointHandler = async (ctx) => {
