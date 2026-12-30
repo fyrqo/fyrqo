@@ -97,8 +97,7 @@ and loads eagerly — a small header logo before it doesn't count.
 - `priority` on an image makes it the priority image, and turns the automatic choice off for the
   images after it.
 - An image with `loading` or `fetchpriority` set is never chosen automatically.
-- Images in an island or in a `<Suspense>` region are never chosen: the region may stream in after
-  the page, and islands render again in the browser.
+- Images in an island or in a `<Suspense>` region are never chosen. Set `priority` on them yourself.
 - `images.priority: false` turns the automatic choice off; then only `priority` does it.
 
 ## Formats

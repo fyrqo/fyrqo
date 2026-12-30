@@ -49,7 +49,7 @@ Not compiled:
 | What | Example | What the build says |
 | --- | --- | --- |
 | Packages from npm |  | `slugify` comes from "slugify". Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only). |
-| Functions of `.duo` files |  | `total` is a Duoryn function, of "duo:lib/prices". A Rust server calls it itself only where Duoryn has a native form, on Linux with an x86-64 processor. Elsewhere JavaScript beside the server does, or set `portable: false` (TS runtime only). |
+| Functions of `.duo` files |  | `total` is a Duoryn function, of "duo:lib/prices". A Rust server has it compiled in, or runs it in a program beside it when it needs files, the network or the environment, which works on Linux with an x86-64 processor. Set `portable: false` (TS runtime only). |
 | `import * as name` of a file |  | `prices` is a whole module, which portable code can't hold. Import what you use of it by name: `import { … } from './prices.ts'`. |
 | Path aliases |  | `price` comes from "#lib/prices.ts", which is a path alias. The Rust build does not read these: import the file by its relative path, such as `'../lib/prices.ts'`. |
 | Enums |  | Enums are not portable: write `const Level = { Low: 0, High: 1 } as const`. |

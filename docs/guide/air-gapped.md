@@ -17,6 +17,7 @@ packages does need one, and so do Rust builds. Each can come from a mirror insid
 | An explicit HTTPS `--template`, even in a preview | the selected Git host | a reviewed local folder |
 | `bun install`, `bun create fyrqo`, package installs in `fyrqo add` | the npm registry | a private registry ([below](#npm-packages)) |
 | `fyrqo build --runtime rust`, `rust:` imports, the Rust Worker | crates.io, through Cargo | vendored crates or a crates mirror ([below](#rust-crates)) |
+| Builds with `.duo` files or `--runtime duoryn` | nothing | install the [Duoryn compiler](/docs/duoryn#the-compiler) beforehand: Fyrqo never downloads it |
 | Rust Worker and `rust:` imports on edge hosts | the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`, installed once | install them from your mirror of the Rust toolchain |
 | Deploying to Cloudflare, Vercel or Netlify | that host | not an air-gapped target |
 | [`fyrqo deploy`](/docs/blue-green) | Explicit deployments can invoke the operator program or container CLI. The opt-in TCP proxy connects to two configured endpoints. Control and handoff use private Unix sockets | Use `deploy plan` offline. Keep operator assets, verification services and runtime images local |
@@ -119,7 +120,7 @@ Cargo reads `HTTPS_PROXY` too, or `http.proxy` in `.cargo/config.toml`.
 
 The server connects out in four cases, all yours to configure:
 
-- **`server.telemetry`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
+- **`telemetry()`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
   the network, next to the app.
 - **`fetch` and `fetchPublic` in your server code** (loaders, actions, endpoints, hooks) reaches the URLs it is given, on both
   runtimes. [`server.fetch.allow`](/docs/rust-backend#outbound-http) limits the hosts it may reach, redirects

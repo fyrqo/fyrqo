@@ -57,7 +57,7 @@ A file that you replace while the server runs is sent with its own date and leng
 
 ## Compression
 
-Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the config asks, since a reverse proxy or
+Fyrqo's own servers (`fyrqo/serve`, the Rust server and the server in Duoryn) compress only when the config asks, since a reverse proxy or
 CDN in front usually does it already:
 
 ```ts
@@ -69,12 +69,12 @@ export default defineConfig({
 })
 ```
 
-The [`compression()` plugin](/docs/plugins#built-in-plugins) was `server.compression`. Without it, neither server
+The [`compression()` plugin](/docs/plugins#built-in-plugins) was `server.compression`. Without it, no server
 has the compression code.
 
 | Adapter | Compression |
 | --- | --- |
-| `bun`, `node`, `deno`, `rust` | `compression()` negotiates Brotli and gzip on the server |
+| `bun`, `node`, `deno`, `rust`, and `runtime: 'duoryn'` | `compression()` negotiates Brotli and gzip on the server |
 | `static`, `cloudflare`, `vercel`, `netlify` | compressed by the host's CDN |
 | `aws-lambda` | configured on the gateway or CDN |
 

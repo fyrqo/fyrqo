@@ -17,7 +17,7 @@ The server of an app is in one language, and you choose it for each build. Fyrqo
 
 All serve the same HTML byte for byte (checked in CI), with the same options and defaults. The Rust and Duoryn runtimes are experimental: some rare cases still behave differently, and a Rust build stops at the code it can't compile ([how each host is tested](/docs/support#hosts)). An island whose HTML needs such code does not stop it: the build names the island, and the Rust server leaves [its HTML to the browser](/docs/rust-backend#islands).
 
-- **You write TypeScript either way.** `fyrqo dev` always runs your TS on Bun, with instant reloads.
+- **You write TypeScript either way.** [`fyrqo dev`](/docs/cli#development-on-the-runtime-of-the-build) runs the app on the runtime it is built for. After a save your TypeScript answers at once on Bun, until the compiled server is ready.
 - **The build picks the runtime.** `fyrqo build --runtime rust` compiles pages, layouts, loaders, actions, endpoints, hooks and channels into one Rust crate. Server code that can't be compiled, such as a call of an npm package, stays JavaScript, which [Bun runs beside the server](/docs/rust-backend); islands stay JavaScript in the browser.
 - **The deploy can narrow the routes.** `--include /api` or `FYRQO_ROUTES_INCLUDE=/api` serves only the API from the same build ([Serving some routes](/docs/api-mode)).
 
@@ -33,7 +33,7 @@ export default defineConfig({
 | --- | --- |
 | `ts` | You want npm packages on the server, or the widest choice of hosts |
 | `rust` | You want lower latency and memory, one binary to ship, an offline desktop/mobile app, or a Rust codebase to grow into |
-| `duoryn` | Your busiest routes are endpoints that [compile to Duoryn](/docs/duoryn#a-server-in-duoryn), on a Linux server |
+| `duoryn` | Your busiest pages and endpoints [compile to Duoryn](/docs/duoryn#a-server-in-duoryn), on a Linux server with an x86-64 processor |
 
 On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages by default. Set `portable: true` to validate server code during development before switching to Rust. Rust builds always check compatibility. Explicit `portable: false` prevents switching to Rust. See [Rust backend](/docs/rust-backend).
 
@@ -68,6 +68,8 @@ Where a language can't be main, its functions still run in the form that the oth
 | `fyrqo/adapters/static` | yes | yes (pages rendered by the binary) |
 | `fyrqo/tauri` | static pages | the whole app, in-process |
 | Bun, Node, Deno, Vercel, Netlify, AWS Lambda | yes | — (a clear error) |
+
+`runtime: 'duoryn'` takes no adapter. Start its build with `bun dist/index.js`, or `dist/server/app` with Rust in the app.
 
 A package that needs Node's own modules runs on Bun, Node, Deno, Netlify and AWS Lambda. Cloudflare Workers has
 [most of these modules](/docs/cloudflare#nodes-modules-and-npm-packages), Vercel's Edge runtime

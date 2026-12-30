@@ -8,12 +8,13 @@ order: 9
 # Containers & Kubernetes
 
 A built Fyrqo server is one program: a single process on the Rust runtime, and [one per core](#resources) on the
-TypeScript runtime unless you set the number. It serves pages, endpoints, static files, probes and metrics on one port, or
+TypeScript runtime unless you set the number. A server in [Duoryn](/docs/duoryn) is a program with Bun, or a Rust server,
+beside it. It serves pages, endpoints, static files, probes and metrics on one port, or
 the probes and metrics on [a port of their own](#the-admin-port). The build output holds the npm packages it uses, so
 an image installs nothing, with [two exceptions](#what-the-build-cannot-copy). Each image below:
 
 - runs as a non-root user (65532, distroless's `nonroot`);
-- writes nothing to its own filesystem, so the root filesystem can be read-only;
+- writes nothing to its own filesystem but [sockets in `/tmp`](#what-the-server-writes), so the root filesystem can be read-only;
 - listens on port 3000, or on `$PORT`.
 
 Turn the probes on first. They are off by default:
@@ -194,20 +195,24 @@ builds the binary.
 
 ### What the server writes
 
-Nothing, unless the app asks for it. These options write files, so they need a writable volume:
+Sockets, in a folder of its own in `/tmp`, when programs run beside each other: a server in Duoryn, a Rust server with code
+that stays JavaScript, and an app with `.duo` functions in a program. With a read-only root filesystem, mount an
+`emptyDir` at `/tmp` for these.
+
+Nothing else, unless the app asks for it. These options write files, so they need a writable volume:
 
 | Option | Writes to |
 | --- | --- |
 | `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory: `/app/.data/files` in the images above |
 | `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file and [SQLite's own beside it](/docs/storage#the-files-of-a-sqlite-database), from the working directory (the default, `:memory:`, writes nothing) |
-| `server.profile: { heap: true }` (Rust) | `server/memory-profile.json` when the server stops |
+| `profile({ heap: true })` (Rust) | `server/memory-profile.json` when the server stops |
 | `server.tls` without a certificate of yours | `.fyrqo/tls/`, the [self-signed one](/docs/deployment#a-self-signed-certificate) |
 
 On a read-only root filesystem, mount a volume at that path.
 
 ## Probes
 
-`server.health: true` answers two paths, from both the TS server and the Rust binary. The details are on
+`health()` answers two paths, on every server of Fyrqo's. The details are on
 [Deployment](/docs/deployment#health-readiness-and-metrics).
 
 | Probe | Path | 200 | 503 |
@@ -258,7 +263,7 @@ On `SIGTERM` (or `SIGINT`), both runtimes:
 2. answer 503 on both probes, and end the connections to the app's channels, each with its `leave`;
 3. wait for in-flight requests, answers that are still streamed, `ctx.defer` work, `audit` and `handleError` hooks, and
    running jobs. An event stream of the app's own (`text/event-stream`) may never end, so nothing waits for it;
-4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
+4. run `onStop`, then send the spans that still wait for the collector (at most `telemetry({ stopTimeout })` ms, 2000);
 5. close what is left, and exit.
 
 All of it takes at most `server.shutdown.timeout` ms (10000). Step 3 ends a second before that (at half of a timeout
@@ -369,7 +374,7 @@ A file that a pod doesn't have is a 404 with `Cache-Control: no-store`, so no ca
 ### Resources
 
 The requests above are examples, not measurements. Measure your app instead: turn on
-[`server.profile`](/docs/deployment#memory-profiles), put it under load, and read `rss` and `peakRss` from
+[`profile()`](/docs/deployment#memory-profiles), put it under load, and read `rss` and `peakRss` from
 `/_fyrqo/profile`. Set the memory request to what it uses under load, and the limit above its peak.
 
 **Workers.** `server.workers: 'auto'` uses every core the process may use:
@@ -432,5 +437,5 @@ Splitting HTTP from jobs works on Kubernetes as two Deployments of the same imag
 
 ### Metrics
 
-With `server.metrics: true`, Prometheus scrapes `/_fyrqo/metrics` on the same port. Set `FYRQO_METRICS_TOKEN`, or
+With `metrics()`, Prometheus scrapes `/_fyrqo/metrics` on the same port. Set `FYRQO_METRICS_TOKEN`, or
 block the path at the ingress, so it isn't public, or serve it on [the admin port](#the-admin-port). See [Deployment](/docs/deployment#health-readiness-and-metrics).

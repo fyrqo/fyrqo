@@ -410,7 +410,7 @@ For production deployments, see [named services](/docs/services) and the
 
 ## Delivery and verification
 
-TypeScript and Rust are the supported server targets. See [runtime selection](/docs/services)
+The server targets are TypeScript, Rust and Duoryn; the last two are experimental. See [runtime selection](/docs/runtimes)
 and [Rust endpoints](/docs/rust-backend). For channels see [realtime transports](/docs/realtime).
 [Development](/docs/cli), [Vite](/docs/vite) and [localization](/docs/i18n) cover authoring and debugging.
 [Islands](/docs/islands), [navigation](/docs/navigation), [styles](/docs/styling) and

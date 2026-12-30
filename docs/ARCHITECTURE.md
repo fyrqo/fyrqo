@@ -17,7 +17,7 @@ src/routes/**  ──scan──▶  .fyrqo/generated/server-entry.js (static imp
          adapter.build()  ─▶  bun | node | deno | cloudflare | vercel | netlify | lambda | static
 ```
 
-## Two runtimes, one contract
+## Three runtimes, one contract
 
 `fyrqo build --runtime rust` compiles the server side of the same app into a Rust crate (no JS
 engine) linked with the `fyrqo` crate. The TS build still writes the client and a few JSON files
@@ -37,6 +37,10 @@ TS bundle and as a constant in the Rust crate, and `<Image>` renders the same ma
 each text into a lookup by id before either backend compiles the module, and both runtimes render
 it from the same catalogs, with locale resolution checked against shared vectors
 (`packages/fyrqo/spec/fixtures/i18n.json`; `#i18n`, `fyrqo::i18n`).
+
+`fyrqo build --runtime duoryn` compiles the endpoints and pages it can to one Duoryn program (`src/compiler/duoryn`,
+`src/cli/duo-*.ts`), which has the public port. What it can't answer goes over a local socket to the JavaScript, or to the
+Rust server, which runs beside it.
 
 Their shapes, and the realtime wire frames, are defined once in `#spec` (`packages/fyrqo/spec/defs`)
 and generated as TS types, JSON Schema and serde types, so the runtimes can't disagree on a shape.
@@ -64,7 +68,7 @@ the app (`src/config/packages.ts`, RFC 0013). The compiler and the build emit im
 | `#router` | route patterns (`scan` entry may use `Bun.Glob`/`node:path`) | DOM |
 | `#compiler` | oxc AST → code | runtimes |
 | `cli` (the CLI and the public entry points) | everything above, `Bun.build` | (none; no area imports it) |
-| `#adapters/*`, `#targets/tauri` | the built `entry.js` contract | framework internals |
+| `#adapters/*`, `#targets/tauri`, `#targets/extension` | the built `entry.js` contract | framework internals |
 | `#spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
 | `#serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
 | `#openapi`, `#realtime`, `#data`, `#jobs` | their feature, `#spec` types (`#jobs`: `#data` stores, `#openapi` schemas) | DOM (`realtime` client aside) |
@@ -147,4 +151,4 @@ A template that doesn't match is drawn and takes the place of that node, and nod
 
 ## Dev server
 
-`fyrqo dev` runs the production build pipeline unminified into `.fyrqo/dev/<generation>`, imports the new server bundle, swaps the handler and broadcasts a reload over WebSocket. Rebuilds take tens of milliseconds, and dev and production cannot drift.
+`fyrqo dev` runs the production build pipeline unminified into `.fyrqo/dev/<generation>`, imports the new server bundle, swaps the handler and tells the open pages, which update in place. With a compiled runtime, that server takes over when it is ready. Rebuilds take tens of milliseconds, and dev and production cannot drift.

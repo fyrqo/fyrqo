@@ -481,7 +481,7 @@ export default defineConfig({
 ```
 
 - `/openapi.json`: an **OpenAPI 3.2** (`3.2.1`) document, generated at build time and validated against the official schema in Fyrqo's tests.
-- `/docs/api`: the reference page, below. It follows `app.trailingSlash` like any page (with `'always'`, `/docs/api` redirects to `/docs/api/`). `api.docs.staticExport` also writes it as a file.
+- `/docs/api`: the reference page, below. It follows `app.trailingSlash` like any page (with `'always'`, `/docs/api` redirects to `/docs/api/`). `apiDocs({ staticExport: true })` also writes it as a file.
 
 The document lists named `search` fields alongside query parameters. A method’s explicit
 query definition wins for a shared field. Local schema references point into
@@ -519,7 +519,7 @@ Use your own addresses if you set `path`. `ctx.session` comes from [`sessions()`
 
 ### Groups
 
-Without anything said, the route folders are the groups, below the folders every path shares (`/api`) and without the version (`/v1`). `api.docs.groups: 'tags'` groups by tag instead; tags nest with OpenAPI 3.2's `parent`.
+Without anything said, the route folders are the groups, below the folders every path shares (`/api`) and without the version (`/v1`). `apiDocs({ groups: 'tags' })` groups by tag instead; tags nest with OpenAPI 3.2's `parent`.
 
 Name a group in `route()`, or in a `docs` export of the route file. In a layout, `docs` covers every route below it: its `group`, `status` and `hidden` apply to them, and its `description` and `order` are its group's.
 
@@ -549,7 +549,7 @@ export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts
 | `group` | `route()`, `docs` | The group, nested with `/` (`'Billing/Invoices'`) |
 | `order` | `docs` | Sorts a group (in a layout) or a file's operations (in a route file); the rest keep the document order |
 | `description` | `docs` | A group's text (in a layout), or the operations' when `route()` has none. Markdown: `**bold**`, `*em*`, `` `code` ``, links |
-| `hidden` | `docs` | Left off the page; still in `/openapi.json` (`api.openapi.exclude` removes it from both) |
+| `hidden` | `docs` | Left off the page; still in `/openapi.json` (`openapi({ exclude })` removes it from both) |
 | `status`, `successor` | `route()`, `docs` | The lifecycle, below |
 
 In the document these are `x-fyrqo-group`, `x-fyrqo-order`, `x-fyrqo-hidden` on each operation, and `x-fyrqo-groups` at the top level (`[{ name | path, order, description, status }]`). Another service's document can carry them too.
@@ -850,7 +850,7 @@ An operation, a status (`200` → `201` is a status removed), a response body, a
 - `--json` prints `{ breaking, nonBreaking, changes: [{ breaking, at, change }] }`.
 - It exits with 2 when a document can't be read.
 
-In CI, compare the document of `main` with the pull request's (here `api.openapi.output: 'openapi.json'` writes it at build time and it is committed):
+In CI, compare the document of `main` with the pull request's (here `openapi({ output: 'openapi.json' })` writes it at build time and it is committed):
 
 ```yaml title=".github/workflows/api.yml"
 name: API
@@ -893,7 +893,7 @@ export const GET = route({ security: ['bearer', 'apiKey'] }, async (ctx) => json
 export const OPTIONS = route({ security: [] }, async () => new Response(null, { status: 204 })) // public
 ```
 
-- **The document:** `api.security` is `components.securitySchemes`, each operation's `security` its own requirement list (any one of the schemes is enough), and `defaultSecurity` the document's `security`. `api.openapi.security` still works: it is the same map, and `api.security` wins on a name both have.
+- **The document:** `api.security` is `components.securitySchemes`, each operation's `security` its own requirement list (any one of the schemes is enough), and `defaultSecurity` the document's `security`. `openapi({ security })` works too: it is the same map, and `api.security` wins on a name both have.
 - **Documented by default:** the schemes go into the document and the typed client, and checking the credential is your app's code, as in Fastify, Hono or NestJS. Nothing else changes for a request.
 - **Enforced, if you choose, on both runtimes:** with `api.securityCheck: 'enforce'`, a request to an operation that needs a scheme, without the credential where the scheme says, answers `401` before the guards, hooks and validation run. The body is an RFC 9457 problem of type `tag:fyrqo.com,2026:missing-credential` (the same on both runtimes), and `WWW-Authenticate` holds one challenge per scheme, in order: `Bearer` (an `http` bearer, `oauth2`, `openIdConnect`), `Basic realm="basicAuth"` (the scheme's name in `api.security` is its realm), `ApiKey name="X-Api-Key", in="header"`. Fyrqo checks only that the credential is there and not empty:
   - `http`: `Authorization: <scheme> <credentials>`, the scheme in any case;

@@ -94,7 +94,7 @@ export default function Layout(props: LayoutProps) {
 
 - **TypeScript only.** `fyrqo dev` and `fyrqo build` refuse `.js`, `.jsx`, `.mjs` and `.cjs` files in `src`, and require a tsconfig with `strict` and `exactOptionalPropertyTypes`.
 - **Route params are `string | undefined`** under `noUncheckedIndexedAccess`: write `params.slug ?? ''`.
-- **Rust compatibility is optional on TypeScript.** Set `portable: true` to check loaders, actions, endpoints and server-rendered components against the [Rust backend](/docs/rust-backend#portable-ts). Rust builds always check them. Islands run in the browser.
+- **Rust compatibility is optional on TypeScript.** Set `portable: true` to check loaders, actions, endpoints and server-rendered components against the [Rust backend](/docs/rust-backend#portable-ts). A Rust build lists the code that it can't compile and that stays JavaScript. Islands run in the browser.
 - **Links are plain `<a href>`.** There is no `<Link>`: the browser prerenders on hover, or the router takes over in [client navigation](/docs/navigation) mode.
 - **Forms work without JavaScript.** `<form method="post">` posts to the page's `action`.
 - **No `window` during server rendering.** Put browser APIs in `onMount`, or render the page in the browser with `export const ssr = false`.

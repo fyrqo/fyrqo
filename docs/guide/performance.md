@@ -235,4 +235,4 @@ bun run bench:runtimes --machine "my server"                # everything, about 
 bun run gen                                                 # makes this page from the results
 ```
 
-The [benchmark guide](https://github.com/fyrqo/fyrqo/blob/main/benchmarks/README.md#runtimes) has all options. To measure your own app, use [`server.profile`](/docs/config): it shows where a request spends its time.
+The [benchmark guide](https://github.com/fyrqo/fyrqo/blob/main/benchmarks/README.md#runtimes) has all options. To measure your own app, use [`profile()`](/docs/deployment#cpu-profiles): it shows where a request spends its time.

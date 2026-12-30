@@ -23,7 +23,7 @@ export default defineConfig({
 })
 ```
 
-Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust runtime reads the same options, with the same defaults.
+Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust and Duoryn runtimes read the same options, with the same defaults; [Duoryn](/docs/duoryn) leaves some to the JavaScript beside it.
 
 Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQO_WORKERS`, `--jobs` / `FYRQO_JOBS`, and `--include` / `FYRQO_ROUTES_INCLUDE` with `--exclude` / `FYRQO_ROUTES_EXCLUDE` for the [routes this server serves](/docs/api-mode). At build time: `--runtime` / `FYRQO_RUNTIME`.
 

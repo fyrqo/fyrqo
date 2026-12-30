@@ -101,7 +101,7 @@ export const LANGUAGE = {
       "import { total } from 'duo:lib/prices'\nexport const sum = (cents: number[]) => total(cents)",
     ),
     (name: string, source: string) =>
-      `\`${name}\` is a Duoryn function, of "${source}". A Rust server calls it itself only where Duoryn has a native form, on Linux with an x86-64 processor. Elsewhere JavaScript beside the server does, or set \`portable: false\` (TS runtime only).`,
+      `\`${name}\` is a Duoryn function, of "${source}". A Rust server has it compiled in, or runs it in a program beside it when it needs files, the network or the environment, which works on Linux with an x86-64 processor. Set \`portable: false\` (TS runtime only).`,
   ),
   wholeModule: refused(
     '`import * as name` of a file',

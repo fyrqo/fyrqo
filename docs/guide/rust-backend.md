@@ -162,7 +162,7 @@ What compiles to Rust:
 - **the response:** `ok`, `status`, `statusText`, `headers.get(name)` (every value of the name, joined with `, `), `await res.text()` and `await res.json()`.
 - **several at once:** `const [a, b] = await Promise.all([fetch(x), fetch(y)])` sends them together. `Promise.all` takes any awaited calls written in the array (`ctx.kv.get(k)`, an async function of yours).
 
-Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
+Anything else does not compile. An endpoint, a loader or an action with it [stays JavaScript](#npm-packages) where that is possible; elsewhere the build stops and says what to write instead. That is so for a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
 
 **Limits.** Every call has the limits of [`server.fetch`](/docs/config), on both runtimes, with the same errors:
 
@@ -316,7 +316,7 @@ pub async fn order(ctx: &Ctx, body: Order) -> Result<Order> {
 - `ctx.session_regenerate_with(…)`, `ctx.session_destroy_with(…)` and `ctx.end_sessions("7")` take what
   [`regenerate`, `destroy` and `endSessions`](/docs/sessions) take, so a Rust endpoint can end a person's other sessions too.
 
-On the Rust server, `ctx` is the request itself. Behind the TypeScript server (which `fyrqo dev` always is), the crate
+On the Rust server, `ctx` is the request itself. Behind the TypeScript server (also in `fyrqo dev`, until the Rust server is ready), the crate
 is an addon or a Wasm module, and the request is copied to it. Some things do not cross. What the function
 cannot read is an error that says so in the log and answers with a 500, never an empty value:
 

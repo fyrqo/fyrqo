@@ -163,10 +163,10 @@ test('only an admin reads the statistics', async () => {
 from `ctx.session`, as if the visitor had just signed in (`ctx.session.authAge()` is `0`). The cookie is sealed
 with the app's key, in the format both runtimes open, so guards and rules see a real session.
 
-- With `loadApp`, the cookie name comes from `app.session`, and the key from the environment variable it names
+- With `loadApp`, the cookie name comes from `sessions()`, and the key from the environment variable it names
   (`SESSION_SECRET` by default). When that is not set, `loadApp` sets one for the test run.
 - With a hand-built handler, pass `{ session: { cookie, secret } }` to `testClient`, or set `SESSION_SECRET`.
-- `app.session.store: 'kv'`, or a `SessionStore` of the app's own, keeps sessions out of the cookie, where a test
+- `sessions({ store: 'kv' })`, or a `SessionStore` of the app's own, keeps sessions out of the cookie, where a test
   can't write them from outside: sign in through the app's own route there, and the cookie jar keeps the session.
 
 ### Both runtimes
@@ -193,7 +193,7 @@ for (const runtime of ['ts', 'rust'] as const) {
 `loadApp(root, { runtime: 'rust' })` builds the app for the Rust runtime (`fyrqo build --runtime rust`, cargo
 included), starts the binary on a free local port, and returns a handler that sends each request there. The same
 `testClient` tests then run against both servers, which is how an app checks that its API answers the same on
-each.
+each. `loadApp` can't start a server in Duoryn.
 
 - The Rust runtime runs production builds only; pass `dev: false` on `ts` to compare like with like.
 - The server's output goes to the test's output. `close()` stops it, and it stops with the test run anyway.

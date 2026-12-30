@@ -65,7 +65,7 @@ If anything unexpected happens (a non-HTML response, a network failure, a new de
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place.
 
-The router knows the rules in `headers` and `security`, because the build reads them. It cannot know a policy that is set anywhere else: by a loader or the hooks with `ctx.setHeader`, by a middleware or proxy in front of the app, or by the host's own configuration (a `_headers` file, `vercel.json`, a CDN rule). Where such a policy differs between two pages, mark the crossing yourself with `data-reload`, on the link, the form or any element around them:
+The router knows the rules in `headers` and `securityHeaders()`, because the build reads them. It cannot know a policy that is set anywhere else: by a loader or the hooks with `ctx.setHeader`, by a middleware or proxy in front of the app, or by the host's own configuration (a `_headers` file, `vercel.json`, a CDN rule). Where such a policy differs between two pages, mark the crossing yourself with `data-reload`, on the link, the form or any element around them:
 
 ```tsx
 {/* /billing gets a stricter CSP from the host: always a full page load, so the browser applies it. */}

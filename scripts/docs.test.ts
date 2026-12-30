@@ -8,9 +8,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Glob } from 'bun'
 import { parseSync } from 'oxc-parser'
+import { OLD_KEYS } from '../packages/fyrqo/src/cli/builtins.ts'
 import { BUDGETS } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 import { HELP } from '../packages/fyrqo/src/cli/help.ts'
 import { RUNTIMES } from '../packages/fyrqo/src/cli/runtimes.ts'
+import { DEV_PORT } from '../packages/fyrqo/src/config/defaults.ts'
+import { BAR } from './coverage-check.ts'
 
 const root = join(import.meta.dir, '..')
 const guide = join(root, 'docs', 'guide')
@@ -307,4 +310,41 @@ test('guide examples can be copied without duplicate route exports or incomplete
     if (error) broken.push(`${code.split('\n')[0]} — ${error.message}`)
   }
   expect(broken).toEqual([])
+})
+
+test('the guide names the plugins, not the options they replaced', () => {
+  // These pages tell what the options were, and the last two are generated from the types.
+  const history = ['upgrading.md', 'plugins.md', 'roadmap.md', 'config.md', 'api.md']
+  // `security` alone is a word of OpenAPI too.
+  const old = OLD_KEYS.map((k) => k.key).filter((key) => key.includes('.'))
+  expect(old.length).toBeGreaterThan(10)
+  const found = pages
+    .filter((f) => !history.includes(f))
+    .flatMap((f) =>
+      text([f])
+        .split('\n')
+        .flatMap((line, i) =>
+          old
+            .filter((key) => new RegExp(`\`${key.replaceAll('.', '\\.')}\\b`).test(line))
+            // "(`app.etag: true` before)" and "was `server.compression`" say so themselves.
+            .filter((key) => !new RegExp(`(?:was \`${key}|${key}[^)]* before\\))`).test(line))
+            .map((key) => `${f}:${i + 1}: ${key}`),
+        ),
+    )
+  expect(found).toEqual([])
+})
+
+test("the guide's oldest Bun, development port and coverage gates are the ones in the code", () => {
+  const engine = /"bun": ">=([\d.]+)"/.exec(
+    readFileSync(join(root, 'packages', 'fyrqo', 'package.json'), 'utf8'),
+  )?.[1]
+  const now = text(pages.filter((f) => f !== 'upgrading.md'))
+  const named = [...now.matchAll(/\bBun(?:\]\([^)]*\))? (\d[\d.]*\d) (?:or newer|and later)/g)]
+  expect(named.length).toBeGreaterThan(0)
+  for (const [said, version] of named) expect(version, said).toBe(engine ?? '')
+  for (const [said, port] of now.matchAll(/localhost:(\d+)\/_fyrqo\/dev\b/g))
+    expect(port, said).toBe(String(DEV_PORT))
+  expect(text(['contributing.md'])).toContain(
+    `${BAR.lines * 100}% of lines and ${BAR.functions * 100}% of functions`,
+  )
 })

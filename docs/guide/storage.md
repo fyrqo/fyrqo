@@ -239,7 +239,7 @@ owns its connection settings. Keep secrets in the runtime environment. Options f
 `path` and `binding` cannot be attached to a Rust factory. For a Worker, the crate must also support
 the Worker target.
 
-`fyrqo dev` runs TypeScript. To use the same store there or in a TypeScript deployment, provide the
+In `fyrqo dev` TypeScript answers after each save, also with the Rust runtime. For that and for a TypeScript deployment, provide the
 corresponding driver in the hooks file. Use explicit keys in an exported object literal so the
 compiler can check each pairing.
 

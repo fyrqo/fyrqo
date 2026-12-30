@@ -367,7 +367,7 @@ export const init: Init = async ({ env }) => {
 - A request that arrives while `init` runs waits for it. On hosts that start per request (Workers, functions),
   the first request runs it, to its end when that visitor leaves. If the host ends that request on the way, one of
   those that wait runs `init` again.
-- With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
+- With `health()`, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
   orchestrator sends no traffic before then. To be asked again later, whether the database still answers, export
   [`ready`](/docs/deployment#your-own-check-ready) too. See [Health, readiness and metrics](/docs/deployment#health-readiness-and-metrics).
 - When `init` throws, the error is logged, readiness stays 503 and requests get a 503: an instance that could not

@@ -109,7 +109,7 @@ function configFile(o: Project, template: string, shared?: string): string {
   if (backend.length) {
     const why = [
       ...(o.backend === 'rust'
-        ? ['  // Dev runs the TS; `fyrqo build` compiles pages, loaders and endpoints to Rust.']
+        ? ['  // Pages, loaders and endpoints compile to Rust. In dev the TypeScript answers until that is ready.']
         : []),
       ...(o.routes
         ? [
@@ -191,7 +191,7 @@ export function agentsSetup(o: Options, app: string): string {
     )
   if (o.adapter === 'static')
     lines.push(
-      '- Adapter: static (`fyrqo/adapters/static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const entries`, and `action`s and per-request middleware are not available.',
+      '- Adapter: static (`fyrqo/adapters/static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const prerender = { entries: () => [...] }`, and `action`s and per-request middleware are not available.',
     )
   if (o.adapter === 'cloudflare')
     lines.push(
@@ -203,7 +203,7 @@ export function agentsSetup(o: Options, app: string): string {
     )
   if (o.backend === 'rust')
     lines.push(
-      "- Backend: Rust (`backend: { runtime: 'rust' }`). You still write TypeScript: `bun run dev` runs it on Bun, and `bun run build` compiles pages, layouts, loaders, actions and endpoints to Rust (needs cargo). Server-side code must stay portable (see below).",
+      "- Backend: Rust (`backend: { runtime: 'rust' }`). You still write TypeScript. After a save `bun run dev` answers with it at once, and with the Rust server when that is compiled (needs cargo; `bunx fyrqo dev --runtime ts` stays with Bun). `bun run build` compiles pages, layouts, loaders, actions and endpoints to Rust and lists what stays JavaScript.",
       `- \`server/\` is a Rust crate. Functions marked \`#[fyrqo::export]\` in \`server/src/lib.rs\` are imported in TS from \`'rust:${crateName(app).replaceAll('-', '_')}'\` (types: \`.fyrqo/types/rust.d.ts\`, written by \`fyrqo sync\`).`,
     )
   else lines.push('- Backend: TypeScript (`backend.runtime` `ts`, the default).')

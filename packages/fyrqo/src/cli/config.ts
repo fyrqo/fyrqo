@@ -296,13 +296,13 @@ export interface DuorynOptions {
    */
   compiler?: string
   /**
-   * Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 512. A request that waits, such as
+   * Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 65536. A request that waits, such as
    * for the JavaScript beside it, holds none of them, and others stand in for those that compute for long.
    * Without it: one for each processor of the machine that it runs on, at least 8.
    */
   workers?: number
   /**
-   * Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 6371.
+   * Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 772000.
    * Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of
    * the memory that the server may use, at least 256.
    */
