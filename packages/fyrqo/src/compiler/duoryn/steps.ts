@@ -16,6 +16,7 @@ import {
   unclear,
 } from '../targets/types.ts'
 import { sentHeaderSet } from './after.ts'
+import { whether } from './blank.ts'
 import { boundCall } from './bound.ts'
 import { lifted } from './calls.ts'
 import { type Code, type Loop, NOTHING, type Out, type Tried, unread } from './code.ts'
@@ -214,7 +215,7 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const loop: Loop = { label: step.label, callback: helpers.index !== undefined }
   const lines = p.scoped(() => {
     const type = list.type.is === 'list' ? list.type.of : NEVER
-    p.hold(helpers.item, { code: item, type, ...originOf(list) })
+    p.hold(helpers.item, { code: item, type, ...originOf(list), blank: list.blank })
     if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
@@ -356,6 +357,9 @@ function unset(p: Printer, type: Type): string {
       return 'false'
     case 'list':
       return p.empty(type.of)
+    case 'markup':
+    case 'maybe':
+      return p.none(type)
     default:
       return p.refuse(DUORYN.unfinished())
   }
@@ -504,6 +508,8 @@ function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
     case undefined:
       return [given()]
     case '??':
+      if (whether(p, held, 'null').type.is === 'markup')
+        return [`if ${held.code} == "" ${braces([given()])}`]
       if (!missing(held.type)) return []
       return [`if ${p.maybe(held).code}.isNone() ${braces([given()])}`]
     case '||':

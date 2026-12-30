@@ -264,6 +264,11 @@ export function questionsOf(
     names.add(at)
     each(node, (part) => {
       if (part.type === 'Identifier') names.add(part.start)
+      // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.
+      if (part.type === 'JSXOpeningElement')
+        each(part.name, (tag) => {
+          if (tag.type === 'JSXIdentifier') names.add(tag.start)
+        })
       // What a call gives that has no name to ask for.
       if (part.type === 'AwaitExpression') waits.push(part.start)
       waits.push(...waitedIn(part), ...handedOn(part))

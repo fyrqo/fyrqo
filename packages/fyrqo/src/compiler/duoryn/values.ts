@@ -24,6 +24,7 @@ import {
   typeText,
 } from '../targets/types.ts'
 import { bigLiteral, bigMath, bigOf, bigOrder } from './big.ts'
+import { blankAs, blankOf, blankOfAll, blankOfFalse, orElement, whether } from './blank.ts'
 import { boundValue } from './bound.ts'
 import { builtin } from './builtins.ts'
 import { apply, call, lifted } from './calls.ts'
@@ -105,7 +106,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       const [yes, no] = either(p, value.then, value.otherwise, want)
       const type = p.both(yes.type, no.type)
       const code = `(if ${test} { ${p.fit(yes, type)} } else { ${p.fit(no, type)} })`
-      return { code, type, ...originOf(yes, no) }
+      return { code, type, ...originOf(yes, no), blank: blankOfAll(blankOf(yes), blankOf(no)) }
     }
     case 'list':
       return list(p, value.items, want)
@@ -446,7 +447,7 @@ export function eitherWay(p: Printer, value: Value, made: (code: Code) => string
     return `(if ${test} { ${side(value.then)} } else { ${side(value.otherwise)} })`
   }
   if (value.op !== 'logical' || value.operator !== '??') return made(p.value(value))
-  const first = told(p, p.value(value.left))
+  const first = whether(p, p.value(value.left))
   if (!missing(first.type)) return made(first)
   const second = eitherWay(p, value.right, made)
   if (first.type.is === 'nothing') return p.after(first.code, second)
@@ -543,7 +544,13 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
     return x === y
   }
   if (a.type.is === 'nothing' || b.type.is === 'nothing') {
-    const [value, other] = b.type.is === 'nothing' ? [told(p, a), b] : [told(p, b), a]
+    const [value, other] = b.type.is === 'nothing' ? [a, b] : [b, a]
+    if (value.type.is === 'markup') {
+      const isNull = !loose && missing(other.type) !== 'undefined'
+      // One that may be `null` may be left out as well.
+      if (isNull && whether(p, value, 'undefined')) return p.after(value.code, 'false')
+      return `(${whether(p, value, loose ? 'null' : 'undefined').code} == "")`
+    }
     if (value.type.is === 'maybe' && value.type.of.is === 'maybe' && !loose) {
       const empty = missing(other.type)
       if (empty === 'either') p.refuse(DUORYN.whichMissing())
@@ -574,7 +581,7 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
 }
 
 /** Whether a value counts as true. */
-export function truth(p: Printer, { code, type }: Code): string {
+export function truth(p: Printer, { code, type, blank }: Code): string {
   switch (type.is) {
     case 'flag':
       return code
@@ -595,7 +602,7 @@ export function truth(p: Printer, { code, type }: Code): string {
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     case 'markup':
-      return p.refuse(DUORYN.shownTruth())
+      return blank ? `(${code} != "")` : p.refuse(DUORYN.shownTruth())
     case 'never':
       return p.fit({ code, type }, FLAG)
     default:
@@ -652,7 +659,8 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
   const first = perhaps(p, left, want)
   const side = (like: Type | undefined): Code => p.side(() => p.value(right, like), p.lostValue)
   if (operator === '??') {
-    if (!missing(told(p, first).type)) return first
+    if (whether(p, first, 'null').type.is === 'markup') return orElement(p, first, side(want))
+    if (!missing(first.type)) return first
     return orElse(p, first, side(want ?? present(first.type)))
   }
   // An object on the left of `&&` never gives itself, so it says nothing of the right.
@@ -662,16 +670,19 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
     return flag(`(${first.code} ${operator} ${second.code})`)
   const kept = p.fresh('left')
   const before = [`let ${kept} = ${first.code}`]
-  const test = truth(p, { code: kept, type: first.type })
+  const test = truth(p, { ...first, code: kept, whole: undefined })
   if (operator === '||') {
     const type = p.both(present(first.type), second.type)
     const sure = p.sure({ code: kept, type: first.type })
     if (first.type.is === 'nothing') return { ...second, code: p.block(before, second.code) }
     const yes = p.fit({ code: sure, type: present(first.type) }, type)
+    // What counts as true here has to show something, or an empty text would say that it is not there.
+    const isSeen = blankOf(first) || present(first.type).is === 'number'
     return {
       code: p.block(before, `(if ${test} { ${yes} } else { ${p.fit(second, type)} })`),
       type,
       ...originOf(first, second),
+      blank: isSeen ? blankOf(second) : undefined,
     }
   }
   const not = falsy(first.type)
@@ -685,25 +696,26 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
       ? p.which({ code: kept, type: first.type }, () => none('null'), none('undefined'))
       : p.fit({ code: kept, type: not }, type)
   const code = p.block(before, `(if ${test} { ${p.fit(second, type)} } else { ${no} })`)
-  return { code, type, ...originOf(first, second) }
+  const blank = blankOfAll(blankOfFalse(first), blankOf(second))
+  return { code, type, ...originOf(first, second), blank }
 }
-
-/** `code` where something asks whether it is missing. An element does not say it. */
-export const told = (p: Printer, code: Code): Code =>
-  code.type.is === 'markup' ? p.refuse(DUORYN.shownTruth()) : code
 
 /** `first`, or `second` where it is missing. */
 function orElse(p: Printer, first: Code, second: Code): Code {
   if (first.type.is === 'nothing') return { ...second, code: p.after(first.code, second.code) }
   const type = p.both(present(first.type), second.type)
   const code = p.match(first, (value) => p.fit(value, type), p.fit(second, type))
-  return { code, type, ...originOf(first, second) }
+  const kept = blankOf({ ...first, type: present(first.type) })
+  const blank = blankOfAll(kept, blankOf(second))
+  return { code, type, ...originOf(first, second), blank }
 }
 
 /** `value`, and `or` in place of `undefined`, but not of `null`. */
 function withDefault(p: Printer, { value, or }: Of<'default'>, want?: Type): Code {
   const first = perhaps(p, value, want)
-  const empty = missing(told(p, first).type)
+  if (whether(p, first, 'undefined').type.is === 'markup')
+    return orElement(p, first, p.value(or, want))
+  const empty = missing(first.type)
   if (!empty || empty === 'null') return first
   const other = p.value(or, want ?? present(first.type))
   if (first.type.is !== 'maybe' || empty !== 'either') return orElse(p, first, other)
@@ -745,7 +757,8 @@ export function field(p: Printer, value: Of<'field'>): Code {
     return wholeNumber(p.after(code, String(type.fields.size)))
   const has = type.is === 'record' ? type.fields.get(name) : undefined
   if (!has) return p.refuse(DUORYN.method(name))
-  const read = { code: `${code}.${fieldName(name)}`, type: has, ...originOf(on) }
+  const blank = p.around.blanks.in(type, name)
+  const read = { code: `${code}.${fieldName(name)}`, type: has, ...originOf(on), blank }
   // In a pattern, TypeScript says what the variable holds, after the default.
   return of.op === 'helper' ? read : p.narrowed(read, at, false)
 }
@@ -765,7 +778,7 @@ function chain(p: Printer, { label, value }: Of<'chain'>): Code {
       `(match ${from.code} { Some(${name}) { ${inside} } None { ${none} } })`,
     p.fit(last, type),
   )
-  return { code, type, ...originOf(last) }
+  return { code, type, ...originOf(last), blank: blankAs(type, last) }
 }
 
 /** What stands before a `?.`. */

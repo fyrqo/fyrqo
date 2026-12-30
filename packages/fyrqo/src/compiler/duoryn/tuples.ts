@@ -28,6 +28,7 @@ export function tuple(p: Printer, items: readonly Code[], type: RecordType): Cod
     p.refuse(DUORYN.otherType(`a list of ${items.length}`, `one of ${wants.length}`))
   const fields = wants.map(([name, of], i) => {
     const item = items[i]
+    p.around.blanks.put(type, name, of, item)
     return `${fieldName(name)}: ${item ? p.fit(item, of) : p.none(of)}`
   })
   return { code: `${p.typed(type)} { ${fields.join(', ')} }`, type, ...originOf(...items) }

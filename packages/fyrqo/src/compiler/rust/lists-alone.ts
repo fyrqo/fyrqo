@@ -3,7 +3,7 @@
  * `sums[row.kind] = …`. A target whose lists are values gives a copy where JavaScript gives the list itself, and a later
  * `push` would show in one of the two. So one may change as long as nobody but its own variable has it.
  */
-import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
 import { DATE_SETS } from '../targets/dates.ts'
 import { isMethod } from '../targets/methods.ts'
@@ -99,6 +99,7 @@ interface Given {
 /** What is in an object literal, or what gives it. */
 function partsOf(init: AnyNode): Given[] {
   const object = unwrapTs(init)
+  if (object.type === 'NewExpression' && asNodes(object.arguments).length === 0) return []
   if (object.type !== 'ObjectExpression' || !Array.isArray(object.properties))
     return [{ part: undefined, value: object }]
   return object.properties.filter(isNode).map((one) => ({
@@ -165,21 +166,46 @@ function partSet(path: Path): Change | undefined {
   return node && { node, at: path.indexOf(node), part: partIn(part), gives }
 }
 
+/** `byKind.get(kind)!.push(row)`: a list in a `Map` that grows. */
+function groupSet(path: Path): Change | undefined {
+  const got = methodOn(path)
+  if (got?.method !== 'get') return undefined
+  const [call, member] = path
+    .slice(0, got.at)
+    .filter((node) => !isWrapper(node) && node.type !== 'ChainExpression')
+    .slice(-2)
+  const isPush = member?.type === 'MemberExpression' && nameOf(member.property) === 'push'
+  if (!isPush || member.computed || call?.type !== 'CallExpression') return undefined
+  if (asNode(call.callee) !== member) return undefined
+  return { node: call, at: path.indexOf(call), part: keyOf(got.call), inside: true }
+}
+
+/** The key in `byKind.get('a')`, where it is written. */
+const keyOf = (call: AnyNode): string | undefined => {
+  const [key] = Array.isArray(call.arguments) ? call.arguments : []
+  return asNode(key)?.type === 'Literal' ? partName(key) : undefined
+}
+
 /** What the use at the end of `path` changes in what it names. */
 function changeOf(path: Path, isKeyed: boolean): Change | undefined {
   const called = methodOn(path)
+  if (called && isKeyed && called.method === 'set') {
+    const [, gives] = asNodes(called.call.arguments)
+    return { node: called.call, at: called.at, part: keyOf(called.call), gives }
+  }
   if (called && (isKeyed ? CHANGING : GROWS).has(called.method))
     return { node: called.call, at: called.at }
   if (called && !isKeyed && (TAKES.has(called.method) || DATE_SETS.has(called.method)))
     return { node: called.call, at: called.at }
   if (called && !isKeyed && ORDERS.has(called.method))
     return { node: called.call, at: called.at, last: ends(path) }
-  return partSet(path)
+  return isKeyed ? groupSet(path) : partSet(path)
 }
 
 /** Whether nothing takes the value of the node at `at`: a statement, or all of what `forEach` calls. */
 function isStatement(path: Path, at: number): boolean {
-  const [around, above] = [path[at - 1], path[at - 2]]
+  const outer = path.slice(0, at).filter(({ type }) => type !== 'ChainExpression')
+  const [around, above] = [outer.at(-1), outer.at(-2)]
   if (around?.type === 'ExpressionStatement') return true
   return around?.type === 'ArrowFunctionExpression' && calledFor(above) === 'forEach'
 }
@@ -232,6 +258,18 @@ function reads(path: Path, grown: readonly AnyNode[]): boolean {
     default:
       return false
   }
+}
+
+/** Whether the use of a `Map` whose lists grow takes none of them out. */
+function leavesGroups(path: Path, grown: readonly AnyNode[]): boolean {
+  const called = methodOn(path)
+  if (called?.method === 'get') return reads(path.slice(0, called.at + 1), grown)
+  if (called) return called.method === 'has' || called.method === 'keys'
+  const [member] = path
+    .slice(0, -1)
+    .filter((node) => !isWrapper(node))
+    .slice(-1)
+  return member?.type === 'MemberExpression' && partIn(member) === 'size'
 }
 
 /** Whether a function ends with the use at the end of `path`, so that nothing changes the list after it. */
@@ -314,6 +352,7 @@ function growsAlone(
       .filter((node) => !isWrapper(node))
       .at(-1)
     if (!inside.length || !part) return true
+    if (isKeyed) return leavesGroups(path, grown)
     if (part.type !== 'MemberExpression') return false
     return !isInside(partIn(part)) || reads(path.slice(0, path.indexOf(part) + 1), grown)
   }

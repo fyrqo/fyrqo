@@ -264,6 +264,7 @@ function onList(given: Given, of: Type): Code {
       return {
         ...p.found(p.js('js_item_at', code, position(given, args[0], START)), of),
         ...itemsOf(on),
+        blank: on.blank,
       }
     case 'flat':
       if (of.is === 'maybe' && present(of).is === 'list') p.refuse(DUORYN.whichMissing())

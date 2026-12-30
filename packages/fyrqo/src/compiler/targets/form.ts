@@ -686,7 +686,7 @@ export type Step =
   | {
       op: 'enter'
       place: Place
-      way: 'set' | 'add' | 'delete' | 'clear'
+      way: 'set' | 'add' | 'delete' | 'clear' | 'grow' | 'grow?'
       key: Value | undefined
       value: Value | undefined
       at: number

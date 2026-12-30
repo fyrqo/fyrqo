@@ -80,7 +80,10 @@ export function restOf(p: Printer, { name, names, at }: Of<'rest'>): Code {
   if (!isMade(from)) return p.refuse(DUORYN.rest())
   const left = [...type.fields].filter(([key]) => !names.includes(key))
   const is: Type = { is: 'record', name: undefined, fields: new Map(left) }
-  const fields = left.map(([key]) => `${fieldName(key)}: ${from.code}.${fieldName(key)}`)
+  const fields = left.map(([key, of]) => {
+    p.around.blanks.put(is, key, of, { code: '', type: of, blank: p.around.blanks.in(type, key) })
+    return `${fieldName(key)}: ${from.code}.${fieldName(key)}`
+  })
   return { ...from, code: `${p.typed(is)} { ${fields.join(', ')} }`, type: is }
 }
 
@@ -194,7 +197,8 @@ function fieldsIn(
   )
   before.push(`let ${kept.length || carries ? all : '_'} = ${from.code}`)
   for (const [key, of] of kept) {
-    const value: Code = { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from) }
+    const blank = p.around.blanks.in(from.type, key)
+    const value: Code = { code: `${all}.${fieldName(key)}`, type: of, ...originOf(from), blank }
     const under = mayLack(of) ? fields.get(key) : undefined
     put(key, under ? spreadOver(p, { ...from, code: all }, value, under, key) : value)
     if (mayLack(of) && !under) loose.add(key)
@@ -219,6 +223,7 @@ function finished(
   const code = [...all.fields].map(([key, of]) => {
     const value = fields.get(key)
     const none = of.is === 'markup' ? '""' : value ? '' : p.none(of)
+    p.around.blanks.put(all, key, of, value)
     return `${fieldName(key)}: ${value ? p.fit(value, of, given) : none}`
   })
   const order = [...all.fields.keys()].filter((key) => fields.has(key))

@@ -83,7 +83,7 @@ export function call(p: Printer, { to, args, at, context }: Of<'call'>): Code {
   if (called.halves && (p.done || (called.once && p.around.recurses(to)))) p.around.tooLate()
   p.done ||= called.once === true
   const code = `${name}(${passed(speaks, [...(context ? contextGiven(p) : []), ...given])})`
-  const is = { type: gives, made: isMade, own }
+  const is = { type: gives, made: isMade, own, blank: called.blank }
   if (tells) return { ...told(p, code, throws), ...is }
   return { code: throws ? p.risky(code) : code, ...is }
 }

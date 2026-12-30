@@ -549,7 +549,7 @@ test('what would differ from JavaScript is refused', async () => {
   }
 })
 
-test('a `case` that runs on, in an app whose TypeScript allows it', async () => {
+test('a `case` that runs on has what the next one does, in an app whose TypeScript allows it', async () => {
   const file = join(root, 'example.ts')
   const source = `export function f(n: number): string {
   let t = ''
@@ -560,9 +560,7 @@ test('a `case` that runs on, in an app whose TypeScript allows it', async () => 
   const types = (await askTypes(root, new Map([[file, questionsOf(source, read.scan)]]))).get(file)
   if (!types) throw new Error('The checker gave nothing.')
   const module = writeDuoryn(root, [[read, { ...types, errors: [] }]], [read]).get(file)
-  expect(module && why(module)).toEqual({
-    f: '3: End each `case` that does something with one `break` or `return`.',
-  })
+  expect(module && why(module)).toEqual({})
 })
 
 test('a file that does not parse', async () => {

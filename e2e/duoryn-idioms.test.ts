@@ -45,6 +45,21 @@ const queue = [3]; const seen: number[] = []; while (queue.length > 0) { const n
 return json({ last, first, nothing: nothing ?? 'none', list, a, b, c, e, seen })`,
   spread: `const n = Number(q)
 return json([{ a: 1, ...(n > 1 && { b: n }) }, { a: 1, ...(n > 1 ? { b: 2, c: 'x' } : { c: 'y' }) }, { ...(q ? { q } : {}), z: 1 }, { ...{ a: 1 }, ...(q ? { b: 1 } : {}), c: 2 }])`,
+  groups: `${ROWS}
+const plain = new Map<string, number[]>(); for (const row of rows) { const list = plain.get(row.kind) ?? []; list.push(row.id); plain.set(row.kind, list) }
+const made = new Map<string, number[]>(); for (const row of rows) { let list = made.get(row.kind); if (!list) { list = []; made.set(row.kind, list) } list.push(row.id) }
+const short = new Map<number, string[]>(); for (const row of rows) { let list = short.get(row.n); if (!list) short.set(row.n, (list = [])); list.push(row.name) }
+const either = new Map<string, Row[]>(); for (const row of rows) { const list = either.get(row.name); if (list) list.push(row); else either.set(row.name, [row]) }
+const asked = new Map<string, number[]>(); for (const row of rows) { if (!asked.has(row.kind)) asked.set(row.kind, []); asked.get(row.kind)!.push(row.id) }
+const some = new Map<string, number[]>(); some.set('a', []); for (const row of rows) some.get(row.kind)?.push(row.id)
+return json({ plain: [...plain], made: [...made], short: [...short], either: [...either], asked: [...asked].map(([kind, all]) => kind + all.join()), some: [...some], sizes: [plain.size, short.size] })`,
+  'groups-none': `const by = new Map<string, number[]>(); by.set('2', []); by.get(q)!.push(3); return json([...by])`,
+  cases: `let n = 0; let t = ''
+switch (q) { case '2': n += 1; case 'abc': n += 10; break; case '': n = 5 }
+switch (q) { case '2': t += 'a'; case 'abc': t += 'b'; default: t += 'c'; case '': t += 'd' }
+for (const k of [1, 2, 3]) { switch (k) { case 1: t += 'x'; case 2: t += k; continue; default: t += '-' } t += '.' }
+return json({ n, t })`,
+  numbers: `return json([[...Array(3).keys()], [...Array(3).keys()].map((n) => n * 2), Array.from(Array(2).keys())])`,
   rest: `${ROWS}
 const { id, kind, ...others } = { id: 1, kind: 'a', name: q, tags: [q] }
 return json({ id, kind, others, names: Object.keys(others) })`,
@@ -137,7 +152,8 @@ for (const zone of ['UTC', 'Europe/Berlin', 'America/St_Johns', 'Asia/Kolkata'])
       await both.withoutJavaScript(async () => {
         for (const name of Object.keys({ ...COMPILED, ...LOGS })) {
           // Long ago, zones were apart by seconds, and of years far away only the JavaScript knows.
-          if (name.startsWith('date-')) continue
+          // A list that is not there is an error of JavaScript.
+          if (name.startsWith('date-') || name === 'groups-none') continue
           const init = { signal: AbortSignal.timeout(3000) }
           expect((await fetch(`${both.duo}/${name}?q=a`, init)).status, name).toBe(200)
         }

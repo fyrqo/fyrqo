@@ -89,3 +89,18 @@ export function notCounting(form: unknown, out = new Set<string>()): Set<string>
   for (const part of Object.values(form)) notCounting(part, out)
   return out
 }
+
+/** Whether a loop counts its items: `forEach` does, whose callback is its body. */
+const hasIndex = (helpers: unknown): boolean =>
+  typeof helpers === 'object' && helpers !== null && Reflect.get(helpers, 'index') !== undefined
+
+/** The variables that the form gives another value inside of a callback. */
+export function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
+  if (typeof form !== 'object' || form === null) return out
+  const op: unknown = Reflect.get(form, 'op')
+  const place: unknown = op === 'set' && inside ? Reflect.get(form, 'place') : undefined
+  if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
+  const calls = op === 'each' || (op === 'loop' && hasIndex(Reflect.get(form, 'helpers')))
+  for (const part of Object.values(form)) changedInside(part, inside || calls, out)
+  return out
+}

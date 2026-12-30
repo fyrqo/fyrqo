@@ -95,17 +95,18 @@ export function keyed(p: Printer, { map, from, at }: Of<'keyed'>, want?: Type): 
     return p.refuse(DUORYN.keyedBy('Map'))
   }
   const key = map ? part(0) : { ...list, code: one, type: item }
-  const value = map ? p.fit(part(1), is.of) : 'true'
+  const value = map ? p.fitted(part(1), is.of) : { code: 'true', type: is.of }
   return {
     code: p.block(
       [
         `var ${made} = ${emptyKeyed(p, is)}`,
-        `for ${one} in ${list.code} { ${made}.put(${keyText(p, is, key)}, ${value}) }`,
+        `for ${one} in ${list.code} { ${made}.put(${keyText(p, is, key)}, ${value.code}) }`,
       ],
       made,
     ),
     type: is,
     ...originOf(list),
+    blank: value.blank,
   }
 }
 
@@ -122,7 +123,7 @@ export function entry(p: Printer, value: Of<'entry'>): Code {
   const name = keyText(p, type, there(p, p.value(key, type.key)))
   if (way === 'has') return { code: `${on.code}.has(${name})`, type: FLAG }
   if (!type.map) return p.refuse(DUORYN.method(way))
-  return { ...p.found(`${on.code}.get(${name})`, type.of), ...originOf(on) }
+  return { ...p.found(`${on.code}.get(${name})`, type.of), ...originOf(on), blank: on.blank }
 }
 
 /** `size` */
@@ -160,7 +161,8 @@ export function change(
   if (!('name' in place)) return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   const { code: on, type } = held
-  if (type.is !== 'keyed' || (way === 'set') !== (type.map && way !== 'delete' && way !== 'clear'))
+  const isOfMap = way === 'set' || way === 'grow' || way === 'grow?'
+  if (type.is !== 'keyed' || isOfMap !== (type.map && way !== 'delete' && way !== 'clear'))
     return p.refuse(DUORYN.method(way), at)
   if (way === 'clear') return [`${on} = ${emptyKeyed(p, type)}`]
   if (!key) return p.refuse(DUORYN.method(way), at)
@@ -169,6 +171,15 @@ export function change(
   if (way === 'delete') return [before, `${on}.remove(${name})`]
   if (!type.map) return [`${before}`, `${on}.put(${name}, true)`]
   if (!value) return p.refuse(DUORYN.method(way), at)
+  if (way !== 'set') {
+    if (type.of.is !== 'list') return p.refuse(DUORYN.method('push'), at)
+    const item = p.fitted(p.value(value, type.of.of), type.of.of)
+    p.sets(place.name, item)
+    const grows = `${on}[${name}].push(${item.code})`
+    if (way === 'grow?') return [before, `if ${on}.has(${name}) { ${grows} }`]
+    // JavaScript has an error for a group that is not there.
+    return [before, `let _ = ${p.cut(p.js('js_in', on, name))}`, grows]
+  }
   const code = p.fitted(p.value(value, type.of), type.of)
   p.sets(place.name, code)
   return [before, `${on}.put(${name}, ${code.code})`]

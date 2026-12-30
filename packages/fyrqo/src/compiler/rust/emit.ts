@@ -2548,6 +2548,24 @@ export class Emitter {
     return { op: 'group', steps: [made, step] }
   }
 
+  /** `byKind.get(kind)!.push(row)` */
+  private growGroup(e: Node, scope: Scope): Step | undefined {
+    const callee = unwrapTs(e.callee)
+    const got = callee.type === 'MemberExpression' ? unwrapTs(callee.object) : undefined
+    if (e.type !== 'CallExpression' || calledMethod(e) !== 'push' || got?.type !== 'CallExpression')
+      return undefined
+    const on = calledMethod(got) === 'get' ? unwrapTs(unwrapTs(got.callee).object) : undefined
+    const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
+    if (b?.kind !== 'value' || !b.keyed || !b.grows) return undefined
+    const [item, more]: Node[] = e.arguments
+    if (!item || more || item.type === 'SpreadElement') return this.fail(e, LANGUAGE.changeObject())
+    this.arity(got, 1, '.get()')
+    const [key] = this.args(got, scope)
+    const value = this.value(item, scope)
+    const way = callee.optional ? 'grow?' : 'grow'
+    return { op: 'enter', place: b.at, way, key, value, at: e.start }
+  }
+
   /** `map.set(key, value)`, `set.add(key)`, `delete(key)` and `clear()`. */
   private enter(e: Node, scope: Scope): Step | undefined {
     const way = calledMethod(e)
@@ -2675,7 +2693,12 @@ export class Emitter {
           : (this.enter(e, scope) ??
               this.grow(e, scope) ??
               this.growPart(e, scope) ??
+              this.growGroup(e, scope) ??
               this.callStmt(e, scope))
+      // `byKind.get(kind)?.push(row)`
+      case 'ChainExpression':
+        if (!this.ctx.typed) break
+        return this.growGroup(e.expression, scope) ?? { op: 'do', value: this.value(e, scope) }
       case 'UnaryExpression':
         if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
         // `void name`, which says that nobody needs it.

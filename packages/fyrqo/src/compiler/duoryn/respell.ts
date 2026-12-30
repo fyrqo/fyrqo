@@ -7,6 +7,7 @@
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { LOOPS, literal, namesIn } from '../rust/nodes.ts'
+import { regrouped } from './regroup.ts'
 
 interface Made {
   readonly type: string
@@ -56,6 +57,13 @@ function sortedCopy(node: AnyNode): AnyNode | undefined {
   return called(node, member(node, copy, 'sort'), call.args)
 }
 
+/** `{ length: size }` */
+function lengthOf(size: AnyNode): AnyNode {
+  const key = named(size, 'length')
+  const property = made(size, { type: 'Property', kind: 'init', key, value: size, computed: false })
+  return made(size, { type: 'ObjectExpression', properties: [property] })
+}
+
 /** `new Array(3).fill('')`: each place has a value of its own here, so it is one that nobody tells from another. */
 function filled(node: AnyNode): AnyNode | undefined {
   const call = methodCall(node)
@@ -66,11 +74,8 @@ function filled(node: AnyNode): AnyNode | undefined {
   if (!/^(New|Call)Expression$/.test(list.type) || nameOf(list.callee) !== 'Array') return undefined
   // A size that is no length of a list is an error of JavaScript.
   if (!size || second || typeof literal(size)?.value !== 'number') return undefined
-  const key = named(size, 'length')
-  const property = made(size, { type: 'Property', kind: 'init', key, value: size, computed: false })
-  const length = made(size, { type: 'ObjectExpression', properties: [property] })
   const gives = made(value, { type: 'ArrowFunctionExpression', params: [], body: value })
-  return called(node, member(node, named(list, 'Array'), 'from'), [length, gives])
+  return called(node, member(node, named(list, 'Array'), 'from'), [lengthOf(size), gives])
 }
 
 /** `{ ...(has && { a: 1 }) }`: nothing is spread of `false`, `0`, `''` and what is missing. */
@@ -210,20 +215,63 @@ function closing(node: AnyNode): AnyNode | undefined {
   return made(node, { type: 'BlockStatement', body: [all, structuredClone(last)] })
 }
 
-const WAYS = [sortedCopy, filled, filledBy, closing]
+/** `[...Array(3).keys()]`: the numbers from 0 on. */
+function counted(node: AnyNode): AnyNode | undefined {
+  const call = methodCall(node)
+  const list = call?.name === 'keys' && call.args.length === 0 ? unwrapTs(call.on) : undefined
+  const [size, more] = asNodes(list?.arguments)
+  if (!list || !/^(New|Call)Expression$/.test(list.type) || nameOf(list.callee) !== 'Array')
+    return undefined
+  if (!size || more || typeof literal(size)?.value !== 'number') return undefined
+  const params = [named(size, '__none'), named(size, '__at')]
+  const body = named(size, '__at')
+  const gives = made(size, { type: 'ArrowFunctionExpression', params, body, expression: true })
+  return called(node, member(node, named(list, 'Array'), 'from'), [lengthOf(size), gives])
+}
+
+/** Whether nothing behind the statement runs. */
+function isLast(statement: AnyNode | undefined): boolean {
+  if (!statement) return false
+  if (/^(Break|Continue|Return|Throw)Statement$/.test(statement.type)) return true
+  if (statement.type === 'BlockStatement') return isLast(asNodes(statement.body).at(-1))
+  return (
+    statement.type === 'IfStatement' &&
+    isLast(asNode(statement.consequent)) &&
+    isLast(asNode(statement.alternate))
+  )
+}
+
+/** A `case` that goes on with the next one has the statements of that one as well. */
+function goingOn(node: AnyNode): void {
+  if (node.type !== 'SwitchStatement') return
+  const cases = asNodes(node.cases)
+  for (const [i, one] of [...cases.entries()].reverse()) {
+    const [own, next] = [asNodes(one.consequent), asNodes(cases[i + 1]?.consequent)]
+    const goesOn = own.length > 0 && next.length > 0 && !isLast(own.at(-1))
+    // The names of the one would be there twice.
+    if (!goesOn || [...own, ...next].some(({ type }) => type.endsWith('Declaration'))) continue
+    const all = [...own, ...structuredClone(next)]
+    one.consequent = isLast(all.at(-1))
+      ? all
+      : [...all, made(one, { type: 'BreakStatement', label: null })]
+  }
+}
+
+const WAYS = [sortedCopy, filled, filledBy, counted, closing]
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {
   if (Array.isArray(tree)) {
     for (const one of tree) respell(one)
-    if (tree.some((one) => isNode(one) && one.type === 'VariableDeclaration'))
-      tree.splice(0, tree.length, ...tree.flatMap((one) => (isNode(one) ? takenOut(one) : [one])))
+    if (tree.some((one) => isNode(one) && one.type === 'VariableDeclaration') && tree.every(isNode))
+      tree.splice(0, tree.length, ...regrouped(tree.flatMap(takenOut)))
     return
   }
   if (!isNode(tree)) return
   for (const [key, part] of Object.entries(tree)) if (key !== 'parent') respell(part)
   spreadWhen(tree)
   keysOver(tree)
+  goingOn(tree)
   for (const way of WAYS) {
     const other = way(tree)
     if (!other) continue

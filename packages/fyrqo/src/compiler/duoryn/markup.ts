@@ -19,6 +19,7 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
+import { whether } from './blank.ts'
 import { type Code, unread } from './code.ts'
 import { rowsWritten } from './each.ts'
 import { type Children, islandChildren } from './island-children.ts'
@@ -31,7 +32,7 @@ import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { chunkOf, headText, passed, saidLines } from './speech.ts'
 import { bodyWritten, braces, statements } from './steps.ts'
-import { asText, isMissing, literal, type Of, told, truth } from './values.ts'
+import { asText, isMissing, literal, type Of, truth } from './values.ts'
 
 /** How a value is written that stands between two tags, or in a list there. */
 type Inside = Extract<Piece, { value: Value }>['is']
@@ -39,11 +40,14 @@ type Inside = Extract<Piece, { value: Value }>['is']
 /** HTML as a value. */
 export function markup(p: Printer, { pieces }: Of<'markup'>): Code {
   const [only, more] = pieces
-  if (only?.is === 'html' && !more) return { code: own(p, only.html), type: MARKUP }
+  // One with a tag or a text of its own is always there.
+  const blank = pieces.some((piece) => piece.is === 'html' && piece.html) ? 'undefined' : undefined
+  if (only?.is === 'html' && !more) return { code: own(p, only.html), type: MARKUP, blank }
   const to = p.fresh('html')
   return {
     code: p.block([`var ${to} = ""`, ...p.scoped(() => pieced(p, pieces, to))], to),
     type: MARKUP,
+    blank,
   }
 }
 
@@ -322,7 +326,12 @@ function logical(
 ): string[] {
   const first = p.value(left)
   if (operator === '??') {
-    if (!missing(told(p, first).type)) return added(p, first, to)
+    if (whether(p, first, 'null').type.is === 'markup') {
+      const own = p.fresh('left')
+      const both = either(`${own} != ""`, add(to, own), part(right))
+      return [`let ${own} = ${first.code}`, ...both]
+    }
+    if (!missing(first.type)) return added(p, first, to)
     if (first.type.is === 'nothing') return [...unread(first.code), ...part(right)]
     const name = p.fresh('some')
     const there = added(p, { ...first, code: name, type: present(first.type) }, to)
@@ -540,7 +549,7 @@ function isMixed({ parts }: Of<'record'>, type: Type | undefined): boolean {
 
 /** The call of a component with its properties. */
 export function component(p: Printer, { to, props, at }: Of<'component'>): Code {
-  const { name, params, gives, throws, speaks } = p.around.called(to, at)
+  const { name, params, gives, throws, speaks, blank } = p.around.called(to, at)
   const [type, more] = params
   if (more) p.refuse(DUORYN.unfinished(), at)
   const own = (): Code =>
@@ -551,7 +560,7 @@ export function component(p: Printer, { to, props, at }: Of<'component'>): Code 
   p.here = at
   if (p.tries && p.around.recurses(to)) p.refuse(DUORYN.triedRecursion())
   const code = `${name}(${passed(speaks, given ? [given] : [])})`
-  return { code: throws ? p.risky(code) : code, type: gives }
+  return { code: throws ? p.risky(code) : code, type: gives, blank }
 }
 
 /** `<Image>`: its function takes a path and what the build knows of an image, as one type for both is none here. */

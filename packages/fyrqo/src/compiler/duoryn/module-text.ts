@@ -357,6 +357,10 @@ export class ModuleText {
         this.app.loose.add(self)
         return true
       },
+      blanks: this.app.blanks,
+      blank: (blank) => {
+        if (self !== undefined) this.app.blanks.notes(self, blank)
+      },
       carried: (type) => this.carrying.some((one) => same(one, type)),
       carries: (all) => {
         if (this.app.callers !== 'duoryn') return false
@@ -457,7 +461,8 @@ export class ModuleText {
       const exact = this.app.exact.has(path)
       const loose = this.app.loosens(path) || this.app.asks(path)
       const speaks = !endpoint && this.app.speaks(path)
-      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks }
+      const blank = this.app.blanks.of(path)
+      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks, blank }
       const [once, halves] = [this.app.acts(path), this.app.cuts.has(path)]
       called = { ...is, context, tells, once, halves }
       this.functions.set(key, called)
@@ -493,7 +498,7 @@ export class ModuleText {
     const plain = value.op === 'text' && isPlain(value.value)
     const code = this.app.speaks(path) ? `${name}[${LANGUAGE}]` : name
     const made = !this.app.loosens(path) && !this.isCarrying(known.type)
-    return { code, type: known.type, made, plain }
+    return { code, type: known.type, made, plain, blank: this.app.blanks.of(own) }
   }
 
   /** Writes the constants that were read since the last time. */
@@ -520,6 +525,7 @@ export class ModuleText {
             type,
             at,
             needs,
+            path: own,
             speaks: speaks ? (this.app.serving?.asks.speech?.languages.length ?? 0) : 0,
           }),
         )

@@ -12,6 +12,7 @@ import type { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
 import { present, type RecordType, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
+import { Blanks } from './blank.ts'
 import { mayChange } from './changes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
@@ -77,6 +78,8 @@ export class App {
   readonly loose = new Set<string>()
   /** The records whose JSON is shown and that may come from outside (`carried.ts`). */
   readonly carrying: RecordType[] = []
+  /** What elements say that are empty texts. */
+  readonly blanks = new Blanks()
   /** The endpoints that show all fields of their input. */
   readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
@@ -391,6 +394,7 @@ export class App {
       this.exact.size +
       this.loose.size +
       this.carrying.length +
+      this.blanks.learned +
       (this.mayGive?.read.size ?? 0) +
       (this.locals?.learned ?? 0)
     )

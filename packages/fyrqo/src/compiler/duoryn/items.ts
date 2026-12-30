@@ -1,4 +1,5 @@
 /** Lists, and the fields and items of a value. */
+
 import type { Item } from '../targets/form.ts'
 import {
   JSON_TEXT,
@@ -10,6 +11,7 @@ import {
   type Type,
   tupleOf,
 } from '../targets/types.ts'
+import { blankAs, blankOfAll } from './blank.ts'
 import type { Code } from './code.ts'
 import { jsonOfItem } from './json.ts'
 import { listed } from './keyed.ts'
@@ -104,7 +106,9 @@ export function joined(p: Printer, parts: readonly Part[], want?: Type): Code {
   if (groups.length === 0) return { code: p.empty(of), type, made: true, own: true }
   const code = groups.length === 1 ? groups.join('') : `(${groups.join(' + ')})`
   const origins = parts.map((part) => (part.spread ? itemsOf(part.code) : originOf(part.code)))
-  return { code, type, made: origins.every((o) => o.made), own: origins.every((o) => o.own) }
+  const blanks = parts.map((part) => blankAs(part.spread ? type : of, part.code))
+  const [made, own] = [origins.every((o) => o.made), origins.every((o) => o.own)]
+  return { code, type, made, own, blank: blankOfAll(...blanks) }
 }
 
 /** What `list.splice(from, skip, ...items)` leaves in the list. */
@@ -141,13 +145,14 @@ export function at0(p: Printer, on: Code, index: Code): Code {
   const of = type.is === 'list' ? type.of : NEVER
   if (type.is === 'list' && index.whole && Number(index.whole) < (type.places ?? 0)) {
     p.typed(type)
-    return { code: p.js('js_sure', p.js('js_item', code, index.whole)), type: of, ...originOf(on) }
+    const item = p.js('js_sure', p.js('js_item', code, index.whole))
+    return { code: item, type: of, ...originOf(on), blank: on.blank }
   }
   p.typed(type)
   const found = index.whole
     ? p.js('js_item', code, index.whole)
     : p.js('js_at', code, numeric(p, index))
-  return { ...p.found(found, of), ...originOf(on) }
+  return { ...p.found(found, of), ...originOf(on), blank: on.blank }
 }
 
 /** `of[index]`. `compared`: with what is no half of a character (`positions.ts`). */

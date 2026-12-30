@@ -14,6 +14,7 @@ import {
   tableOf,
   typeText,
 } from '../targets/types.ts'
+import { blankAs, blankOfAll } from './blank.ts'
 import { carriedAfter } from './carried.ts'
 import type { Code } from './code.ts'
 import { keysOf } from './json.ts'
@@ -39,7 +40,8 @@ export function chosen(p: Printer, on: Code, type: RecordType, key: Code): Code 
       const value = p.fit({ code: `${all}.${fieldName(field)}`, type: has }, of)
       return `if ${name} == ${text(field)} { Some(${value}) } else { ${other} }`
     },
-    `None<${p.typed(of)}>()`,
+    // The brackets are for functions, as in `Printer.none`.
+    `(None<${p.typed(of)}>())`,
   )
   const before = [`let ${all} = ${on.code}`, `let ${name} = ${nameText(p, key)}`]
   // A name that no type speaks of is one for the JavaScript.
@@ -71,7 +73,7 @@ export function looked(
   const found = isWritten
     ? `${on.code}.get(${text(key.written)})`
     : p.cut(p.js('js_look', on.code, nameText(p, key)))
-  return { ...p.found(found, of), ...originOf(on) }
+  return { ...p.found(found, of), ...originOf(on), blank: on.blank }
 }
 
 /** A part of an object literal: a name with its value, or another object. */
@@ -100,6 +102,11 @@ export function table(p: Printer, parts: readonly RecordPart[], want: TableType 
     code: p.block([`var ${made} = ${emptyTable(p, of)}`, ...steps], made),
     type,
     ...originOf(...entries.map((entry) => ('all' in entry ? entry.all : entry.value))),
+    blank: blankOfAll(
+      ...entries.map((entry) =>
+        'all' in entry ? blankAs(type, entry.all) : blankAs(of, entry.value),
+      ),
+    ),
   }
 }
 

@@ -20,10 +20,18 @@ import {
   unknownIn,
 } from '../targets/types.ts'
 import { leaving } from './after.ts'
+import { blankAs, hasBlanks } from './blank.ts'
 import { handedOver, recordsIn } from './carried.ts'
 import { type Around, type Called, type Code, type Loop, NOTHING, unread } from './code.ts'
 import { HALF } from './errors.ts'
-import { functionOnce, givesNothing, type Mixed, OWN_TAKES, paramTypes } from './function-code.ts'
+import {
+  functionOnce,
+  givesNothing,
+  type Mixed,
+  nothingMixed,
+  OWN_TAKES,
+  paramTypes,
+} from './function-code.ts'
 import type { HelperName } from './helpers.ts'
 import { goesOn } from './hooks.ts'
 import { item } from './items.ts'
@@ -46,22 +54,7 @@ import { DUORYN } from './rules.ts'
 import { LANGUAGE } from './speech.ts'
 import { asTable } from './tables.ts'
 import { condition, type Of, written } from './values.ts'
-import { notCounting, wholeNumber } from './whole.ts'
-
-/** Whether a loop counts its items: `forEach` does, whose callback is its body. */
-const hasIndex = (helpers: unknown): boolean =>
-  typeof helpers === 'object' && helpers !== null && Reflect.get(helpers, 'index') !== undefined
-
-/** The variables that the form gives another value inside of a callback. */
-function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
-  if (typeof form !== 'object' || form === null) return out
-  const op: unknown = Reflect.get(form, 'op')
-  const place: unknown = op === 'set' && inside ? Reflect.get(form, 'place') : undefined
-  if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
-  const calls = op === 'each' || (op === 'loop' && hasIndex(Reflect.get(form, 'helpers')))
-  for (const part of Object.values(form)) changedInside(part, inside || calls, out)
-  return out
-}
+import { changedInside, notCounting, wholeNumber } from './whole.ts'
 
 /** The types of the variables with the request. What a hook does with an answer has none here, as it may change it. */
 const REQUEST_TYPES: Readonly<Record<string, string>> = {
@@ -140,7 +133,7 @@ export class Printer {
     at: number,
     form: unknown,
     /** The variables that get a value from outside somewhere, which may be behind the place that is written. */
-    readonly mixed: Mixed = { made: new Set(), own: new Set() },
+    readonly mixed: Mixed = nothingMixed(),
     /** That of the function around one that is a value. */
     private readonly outer?: Printer,
   ) {
@@ -199,7 +192,8 @@ export class Printer {
   fitted(from: Code, to: Type): Code {
     const before = this.loose
     const code = this.fit(from, to)
-    return { ...from, code, type: to, made: made(from) && this.loose === before }
+    const blank = blankAs(to, from)
+    return { ...from, code, type: to, made: made(from) && this.loose === before, blank }
   }
 
   /** The call of a helper in Duoryn. */
@@ -389,13 +383,15 @@ export class Printer {
 
   /** What the variable `name` of the form holds, whichever of its values that is. */
   variable(name: string, code: string, type: Type): Code {
-    return { code, type, made: !this.mixed.made.has(name), own: !this.mixed.own.has(name) }
+    const { made, own, blanks } = this.mixed
+    return { code, type, made: !made.has(name), own: !own.has(name), blank: blanks.of(name) }
   }
 
   /** Notes that the variable `name` of the form holds `code` from here on. */
   sets(name: string, code: Code): void {
     if (!made(code)) this.mixed.made.add(name)
     if (!own(code)) this.mixed.own.add(name)
+    if (hasBlanks(code.type)) this.mixed.blanks.notes(name, code.blank)
   }
 
   /** The Duoryn of a type, once it is sure that there is one. */
@@ -410,8 +406,8 @@ export class Printer {
     if (type.is === 'nothing') return NOTHING
     const of = type.is === 'maybe' ? type.of : type
     const none = `None<${this.typed(of)}>()`
-    // Duoryn 0.18 does not take it for the value of a block.
-    return of.is === 'function' ? this.block([`let _none = ${none}`], '_none') : none
+    // Duoryn 0.18 takes that of a function for the value of a block in brackets alone.
+    return of.is === 'function' ? `(${none})` : none
   }
 
   empty(of: Type): string {
@@ -528,8 +524,10 @@ export class Printer {
     if (type.is === 'unclear') this.refuse(DUORYN.type(type.what))
     // Of what is no object, only a signal is one with a `value` to TypeScript.
     const [held, more] = to.is === 'record' ? [...to.fields] : []
-    if (held?.[0] === 'value' && !more && !/^(record|keyed|function)$/.test(type.is))
+    if (held?.[0] === 'value' && !more && !/^(record|keyed|function)$/.test(type.is)) {
+      this.around.blanks.put(to, 'value', held[1], from)
       return `${this.typed(to)} { ${fieldName('value')}: ${this.fit(from, held[1])} }`
+    }
     return this.refuse(DUORYN.mixedValue(typeText(type), typeText(to)))
   }
 
@@ -542,7 +540,9 @@ export class Printer {
       // Of several objects, this is one without the field.
       const isAway = known?.is === 'nothing' && wants.is === 'nothing'
       if (!has || isAway) return `${fieldName(name)}: ${this.none(wants)}`
-      const code = { ...from, code: `${all}.${fieldName(name)}`, type: has }
+      const blank = this.around.blanks.in(type, name)
+      const code = { ...from, code: `${all}.${fieldName(name)}`, type: has, blank }
+      this.around.blanks.put(to, name, wants, code)
       const isThere = known && !missing(known) && !missing(wants) && has.is === 'maybe'
       const one = isThere ? { ...code, code: this.sure(code), type: present(has) } : code
       return `${fieldName(name)}: ${this.fit({ ...one, known: known?.is === 'record' ? known : undefined }, wants, parts)}`
@@ -592,7 +592,7 @@ export class Printer {
 
   /** `found`, an `Option` of a value of the type `of`: what is not found is `undefined`. */
   found(found: string, of: Type): Code {
-    // Nothing is drawn for a missing element, and none says that it is one (`told`).
+    // Nothing is drawn for a missing element, and none says that it is one (`whether`).
     if (of.is === 'markup') return { code: `${found}.getOr("")`, type: of }
     const type = maybe(of, 'undefined')
     this.typed(type)
@@ -643,6 +643,7 @@ export class Printer {
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
+    if (hasBlanks(gives)) this.around.blank(blankAs(gives, code))
     const fits = isNothing ? this.nothing(code) : this.fit(code, gives)
     const given =
       this.sent && gives.is === 'answer' && !this.tells
