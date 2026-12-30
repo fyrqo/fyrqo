@@ -155,6 +155,20 @@ export const DUORYN = {
     (name: string) =>
       `JavaScript puts the field \`${name}\` before all others, wherever it is written: give it a name with a letter.`,
   ),
+  groupsTaken: refusedElsewhere(
+    'a function of `.replace()` that takes a group which a match may lack, or the place of the match',
+    () =>
+      'The function here takes more than the match and the groups that each match has, which has no Duoryn form yet.',
+  ),
+  chosenField: refused(
+    'a change of the field that a value names, where no type lists the names, or where the fields have different types or may be left out',
+    fn(
+      "k: 'a' | 'b'",
+      'const c: { a: number; b?: number } = { a: 1 }; c[k] = 2; return String(c.a)',
+    ),
+    () =>
+      'Which field changes here is worked out. Give the name a type that lists the fields, all of one type and always there, or use a table: `const sums: Record<string, number> = {}`.',
+  ),
   computedField: refusedElsewhere(
     'computed names of props of an island',
     () => 'A prop of an island has a fixed name in Duoryn.',

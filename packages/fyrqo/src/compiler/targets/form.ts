@@ -220,6 +220,10 @@ export type Value =
       halves: boolean
       /** Whether a match can be without each group, when one has some like that. */
       lacks: readonly boolean[] | undefined
+      /** How many groups the function `by` takes behind the match: it gets one list of all of them. */
+      takes?: number | undefined
+      /** So many groups, from the first one, are there in each match. */
+      sure: number
       text: Value
       by: Value | undefined
       at: number
@@ -644,6 +648,8 @@ export type Step =
       operator: Assignment | undefined
       /** A field of the object in `place`, or what gives its name: that is what changes. */
       key?: Key
+      /** Where a name stands that is worked out: its type may say which ones there are. */
+      keyAt?: number
       /** What leads from `place` to that object. */
       through?: readonly Key[]
       value: Value

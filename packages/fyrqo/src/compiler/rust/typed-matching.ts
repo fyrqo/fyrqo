@@ -2,6 +2,7 @@
 
 import { unwrapTs } from '../ast.ts'
 import type { Value } from '../targets/form.ts'
+import { NOWHERE } from '../targets/made.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { patternAt } from './matching.ts'
 import { type Looks, translate, Unmatched } from './patterns.ts'
@@ -28,6 +29,21 @@ const LOOKS: Readonly<Record<Matching['way'], Looks>> = {
   split: { pieces: true, between: true, all: true },
 }
 
+/** `(all, name) => …`, the function of a `replace`, as `([all, name]) => …` when it takes groups. */
+function ofGroups(node: Node | undefined): { by: Node; takes: number } | undefined {
+  const f = node && unwrapTs(node)
+  if (!f || !/^(Arrow)?FunctionExpression$/.test(f.type)) return undefined
+  const params: Node[] = f.params
+  const [first] = params
+  if (!first || params.length < 2) return undefined
+  if (params.some(({ type }) => type !== 'Identifier')) return undefined
+  const { start, end } = first
+  // TypeScript has no type for these, and they are texts.
+  const elements = params.map((one) => ({ ...one, ...NOWHERE }))
+  const all = { type: 'ArrayPattern', elements, start, end }
+  return { by: { ...f, params: [all] }, takes: params.length - 1 }
+}
+
 /** `/a/.test(text)`, `text.match(/a/)` and the like, or `undefined` when no expression has a part in it. */
 export function typedMatch(em: Emitter, e: Node, scope: Scope): Matching | undefined {
   const callee = unwrapTs(e.callee)
@@ -47,7 +63,15 @@ export function typedMatch(em: Emitter, e: Node, scope: Scope): Matching | undef
   if (!way || !text) return em.fail(e, PATTERNS.leaves())
   em.arity(e, way === 'replace' || way === 'replaceFirst' ? 2 : 1, `.${name}()`)
   try {
-    const { rust, empty, halves, parts } = translate(written.source, written.flags, LOOKS[way])
+    const replaces = /^replace/.test(way)
+    const grouped = replaces ? ofGroups(second) : undefined
+    // How many groups a function with a name takes, its type says.
+    const isNamed =
+      replaces && !!second && /^(Identifier|MemberExpression)$/.test(unwrapTs(second).type)
+    const { rust, empty, halves, parts } = translate(written.source, written.flags, {
+      ...LOOKS[way],
+      groups: !!grouped || isNamed || LOOKS[way].groups === true,
+    })
     // Where the next match begins after an empty one, the engines have rules of their own.
     if (empty && LOOKS[way].all) em.fail(e, PATTERNS.leaves())
     // Duoryn has an empty text for a group that is not there.
@@ -55,9 +79,11 @@ export function typedMatch(em: Emitter, e: Node, scope: Scope): Matching | undef
       em.fail(e, PATTERNS.found(name))
     const lacks = parts.some((part) => part.lacks) ? parts.map((part) => part.lacks) : undefined
     const of = own ? em.value(text, scope) : em.link(text, callee.optional, scope, callee).value
-    const by = second && /^replace/.test(way) ? em.value(second, scope) : undefined
+    // Behind the groups come the position and the whole text.
+    const sure = lacks ? lacks.indexOf(true) : parts.length
+    const by = second && replaces ? em.value(grouped?.by ?? second, scope) : undefined
     const { source } = written
-    const looks = { pattern: rust, source, halves, lacks }
+    const looks = { pattern: rust, source, halves, lacks, takes: grouped?.takes, sure }
     return { op: 'matching', way, ...looks, text: of, by, at: e.start }
   } catch (error) {
     if (error instanceof Unmatched) return em.fail(e, error.why)

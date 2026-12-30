@@ -1,7 +1,8 @@
 /** Functions that JavaScript has itself: `Math.max()`, `Number()`, `JSON.stringify()`. */
 import type { Builtin } from '../targets/builtins.ts'
 import type { Value } from '../targets/form.ts'
-import { NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
+import { missing, NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
+import { sure } from './claimed.ts'
 import type { Code } from './code.ts'
 import type { HelperName } from './helpers.ts'
 import { iterated } from './items.ts'
@@ -117,7 +118,8 @@ export function builtin(p: Printer, { name, args, at }: Of<'builtin'>, want?: Ty
   if (!first) return p.refuse(DUORYN.builtin(`${name}()`))
   if (/^(Number\.)?parse(Int|Float)$/.test(name))
     return { code: parsed(p, name, first, args[1]), type: NUMBER }
-  if (shows) return json(p, first)
+  // Of what is not there it gives no text at all, which its type does not say.
+  if (shows) return json(p, missing(first.type) === 'undefined' ? sure(p, first, at) : first)
   if (name === 'encodeURIComponent') return { code: p.js('js_uri', asText(p, first)), type: TEXT }
   if (name === 'JSON.parse') return parsedJson(p, asText(p, first), want, at)
   if (name === 'Object.keys') return keysOf(p, there(p, first))

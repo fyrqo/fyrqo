@@ -2853,9 +2853,11 @@ export class Emitter {
     const key = to?.keys.at(-1)
     if (!to || key === undefined) return undefined
     const through = to.keys.slice(0, -1)
+    const last = unwrapTs(node)
+    const keyAt = last.computed === true ? { keyAt: last.property.start } : {}
     return {
       steady: to.steady,
-      part: { place: to.place, key, ...(through.length ? { through } : {}) },
+      part: { place: to.place, key, ...keyAt, ...(through.length ? { through } : {}) },
     }
   }
 

@@ -163,6 +163,21 @@ const byId = rows.reduce((all, row) => all.set(row.id, row.name), new Map<number
 const counts = rows.reduce((all, { kind }) => all.set(kind, (all.get(kind) ?? 0) + 1), new Map<string, number>())
 const some = rows.reduce((all, row) => { if (row.name === q) return all; return all.add(row.kind).add(row.name) }, new Set<string>().add('z'))
 return json([[...byId], Object.fromEntries(counts), counts.size, some.size, [...rows.reduce((all, row) => all.add(row.n), new Set<number>())]])`,
+  counted: `${ROWS}
+const counts = { a: 0, b: 0, c: 0 }; const lists: Record<'a' | 'b' | 'c', number[]> = { a: [], b: [], c: [] }
+const all = { by: { a: 1.5, b: 0, c: 0 }, n: 0 }
+const isKind = (kind: string): kind is 'a' | 'b' | 'c' => kind === 'a' || kind === 'b' || kind === 'c'
+for (const { kind, n, id } of rows) if (isKind(kind)) { counts[kind]++; lists[kind].push(id); all.by[kind] += n; all.n++ }
+const key: 'a' | 'b' = q === 'x' ? 'a' : 'b'; counts[key] = q.length
+return json({ counts, lists, all })`,
+  replacer: `const vars: Record<string, string> = { name: q, two: '2' }
+const fill = (t: string) => t.replace(/\\{(\\w+)\\}/g, (all, key: string) => vars[key] ?? all)
+const camel = (_: string, letter: string): string => letter.toUpperCase()
+const plain = (): string => '_'
+return json([fill('{name}, {none} and {two}'), 'a-bc-d'.replace(/-(\\w)/g, camel), ('12px ' + q).replace(/(\\d)(\\d)/, (_, a, b) => b + a), q.replace(/([a-z])/g, (one, same) => one + same), 'x-y'.replace(/-/g, () => '+'), 'x-y'.replace(/-/, plain)])`,
+  'replace-by': `return json(['a-bc-d'.replace(/-(\\w)/g, upper), ('12px ' + q).replace(/(\\d)(\\d)/, turned), 'x-y'.replace(/-/, line)])`,
+  'same-json': `${ROWS}
+return json([JSON.stringify(rows[0]) === JSON.stringify(rows[1]), JSON.stringify(rows[0]).length])`,
   months: `${ROWS}
 const by = new Map<string, number[]>(); const low = new Map<string, string[]>()
 for (const row of rows) { const l = by.get(row.name.slice(0, 2)); if (l) l.push(row.id); else by.set(row.name.slice(0, 2), [row.id]) }
@@ -287,6 +302,11 @@ export const later = async (text: string): Promise<string> => text + '!'
 `
 FILES['src/routes/whole/+server.ts'] =
   `import * as shop from '../../shop'\n${endpoint(COMPILED.whole ?? '')}`
+FILES['src/routes/replace-by/+server.ts'] =
+  `const upper = (_: string, letter: string) => letter.toUpperCase()
+function turned(_: string, a: string, b: string): string { return b + a }
+const line = () => '_'
+${endpoint(COMPILED['replace-by'] ?? '')}`
 FILES['src/routes/enums/+server.ts'] = `import { Kind, Level, Mixed, Same } from '../../enums'
 enum Own { A = 2, B }
 ${endpoint(COMPILED.enums ?? '')}`
