@@ -44,16 +44,18 @@ import type { Refusal } from '../targets/rule.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/language.ts'
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
 import type { Key, View } from '../targets/view.ts'
-import { otherWay, respelled } from '../targets/ways.ts'
+import { otherWay } from '../targets/ways.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
 import { bytesCall, digestedText } from './bytes.ts'
 import {
   collectionCall,
+  collectionGroup,
   collectionMember,
   collectionValue,
   declared,
+  isCollection,
   madeBy,
 } from './collections.ts'
 import { connMember } from './connections.ts'
@@ -163,6 +165,7 @@ import {
   responseValue,
   standardJson,
 } from './request.ts'
+import { respelled } from './respelled.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COLLECTIONS } from './rules/collections.ts'
@@ -337,7 +340,7 @@ export type Binding =
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
   /** A `Map` or a `Set` of this function (`collections.ts`), or the one of a module with the name `shared`. */
-  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string }
+  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string; alone?: boolean }
   /** A `const` with a regular expression (`matching.ts`), which is written out where it is used. */
   | { kind: 'pattern'; written: Written }
   /** `const money = new Intl.NumberFormat('en', { … })` */
@@ -595,7 +598,7 @@ export class Emitter {
   /** What is worked out together with an assignment or a call in an expression: see `assigned.ts`. */
   readonly beside = new Map<AnyNode, readonly AnyNode[]>()
   /** The declarators whose list nobody else has while it grows. */
-  private readonly alone = new Map<AnyNode, Alone>()
+  readonly alone = new Map<AnyNode, Alone>()
   /** What gives a name to a part of such a list that changes: declarators and loops. */
   private readonly views = new Set<AnyNode>()
   /** The calls that order such a list, of which nothing but what they give is seen after. */
@@ -1542,7 +1545,9 @@ export class Emitter {
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
       const [from]: Node[] = e.arguments
-      if (from && this.ctx.typed && global === 'Object.fromEntries') this.checkIterable(from, scope)
+      const isOver =
+        global === 'Object.fromEntries' && (this.ctx.typed || isCollection(from, scope))
+      if (from && isOver) this.checkIterable(from, scope)
       const args = this.args(e, scope)
       const first: Node | undefined = obj === 'Object' ? e.arguments[0] : undefined
       notAsObject(this, first, scope)
@@ -2399,7 +2404,7 @@ export class Emitter {
     }
     const used =
       this.storeDecl(d.id, init, scope) ??
-      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d.id, init, scope))
+      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d, init, scope))
     if (used !== undefined) return [{ op: 'rust', code: used }]
     const name: string | undefined = d.id.type === 'Identifier' ? d.id.name : undefined
     const hasPatterns = !this.ctx.typed || this.ctx.ran !== undefined
@@ -2917,6 +2922,7 @@ export class Emitter {
       return undefined
     const on = calledMethod(got) === 'get' ? unwrapTs(unwrapTs(got.callee).object) : undefined
     const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
+    if (b?.kind === 'collection') return collectionGroup(this, e, got, b, scope)
     if (b?.kind !== 'value' || !b.keyed || !b.grows) return undefined
     const [item, more]: Node[] = e.arguments
     if (!item || more || item.type === 'SpreadElement') return this.fail(e, LANGUAGE.changeObject())
@@ -3070,8 +3076,7 @@ export class Emitter {
               this.callStmt(e, scope))
       // `byKind.get(kind)?.push(row)`
       case 'ChainExpression':
-        if (!this.ctx.typed) break
-        return this.growGroup(e.expression, scope) ?? { op: 'do', value: this.value(e, scope) }
+        return this.growGroup(e.expression, scope) ?? this.ofChain(e, scope)
       case 'UnaryExpression':
         if (e.operator === 'delete') {
           const drops = this.partOf(e.argument, scope)
@@ -3088,6 +3093,11 @@ export class Emitter {
         if (this.ctx.ran && isRead(e, scope)) return NOTHING
     }
     return this.fail(e, LANGUAGE.uselessStatement())
+  }
+
+  private ofChain(e: Node, scope: Scope): Step {
+    if (!this.ctx.typed) this.fail(e, LANGUAGE.uselessStatement())
+    return { op: 'do', value: this.value(e, scope) }
   }
 
   /** `x++` and `x--`. */

@@ -142,7 +142,7 @@ Not compiled:
 | `.replaceAll()` and `.matchAll()` without the flag `g` | `const a = text.replaceAll(/a/, 'b')` | `.replaceAll()` throws for a regular expression without the flag `g`: add it. |
 | A function given to `.replace()` by its name, and one that takes the named groups as an object | `const a = text.replace(/a/g, String)` | Write the function where it is used, with a parameter for each group: `text.replace(/(\w)-(\w)/g, (all, first, second) => second + first)`. |
 | A `Map` or a `Set` that leaves the function it is made in | `const seen = new Set(xs); return json({ seen })` | `seen` is a `Set`, which only the function that makes it can use: it can't be passed on, returned or kept elsewhere. Give a copy of what is in it: `[...seen]`. |
-| Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
+| Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x, y) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
 | A `Map` or a `Set` as the result of `set()` or `add()` | `const seen = new Set(xs); const same = seen.add(1)` | `.add()` gives the `Set` itself, which can't be used here. Call it as a statement of its own. |
 | Changing a `Map` or a `Set` of a module |  | `seen` is a `Set` of the module, which Rust only reads. Keep what changes in `ctx.kv` or in the database: each process has its own copy of `seen` anyway. |
 | Changing a `Map` or a `Set` while a loop goes over it |  | `seen` changes while this loop goes over it. Go over a copy: `for (const … of [...seen])`. |
@@ -182,14 +182,14 @@ Not compiled:
 | `.has()` | `const a = xs.has(1)` | `.has()` is not portable: ask for the value: `form.get(name) !== null`, `xs.includes(x)`. |
 | `.hasOwnProperty()` | `const a = o.hasOwnProperty('a')` | `.hasOwnProperty()` is not portable: ask for the key: `Object.keys(o).includes(key)`. |
 | `.pop()` | `const a = [xs.pop()]` | `.pop()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`. |
-| `.push()` | `const a = xs.push(4)` | `.push()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [...xs, item]`. |
+| `.push()` | `const a = [xs.push(4)]` | `.push()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [...xs, item]`. |
 | `.reduceRight()` | `const a = xs.reduceRight((a, b, i) => a + b * i, 0)` | `.reduceRight()` is not portable: without the position of the item it works. Or reduce the reversed copy: `[...xs].reverse().reduce(…)`. |
 | `.shift()` | `const a = [xs.shift()]` | `.shift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(1)`, and read the first item as `xs[0]`. |
-| `.splice()` | `const a = xs.splice(0, 1)` | `.splice()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
+| `.splice()` | `const a = [xs.splice(0, 1)]` | `.splice()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
 | `.substr()` | `const a = text.substr(1)` | `.substr()` is not portable: use `slice` or `substring`. |
 | `.toLocaleDateString()` | `const a = o.a.toLocaleDateString()` | `.toLocaleDateString()` is not portable: use `date()` of `fyrqo/fmt`. |
 | `.toLocaleString()` | `const a = n.toLocaleString()` | `.toLocaleString()` is not portable: use `number()` or `date()` of `fyrqo/fmt`. |
-| `.unshift()` | `const a = xs.unshift(4)` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
+| `.unshift()` | `const a = [xs.unshift(4)]` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
 
 ## Files, hooks and route options
 

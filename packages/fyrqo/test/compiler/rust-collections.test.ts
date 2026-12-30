@@ -64,7 +64,10 @@ describe('a `Map` or a `Set` belongs to the function that makes it', () => {
       ['const s = new Set(xs); for (const x of s) s.add(x + 1)', 'of [...s])'],
       ['const m = new Map(xs); for (const x of m.keys()) { if (x) m.delete(x) }', 'of [...m])'],
       ['const s = new Set(xs); return s.add(1).size', '`.add()` gives the `Set` itself'],
-      ['const s = new Set(xs); s.forEach((x) => k)', 'Use `for (const … of …)`'],
+      ['const s = new Set(xs); return xs.map((x) => s.add(x) && x)', '`.add()` gives the `Set`'],
+      ['const m = new Map(); m.set(k, xs); m.get(k).push(1); return [...m, xs]', '`.push()`'],
+      ['const m = new Map(xs); m.forEach((v, k) => { m.delete(k) })', 'of [...m])'],
+      ['const s = new Set(xs); s.forEach((x) => { return x })', 'Use `for (const … of …)`'],
       ['const s = new Set(xs); return s.get(1)', '`.get` of a `Set`'],
       ['const m = new Map(xs); m.add(1)', '`.add` of a `Map`'],
       ['const m = new Map(xs); const keys = m.keys(); return 1', '`.keys` of a `Map`'],
@@ -74,6 +77,35 @@ describe('a `Map` or a `Set` belongs to the function that makes it', () => {
     expect(rustOf('const s = new Set(xs); for (const x of [...s]) s.delete(x)')).toContain(
       'v_s.delete(',
     )
+  })
+
+  test('what a change gives is a step of its own', () => {
+    for (const [body, ...parts] of [
+      [
+        'const s = new Set(); return xs.filter((x) => !s.has(x) && s.add(x))',
+        /if v_s\.has\(.*Bool\(false\)[\s\S]*v_s\.add\([\s\S]*Bool\(true\)/,
+      ],
+      [
+        "const m = new Map(); m.set('a', 1).set('b', 2); return m.size",
+        /v_m\.set\(.*"a"[\s\S]*v_m\.set\(.*"b"/,
+      ],
+      ["const m = new Map().set('a', 1); return m.size", /let mut v_m = fyrqo::js::Keyed::map\(/],
+      [
+        'const m = xs.reduce((all, x) => all.set(x.id, x), new Map()); return m.size',
+        /let mut v_m = fyrqo::js::Keyed::default\(\);\s*.*for [\s\S]*v_m\.set\(/,
+      ],
+      ['return [...xs.reduce((s, x) => s.add(x), new Set())]', /v_s\.add\([\s\S]*v_s\.keys\(\)/],
+      [
+        'const m = new Map(xs); let n = 0; m.forEach((v, key) => { if (key) return; n += v }); return n',
+        /v_m\.entries\(\)[\s\S]*continue/,
+      ],
+      [
+        'const m = new Map(); for (const x of xs) { const l = m.get(x.k); if (l) l.push(x); else m.set(x.k, [x]) } return [...m]',
+        /v_m\.has\([\s\S]*v_m\.grow\(__key, __new, false\)/,
+      ],
+    ] as const)
+      for (const part of parts)
+        expect([body, rustOf(body)]).toEqual([body, expect.stringMatching(part)])
   })
 
   test('code that runs later does not get it', () => {

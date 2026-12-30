@@ -6,6 +6,7 @@ import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { literal, namesIn } from '../rust/nodes.ts'
 import { holds, methodOn, outerOf, type Path, partOf, usesOf } from '../rust/uses.ts'
+import { methodCall } from './made.ts'
 
 /** `map.name(…)` of a variable. */
 interface Call {
@@ -27,14 +28,40 @@ function callOf(node: AnyNode | undefined): Call | undefined {
   return { node: call, map, name, args: asNodes(call.arguments) }
 }
 
-/** What a key is written as, for one that gives the same each time: a name, a field of one, or a literal. */
-function written(key: AnyNode | undefined): string | undefined {
+/** The methods that give the same text each time. */
+const SAME = /^(charAt|padEnd|padStart|substring|toFixed|toISOString|toLowerCase|toUpperCase|trim)$/
+
+/** `row.name.toLowerCase()` and `String(row.id)`. `slice` gives a new list each time when it is one that it cuts. */
+function writtenCall(of: AnyNode, isTyped: boolean): string | undefined {
+  const callee = asNode(of.callee)
+  const isText = callee?.type === 'Identifier' && nameOf(callee) === 'String'
+  const call = methodCall(of)
+  if (!isText && !(call && (SAME.test(call.name) || (isTyped && call.name === 'slice'))))
+    return undefined
+  const parts = [...(call ? [call.on] : []), ...asNodes(of.arguments)]
+  const all = parts.map((part) => written(part, isTyped))
+  return all.includes(undefined) ? undefined : `${call?.name ?? 'String'}(${all.join()})`
+}
+
+/** What a key is written as, for one that gives the same each time: a name, a field of one, a literal, a text of them. */
+function written(key: AnyNode | undefined, isTyped: boolean): string | undefined {
   if (!key) return undefined
   const of = unwrapTs(key)
   if (of.type === 'Identifier') return nameOf(of)
   const value = literal(of)
   if (value) return JSON.stringify(value.value)
-  const on = of.type === 'MemberExpression' && !of.computed ? written(asNode(of.object)) : undefined
+  if (of.type === 'CallExpression') return writtenCall(of, isTyped)
+  if (of.type === 'UnaryExpression' && of.operator === 'typeof') {
+    const what = written(asNode(of.argument), isTyped)
+    return what && `typeof ${what}`
+  }
+  if (of.type === 'TemplateLiteral') {
+    const parts = asNodes(of.expressions).map((part) => written(part, isTyped))
+    const texts = asNodes(of.quasis).map((part) => JSON.stringify(part.value))
+    return parts.includes(undefined) ? undefined : `\`${texts.join()}${parts.join()}\``
+  }
+  const on =
+    of.type === 'MemberExpression' && !of.computed ? written(asNode(of.object), isTyped) : undefined
   return on === undefined || of.optional ? undefined : `${on}.${nameOf(of.property)}`
 }
 
@@ -56,9 +83,10 @@ class Group {
     private readonly from: Call,
     private readonly key: string,
     readonly hasDefault: boolean,
+    private readonly isTyped: boolean,
   ) {}
 
-  static of(statement: AnyNode): Group | undefined {
+  static of(statement: AnyNode, isTyped: boolean): Group | undefined {
     const [declarator, more] = asNodes(statement.declarations)
     const [id, init] = [asNode(declarator?.id), asNode(declarator?.init)]
     if (statement.type !== 'VariableDeclaration' || id?.type !== 'Identifier' || !init || more)
@@ -69,10 +97,10 @@ class Group {
       /^(\?\?|\|\|)$/.test(String(value.operator)) &&
       isEmptyList(asNode(value.right))
     const from = callOf(hasDefault ? asNode(value.left) : value)
-    const [key, name] = [written(from?.args[0]), nameOf(id)]
+    const [key, name] = [written(from?.args[0], isTyped), nameOf(id)]
     if (from?.name !== 'get' || from.args.length !== 1 || key === undefined || name === undefined)
       return undefined
-    return new Group(name, from, key, hasDefault)
+    return new Group(name, from, key, hasDefault, isTyped)
   }
 
   private knows(...nodes: readonly AnyNode[]): boolean {
@@ -101,7 +129,7 @@ class Group {
   private puts(statement: AnyNode | undefined): AnyNode | undefined {
     const call = callOf(expressionOf(statement))
     const isSame = call?.name === 'set' && call.map === this.from.map && call.args.length === 2
-    return isSame && written(call.args[0]) === this.key ? call.args[1] : undefined
+    return isSame && written(call.args[0], this.isTyped) === this.key ? call.args[1] : undefined
   }
 
   private isIt = (node: AnyNode | undefined): boolean =>
@@ -238,7 +266,8 @@ class Group {
 
   /** The statements that let the list grow in the `Map`, and how many of `behind` they stand for. */
   within(at: AnyNode, behind: readonly AnyNode[]): { steps: AnyNode[]; count: number } | undefined {
-    return this.growing(at, behind) ?? (this.hasDefault ? undefined : this.named(at, behind))
+    const isNamed = this.isTyped && !this.hasDefault
+    return this.growing(at, behind) ?? (isNamed ? this.named(at, behind) : undefined)
   }
 
   private growing(
@@ -283,8 +312,9 @@ function madeFirst(statement: AnyNode): AnyNode[] | undefined {
   if (statement.type !== 'VariableDeclaration' || !declarator || more) return undefined
   if (makes?.type !== 'AssignmentExpression' || makes.operator !== '??=') return undefined
   const target = asNode(makes.left)
-  if (target?.type !== 'MemberExpression' || !written(asNode(target.property))) return undefined
-  if (!written(asNode(target.object))) return undefined
+  if (target?.type !== 'MemberExpression' || !written(asNode(target.property), true))
+    return undefined
+  if (!written(asNode(target.object), true)) return undefined
   const { start, end } = makes
   const init = { type: 'TSNonNullExpression', expression: structuredClone(target), start, end }
   return [
@@ -293,14 +323,17 @@ function madeFirst(statement: AnyNode): AnyNode[] | undefined {
   ]
 }
 
-/** The statements of a block, in which the groups of a `Map` grow where they are. */
-export function regrouped(statements: readonly AnyNode[]): AnyNode[] {
+/**
+ * The statements of a block, in which the groups of a `Map` grow where they are. `isTyped`: the target knows the types,
+ * and has a form for another name of a part of an object that changes.
+ */
+export function regrouped(statements: readonly AnyNode[], isTyped = true): AnyNode[] {
   const out: AnyNode[] = []
   for (let i = 0; i < statements.length; i++) {
     const statement = statements[i]
     if (!statement) continue
-    const found = Group.of(statement)?.within(statement, statements.slice(i + 1))
-    out.push(...(found?.steps ?? madeFirst(statement) ?? [statement]))
+    const found = Group.of(statement, isTyped)?.within(statement, statements.slice(i + 1))
+    out.push(...(found?.steps ?? (isTyped ? madeFirst(statement) : undefined) ?? [statement]))
     i += found?.count ?? 0
   }
   return out

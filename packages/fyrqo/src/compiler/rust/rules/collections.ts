@@ -16,7 +16,7 @@ export const COLLECTIONS = {
   ),
   member: refused(
     'other methods of a `Map` or a `Set`',
-    'const seen = new Set(xs); seen.forEach((x) => load(x))',
+    'const seen = new Set(xs); seen.forEach((x, y) => load(x))',
     (is: string, member: string) =>
       `\`.${member}\` of a \`${is}\` is not portable. ${member === 'forEach' ? 'Use `for (const … of …)`.' : `Portable are \`size\`, \`has\`, ${is === 'Map' ? '`get`, `set`' : '`add`'}, \`delete\`, \`clear\`, and \`keys()\`, \`values()\` and \`entries()\` where they are read, as in \`[...]\`.`}`,
   ),

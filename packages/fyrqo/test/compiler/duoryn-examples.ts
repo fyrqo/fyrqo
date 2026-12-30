@@ -62,6 +62,18 @@ export function queued(ns: number[]) {
   tail.splice(-2, 1)
   return { list, first: first ?? null, last: last ?? null, cut, tail }
 }
+export function taken(all: Fruit[]) {
+  const seen: number[] = []
+  const isDone = all.some((row) => {
+    if (row.n < 0) return true
+    seen.push(row.n)
+    return false
+  })
+  const size = seen.push(7, 8)
+  const cut = seen.splice(1, 2)
+  const [last] = seen.splice(-1)
+  return { isDone, seen, size, cut, last: last ?? null }
+}
 export function gathered(all: Fruit[]) {
   const sums = all.reduce<Record<string, number>>((into, row) => {
     if (row.n < 0) return into
@@ -715,5 +727,6 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   sortedWays: [[[]], [FRUITS]],
   closes: [[0], [2], [-1]],
   queued: [[[]], [[1]], [[1, 2]], [[1, 2, 3, 4]]],
+  taken: [[[]], [FRUITS.slice(0, 1)], [FRUITS]],
   gathered: [[[]], [FRUITS.slice(0, 1)], [FRUITS]],
 }

@@ -6,8 +6,9 @@
  */
 import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
+import type { Step } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import type { Emitter, Node, Scope } from './emit.ts'
+import type { Binding, Emitter, Node, Scope } from './emit.ts'
 import { browserOnly, CHANGING } from './later.ts'
 import { ident } from './names.ts'
 import { COLLECTIONS } from './rules/collections.ts'
@@ -23,7 +24,7 @@ const ONLY: Readonly<Record<string, Kind>> = { get: 'Map', set: 'Map', add: 'Set
 
 type CollectionEmitter = Pick<
   Emitter,
-  'arity' | 'body' | 'checkIterable' | 'expr' | 'fail' | 'iterated' | 'texts' | 'unused'
+  'alone' | 'arity' | 'body' | 'checkIterable' | 'expr' | 'fail' | 'iterated' | 'texts' | 'unused'
 >
 
 /** `new Map()` or `new Set()`, unless the app has a name of its own for it. */
@@ -46,17 +47,18 @@ export function making(em: CollectionEmitter, e: Node, is: Kind, scope: Scope): 
 /** `const name = new Map(…)`: the statement that makes it, or `undefined` when it is something else. */
 export function declared(
   em: CollectionEmitter,
-  id: Node,
+  declarator: Node,
   init: Node,
   scope: Scope,
 ): string | undefined {
+  const { id } = declarator
   const is = madeBy(init, scope)
   if (!is || id.type !== 'Identifier') return undefined
   const wrong = misuse(id.name, em.body ?? [])
   if (wrong) em.fail(wrong.at, wrong.why)
   const variable = ident(id.name)
   const code = `let mut ${variable} = ${making(em, init, is, scope)};`
-  scope.set(id.name, { kind: 'collection', is, variable })
+  scope.set(id.name, { kind: 'collection', is, variable, alone: em.alone.has(declarator) })
   return code
 }
 
@@ -99,6 +101,30 @@ export function collectionCall(em: CollectionEmitter, e: Node, scope: Scope): st
   return name === 'get' || name === 'has' || name === 'delete'
     ? call
     : `{ ${call}; fyrqo::Value::Undefined }`
+}
+
+/** `byKind.get(kind)!.push(row)`: `e`, where `got` is the list of the group. */
+export function collectionGroup(
+  em: CollectionEmitter,
+  e: Node,
+  got: Node,
+  on: Binding & { kind: 'collection' },
+  scope: Scope,
+): Step | undefined {
+  const [item, more]: Node[] = e.arguments
+  if (!on.alone || !item || more || item.type === 'SpreadElement') return undefined
+  em.arity(got, 1, '.get()')
+  const [key] = em.texts(got, scope)
+  const grows = `${on.variable}.grow(__key, __new, ${unwrapTs(e.callee).optional === true})?;`
+  const code = `{ let __key = ${key}; let __new = ${em.expr(item, scope)}; ${grows} }`
+  return { op: 'rust', code }
+}
+
+/** Whether `node` is one, or a call that lists what is in it. */
+export function isCollection(node: Node | undefined, scope: Scope): boolean {
+  const e = node && unwrapTs(node)
+  const on = e?.type === 'CallExpression' ? asNode(unwrapTs(e.callee).object) : e
+  return on?.type === 'Identifier' && scope.get(nameOf(on) ?? '')?.kind === 'collection'
 }
 
 /** `map.size`, or `undefined` when it is read of something else. */

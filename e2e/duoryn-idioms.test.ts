@@ -147,6 +147,37 @@ return json({ id, kind, others, names: Object.keys(others) })`,
 const sums = rows.reduce<Record<string, number>>((all, row) => { if (row.n === 1) return all; all[row.kind] = (all[row.kind] ?? 0) + row.n; return all }, {})
 const names = rows.reduce<string[]>((all, { name }, i) => { if (i % 2) all.push(name); return all }, [])
 return json({ sums, names, n: rows.length })`,
+  dedupe: `${ROWS}
+const seen = new Set<string>(); const kinds = new Set<string>(); const late = new Set<number>()
+const names = rows.filter((row) => !seen.has(row.name) && seen.add(row.name)).map((row) => row.id)
+const first = rows.filter((row) => (kinds.has(row.kind) ? false : kinds.add(row.kind))).map((row) => row.id)
+const every = rows.every((row) => row.n > 1 && late.add(row.id))
+return json({ names, first, every, late: [...late], seen: seen.size, kinds: [...kinds] })`,
+  'dedupe-block': `${ROWS}
+const seen = new Set<string>([q]); const bad: string[] = []
+const list = rows.filter((row) => { const key = row.kind; if (seen.has(key)) return false; seen.add(key); return true })
+const ok = rows.some((row) => { if (row.name === q) return true; bad.push(row.name); return false })
+return json([list.map((row) => row.id), [...seen], ok, bad])`,
+  gathered: `${ROWS}
+const byId = rows.reduce((all, row) => all.set(row.id, row.name), new Map<number, string>())
+const counts = rows.reduce((all, { kind }) => all.set(kind, (all.get(kind) ?? 0) + 1), new Map<string, number>())
+const some = rows.reduce((all, row) => { if (row.name === q) return all; return all.add(row.kind).add(row.name) }, new Set<string>().add('z'))
+return json([[...byId], Object.fromEntries(counts), counts.size, some.size, [...rows.reduce((all, row) => all.add(row.n), new Set<number>())]])`,
+  months: `${ROWS}
+const by = new Map<string, number[]>(); const low = new Map<string, string[]>()
+for (const row of rows) { const l = by.get(row.name.slice(0, 2)); if (l) l.push(row.id); else by.set(row.name.slice(0, 2), [row.id]) }
+for (const row of rows) { let l = low.get(\`\${row.kind.toUpperCase()}-\${q}\`); if (!l) { l = []; low.set(\`\${row.kind.toUpperCase()}-\${q}\`, l) } l.push(row.name) }
+return json([[...by], [...low]])`,
+  chained: `const m = new Map<string, number>().set('a', 1).set(q, 2); m.set('b', 3).set('a', q.length)
+const s = new Set([1]).add(2).add(q.length); s.add(7).add(1)
+return json([[...m], [...s]])`,
+  deleted: `const s = new Set(['a', 'b']); if (!s.delete(q)) s.add(q)
+const m = new Map([['a', 1], ['2', 2]]); const had = m.delete(q); const size = m.size
+const gone = (key: string): string => { const own = new Set(['a']); if (own.delete(key)) return 'gone' + own.size; return 'none' + own.size }
+return json([[...s], had, size, gone(q), gone('a')])`,
+  'taken-out': `const list = [1, 2, 3, 4]; const n = list.push(q.length, 6); const cut = list.splice(1, 2)
+const at = list.indexOf(4); const [one] = list.splice(at, 1); const m = list.unshift(0); const rest = list.splice(-1)
+return json({ n, cut, one: one ?? null, m, rest, list })`,
   'by-name': `${ROWS}
 const check = (row: Row, at: number): void => { if (row.n > 2 && at > 3 && q === '2') throw new Error(row.name) }
 let said = 'fine'

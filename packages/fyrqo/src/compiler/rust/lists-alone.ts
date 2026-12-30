@@ -379,15 +379,17 @@ interface Made extends Change {
   readonly runs: readonly AnyNode[]
 }
 
-const isForEach = (path: Path, at: number): boolean => calledFor(path[at - 1]) === 'forEach'
+/** The methods that call their function with one item after the other, right where they stand. */
+const IN_TURN = /^(forEach|map|flatMap|filter|find|findIndex|some|every|reduce)$/
+const isInTurn = (path: Path, at: number): boolean => IN_TURN.test(calledFor(path[at - 1]) ?? '')
 
-/** The one function around the end of `path` that is no callback of `forEach`, when `code` does nothing but call it. */
+/** The one function around the end of `path` that is no callback of a list's method, when `code` does nothing but call it. */
 function calledIn(
   path: Path,
   code: readonly AnyNode[],
 ): { fn: AnyNode; calls: AnyNode[] } | undefined {
   const around = path.flatMap((node, at) =>
-    /Function/.test(node.type) && !isForEach(path, at) ? [at] : [],
+    /Function/.test(node.type) && !isInTurn(path, at) ? [at] : [],
   )
   const [at, more] = around
   const fn = at === undefined ? undefined : path[at]
@@ -403,7 +405,7 @@ function calledIn(
     if (call && (call === fn || call === holder) && call.id === use.at(-1)) return []
     const isCall =
       call?.type === 'CallExpression' && unwrapTs(asNode(call.callee) ?? fn) === use.at(-1)
-    const isHere = use.every((node, i) => !/Function/.test(node.type) || isForEach(use, i))
+    const isHere = use.every((node, i) => !/Function/.test(node.type) || isInTurn(use, i))
     return [isCall && isHere ? call : undefined]
   })
   const known = calls.filter((call) => call !== undefined)
@@ -481,7 +483,7 @@ function growsAlone(name: string, init: AnyNode, code: readonly AnyNode[]): Foun
       others.push(use)
       continue
     }
-    const isAway = path.some((node, i) => /Function/.test(node.type) && !isForEach(path, i))
+    const isAway = path.some((node, i) => /Function/.test(node.type) && !isInTurn(path, i))
     const inner = isAway ? calledIn(path, code) : undefined
     const runs = isAway ? inner?.calls : [change.node]
     if (inner) inPlace.add(inner.fn)

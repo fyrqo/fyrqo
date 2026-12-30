@@ -363,8 +363,8 @@ const REFUSED: readonly (readonly [string, string])[] = [
     GROWS,
   ],
   [
-    'export function f(n: number) { let a: number[] = [1]; const b = [n].map((x) => { a.push(x); return x }); return [a, b] }',
-    GROWS,
+    'export function f(n: number) { let a: number[] = [1]; const b = [n].map((x) => a.push(x)); return [a, b] }',
+    'Duoryn has no form for this: `.push()`',
   ],
   [
     'export function f(n: number) { let a: number[] = [1]; try { a.push(n); return a } finally { a.push(1) } }',
