@@ -137,6 +137,9 @@ const forkOne = (count: number, own: Record<string, string> | undefined, aside =
     [ENV_SUPERVISOR]: String(process.pid),
   })
 
+const besideWorkers = (count: number, start: (path: string) => void): Beside<Worker> =>
+  new Beside(count, start, (worker, message) => worker.send(message, () => {}))
+
 /** The server as its main process shows it. */
 function runningAt(opts: { port: number; host: string }, stop: () => Promise<void>): Running {
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
@@ -174,13 +177,7 @@ export function supervise(
   let allGone = (): void => {}
   const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
   const places = new Map<Worker, number>()
-  const beside = !mayHandOn(opts)
-    ? undefined
-    : new Beside<Worker>(
-        count,
-        (path) => fork(0, path),
-        (worker, message) => worker.send(message, () => {}),
-      )
+  const beside = mayHandOn(opts) ? besideWorkers(count, (path) => fork(0, path)) : undefined
   const fork = (place: number, aside?: string): void => {
     const worker = forkOne(count, front?.env(place), aside)
     alive.add(worker)
@@ -262,7 +259,7 @@ export function supervise(
     if (stopped) return stopped
     // It may still ask the workers while it answers what it has.
     if (front) for (const w of up) w.send(CLOSE_CHANNELS, () => {})
-    stopped = front ? front.stop().then(endWorkers).finally(allDone) : endWorkers().finally(allDone)
+    stopped = (front ? front.stop().then(endWorkers) : endWorkers()).finally(allDone)
     return stopped
   }
   // Before there is a worker: from then on a signal ends them all, with the code of any other stop.

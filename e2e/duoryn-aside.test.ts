@@ -92,17 +92,17 @@ test.skipIf(!hasDuoryn)(
       const { me: _, ...before } = await asked(both.duo, path, init)
       expect(before.limit === null).toBe(path !== '/api/counted')
       expect(before.text.includes('ANN')).toBe(init === FORM)
-      let last: string[] = []
-      for (let i = 0; i < 60; i++) {
-        last = (await Promise.all([1, 2, 3, 4].map(() => asked(both.duo, path, init)))).map(
-          ({ me }) => me,
-        )
-        if (last.every((me) => !workers.has(me))) break
+      // Each worker finds the route by itself, and one of them may see little of it.
+      let stays = 0
+      let after = { ...before, me: '' }
+      for (let i = 0, moved = 0; i < 100 && moved < 5; i++) {
+        const round = await Promise.all([1, 2, 3, 4].map(() => asked(both.duo, path, init)))
+        stays = round.filter(({ me }) => workers.has(me)).length
+        moved = stays === 0 ? moved + 1 : 0
+        after = round[0] ?? after
       }
-      expect({ path, stayed: last.filter((me) => workers.has(me)) }).toEqual({ path, stayed: [] })
-      const { me, ...after } = await asked(both.duo, path, init)
-      expect(workers.has(me)).toBe(false)
-      expect(after).toEqual(before)
+      expect({ path, stays }).toEqual({ path, stays: 0 })
+      expect({ ...after, me: '' }).toEqual({ ...before, me: '' })
     }
     // Quick ones have their processes for themselves.
     const long = Array.from({ length: 12 }, () => asked(both.duo, '/api/long'))
