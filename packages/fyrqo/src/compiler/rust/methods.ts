@@ -35,6 +35,8 @@ const iterator =
 const PRINT: Readonly<Record<Exclude<MethodName, Way>, Print>> = {
   at: (v, [at = U]) => `${v}.item_at(&${at})`,
   charAt: (v, [at = U]) => `${v}.char_at(&${at})`,
+  charCodeAt: (v, [at = U]) => `${v}.char_code_at(&${at})`,
+  codePointAt: (v, [at = U]) => `${v}.code_point_at(&${at})`,
   concat: (v, args) =>
     args.length
       ? args.reduce((all, one) => `${all}.concat(&${one})`, v)

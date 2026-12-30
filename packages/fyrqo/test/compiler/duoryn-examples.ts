@@ -26,6 +26,8 @@ export function sortedWays(all: Fruit[]) {
     names([...all].sort((a, b) => (b.name > a.name ? 1 : -1))),
     names([...all].sort((a, b) => (a.name === b.name ? 0 : a.name > b.name ? -1 : 1))),
     names(all.toSorted((a, b) => { if (a.kind < b.kind) return -1; if (a.kind > b.kind) return 1; return b.n - a.n })),
+    Object.entries({ x: 3, y: 1, z: 2 }).sort(([, a], [, b]) => b - a).map(([key]) => key).join(),
+    names([...all].sort(({ n: a }, { n: b }) => a - b)),
     names(all.toSorted((a, b) => a.n - b.n || (a.kind < b.kind ? 1 : -1))),
   ]
 }

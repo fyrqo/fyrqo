@@ -9,6 +9,7 @@ use crate::html::escape;
 use crate::js::{Value, number_to_string};
 #[cfg(feature = "renderer")]
 use crate::render::Render;
+use crate::router::encode_uri_component;
 
 /// The `images` options when the build wrote none.
 pub fn default_options() -> Value {
@@ -40,19 +41,6 @@ pub fn render(r: &Render, props: &Value) -> Value {
         render_html(props, &options, None)
     };
     Value::html(html)
-}
-
-/// `encodeURIComponent`.
-pub fn encode_uri_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// The URL a runtime loader serves `src` at, `w` pixels wide (`loaderUrl`).

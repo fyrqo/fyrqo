@@ -13,8 +13,8 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
   ['fill', itself('`xs.map(() => value)`'), 'xs.fill(0)'],
   [
     'findLast',
-    'search the reversed copy: `[...xs].reverse().find(…)`.',
-    'xs.findLast((x) => x > 1)',
+    'without the position of the item it works. Or search the reversed copy: `[...xs].reverse().find(…)`.',
+    'xs.findLast((x, i) => x > i)',
   ],
   ['forEach', 'use `for (const x of xs) { … }`.', 'xs.forEach((x) => x)'],
   [
@@ -24,21 +24,18 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
   ],
   ['has', 'ask for the value: `form.get(name) !== null`, `xs.includes(x)`.', 'xs.has(1)'],
   ['hasOwnProperty', 'ask for the key: `Object.keys(o).includes(key)`.', "o.hasOwnProperty('a')"],
-  ['pop', itself('`xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`'), 'xs.pop()'],
+  ['pop', itself('`xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`'), '[xs.pop()]'],
   ['push', itself('`xs = [...xs, item]`'), 'xs.push(4)'],
   [
     'reduceRight',
-    'reduce the reversed copy: `[...xs].reverse().reduce(…)`.',
-    'xs.reduceRight((a, b) => a + b, 0)',
+    'without the position of the item it works. Or reduce the reversed copy: `[...xs].reverse().reduce(…)`.',
+    'xs.reduceRight((a, b, i) => a + b * i, 0)',
   ],
-  ['shift', itself('`xs.slice(1)`, and read the first item as `xs[0]`'), 'xs.shift()'],
-  ['sort', 'sort in the query that reads the data, or in a `rust:` function.', 'xs.sort()'],
+  ['shift', itself('`xs.slice(1)`, and read the first item as `xs[0]`'), '[xs.shift()]'],
   ['splice', itself('`[...xs.slice(0, i), ...xs.slice(i + 1)]`'), 'xs.splice(0, 1)'],
   ['substr', 'use `slice` or `substring`.', 'text.substr(1)'],
   ['toLocaleDateString', 'use `date()` of `fyrqo/fmt`.', 'o.a.toLocaleDateString()'],
   ['toLocaleString', 'use `number()` or `date()` of `fyrqo/fmt`.', 'n.toLocaleString()'],
-  ['toSorted', 'sort in the query that reads the data, or in a `rust:` function.', 'xs.toSorted()'],
-  ['toSpliced', 'use `[...xs.slice(0, i), ...xs.slice(i + 1)]`.', 'xs.toSpliced(0, 1)'],
   ['unshift', itself('`xs = [item, ...xs]`'), 'xs.unshift(4)'],
   ['with', 'use `xs.map((x, at) => (at === i ? item : x))`.', 'xs.with(0, 4)'],
 ]
@@ -81,6 +78,12 @@ export const VALUES = {
     'const a = xs.reverse()',
     (name: string) =>
       `\`.${name}()\` changes the array itself, for everybody who holds it, which the Rust build does not do. Call it on a copy: \`[...xs].${name}()\`.`,
+  ),
+  sortOrder: refused(
+    'a `sort` by something else than numbers or texts',
+    'const a = [...xs].sort((a, b) => (a > b ? 1 : 0))',
+    () =>
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`. What JavaScript makes of a comparison that is no order depends on the engine.',
   ),
   get: refused(
     '`.get()` of other values than forms, headers and `searchParams`',
@@ -164,9 +167,9 @@ export const VALUES = {
   ),
   callbackForm: refused(
     'a callback that is not written in place',
-    'const a = xs.map(twice)',
+    'const a = xs.map(o.twice)',
     (method: string) =>
-      `\`.${method}()\` needs an inline arrow function: \`xs.${method}((x) => …)\`.`,
+      `\`.${method}()\` needs a function that is written there or has a name of its own, and that waits for nothing: \`xs.${method}((x) => …)\`.`,
   ),
   asyncCallback: refused(
     'async callbacks of list methods',

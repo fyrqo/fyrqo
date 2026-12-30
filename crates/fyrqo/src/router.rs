@@ -242,6 +242,11 @@ pub struct MalformedUri;
 
 /// `decodeURIComponent`.
 pub fn decode_uri_component(s: &str) -> Result<String, MalformedUri> {
+    decode_uri_with(s, b"")
+}
+
+/// The text of `s`, where the signs `kept` that it has as `%2F` stay as they are.
+pub(crate) fn decode_uri_with(s: &str, kept: &[u8]) -> Result<String, MalformedUri> {
     if !s.contains('%') {
         return Ok(s.to_string());
     }
@@ -254,7 +259,12 @@ pub fn decode_uri_component(s: &str) -> Result<String, MalformedUri> {
             let (Some(h), Some(l)) = (b.get(i + 1).and_then(|&c| hex(c)), b.get(i + 2).and_then(|&c| hex(c))) else {
                 return Err(MalformedUri);
             };
-            out.push(h * 16 + l);
+            let byte = h * 16 + l;
+            if kept.contains(&byte) {
+                out.extend_from_slice(&b[i..i + 3]);
+            } else {
+                out.push(byte);
+            }
             i += 3;
         } else {
             out.push(b[i]);
@@ -266,12 +276,20 @@ pub fn decode_uri_component(s: &str) -> Result<String, MalformedUri> {
 
 /// `encodeURIComponent`.
 pub fn encode_uri_component(s: &str) -> String {
+    encode_uri_with(s, b"")
+}
+
+/// `s` as a part of an address, in which the signs `kept` stay as they are too.
+pub(crate) fn encode_uri_with(s: &str, kept: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) || kept.contains(&b) {
             out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            out.push('%');
+            out.push(char::from(DIGITS[usize::from(b >> 4)]));
+            out.push(char::from(DIGITS[usize::from(b & 15)]));
         }
     }
     out

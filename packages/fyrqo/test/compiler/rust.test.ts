@@ -639,7 +639,7 @@ test('non-portable calls name the way out', () => {
     'export function loader() { return setTimeout(1) }',
     /`setTimeout` is not portable: wait with `await sleep\(ms\)` from `fyrqo\/server`/,
   )
-  fails('export function loader() { return btoa(1) }', /not available in portable code/)
+  fails('export function loader() { return reportError(1) }', /not available in portable code/)
   fails(
     "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
     /must be thrown/,
@@ -891,7 +891,7 @@ export default function P() { return <p /> }`)
   for (const m of ['includes_from(', 'starts_with_at(', 'ends_with_at(']) expect(code).toContain(m)
   expect(code).toContain('index_of_from(')
   expect(code).toMatch(/\.concat\(&.*\)\.concat\(&fyrqo::Value::Number\(3/)
-  fails('export function loader() { return JSON.stringify({}, null, 2) }', /JSON.stringify\(\)/)
+  fails('export function loader() { return JSON.stringify({}, [], 2) }', /JSON.stringify\(\)/)
   fails('export function loader() { return { s: (255).toString(16) } }', /toString\(radix\)/)
   fails('export function loader() { return [1].map((x) => x, null) }', /takes one argument/)
   fails('export function loader() { return Math.round(1, 2) }', /Math.round\(\)` takes one/)
@@ -943,9 +943,7 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('const [a] = { a: 1 }; return a'), /An object is not iterable/)
   fails(loader('for (const x of 5) console.log(x)'), /`5` is not iterable/)
   fails(loader('return [...null]'), /`null` is not iterable/)
-  fails(loader('return Array.from("ab")'), /`Array\.from\(\)` is not portable/)
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
-  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`for … in` is not portable/)
   // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
   const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
   fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)

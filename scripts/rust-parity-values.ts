@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
+import { CHANGES } from './parity-changes.ts'
+import { GLOBALS } from './parity-globals.ts'
 import { Loops } from './parity-loops.ts'
 import { HARD, Patterns } from './parity-patterns.ts'
 import { methodCalls, Programs, random } from './parity-programs.ts'
@@ -181,7 +183,15 @@ function numbers(at: number): string {
 }
 
 const programs = new Programs(Number(flags.seed))
-const bodies = [...methodCalls(), ...NAMED, ...LOOPS, ...COLLECTIONS, ...HARD]
+const bodies = [
+  ...methodCalls(),
+  ...NAMED,
+  ...LOOPS,
+  ...COLLECTIONS,
+  ...GLOBALS,
+  ...CHANGES,
+  ...HARD,
+]
 for (let i = 0; i < 60; i++) bodies.push(changes(Number(flags.seed) * 1000 + i))
 for (let i = 0; i < 10; i++) bodies.push(numbers(Number(flags.seed) * 1000 + i))
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())

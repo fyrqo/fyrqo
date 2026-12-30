@@ -1,20 +1,27 @@
 /** The comparison that a `sort` is called with, as the numbers it orders by. */
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
+import { patternNames } from '../routes.ts'
 import type { SortWay } from '../targets/sort-way.ts'
 import { FUNCTIONS } from './answers.ts'
 
 /** One number or text to order by, `a.price` in `a.price - b.price`. */
 export interface SortKey extends SortWay {
-  /** The parameter that it is read from. */
+  /** The parameter that it is read from, a name or a pattern. */
   readonly param: AnyNode
   readonly of: AnyNode
 }
 
-/** Places in the source, which are no part of what the code means. */
-const PLACES = new Set(['start', 'end', 'loc', 'range', 'parent'])
+/** Places in the source and ways to write the same, which are no part of what the code means. */
+const PLACES = new Set(['start', 'end', 'loc', 'range', 'parent', 'shorthand'])
 
-/** Whether `b` is `a` with the variable `to` wherever `a` has `from`. A function inside could hide the names. */
-function mirrors(a: unknown, b: unknown, from: string, to: string, isName = true): boolean {
+type Names = readonly string[]
+const NONE: Names = []
+
+/**
+ * Whether `b` is `a` with the variables `to` wherever `a` has those of `from`, each for the one in its place. A function
+ * inside could hide the names.
+ */
+function mirrors(a: unknown, b: unknown, from: Names, to: Names, isName = true): boolean {
   if (Array.isArray(a) || Array.isArray(b))
     return (
       Array.isArray(a) &&
@@ -27,8 +34,9 @@ function mirrors(a: unknown, b: unknown, from: string, to: string, isName = true
   if (x.type !== y.type || FUNCTIONS.has(x.type)) return false
   if (isName && x.type === 'Identifier') {
     // A side reads one of the two alone: with both it may give an order that is none.
-    if (x.name === to || y.name === from) return false
-    return y.name === (x.name === from ? to : x.name)
+    const [name, other] = [String(x.name), String(y.name)]
+    if (to.includes(name) || from.includes(other)) return false
+    return other === (to[from.indexOf(name)] ?? name)
   }
   return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => {
     if (PLACES.has(key)) return true
@@ -90,22 +98,24 @@ const ASKS: ReadonlyMap<unknown, readonly [Test['asks'], Test['asks']]> = new Ma
 export function sortKeys(fn: AnyNode): readonly SortKey[] | undefined {
   const [a, b, more] = asNodes(fn.params)
   const body = given(fn)
-  if (a?.type !== 'Identifier' || b?.type !== 'Identifier' || more || !body) return undefined
-  const [first, second] = [String(a.name), String(b.name)]
+  if (!a || !b || more || !body) return undefined
+  const [first, second] = [patternNames(a, []), patternNames(b, [])]
+  // `([, a], [, b]) => b - a`: both take the same out of an item.
+  if (first.length !== second.length || !mirrors(a, b, first, second)) return undefined
   const keys: SortKey[] = []
   const tested = (node: unknown): Test | undefined => {
     const test = asNode(node)
     const e = test && unwrapTs(test)
     const [left, right] = [asNode(e?.left), asNode(e?.right)]
     const asks = e?.type === 'BinaryExpression' ? ASKS.get(e.operator) : undefined
-    if (!asks || !left || !right || mirrors(left, right, '', '')) return undefined
+    if (!asks || !left || !right || mirrors(left, right, NONE, NONE)) return undefined
     if (mirrors(left, right, first, second)) return { param: a, of: left, asks: asks[0] }
     return mirrors(left, right, second, first) ? { param: b, of: left, asks: asks[1] } : undefined
   }
   const isSame = (one: Test, other: Test): boolean =>
     one.param === other.param
-      ? mirrors(one.of, other.of, '', '')
-      : mirrors(one.of, other.of, String(one.param.name), String(other.param.name))
+      ? mirrors(one.of, other.of, NONE, NONE)
+      : mirrors(one.of, other.of, patternNames(one.param, []), patternNames(other.param, []))
   /** `last`: nothing follows it, so it may be one that never says that two are the same. `known`: they differ in this. */
   const choice = (e: AnyNode, last: boolean, known?: Test): boolean => {
     const test = tested(e.test)
@@ -145,7 +155,7 @@ export function sortKeys(fn: AnyNode): readonly SortKey[] | undefined {
       return read(left, false) && read(right, last)
     if (e.type !== 'BinaryExpression' || e.operator !== '-') return false
     // The same on both sides is no number of an item, and `0` for all of them.
-    if (mirrors(left, right, '', '')) return false
+    if (mirrors(left, right, NONE, NONE)) return false
     const descending = mirrors(left, right, second, first)
     if (!descending && !mirrors(left, right, first, second)) return false
     const param = descending ? b : a

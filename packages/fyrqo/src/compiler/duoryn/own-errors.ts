@@ -6,9 +6,9 @@ import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import type { Node } from '../rust/emit.ts'
 import { ABOVE, CARRIES, type Failing } from '../rust/own-errors.ts'
 import type { Fn } from '../targets/form.ts'
+import { called, made, NOWHERE, named } from '../targets/made.ts'
 import { ERROR, maybe, TEXT, type Type } from '../targets/types.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
-import { called, made, NOWHERE, named } from './made.ts'
 import { type Item, nameOf } from './scan.ts'
 
 /** What the name of a class has behind it for the function that makes the text of its errors. */

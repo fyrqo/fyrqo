@@ -30,6 +30,37 @@ impl Value {
         letter(&self.to_js_string(), at, false).unwrap_or_else(|| Value::str(""))
     }
 
+    /// `text.charCodeAt(at)`: `NaN` where there is none.
+    #[must_use]
+    pub fn char_code_at(&self, at: &Value) -> Value {
+        let text = self.to_js_string();
+        let unit = if text.is_ascii() {
+            place(at, text.len(), false).map(|at| f64::from(text.as_bytes()[at]))
+        } else {
+            let units = utf16(&text);
+            place(at, units.len(), false).map(|at| f64::from(units[at]))
+        };
+        Value::Number(unit.unwrap_or(f64::NAN))
+    }
+
+    /// `text.codePointAt(at)`: `undefined` where there is none.
+    #[must_use]
+    pub fn code_point_at(&self, at: &Value) -> Value {
+        let text = self.to_js_string();
+        if text.is_ascii() {
+            return place(at, text.len(), false)
+                .map(|at| Value::from(u32::from(text.as_bytes()[at])))
+                .unwrap_or_default();
+        }
+        let units = utf16(&text);
+        let Some(at) = place(at, units.len(), false) else { return Value::Undefined };
+        let letter = char::decode_utf16(units[at..].iter().copied()).next();
+        // The second half of a character has a number of its own.
+        letter
+            .map(|c| Value::from(c.map_or_else(|half| u32::from(half.unpaired_surrogate()), u32::from)))
+            .unwrap_or_default()
+    }
+
     /// `at(place)` on arrays and strings: `-1` is the last one.
     #[must_use]
     pub fn item_at(&self, at: &Value) -> Value {

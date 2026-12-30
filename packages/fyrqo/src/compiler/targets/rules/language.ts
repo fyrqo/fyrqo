@@ -18,8 +18,6 @@ const CLOSURE =
 const CLASS = 'Classes are not portable: use plain objects and functions.'
 
 const RANGE = "`[...'.'.repeat(n)].map((_, i) => …)`"
-const HAS_KEY =
-  'ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`'
 const LIST = `\`n\` items are ${RANGE}, and a copy of a list is \`[...xs]\``
 
 /** What portable code lacks, by its name in JavaScript or its kind of statement, and what to write instead. */
@@ -27,22 +25,25 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
   (
     [
       ['Array', LIST, 'const a = Array(n)'],
-      ['Array.from', LIST, 'const a = Array.from({ length: n })'],
       [
         'Intl',
         '`number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes',
         "const f = new Intl.NumberFormat('en')",
       ],
       ['Map', 'use an object, `o[key]`', 'const m = [new Map()]'],
-      ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign({}, o)'],
+      ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign(o, { b: 1 })'],
       ['Set', 'use a list, `xs.includes(x)`', 'const s = [new Set(xs)]'],
       [
         'URL',
         'read `ctx.url`, or pass the address on as text',
         "const u = new URL('https://example.com')",
       ],
-      ['crypto', 'make it in a `rust:` function', 'const id = crypto.randomUUID()'],
-      ['delete', 'make an object without the field, `const { field, ...rest } = o`', 'delete o.a'],
+      ['crypto', 'make it in a `rust:` function', 'const k = crypto.getRandomValues(xs)'],
+      [
+        'delete',
+        'make an object without the field, `const { field, ...rest } = o`',
+        'const a = o; delete a.a',
+      ],
       [
         'fyrqo/client',
         'call the address itself, `await fetch(url)`, or set `portable: false` (TS runtime only)',
@@ -50,21 +51,10 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
           "import { createClient } from 'fyrqo/client'\nexport const api = () => createClient()",
         ),
       ],
-      ['in', HAS_KEY, "const a = 'a' in o"],
       [
         'instanceof',
         'what `catch` gives is always an error in portable code: read `(e as Error).message`, or ask for its `name`',
         'const a = o instanceof Error',
-      ],
-      [
-        'structuredClone',
-        'leave it out, as portable code never changes an object',
-        'const a = structuredClone(o)',
-      ],
-      [
-        'ForInStatement',
-        'loop over the keys, `for (const key of Object.keys(o))`',
-        'for (const key in o) {}',
       ],
       [
         'ImportExpression',
@@ -81,7 +71,6 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
 /** Statements and expressions as the code has them, where the name of their kind does not say it. */
 function written(type: string): string {
   const names: Readonly<Record<string, string>> = {
-    ForInStatement: 'for … in',
     ImportExpression: 'import()',
   }
   return Object.hasOwn(names, type) ? (names[type] ?? type) : type
@@ -207,7 +196,7 @@ export const LANGUAGE = {
   ),
   globalCall: refused(
     'functions of a JavaScript engine',
-    'const a = btoa(text)',
+    'const a = reportError(text)',
     (name: string) => `\`${name}()\` is not available in portable code. ${NPM}`,
   ),
   timers: refused(
@@ -240,12 +229,12 @@ export const LANGUAGE = {
   optionalChain: internal('an optional chain', () => 'This optional chain is not portable here.'),
   spreadArguments: refused(
     'spread arguments',
-    'const a = Math.max(...xs)',
+    'const a = text.concat(...xs)',
     () => 'Spread arguments are not portable: pass each one, `f(xs[0], xs[1])`.',
   ),
   extraArgument: refused(
     'arguments that Rust has no way to pass on',
-    'const a = JSON.stringify(o, null, 2)',
+    'const a = JSON.stringify(o, [], 2)',
     (call: string, takes: string) =>
       `\`${call}\` takes ${takes} in portable code; the Rust build has no way to pass this one.`,
   ),
@@ -328,8 +317,9 @@ export const LANGUAGE = {
   ),
   changeObject: refused(
     'changing an object or a list',
-    'o.a = 2',
-    () => 'Mutating objects is not portable: build a new object (`{ ...obj, key: value }`).',
+    'const a = o; a.a = 2',
+    () =>
+      'This changes an object or a list for everybody who has it, and here each one has a copy. It works on one that is made in the same block, as in `const sums = {}`, as a statement of its own, and before it is given to something else. Or make a new one: `{ ...obj, key: value }`.',
   ),
   assignPattern: refused(
     'destructuring into variables that exist',

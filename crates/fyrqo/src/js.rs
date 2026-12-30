@@ -11,10 +11,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 pub mod bitwise;
+pub mod changes;
 mod checked;
 mod crossing;
 mod deep;
 mod fields;
+pub mod globals;
 mod items;
 mod json;
 mod keyed;

@@ -32,6 +32,8 @@ const ITERATOR: Method = { on: LIST, max: 0, iterator: true }
 export const METHODS = {
   at: { on: BOTH, max: 1 },
   charAt: text(1),
+  charCodeAt: { on: TEXT, max: 1, gives: 'number' },
+  codePointAt: { on: TEXT, max: 1 },
   // `a.concat(b, c)` is `a.concat(b).concat(c)`; with no argument, a copy.
   concat: { on: BOTH, max: Number.POSITIVE_INFINITY, gives: 'same' },
   endsWith: HOLDS,

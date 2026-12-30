@@ -8,6 +8,7 @@ import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
 import { nameOf, patternNames, visit } from '../routes.ts'
 import type { Place } from '../targets/form.ts'
 import type { Binding, Node, Scope } from './emit.ts'
+import { changedAt } from './later.ts'
 import { isLocalized, keptOf, reading } from './names.ts'
 import { namesIn } from './nodes.ts'
 
@@ -31,6 +32,8 @@ export function keptIn(
 ): { name: string; as: Kept; of: Binding & { kind: 'value' } }[] {
   const read = { items: new Set<string>(), number: new Set<string>() }
   const changed = new Set<string>()
+  /** A function of this one that the loop calls may change what it does not name. */
+  let calls = false
   const note = (as: Kept, node: unknown): void => {
     const of = asNode(node)
     const name = of && nameOf(unwrapTs(of))
@@ -41,6 +44,9 @@ export function keptIn(
     if (node.type === 'MemberExpression' && isItem(node)) note('items', node.object)
     if (/^(Binary|Assignment)Expression$/.test(node.type) && COUNTS.test(String(node.operator)))
       for (const side of [node.left, node.right]) note('number', side)
+    for (const name of changedAt(node)) changed.add(name)
+    if (node.type === 'CallExpression')
+      calls ||= scope.get(nameOf(node.callee) ?? '')?.kind === 'closure'
     const target = asNode(node.type === 'UpdateExpression' ? node.argument : node.left)
     if (target && /^(Assignment|Update|For)/.test(node.type))
       for (const n of patternNames(unwrapTs(target), [])) changed.add(n)
@@ -50,6 +56,7 @@ export function keptIn(
     [...read[as]].flatMap((name) => {
       const of = scope.get(name)
       if (of?.kind !== 'value' || (of.at.is !== 'variable' && of.at.is !== 'constant')) return []
+      if (of.grows && calls) return []
       if (isLocalized(of.at) || (of.known && !WORTH[as].has(of.known))) return []
       return changed.has(name) || keptOf(as, name, scope) ? [] : [{ name, as, of }]
     }),

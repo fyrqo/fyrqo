@@ -6,7 +6,7 @@ import { basename } from 'node:path'
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { ANSWERS, FUNCTIONS } from '../rust/answers.ts'
-import { made } from './made.ts'
+import { made } from '../targets/made.ts'
 
 const WITH_LOADER = /^\+(page|layout)\.tsx?$/
 

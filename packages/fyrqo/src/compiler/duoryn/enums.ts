@@ -8,7 +8,7 @@ import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { literal } from '../rust/nodes.ts'
 import { nameByNumber } from '../targets/enums.ts'
-import { made, named } from './made.ts'
+import { made, named } from '../targets/made.ts'
 
 type Member = readonly [name: string, value: string | number]
 

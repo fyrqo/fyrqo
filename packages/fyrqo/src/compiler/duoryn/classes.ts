@@ -6,7 +6,7 @@
 
 import { type AnyNode, asNode, asNodes, isNode } from '../ast.ts'
 import { nameOf as nameIn } from '../routes.ts'
-import { made, NOWHERE, named } from './made.ts'
+import { made, NOWHERE, named } from '../targets/made.ts'
 
 /** What stands between the name of a class and that of a method, or behind it for the constructor. */
 export const OF_CLASS = '+'

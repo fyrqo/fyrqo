@@ -6,8 +6,8 @@
 
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf as nameIn } from '../routes.ts'
+import { member, named } from '../targets/made.ts'
 import { methodName, sameThis, turn } from './classes.ts'
-import { member, named } from './made.ts'
 
 /** The name of the object that `users.byId.find` starts at. */
 function rootOf(node: unknown): string | undefined {

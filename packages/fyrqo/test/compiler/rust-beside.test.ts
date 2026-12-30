@@ -373,7 +373,7 @@ describe('the build still stops', () => {
     ))
 
   test('for a change of a value of the program', async () => {
-    await stops(hook('const xs = [1]; xs.push(2); return json(xs)'), '`.push()`')
+    await stops(hook('const xs = [1]; const n = xs.push(2); return json([xs, n])'), '`.push()`')
     await stops(
       hook('let n = 1; return json(marked(() => { n = 2 }))', MARKED),
       '`marked` comes from',
