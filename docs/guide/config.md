@@ -944,7 +944,7 @@ These can't be changed, and this is why.
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
-| `DUORYN_SERVER_LEAST` | `"0.17.0"` | What an older release of Duoryn can not do, which no option changes. |
+| `DUORYN_SERVER_LEAST` | `"0.19.0"` | What an older release of Duoryn can not do, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
@@ -975,6 +975,29 @@ These can't be changed, and this is why.
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
 | `DUORYN_KEPT` | `8` | Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow. |
+| `DUORYN_CALLS` | `6018048` | Where numbers begin that only the program sees. |
+| `DUORYN_LANES` | `256` | More processes with the JavaScript are asked over HTTP, as before. |
+| `DUORYN_CALL_PLACES` | `65536` | Bounds memory only: a request that finds no place goes over HTTP. `duoryn.waiting` limits how many there are. |
+| `DUORYN_LANE_READERS` | `2` | Measured: more of them give no more answers. |
+| `DUORYN_LANE_BYTES` | `65536` | A longer request goes over HTTP, and a longer answer in parts. |
+| `DUORYN_LANE_READ` | `262144` | Decides only how the reads are cut. |
+| `DUORYN_LANE_TOLD` | `65536` | Decides only how often the JavaScript hears how far an answer is. |
+| `DUORYN_LANE_WINDOW` | `262144` | Bounds the memory of one long answer whose visitor is slow. |
+| `DUORYN_LANE_AGAIN` | `50` | Until the JavaScript has started again its requests go over HTTP. |
+| `DUORYN_LANE_WAIT` | `200` | How soon a reader sees that the server stops. An answer wakes it at once. |
+| `DUORYN_LANE_SWEEP` | `10000` | Counts are right again so long after a process of the program has died. |
+| `DUORYN_LANE_ASK` | `1000` | How soon the JavaScript hears that a visitor has gone. |
+| `DUORYN_LANE_ASKS` | `1` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_LANE_ANSWERS` | `2` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_WHOLE` | `1` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_BEGINS` | `2` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_PART` | `3` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_ENDS` | `4` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_BREAKS` | `5` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_WAITS` | `6` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_SENT` | `1` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_FRAME_LEFT` | `2` | The two ends of a socket come from one build, and nobody else speaks there. |
+| `DUORYN_LANE_SOCKET` | `".calls"` | The two ends of a socket come from one build, and nobody else speaks there. |
 | `DUORYN_WAITING_MOST` | `772000` | More than these Duoryn does not let wait. |
 | `DUORYN_WAITING_ENV` | `"FYRQO_FRONT_WAITING"` | As `DUORYN_BEHIND`. The config has `duoryn.waiting`. |
 | `DUORYN_WHOLE` | `4194304` | Bounds memory only. A longer answer is passed on while it comes. |

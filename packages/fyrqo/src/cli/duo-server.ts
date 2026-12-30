@@ -80,7 +80,7 @@ import { rulesCode } from './duo-rules.ts'
 import { REFUSED_SEARCH, searchRefused } from './duo-runner.ts'
 import { filesCode, type Packs } from './duo-serving.ts'
 import { answering, SESSION_KEYS, sessionCode, visitCode } from './duo-session.ts'
-import { helpers, LIMITED, start } from './duo-start.ts'
+import { type Behind, helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
 import { type Versions, versionRoute, versionsCode } from './duo-versions.ts'
 import { checksOf } from './validator-code.ts'
@@ -167,12 +167,6 @@ export interface MainParts {
   readonly ahead: boolean
   /** What answers the requests that the program passes on. */
   readonly behind: Behind
-}
-
-/** The server behind the program: its name in the log, and what starts the two. */
-export interface Behind {
-  readonly name: string
-  readonly start: string
 }
 
 /** `server.fetch` for `calls.duo`. */
@@ -512,6 +506,7 @@ use http
 use web
 use server
 use pass
+use lanes
 use files
 use gate
 ${usedBy(parts, { modules, matches: [...emitted, ...checks.sure.code].some((one) => one.includes('matches(pattern(')), calls: asks || wants.body || duo.code.some((one) => one.includes('boundError(')), live, images, kept: kept.length > 0, says, trusts })}
@@ -746,7 +741,19 @@ async function readDuoServer(
 
 /** The files of the program beside its main. */
 const PARTS = [
-  ...['server', 'pass', 'files', 'gate', 'calls', 'islands', 'images', 'limits', 'logs', 'counts'],
+  ...[
+    'server',
+    'pass',
+    'lanes',
+    'files',
+    'gate',
+    'calls',
+    'islands',
+    'images',
+    'limits',
+    'logs',
+    'counts',
+  ],
   ...['traces', 'locale', 'session', 'tags', 'packed', 'versions', 'shelf', 'lines'],
 ]
 

@@ -15,6 +15,8 @@ import {
   DUORYN_GATE,
   DUORYN_GATE_INTERVAL,
   DUORYN_KEPT,
+  DUORYN_LANE_AGAIN,
+  DUORYN_LANE_READERS,
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
   DUORYN_SERVER_SECONDS,
@@ -24,8 +26,16 @@ import {
   DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { notesStart } from './duo-notes.ts'
-import type { Behind, MainParts } from './duo-server.ts'
+import type { MainParts } from './duo-server.ts'
 import { packedCode } from './duo-serving.ts'
+
+/** The server behind the program: its name in the log, and what starts the two. */
+export interface Behind {
+  readonly name: string
+  readonly start: string
+  /** It takes requests that no process waits for (`lanes.duo`). */
+  readonly lanes: boolean
+}
 
 /** An answer with its tag, and with the headers of its route. */
 function crossed({ tags, versions }: MainParts): string {
@@ -35,9 +45,27 @@ function crossed({ tags, versions }: MainParts): string {
   return `crossed(route, request.method, ${tags ? `tagged(request, ${said})` : said})`
 }
 
+/** Gives a request to the JavaScript without waiting for it, where the two can speak that way. */
+const handedOver = (
+  limit: number,
+  notes: MainParts['notes'],
+): string => `    if isPlainCall(request) {
+        match handedOn(asked(request, counted, acted), BEHIND, ${Math.ceil(limit / 1000)}) {
+            Some(later) {${notes?.counts ? ' if COUNTED[0] != "" { countRunning(-1) }' : ''}${notes ? ' answeredElsewhere()' : ''} return later }
+            None { }
+        }
+    }
+`
+
+/** The processes that read what the JavaScript answers. */
+const readers = `    openLanes()
+    let gone = failure(502, title(502), title(502)).response
+${Array.from({ length: DUORYN_LANE_READERS }, (_, i) => `    runEvery(${DUORYN_LANE_AGAIN}, () => readAnswers(BEHIND, ${i}, gone))\n`).join('')}`
+
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 export function helpers(parts: MainParts, uses: string): string {
   const { timeout, waiting, paged, ahead, behind, told, packs, notes } = parts
+  const limit = timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000
   const reports = notes?.lines ? uses : 'console, net, workspace'
   const report = notes?.lines
     ? `loggedError(LOG[0], FOLDERS[route], PATTERNS[route], reason.slice(1), 500, ${text(REQUEST_ID_HEADER)})`
@@ -83,8 +111,8 @@ private fn beside(request: Request, counted: Text) -> Response uses ${uses} { re
 private fn passedBeside(request: Request, counted: Text, acted: Bool) -> Response uses ${uses} {
     // What may stay open for hours leaves some places to the requests that end.
     let most = if requestHeader("accept").contains("text/event-stream") { max(1, WAITING - BESIDE) } else { WAITING }
-    if waitingRequests() >= most || (wantsSocket() && !roomForSocket()) { return full() }
-${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+    if waitingRequests()${behind.lanes ? ' + runningCalls()' : ''} >= most || (wantsSocket() && !roomForSocket()) { return full() }
+${behind.lanes ? handedOver(limit, notes) : ''}${notes?.counts ? '    if COUNTED[0] != "" { countRunning(-1) }\n' : ''}    match passed(request, counted, acted, BEHIND, ${limit}) {
         Ok(response) {${notes ? ' answeredElsewhere()' : ''} return response }
         Err(reason) {
 ${notes?.counts ? '            if COUNTED[0] != "" { countRunning(1) }\n' : ''}            if isFull(reason) { return full() }
@@ -181,5 +209,5 @@ export const start = (
     waitLimit(WAITING + BESIDE + 2 * workers)
 ${limits ? '    openLimits()\n' : ''}${notes?.counts ? notesStart : ''}${begins ? '    openGate()\n    if TARGET > 0 {\n' : '    if TARGET > 0 {\n        openGate()\n'}        runEvery(max(1, parseInt(environment("${DUORYN_GATE_INTERVAL}").getOr(""))?), watch)
     }
-${more}${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
+${behind.lanes ? readers : ''}${more}${shared.map((name) => `    let _ = ${name}\n`).join('')}    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }`

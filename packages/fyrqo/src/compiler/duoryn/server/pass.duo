@@ -61,7 +61,7 @@ fn wantsSocket() -> Bool uses net { return requestHeader("upgrade").asciiLower()
 
 /// The request as it goes on, with all other headers as they came. The two servers are one to a visitor, so also a header
 /// that `connection` names goes on: the app sees what it would see without this server.
-private fn asked(request: Request, counted: Text, acted: Bool) -> Bytes uses net {
+fn asked(request: Request, counted: Text, acted: Bool) -> Bytes uses net {
     var out = (request.method + " " + requestTarget() + " HTTP/1.1\r\n").asBytes()
     for line in requestHeaderLines() {
         if OURS.contains(lossyText(line.take(line.indexOf(58, 0)))) { continue }

@@ -856,8 +856,9 @@ export const duorynSuite = (server: Behind, name: string): void =>
       (...args) => start('duoryn', {}, () => [...behind.start(join(work, 'duoryn')), ...args]),
       programOf,
       until,
+      server.alone === 'ts',
     )
-    rawTests(() => ({ duo, alone }))
+    rawTests(() => ({ duo, alone }), server.alone === 'ts')
     bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
       () => ({ duo, alone }),

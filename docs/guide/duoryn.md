@@ -42,7 +42,7 @@ An app without a `duo:` import needs no compiler, and its build is the same as b
 
 ## The compiler
 
-Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly, but takes larger programs: a very large app may need it for a server in Duoryn, and the build says so. A [server in Duoryn](#a-server-in-duoryn) needs 0.17.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
+Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly, but takes larger programs: a very large app may need it for a server in Duoryn, and the build says so. A [server in Duoryn](#a-server-in-duoryn) needs 0.19.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
 
 1. `duoryn.compiler` in the config, a path from the project's folder
 2. the environment variable `FYRQO_DUORYN`

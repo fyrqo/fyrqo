@@ -28,6 +28,12 @@ interface Noted extends Pick<Response, 'headers'> {
 /** What the body of `response` is made of, when all of it is there. A stream, and what `fetch` gave, say nothing. */
 export const madeOf = (response: Noted): Made | undefined => response[MADE_KEY]
 
+/** Notes on `to`, which has the body of `from`, what that is made of. */
+export function sameBody(from: Noted, to: Noted): void {
+  const of = madeOf(from)
+  if (of) to[MADE_KEY] = of
+}
+
 /** A body that comes bit by bit: a stream, or (on Node and Bun) what a generator makes. */
 const comesLater = (body: unknown): boolean =>
   typeof body === 'object' &&
@@ -41,8 +47,12 @@ const comesLater = (body: unknown): boolean =>
 export function noteResponses({ typeOf, ofText }: HostResponses = {}): () => void {
   const Native = globalThis.Response
   if (MADE_KEY in Native && !typeOf) return () => {}
-  const note = <R extends Noted>(response: R, body: unknown): R => {
-    if (comesLater(body)) return response
+  const note = <R extends Noted>(response: R, body: unknown, init?: unknown): R => {
+    if (comesLater(body)) {
+      // A copy: `new Response(response.body, response)`.
+      if (init instanceof Native && init.body === body) sameBody(init, response)
+      return response
+    }
     response[MADE_KEY] = body instanceof Blob || (typeof body === 'string' && body) ? body : true
     if (typeOf && typeof body === 'string' && !response.headers.has('content-type')) {
       const type = typeOf(body)
@@ -55,10 +65,10 @@ export function noteResponses({ typeOf, ofText }: HostResponses = {}): () => voi
     if (new.target === undefined) throw new TypeError("Response is a class: call it with 'new'")
     if (new.target === Response) {
       const quick = ofText && typeof body === 'string' ? ofText(body, init, TEXT) : undefined
-      return note(quick ?? new Native(body, init), body)
+      return note(quick ?? new Native(body, init), body, init)
     }
     const own: unknown = Reflect.construct(Native, [body, init], new.target)
-    return own instanceof Native ? note(own, body) : own
+    return own instanceof Native ? note(own, body, init) : own
   }
   const json = (data: unknown, init?: ResponseInit) => {
     // Nothing for what JSON can't say (a function, `undefined`), which is the host's error to throw.

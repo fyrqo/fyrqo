@@ -80,6 +80,8 @@ export function loadTests<S extends Started>(
   start: (...args: string[]) => Promise<S>,
   programOf: (server: S) => number,
   until: (is: () => boolean | Promise<boolean>, what: string) => Promise<void>,
+  /** No process of the program waits for the JavaScript. */
+  lanes: boolean,
 ): void {
   test('slow JavaScript holds up no compiled route, and what is too much is refused at once', async () => {
     const server = await start()
@@ -120,7 +122,8 @@ export function loadTests<S extends Started>(
     const streams = visits(server.url, 1000, '/api/open')
     await until(() => streams.every(({ got }) => got().includes('data: open')), 'all are open')
     expect(await small(server.url)).toBeLessThan(500)
-    expect(processes(program)).toBeGreaterThan(1000)
+    if (lanes) expect(processes(program)).toBeLessThan(WORKERS + 50)
+    else expect(processes(program)).toBeGreaterThan(1000)
     for (const { socket } of streams) socket.destroy()
     // It ends what it needs no more by and by.
     for (let i = 0; processes(program) > WORKERS + 10; i++) {

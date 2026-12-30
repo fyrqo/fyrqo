@@ -157,8 +157,8 @@ async function duorynParts(config: ResolvedConfig, serverEntry: string, given: D
     workers,
     waiting: waiting && Math.min(waiting, DUORYN_WAITING_MOST),
     behind: rust
-      ? { name: 'the Rust server', start: `server/${config.rust.binary}` }
-      : { name: "the app's JavaScript", start: 'bun index.js' },
+      ? { name: 'the Rust server', start: `server/${config.rust.binary}`, lanes: false }
+      : { name: "the app's JavaScript", start: 'bun index.js', lanes: true },
   }
   // The program sends these as files.
   const ahead = app.routes.flatMap(({ page, pattern }) => (page?.prerender ? [pattern] : []))
