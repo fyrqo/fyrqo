@@ -7,46 +7,9 @@
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { LOOPS, literal, namesIn } from '../rust/nodes.ts'
+import { hashed } from './held-hash.ts'
+import { called, made, member, methodCall, NOWHERE, named } from './made.ts'
 import { regrouped } from './regroup.ts'
-
-interface Made {
-  readonly type: string
-  readonly [part: string]: unknown
-}
-
-/** A node where `at` is. */
-const made = (at: AnyNode, node: Made): AnyNode => ({ ...node, start: at.start, end: at.end })
-
-const named = (at: AnyNode, name: string): AnyNode => made(at, { type: 'Identifier', name })
-
-const member = (at: AnyNode, object: AnyNode, name: string): AnyNode =>
-  made(at, {
-    type: 'MemberExpression',
-    object,
-    property: named(at, name),
-    computed: false,
-    optional: false,
-  })
-
-const called = (at: AnyNode, callee: AnyNode, args: readonly AnyNode[] = []): AnyNode =>
-  made(at, { type: 'CallExpression', callee, arguments: args, optional: false })
-
-/** `object.name(…)` without a `?.` before it, which would leave out what stands behind it as well. */
-function methodCall(node: unknown): { name: string; on: AnyNode; args: AnyNode[] } | undefined {
-  const call = asNode(node)
-  const callee = asNode(call?.callee)
-  const on = asNode(callee?.object)
-  if (call?.type !== 'CallExpression' || callee?.type !== 'MemberExpression' || !on)
-    return undefined
-  const name = nameOf(callee.property)
-  if (callee.computed || name === undefined || mayStop(call)) return undefined
-  return { name, on, args: asNodes(call.arguments) }
-}
-
-function mayStop(link: AnyNode | undefined): boolean {
-  if (!link || !/^(Call|Member|Chain|TSNonNull)Expression$/.test(link.type)) return false
-  return link.optional === true || mayStop(asNode(link.callee ?? link.object ?? link.expression))
-}
 
 /** `rows.toSorted(compare)` */
 function sortedCopy(node: AnyNode): AnyNode | undefined {
@@ -91,9 +54,6 @@ function assigned(node: AnyNode): AnyNode | undefined {
   const properties = [...asNodes(unwrapTs(first).properties), ...spread]
   return made(node, { type: 'ObjectExpression', properties })
 }
-
-/** The place of a name that is not in the file: its type is that of its value. */
-const NOWHERE = { start: -1, end: -1 }
 
 /** `[a, b] = [b, a]`: what is there now has names, and then each place gets its new value. */
 function swapped(node: AnyNode): AnyNode | undefined {
@@ -337,7 +297,7 @@ export function respell(tree: unknown): void {
   if (Array.isArray(tree)) {
     for (const one of tree) respell(one)
     if (tree.some((one) => isNode(one) && one.type === 'VariableDeclaration') && tree.every(isNode))
-      tree.splice(0, tree.length, ...regrouped(tree.flatMap(takenOut)))
+      tree.splice(0, tree.length, ...regrouped(hashed(tree.flatMap(takenOut))))
     return
   }
   if (!isNode(tree)) return
