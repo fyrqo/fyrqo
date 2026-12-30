@@ -47,6 +47,8 @@ export interface ServedRoute {
   readonly kept?: Kept | undefined
   /** Which of a page and an endpoint at one address it is. */
   readonly half?: Half
+  /** It has `idempotent`: the JavaScript keeps the answers to requests with an `Idempotency-Key`. */
+  readonly keyed?: boolean
   /** Of a page: why the rules leave its forms to the JavaScript. */
   readonly action?: string | undefined
 }
@@ -191,6 +193,7 @@ const OF_PAGE = new Set([
   'cache',
   'default',
   'head',
+  'idempotent',
   'loader',
   'rateLimit',
   'rules',
@@ -203,6 +206,7 @@ const OF_ENDPOINT = new Set([
   ...ASKS,
   'cache',
   'docs',
+  'idempotent',
   'rateLimit',
   'rules',
   'search',
@@ -423,6 +427,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
       may.push({
         ...served,
         ...(half && { half }),
+        ...((route.page ?? route.endpoint)?.idempotent && { keyed: true }),
         id: route.id,
         rules: typeof posts === 'object' ? new Map([...rules, ...posts]) : rules,
         action: typeof posts === 'string' ? posts : undefined,

@@ -123,3 +123,15 @@ private fn negotiated(route: Int, method: Text, answer: Answer) -> Answer {
 }
 `
 }
+
+/** Whether a request may be a repeat of one with the same `Idempotency-Key`, whose answer the JavaScript keeps. */
+export function keyedCode(places: readonly Place[]): string {
+  const keyed = places.flatMap(({ route }, i) => (route?.keyed ? [i] : []))
+  return keyed.length
+    ? `/// Whether the JavaScript may have the answer already: it keeps those to requests with a key.
+private fn isRepeated(route: Int, method: Text) -> Bool uses net {
+    return [${keyed.join(', ')}].contains(route) && method != "GET" && method != "HEAD" && requestHeaders("idempotency-key").len > 0
+}
+`
+    : ''
+}

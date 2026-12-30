@@ -57,6 +57,7 @@ import { callables, type Json } from './duo-callables.ts'
 import { compileDuo, compileDuoProgram, type DuoConfig, type DuoOutput } from './duo-compiler.ts'
 import {
   halvesCode,
+  keyedCode,
   type Place,
   placesIn,
   type Shared,
@@ -356,6 +357,7 @@ function routedCode(
     acts,
     says,
     shared,
+    keyed,
   }: {
     uses: string
     /** What the program has counted for the request, for the server behind it. */
@@ -372,6 +374,8 @@ function routedCode(
     says: boolean
     /** Some address has a page and an endpoint. `hooked`: the hooks see what `Accept` has decided. */
     shared: false | 'plain' | 'hooked'
+    /** Some route has `idempotent`. */
+    keyed: boolean
   },
 ): string {
   const { limits, i18n, notes, paged } = parts
@@ -381,13 +385,13 @@ function routedCode(
     const own = `own(route, request, ${answer})`
     return limits ? `limited(${own}, counts)` : own
   }
-  const keyed = (answer: string): string => `negotiated(route, request.method, ${answer})`
-  const failed = shared ? keyed('answer') : 'answer'
+  const varies = (answer: string): string => `negotiated(route, request.method, ${answer})`
+  const failed = shared ? varies('answer') : 'answer'
   const tells = says ? 'tellsLines() ' : ''
   const outcome = says ? 'if isOutcome(thrownWith(reason).reason) { tellsLines() } ' : ''
   return `/// The answer of this program to a request for one of its routes.
 private fn routed(${shared ? 'place' : 'route'}: Int, ${parts.session || site ? 'came' : 'asked'}: Asked, request: Request) -> Response uses ${uses} {
-${notes ? `    takesRoute(${shared ? 'place' : 'route'})\n` : ''}${shared ? '    let route = halfOf(place, request.method)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || !mayAsk(route, request.method) || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
+${notes ? `    takesRoute(${shared ? 'place' : 'route'})\n` : ''}${shared ? '    let route = halfOf(place, request.method)\n' : ''}${searched ? `    if ${REFUSED_SEARCH}(route) { return inTurn(request, "") }\n` : ''}${limits ? '    let counts = countedFor(route, request.method)\n    if counts.over || mayBeCross(request) { return inTurn(request, counts.seen) }\n' : ''}    if !isMine(route, request.method) || ${keyed ? 'isRepeated(route, request.method) || ' : ''}!mayAsk(route, request.method) || request.body.len > mostOf(route, request.method) || isOtherForm(route, request) { return inTurn(request, ${seen}) }
 ${parts.session || site ? '    var asked = came\n' : ''}${site ? `    asked.site = askedSite()\n    if asked.site == "" { return inTurn(request, ${seen}) }\n` : ''}${parts.session ? visitCode(parts.session, seen) : ''}${paged ? `    // An endpoint runs once, so who has to answer its error is known before: a browser gets a page.\n    if !isPage(route) && requestHeader("accept").contains("text/html") { return inTurn(request, ${seen}) }\n` : ''}    var slow = TARGET > 0 && isSlow(route)
     if slow { match mayCalculate(route, PATIENCE, MOST) { Some(calculates) { slow = calculates } None { return full() } } }
     if !slow && !hasTurn(false) { return full() }
@@ -397,7 +401,7 @@ ${parts.session || site ? '    var asked = came\n' : ''}${site ? `    asked.site
 ${says ? '    beginsLines()\n' : ''}    let made = called(route, asked, request)
     if TARGET > 0 { hasTaken(route, slow, begun, since) }
     match made {
-        Ok(one) { match one { Some(response) { ${tells}return ${sent(spoken(shared === 'plain' ? keyed('response') : 'response'))} } None { return inTurn(request, ${seen}) } } }
+        Ok(one) { match one { Some(response) { ${tells}return ${sent(spoken(shared === 'plain' ? varies('response') : 'response'))} } None { return inTurn(request, ${seen}) } } }
         Err(reason) { match failed(route, reason) { Some(answer) { ${tells}return ${sent(i18n ? inLanguage(failed) : failed)} } None { ${acts ? outcome : ''}return ${acts ? `drawnFor(request, ${seen}, reason)` : `beside(request, ${seen})`} } } }
     }
 }`
@@ -531,9 +535,9 @@ ${trusts ? trustCode(trust ?? {}) : ''}${site ? siteCode(trust) : ''}${
 
 ${parts.versions ? `${versionsCode(parts.versions, sorted)}\n` : ''}${searched ? `${searched}\n\n` : ''}${helpers(parts, uses)}
 
-${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts, says, shared: shared.size > 0 && (hooks.locals ? 'hooked' : 'plain') })}
+${routedCode(parts, { uses, seen, site, handled: hooks.handle !== undefined, searched: searched !== undefined, acts, says, shared: shared.size > 0 && (hooks.locals ? 'hooked' : 'plain'), keyed: places.some(({ route }) => route?.keyed) })}
 
-${halvesCode(sorted, shared)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
+${halvesCode(sorted, shared)}${keyedCode(places)}${acts ? `${DRAWN.replace(ENDPOINT_NEEDS, uses)}\n\n` : ''}/// Whether a page of another site may have sent it. Only the JavaScript may look at that.
 private fn mayBeCross(request: Request) -> Bool uses net { return isForm(request.method) && mayCross() }
 
 /// Whether it brings a form, or what may be one, to an endpoint that reads none itself.

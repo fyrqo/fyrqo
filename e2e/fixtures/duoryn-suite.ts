@@ -651,7 +651,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       try {
         // As a browser asks: `accept` says which answers of an endpoint the JavaScript has to make.
         const headers = { accept: 'text/html,*/*;q=0.8' }
-        for (const page of behind.pages)
+        // `/pages/both (the endpoint)` is how the build calls the other one at an address.
+        for (const page of behind.pages.filter((name) => !name.includes(' ')))
           expect(
             (await fetch(server.url + page.replace('[name]', 'a'), { headers })).status,
             page,
