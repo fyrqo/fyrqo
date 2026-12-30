@@ -114,7 +114,7 @@ export function jobRun(d: Node, file: string, source: string): Node | undefined 
   return undefined
 }
 
-/** The enums a module declares: the type checker and the browser read them, and portable code can't. */
+/** The enums of a module that `respellEnums` left: running code gives their values. */
 export const enumsOf = (program: Program): ReadonlySet<string> =>
   new Set(
     asNodes(program.body)

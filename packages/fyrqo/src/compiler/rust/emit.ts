@@ -48,7 +48,7 @@ import { otherWay, respelled } from '../targets/ways.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
-import { bytesCall } from './bytes.ts'
+import { bytesCall, digestedText } from './bytes.ts'
 import {
   collectionCall,
   collectionMember,
@@ -61,11 +61,12 @@ import { logged, WRITERS } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
 import { counting } from './counting.ts'
 import { readIsoDate } from './date.ts'
+import { dateCall, timeIn, timeOf } from './date-values.ts'
 import { isPromiseAll, responseMember, responseNames } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
 import { formatConst, localText } from './formats.ts'
 import { formField, formGet, formRead, isForm, notAsObject } from './forms.ts'
-import { paramsOf } from './functions.ts'
+import { argumentsFor, paramsOf } from './functions.ts'
 import {
   givenBuiltin,
   givenCall,
@@ -135,7 +136,7 @@ import {
 } from './own-errors.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
-import { calling } from './passed-on.ts'
+import { calling, taggedCall } from './passed-on.ts'
 import { block, failure, NotInRust, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import {
@@ -300,6 +301,8 @@ export type Binding =
   /** Another class, whose instances are made by the function `make`. */
   | { kind: 'class'; make: OwnFn }
   | { kind: 'enum' }
+  /** A date, of which the variable has the time. */
+  | { kind: 'date'; variable: string }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
   | { kind: 'state'; rust: string; init: string }
@@ -726,9 +729,7 @@ export class Emitter {
   /** `value.method(a, b)`. JavaScript looks the method up, runs the arguments, and then calls it. */
   private methodCall(e: Node, callee: Node, name: MethodName, scope: Scope): Value {
     const method: Method = METHODS[name]
-    const based = name === 'toString' && e.arguments.length > 0
-    if (based && !this.ctx.typed) this.fail(e.arguments[0], VALUES.radix())
-    this.arity(e, based ? 1 : method.max, `.${name}()`)
+    this.arity(e, method.max, `.${name}()`)
     if (method.iterator && isForm(callee.object, scope)) this.checkIterable(callee.object, scope)
     if (method.iterator && !this.iterated.has(e)) this.fail(callee.property, VALUES.iterator(name))
     if (method.changes && !this.isOwn(e, callee.object, scope))
@@ -968,6 +969,10 @@ export class Emitter {
         if (this.leaving?.has(unwrapTs(e.left ?? e.argument).name))
           this.fail(e, LANGUAGE.assignmentValue())
         return assigned(this, e, scope) ?? this.fail(e, LANGUAGE.assignmentValue())
+      case 'TaggedTemplateExpression': {
+        const call = this.ctx.typed ? undefined : taggedCall(e, scope)
+        return call ? this.call(call, scope) : this.fail(e, lacks(e.type))
+      }
       case 'SequenceExpression':
         return this.fail(e, LANGUAGE.comma())
       case 'ClassExpression':
@@ -1039,6 +1044,8 @@ export class Emitter {
         )
       case 'enum':
         return this.fail(e, LANGUAGE.enumValue())
+      case 'date':
+        return this.fail(e, VALUES.date())
       case 'accessor':
         return this.fail(e, COMPONENTS.accessor(name))
       case 'builtin':
@@ -1151,16 +1158,11 @@ export class Emitter {
     const obj = unwrapTs(e.object)
     if (!e.computed) {
       const prop = e.property.name as string
-      // `process.env.NAME`: the host's on the TS runtime; `process.env.NODE_ENV` never gets here (inlined).
-      if (
-        obj.type === 'MemberExpression' &&
-        !obj.computed &&
-        obj.property.name === 'env' &&
-        unwrapTs(obj.object).type === 'Identifier' &&
-        unwrapTs(obj.object).name === 'process' &&
-        !scope.get('process')
-      )
-        this.fail(e, LANGUAGE.processEnv(prop))
+      // `process.env.NODE_ENV` never gets here: it is part of the build.
+      if (this.isEnvironment(obj, scope))
+        return this.ctx.typed
+          ? this.fail(e, LANGUAGE.process())
+          : leaf(`fyrqo::platform::variable(${rustStr(prop)})`)
       if (obj.type === 'Identifier') {
         const b = scope.get(obj.name)
         if (b?.kind === 'signal' && prop === 'value') return signalValue(b.variable, e)
@@ -1208,7 +1210,7 @@ export class Emitter {
   ownCall(e: Node, fn: OwnFn, scope: Scope): Call {
     this.ctx.uses.add(fn.path)
     this.calls = true
-    const all: Node[] = e.arguments
+    const all = argumentsFor(e, fn.source?.fn)
     const { context } = fn
     for (const [i, part] of context ?? []) {
       const it = all[i] && unwrapTs(all[i])
@@ -1288,6 +1290,8 @@ export class Emitter {
         fetchCallOn(this, e, scope) ??
         fieldCallOf(this, e, scope))
     if (part) return part
+    const digest = this.ctx.typed ? undefined : digestedText(this, e, scope)
+    if (digest) return digest
     const match = this.ctx.ran && typedMatch(this, e, scope)
     if (match) return match
     const stored =
@@ -1329,6 +1333,8 @@ export class Emitter {
         const g = this.staticCall(obj.name, method, e, scope)
         if (g) return g
       }
+      const date = this.ctx.typed ? undefined : dateCall(this, e, scope)
+      if (date) return date
       const read = method === 'get' && !this.ctx.typed ? givenGet(this, e, obj, scope) : undefined
       if (read) return leaf(read)
       if (
@@ -1466,7 +1472,7 @@ export class Emitter {
       return { op: 'builtin', name: global, args, known, at: e.start }
     }
     if (global === 'Math.random') this.fail(e, VALUES.random())
-    if (this.ctx.typed && (global === 'Date.parse' || global === 'Date.UTC')) {
+    if (global === 'Date.UTC' || (this.ctx.typed && global === 'Date.parse')) {
       const way = global === 'Date.UTC' ? 'UTC' : 'parse'
       this.arity(e, way === 'UTC' ? 7 : 1, `${global}()`)
       return { op: 'date', way, args: this.args(e, scope), at: e.start }
@@ -1483,6 +1489,14 @@ export class Emitter {
     if (hasInstead(global))
       this.fail(e, lacking(global, `\`${global}()\` is not portable`, LANGUAGE.global))
     return undefined
+  }
+
+  /** Whether `node` is `process.env`. */
+  private isEnvironment(node: Node, scope: Scope): boolean {
+    if (node.type !== 'MemberExpression' || node.computed || node.property.name !== 'env')
+      return false
+    const of = unwrapTs(node.object)
+    return of.type === 'Identifier' && of.name === 'process' && !scope.get('process')
   }
 
   /** `Array.from(list)`, `Array.from(list, (item, index) => …)` and `Array.from({ length: n }, …)`. */
@@ -1678,8 +1692,10 @@ export class Emitter {
     // `found === null` asks whether it is there.
     if (isMissing(e.left) || isMissing(e.right))
       for (const side of [e.left, e.right]) look(this, side)
-    const left = this.value(e.left, scope)
-    const right = this.value(e.right, scope)
+    const side = (node: Node): Value =>
+      (this.ctx.typed ? undefined : timeIn(this, e.operator, node, scope)) ??
+      this.value(node, scope)
+    const [left, right] = [side(e.left), side(e.right)]
     const math = operatorIn(MATH_OPERATORS, e.operator)
     if (math) return { op: 'math', operator: math, left, right, at: e.start }
     const comparison = operatorIn(COMPARISONS, e.operator)
@@ -1697,7 +1713,8 @@ export class Emitter {
       if (of.name !== 'undefined') this.fail(of, LANGUAGE.typeOf(of.name))
     }
     if (e.operator === '!') look(this, of)
-    const value = this.value(of, scope)
+    const time = !this.ctx.typed && /^[-+]$/.test(e.operator) && timeOf(this, of, scope)
+    const value = time || this.value(of, scope)
     // `~x` is what has each bit of `x` turned around.
     if (e.operator === '~')
       return {
@@ -2321,6 +2338,12 @@ export class Emitter {
     const callee = (node: Node): Binding | undefined => {
       const f = node.type === 'CallExpression' ? unwrapTs(node.callee) : undefined
       return f?.type === 'Identifier' ? scope.get(f.name) : undefined
+    }
+    const time = kind === 'const' && !this.ctx.typed && name && timeOf(this, init, scope)
+    if (time && name) {
+      const place = variable(this.uid(`${ident(name)}_time`))
+      scope.set(name, { kind: 'date', variable: place.name })
+      return [{ op: 'let', place, changes: false, value: time, at: d.id.start }]
     }
     const made = name === undefined ? undefined : callee(init)
     if (name !== undefined && made?.kind === 'builtin' && REACTIVE.has(made.name)) {

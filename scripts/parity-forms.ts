@@ -1,0 +1,74 @@
+/** Programs with enums, functions that take any number of values, dates, hashes and tags, for `rust-parity-values.ts`. */
+
+/** What stands at the top of the file. */
+export const FORMS_AROUND = `
+import { createHash, createHmac } from 'node:crypto'
+enum Level { Low, High = 5, Top, Name = 'name' }
+enum Right { Read = 1 << 0, Write = 1 << 1, All = Read | Write | (1 << 4), Less = All - 1 }
+export const START = 1767225600000
+function count(first, ...others) { return [first, others.length, others] }
+const cx = (...names) => names.filter(Boolean).join(' ')
+const sql = (parts, ...given) => [parts.join('?'), parts.length, given]
+const first = ([a, b], ...[c, d = 'none']) => [a, b, c, d]
+`
+
+const DATES = [
+  '0',
+  '-1',
+  '1.9',
+  '0 / 0',
+  '8.64e15',
+  '8.64e15 + 1',
+  'START',
+  'START + d.i * 864e5',
+  'Date.UTC(2024, 1, 29)',
+]
+const PARTS = 'FullYear Month Date Day Hours Minutes Seconds Milliseconds'.split(' ')
+const UTC = [
+  '2026',
+  '2026, 0',
+  '2026, 13, 40, 25, 61, 61, 1001',
+  '99, 0',
+  '-1, 0, 1',
+  '2026, 0, 0',
+  'NaN, 1',
+  'd.i, d.n, d.i',
+  "'2026', '1'",
+  '275760, 8, 13',
+  '275760, 8, 14',
+  '1e300, 0',
+  '2026, 0, 1, 0, 0, 0, 0.9',
+]
+
+const attempt = (value: string): string =>
+  `(() => { try { return ${value} } catch (e) { return e.name } })()`
+
+export const FORMS: readonly string[] = [
+  'return [Level.Low, Level.High, Level.Top, Level[5], Level[Level.Low], Level.Name, Object.keys(Level), Object.values(Level)]',
+  'return [Right.Read, Right.Write, Right.All, Right.Less, Right[2], Right]',
+  "const level = d.yes ? Level.High : Level.Low; switch (level) { case Level.High: return 'high'; default: return Level[level] }",
+  'return [count(), count(d.s), count(d.s, d.n), count(1, ...d.xs, 2)]',
+  "return [cx(), cx('a', d.yes && 'b', d.s, null), cx(...d.xs, ...d.ys)]",
+  'const own = (a, ...xs) => [a, xs]; return [own(), own(1), own(1, 2, 3), own(d.s, ...d.xs)]',
+  'return [first([1, 2]), first([1], 3), first(d.xs, d.s, d.n, 9)]',
+  'return [sql`select ${d.s}`, sql`${d.n} and ${d.xs}`, sql``, sql`a\\nb\\u{1F600}`]',
+  ...DATES.map(
+    (time) =>
+      `const date = new Date(${time}); return [date.getTime(), ${PARTS.map((part) => `date.getUTC${part}()`).join(', ')}, ${attempt('date.toISOString()')}, +date, date - 1, date > START, date <= 0]`,
+  ),
+  "const a = new Date('2026-01-02T03:04:05.678+05:30'); const b = new Date(a); const c = new Date('2026-13-01'); return [a.toISOString(), b - a, a < b, b >= a, c.getTime(), new Date(a.getTime() + 1).toISOString()]",
+  'const from = new Date(START); const to = new Date(START + 36e5 * 49); return Math.floor((to - from) / 864e5)',
+  ...UTC.map((parts) => `return Date.UTC(${parts})`),
+  'const at = new Date(); const now = Date.now(); return [now - at.getTime() < 1000, at.getUTCFullYear() > 2025, at.toISOString().length]',
+  ...['16', '2', '36', '10', 'undefined', '1', '37', 'NaN', "'16'", '2.9'].map(
+    (radix) =>
+      `return [d.n, d.i, 255, -0.5, 1e21, 0.1, NaN, -0, d.s, d.yes].map((x) => { try { return x.toString(${radix}) } catch (e) { return e.name } })`,
+  ),
+  ...['0', '-1', 'd.i', 'NaN', '99', '1.5'].map(
+    (at) => `return [${attempt(`d.xs.with(${at}, d.s)`)}, d.xs]`,
+  ),
+  "return ['hex', 'base64', 'base64url'].length + createHash('sha256').update(d.s).digest('hex')",
+  "return [createHash('sha512').update(d.s).update('é😀').digest('base64'), createHash('sha256').update('', 'utf8').digest('base64url')]",
+  "return [createHmac('sha256', 'key').update(d.s).digest('hex'), createHmac('sha512', d.s + 'x').update('a').update('b').digest('base64url')]",
+  "return [process.env.FYRQO_NO_SUCH_NAME, process.env.FYRQO_NO_SUCH_NAME ?? 'none', Number.parseInt(process.env.FYRQO_NO_SUCH_NAME ?? '3', 10)]",
+]

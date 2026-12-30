@@ -11,6 +11,7 @@ import type { RateLimit } from '#router/rules'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import { respellEnums } from '../targets/enum-objects.ts'
 import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
@@ -136,6 +137,7 @@ export function scanModule(
     const named = nameDefault(program, source)
     if (named !== source) return scanModule(file, id, named, kind, reactive, beside)
   }
+  respellEnums(program)
   const scan: ModuleScan = {
     file,
     id,
@@ -318,7 +320,7 @@ export function scanModule(
   return scan
 }
 
-/** The enums a module exports. The module compiles with them, and an import of one doesn't. */
+/** The enums a module exports whose values only running code gives: an import of one doesn't compile. */
 export function exportedEnums({ program, exports }: ModuleScan): string[] {
   const enums = enumsOf(program)
   return [...exports.values()].filter((name) => enums.has(name))

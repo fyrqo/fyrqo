@@ -105,8 +105,8 @@ test('other unsupported code fails clearly', () => {
     /regular expression has a look ahead/,
   )
   fails(
-    'export function loader() { return { t: new Date().getTime() + 1 } }\nexport default function P() { return <p /> }',
-    /new Date\(\)/,
+    'export function loader() { return { t: new Date() } }\nexport default function P() { return <p /> }',
+    /A date is no value/,
   )
   fails('export class A {}\nexport default function P() { return <p /> }', /Classes/)
   fails(
@@ -880,6 +880,7 @@ test('optional arguments of built-ins reach the runtime; others are compile erro
     f: s.endsWith('red', 3),
     g: s.indexOf('e', 2),
     h: [1].concat([2], 3),
+    i: (255).toString(16),
   }
 }
 export default function P() { return <p /> }`)
@@ -892,7 +893,7 @@ export default function P() { return <p /> }`)
   expect(code).toContain('index_of_from(')
   expect(code).toMatch(/\.concat\(&.*\)\.concat\(&fyrqo::Value::Number\(3/)
   fails('export function loader() { return JSON.stringify({}, [], 2) }', /JSON.stringify\(\)/)
-  fails('export function loader() { return { s: (255).toString(16) } }', /toString\(radix\)/)
+  expect(code).toContain('fyrqo::js::radix::based(&fyrqo::Value::Number(255.0)')
   fails('export function loader() { return [1].map((x) => x, null) }', /takes one argument/)
   fails('export function loader() { return Math.round(1, 2) }', /Math.round\(\)` takes one/)
   fails("export function loader() { return 'a'.trim(1) }", /takes no arguments/)

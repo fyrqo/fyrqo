@@ -558,7 +558,7 @@ export default function Page(props) { return <p>{props.data}</p> }`
     for (const args of [
       'new Date(count(1))',
       'count(1).toLocaleString()',
-      'Object.keys({ a: 1 }).map(count).with(0, 1)',
+      'Object.keys({ a: 1 }).map(count).copyWithin(0, 1)',
       'new Intl.NumberFormat(count(1))',
       'queueMicrotask((made = 2))',
       'globalThis.start()',

@@ -98,7 +98,7 @@ describe('what adds nothing to run stays', () => {
       "declare module 'x' { export const y: number }\ndeclare global { var z: 1 }",
     'a namespace of types': 'namespace T { export type Q = 1; export interface R { q: Q } }',
     'an import of types by require': "import type P = require('p')",
-    'an enum': 'enum Level { Low, High }',
+    'an enum with values that code works out': 'enum Level { Low = "low".length, High }',
     'a branch for browsers': "if (typeof window !== 'undefined') setup()",
     'one written the other way round': "if ('undefined' != typeof document) { setup() }",
     'one with more to ask': "if (!(typeof window === 'undefined') && ALL.length) setup()",

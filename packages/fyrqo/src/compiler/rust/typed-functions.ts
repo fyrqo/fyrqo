@@ -7,7 +7,7 @@ import { operatorIn } from '../targets/operators.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { VALUES } from '../targets/rules/values.ts'
 import type { Binding, Emitter, Node, Scope } from './emit.ts'
-import { functionOf } from './functions.ts'
+import { functionOf, restOf } from './functions.ts'
 import { browserOnly, changedAt, changesLater } from './later.ts'
 import { memberFn } from './methods-of.ts'
 import { variable } from './names.ts'
@@ -45,6 +45,7 @@ export function functionValue(em: Emitter, node: Node, scope: Scope): FunctionVa
   em.calls = true
   try {
     if (node.async === true || node.generator === true) em.fail(node, LANGUAGE.functionValue())
+    if (restOf(node) !== undefined) em.fail(node, LANGUAGE.restParameter())
     value.fn = functionOf(em.ctx, scope, node, 'made', false, undefined, em.fn.island)
   } catch (error) {
     if (!(error instanceof PortableError)) throw error

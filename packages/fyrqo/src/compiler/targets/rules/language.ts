@@ -105,9 +105,10 @@ export const LANGUAGE = {
       `\`${name}\` comes from "${source}", which is a path alias. The Rust build does not read these: import the file by its relative path, such as \`'../${source.replace(/^[#~$@]\/?/, '')}'\`.`,
   ),
   enumValue: refused(
-    'enums',
-    inModule('enum Level { Low, High }\nexport const low = () => Level.Low'),
-    () => 'Enums are not portable: write `const Level = { Low: 0, High: 1 } as const`.',
+    'enums with a value that code works out',
+    inModule('enum Level { Low = "low".length, High }\nexport const low = () => Level.Low'),
+    () =>
+      'An enum is portable when its values stand in the code: write `const Level = { Low: 3, High: 4 } as const`.',
   ),
   classDeclaration: refused('classes', inModule('export class Cart {}'), () => CLASS),
   customElement: refused(
@@ -181,13 +182,7 @@ export const LANGUAGE = {
     '`process`',
     'const p = [process]',
     () =>
-      '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`.',
-  ),
-  processEnv: refused(
-    '`process.env`',
-    'const key = process.env.KEY',
-    (name: string) =>
-      `\`process.env.${name}\` is not portable: read a server variable as \`ctx.platform.env.${name}\`, which is the host's environment on the TS runtime too.`,
+      '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `process.env.NAME` or `ctx.platform.env.NAME`.',
   ),
   global: refused(
     'other globals of a JavaScript engine',
@@ -266,8 +261,9 @@ export const LANGUAGE = {
   ),
   restParameter: refused(
     'rest parameters',
-    inModule('export function sum(...xs: number[]) { return xs.length }'),
-    () => 'A rest parameter is not portable: take a list, `(xs: string[])`.',
+    'const a = xs.map((...all) => all.length)',
+    () =>
+      'A rest parameter is portable in a function of the file that is called by its name, `const sum = (...xs: number[]) => …` and `sum(1, 2)`. Here name each parameter.',
   ),
   pattern: internal('another pattern', () => 'This pattern is not portable.'),
   awaitOutside: refused(

@@ -14,7 +14,11 @@ const emit = (source: string): string =>
   emitModule(scanModule(`/app/${ID}`, ID, source), {
     resolve: (_, from) => {
       const id = `src/${from.replace(/^[./]+/, '')}.ts`
-      return scanModule(`/app/${id}`, id, 'export enum Level { Low, High }\nexport const low = 0')
+      return scanModule(
+        `/app/${id}`,
+        id,
+        'export enum Level { Low = "low".length, High }\nexport const low = 0',
+      )
     },
   })
 
@@ -81,10 +85,10 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
     ],
     [
       'A rest parameter',
-      'return json(0)',
-      'return json(count(xs))',
+      'return json(xs.map((...all) => all.length))',
+      'return json(count(...xs, 1))',
+      '',
       'const count = (...xs: number[]) => xs.length',
-      'const count = (xs: number[]) => xs.length',
     ],
     [
       'Spread arguments',
@@ -113,14 +117,14 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'const rates = async () => [1]',
     ],
     [
-      'Enums are not portable',
+      'An enum is portable when',
       'return json(Size.Low)',
       'return json(Size.Low)',
-      'enum Size { Low, High }',
-      'const Size = { Low: 0, High: 1 } as const',
+      'enum Size { Low = "low".length, High }',
+      'enum Size { Low = 3, High }',
     ],
     [
-      'Enums are not portable',
+      'An enum is portable when',
       'return json(Level.Low)',
       'return json(low)',
       "import { Level } from '../level'",
@@ -148,9 +152,9 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       '',
     ],
     [
-      '`.slice(0, 4)` is the year in UTC',
+      'use `.getUTCFullYear()`',
       'return json(new Date().getFullYear())',
-      'return json(new Date().toISOString().slice(0, 4))',
+      'return json(new Date().getUTCFullYear())',
     ],
     [
       'declare each name',
@@ -172,7 +176,7 @@ test('what the Rust build lacks is named in the words of the app, with what to w
 
 test('an enum and a whole module may be there for the types and the browser', () => {
   const top =
-    "import { Level } from '../level'\nimport * as level from '../level'\nenum Size { Low }"
+    "import { Level } from '../level'\nimport * as level from '../level'\nenum Size { Low = 'low'.length }"
   expect(emit(app('return json(1)', `${top}\nexport { Size }`))).toContain('pub mod ')
 })
 

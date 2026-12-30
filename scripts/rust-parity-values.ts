@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
 import { CHANGES } from './parity-changes.ts'
+import { FORMS, FORMS_AROUND } from './parity-forms.ts'
 import { GLOBALS } from './parity-globals.ts'
 import { Loops } from './parity-loops.ts'
 import { HARD, Patterns } from './parity-patterns.ts'
@@ -190,6 +191,7 @@ const bodies = [
   ...COLLECTIONS,
   ...GLOBALS,
   ...CHANGES,
+  ...FORMS,
   ...HARD,
 ]
 for (let i = 0; i < 60; i++) bodies.push(changes(Number(flags.seed) * 1000 + i))
@@ -205,6 +207,7 @@ const given = Array.from({ length: Number(flags.values) }, () =>
 /** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
 const waits = (body: string): boolean => /\bawait\b/.test(body)
 const source = [
+  FORMS_AROUND,
   AROUND,
   NAMES,
   ...bodies.map((body, i) => `${waits(body) ? 'async ' : ''}function p${i}(d) {\n${body}\n}`),

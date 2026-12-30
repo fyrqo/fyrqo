@@ -1,8 +1,9 @@
 /** The Rust functions made of an app's own functions. */
-import { unwrapTs, walk } from '../ast.ts'
+import { asNodes, unwrapTs, walk } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import type { Contexts } from '../targets/checker.ts'
 import type { Body, Fn, Step } from '../targets/form.ts'
+import { made, named } from '../targets/made.ts'
 import { EXIT } from './answers.ts'
 import { type About, type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
 import { isAloneIn } from './lists-alone.ts'
@@ -54,9 +55,32 @@ function assignedIn(fn: Node): ReadonlySet<string> {
   return names
 }
 
-/** What is known of each parameter of `fn`: one that its code gives another value is like a `let`. */
-export function paramsOf(fn: Node): readonly { param: Node; about: Pick<About, 'mutable'> }[] {
-  const list: Node[] = fn.params
+/** The place of `...xs` among the parameters of `fn`. */
+export function restOf(fn: Node | undefined): number | undefined {
+  const at = asNodes(fn?.params).findIndex(({ type }) => type === 'RestElement')
+  return at < 0 ? undefined : at
+}
+
+/** The arguments of a call of `fn`. What its `...xs` takes is one list. */
+export function argumentsFor(e: Node, fn: Node | undefined): Node[] {
+  const [all, rest]: [Node[], number | undefined] = [e.arguments, restOf(fn)]
+  if (rest === undefined) return all
+  const first = all.slice(0, rest)
+  while (first.length < rest) first.push(named(e, 'undefined'))
+  return [...first, made(e, { type: 'ArrayExpression', elements: all.slice(rest) })]
+}
+
+/**
+ * What is known of each parameter of `fn`: one that its code gives another value is like a `let`. `rest`: its callers
+ * give `...xs` as a list (`argumentsFor`).
+ */
+export function paramsOf(
+  fn: Node,
+  rest = false,
+): readonly { param: Node; about: Pick<About, 'mutable'> }[] {
+  const list: Node[] = fn.params.map((one: Node) =>
+    rest && one.type === 'RestElement' ? one.argument : one,
+  )
   const assigned = list.length ? assignedIn(fn) : new Set<string>()
   return list.map((param) => {
     const mutable = patternNames(param, []).some((name) => assigned.has(name))
@@ -76,7 +100,7 @@ export function functionOf(
   context: Contexts = NO_CONTEXT,
   taken: ReadonlySet<number> = NO_ANSWERS,
 ): Fn {
-  const all = paramsOf(fn)
+  const all = paramsOf(fn, !runs && !ctx.typed)
   const list = all.filter((_, i) => !context.has(i))
   // What the runtime gives is a parameter of the Rust function whether the app's takes it or not.
   const params = Array.from({ length: Math.max(list.length, runs ? 1 : 0) }, (_, i) => `p${i}`)

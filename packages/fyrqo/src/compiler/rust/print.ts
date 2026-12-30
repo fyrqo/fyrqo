@@ -120,15 +120,12 @@ type TypedOnly =
   | 'function'
   | 'apply'
   | 'bigint'
-  | 'date'
-  | 'dateMethod'
   | 'localText'
   | 'formatted'
   | 'keyed'
   | 'query'
   | 'asked'
   | 'address'
-  | 'bytes'
   | 'headers'
   | 'audit'
   | 'paged'
@@ -152,6 +149,8 @@ type TypedOnly =
 
 /** The functions of `js/globals.rs`. */
 const GLOBALS = 'fyrqo::js::globals'
+const DATES = 'fyrqo::js::dates'
+const HASHES = 'fyrqo::js::hashes'
 
 /** An expression that gives a `fyrqo::Value`. */
 export function rust(value: Value): string {
@@ -232,6 +231,12 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${value.name})`
     case 'markup':
       return markup(value.pieces)
+    case 'bytes':
+      return digest(value)
+    case 'date':
+      return time(value)
+    case 'dateMethod':
+      return dateMethod(value)
     case 'texts':
       return texts(value)
     case 'clone':
@@ -256,6 +261,32 @@ export function rust(value: Value): string {
       throw new NotInRust(op, 'at' in value ? value.at : undefined)
     }
   }
+}
+
+/** `createHash('sha256').update(text).digest('hex')`, the only bytes that Rust has. */
+function digest({ way, args: [of], at }: Of<'bytes'>): string {
+  const as = { hex: 'Hex', base64: 'Base64', base64url: 'Base64Url' }[String(way)]
+  if (!as || of?.op !== 'bytes' || (of.way !== 'digest' && of.way !== 'sealed'))
+    throw new NotInRust('bytes', at)
+  const args = of.args.map(rust)
+  const key = of.way === 'sealed' ? `Some(&${args.shift()})` : 'None'
+  return `${HASHES}::digest(${HASHES}::Hash::Sha${of.hash}, ${key}, &[${args.join(', ')}], ${HASHES}::As::${as})?`
+}
+
+/** The time of a date: `new Date(ms)`, `Date.UTC(2026, 0)`. */
+function time({ way, args, at }: Of<'date'>): string {
+  const given = args.map(rust)
+  if (way === 'UTC') return `${DATES}::utc_of(&[${given.join(', ')}])`
+  if (way === 'new' && given[0]) return `${DATES}::clipped(&${given[0]})`
+  throw new NotInRust('date', at)
+}
+
+/** `date.getUTCDay()` of a time. */
+function dateMethod({ of, name }: Of<'dateMethod'>): string {
+  const on = rust(of)
+  if (name === 'getTime' || name === 'valueOf') return on
+  if (name === 'toISOString') return `fyrqo::js::date_iso(&${on})?`
+  return `${DATES}::part(&${on}, ${DATES}::Part::${name.slice('getUTC'.length)})`
 }
 
 /** `atob(text)`, `String.fromCharCode(97)`, `JSON.stringify(value, null, 2)` */

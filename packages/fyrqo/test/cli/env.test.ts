@@ -267,8 +267,9 @@ export default function Home(props: { data: ReturnType<typeof loader> }) {
     })
     const problem = async (read: string): Promise<string> =>
       (await checkPortable(await loadConfig(create(page(read))), {})) ?? ''
-    expect(await problem('process.env.DATABASE_URL')).toContain(
-      '`process.env.DATABASE_URL` is not portable: read a server variable as `ctx.platform.env.DATABASE_URL`',
+    expect(await problem('process.env.DATABASE_URL')).toBe('')
+    expect(await problem('Object.keys(process.env)')).toContain(
+      'Read a server variable as `process.env.NAME` or `ctx.platform.env.NAME`',
     )
     expect(await problem('import.meta.env.MODE')).toContain(
       '`import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables',

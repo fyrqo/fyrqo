@@ -98,6 +98,15 @@ function digested(em: BytesEmitter, e: Node, scope: Scope): Value | undefined {
   return { op: 'bytes', way: as, args: [value], at }
 }
 
+/** The same as a text, for a target that has no bytes. SHA-1 is not among the hashes of the Rust runtime. */
+export function digestedText(em: BytesEmitter, e: Node, scope: Scope): Value | undefined {
+  const as = methodOf(e)?.args[0]
+  if (!as) return undefined
+  const value = digested(em, e, scope)
+  const [of] = value?.op === 'bytes' ? value.args : []
+  return of?.op === 'bytes' && of.hash !== 1 ? value : undefined
+}
+
 /** `crypto.subtle.digest()`, `importKey()`, `sign()` and `verify()` */
 function subtle(em: BytesEmitter, e: Node, scope: Scope): Value | undefined {
   const call = methodOf(e)

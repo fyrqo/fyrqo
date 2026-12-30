@@ -2,7 +2,7 @@
 import { inHooks, inModule, internal, mistake, type Refusal, type Rule, refused } from '../rule.ts'
 
 const DATE =
-  'Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function. `Date.now()` and `new Date(value).toISOString()` are portable, and so are pieces of that text: `.slice(0, 4)` is the year in UTC.'
+  'Portable are `Date.now()`, `Date.UTC(…)` and `new Date(value).toISOString()`, and a `const` that holds `new Date()`, or `new Date(…)` of a number or of a text that stands in the code, with `.getTime()`, the `.getUTC…()` methods, `end - start` and `start < end`.'
 
 const itself = (instead: string): string =>
   `it changes the array itself, which the Rust build does not do. Make a new array: ${instead}.`
@@ -37,7 +37,6 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
   ['toLocaleDateString', 'use `date()` of `fyrqo/fmt`.', 'o.a.toLocaleDateString()'],
   ['toLocaleString', 'use `number()` or `date()` of `fyrqo/fmt`.', 'n.toLocaleString()'],
   ['unshift', itself('`xs = [item, ...xs]`'), 'xs.unshift(4)'],
-  ['with', 'use `xs.map((x, at) => (at === i ? item : x))`.', 'xs.with(0, 4)'],
 ]
 
 const methodRules = new Map(
@@ -61,11 +60,6 @@ export const VALUES = {
     '`.then()`, `.catch()` and `.finally()`',
     'const a = twice(n).then((x) => x)',
     (name: string, instead: string) => `\`.${name}()\` is not portable: ${instead}`,
-  ),
-  radix: refused(
-    '`toString(radix)`',
-    'const a = n.toString(16)',
-    () => '`toString(radix)` is not portable: format the number in a `rust:` function.',
   ),
   iterator: refused(
     'an iterator kept as a value',
@@ -117,13 +111,19 @@ export const VALUES = {
   ),
   date: refused(
     '`new Date()` as a value',
-    'const now = new Date()',
-    () => `\`new Date()\` is not portable. ${DATE}`,
+    'const now = [new Date()]',
+    () => `A date is no value in compiled code. ${DATE}`,
   ),
   dateMethod: refused(
     'other functions of `Date`',
-    'const a = Date.UTC(2026, 0)',
+    'const a = Date.parse(text)',
     (name: string) => `\`${name}()\` is not portable. ${DATE}`,
+  ),
+  dateLocal: refused(
+    'the parts of a date in the zone of the server',
+    'const a = new Date().getDay()',
+    (name: string) =>
+      `\`.${name}()\` counts in the server's time zone, which the Rust runtime does not know: use \`.${name.replace('get', 'getUTC')}()\`, or \`date()\` of \`fyrqo/fmt\` with a \`timeZone\`.`,
   ),
   dateParts: refused(
     '`new Date(year, month, …)`',

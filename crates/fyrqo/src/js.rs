@@ -14,9 +14,11 @@ pub mod bitwise;
 pub mod changes;
 mod checked;
 mod crossing;
+pub mod dates;
 mod deep;
 mod fields;
 pub mod globals;
+pub mod hashes;
 mod items;
 mod json;
 mod keyed;
@@ -26,6 +28,7 @@ mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
 mod quick;
+pub mod radix;
 mod reads;
 mod text;
 pub(crate) use checked::thrown;
@@ -1102,6 +1105,21 @@ impl Value {
         }
         Ok(Value::str(text.repeat(count)))
     }
+    /// `list.with(at, value)`: a copy with another item at `at`, from the end for a negative one.
+    ///
+    /// # Errors
+    /// A `RangeError` where the list has no such place.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    pub fn with_item(&self, at: &Value, value: Value) -> crate::Result<Value> {
+        let number = at.to_number().trunc();
+        let mut items = self.items().to_vec();
+        let place = if number.is_nan() { 0.0 } else { number + if number < 0.0 { items.len() as f64 } else { 0.0 } };
+        let Some(item) = (place >= 0.0).then(|| items.get_mut(place as usize)).flatten() else {
+            return Err(thrown("RangeError", "Array index out of range"));
+        };
+        *item = value;
+        Ok(Value::array(items))
+    }
     /// `Number.prototype.toFixed(digits)`.
     pub fn to_fixed(&self, digits: &Value) -> Value {
         self.try_to_fixed(digits).unwrap_or_default()
@@ -1746,7 +1764,7 @@ pub fn file_text(v: &Value) -> crate::Result<Value> {
 }
 
 fn now_ms() -> f64 {
-    crate::platform::current().map_or(0.0, |p| p.now_ms())
+    crate::platform::current().map_or_else(crate::platform::system_ms, |p| p.now_ms())
 }
 
 /// `Date.now()`.

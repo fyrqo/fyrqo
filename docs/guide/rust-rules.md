@@ -52,7 +52,7 @@ Not compiled:
 | Functions of `.duo` files |  | `total` is a Duoryn function, of "duo:lib/prices". A Rust server has it compiled in, or runs it in a program beside it when it needs files, the network or the environment, which works on Linux with an x86-64 processor. Set `portable: false` (TS runtime only). |
 | `import * as name` of a file |  | `prices` is a whole module, which portable code can't hold. Import what you use of it by name: `import { … } from './prices.ts'`. |
 | Path aliases |  | `price` comes from "#lib/prices.ts", which is a path alias. The Rust build does not read these: import the file by its relative path, such as `'../lib/prices.ts'`. |
-| Enums |  | Enums are not portable: write `const Level = { Low: 0, High: 1 } as const`. |
+| Enums with a value that code works out |  | An enum is portable when its values stand in the code: write `const Level = { Low: 3, High: 4 } as const`. |
 | Classes | `export class Cart {}` | Classes are not portable: use plain objects and functions. |
 | Custom elements in server code | `export class Clock extends HTMLElement {}` | A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there. |
 | Class expressions | `const Cart = [class {}]` | Classes are not portable: use plain objects and functions. |
@@ -65,8 +65,7 @@ Not compiled:
 | The comma operator | `const a = (n, 2)` | Comma expressions are not portable. |
 | `import.meta` | `const here = [import.meta]` | `import.meta` is not portable, except `import.meta.env.DEV`, `import.meta.env.FORM` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines. |
 | BigInt | `const big = 1n` | BigInt is not portable. |
-| `process` | `const p = [process]` | `process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`. |
-| `process.env` | `const key = process.env.KEY` | `process.env.KEY` is not portable: read a server variable as `ctx.platform.env.KEY`, which is the host's environment on the TS runtime too. |
+| `process` | `const p = [process]` | `process` is not portable: the Rust runtime has no Node globals. Read a server variable as `process.env.NAME` or `ctx.platform.env.NAME`. |
 | Other globals of a JavaScript engine | `const a = [WebAssembly]` | `WebAssembly` is not defined in portable code. |
 | Functions of a JavaScript engine | `const a = reportError(text)` | `reportError()` is not available in portable code. Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only). |
 | Timers | `setTimeout(() => load(), 5)` | `setTimeout` is not portable: wait with `await sleep(ms)` from `fyrqo/server`, or do the work in a `rust:` function. |
@@ -80,7 +79,7 @@ Not compiled:
 | Holes in arrays | `const a = [1, , 2]` | A hole in an array is not portable: write `undefined` there. |
 | Computed keys in destructuring | `const { [text]: a } = o` | Computed keys in destructuring are not portable. |
 | A store of a hook taken apart in the parameter | `export function onStart({ kv: { get } }) {}` | Name `kv` here and use it by its name. |
-| Rest parameters | `export function sum(...xs: number[]) { return xs.length }` | A rest parameter is not portable: take a list, `(xs: string[])`. |
+| Rest parameters | `const a = xs.map((...all) => all.length)` | A rest parameter is portable in a function of the file that is called by its name, `const sum = (...xs: number[]) => …` and `sum(1, 2)`. Here name each parameter. |
 | `await` outside an async function | `export const page = await fetch('https://example.com')` | `await` is only portable inside async functions. What a constant of the module would wait for, load in the function that uses it. |
 | `for await` | `for await (const x of xs) {}` | `for await` is not portable. |
 | `for…of` with a variable from outside the loop |  | A `for…of` loop needs a variable of its own: `for (const x of xs)`. To keep an item, assign it in the loop: `last = x`. |
@@ -151,7 +150,6 @@ Not compiled:
 | Changing a `Map` or a `Set` in JSX |  | `seen` changes inside of JSX. Do that before the JSX. |
 | Other methods of strings, lists and numbers | `const a = text.normalize()` | `.normalize()` is not portable. |
 | `.then()`, `.catch()` and `.finally()` | `const a = twice(n).then((x) => x)` | `.then()` is not portable: `await` the call, and go on with its value. |
-| `toString(radix)` | `const a = n.toString(16)` | `toString(radix)` is not portable: format the number in a `rust:` function. |
 | An iterator kept as a value | `const a = xs.keys()` | `.keys()` gives an iterator, which is portable in `for…of`, in `const [a, b] = …` and in `[...xs.keys()]`, which makes an array of it. |
 | `.reverse()` of a list that has a name | `const a = xs.reverse()` | `.reverse()` changes the array itself, for everybody who holds it, which the Rust build does not do. Call it on a copy: `[...xs].reverse()`. |
 | A `sort` by something else than numbers or texts | `const a = [...xs].sort((a, b) => (a > b ? 1 : 0))` | Sort by numbers of the items, `(a, b) => a.price - b.price \|\| b.id - a.id`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`. What JavaScript makes of a comparison that is no order depends on the engine. |
@@ -160,8 +158,9 @@ Not compiled:
 | `.text()` of other values than a request, a stored file and a posted file | `const a = await o.text()` | `.text()` is portable in three places, each awaited: `await ctx.request.text()`, `(await ctx.files.get(key))?.text()`, and a file of a posted form where it was read (`const file = form.get(name)`, then `await file.text()`). |
 | The bytes of a body or an uploaded file | `const a = await o.arrayBuffer()` | `.arrayBuffer()` is not portable: a body or an uploaded file is read as text in portable code (`await file.text()`). Read bytes in a `rust:` function. |
 | `split('')` | `const a = text.split('')` | `split('')` cuts a character outside the Basic Multilingual Plane (an emoji, for one) into two halves, which a Rust string can't hold. Split into characters with `[...text]`, which both runtimes read by code point. |
-| `new Date()` as a value | `const now = new Date()` | `new Date()` is not portable. Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function. `Date.now()` and `new Date(value).toISOString()` are portable, and so are pieces of that text: `.slice(0, 4)` is the year in UTC. |
-| Other functions of `Date` | `const a = Date.UTC(2026, 0)` | `Date.UTC()` is not portable. Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function. `Date.now()` and `new Date(value).toISOString()` are portable, and so are pieces of that text: `.slice(0, 4)` is the year in UTC. |
+| `new Date()` as a value | `const now = [new Date()]` | A date is no value in compiled code. Portable are `Date.now()`, `Date.UTC(…)` and `new Date(value).toISOString()`, and a `const` that holds `new Date()`, or `new Date(…)` of a number or of a text that stands in the code, with `.getTime()`, the `.getUTC…()` methods, `end - start` and `start < end`. |
+| Other functions of `Date` | `const a = Date.parse(text)` | `Date.parse()` is not portable. Portable are `Date.now()`, `Date.UTC(…)` and `new Date(value).toISOString()`, and a `const` that holds `new Date()`, or `new Date(…)` of a number or of a text that stands in the code, with `.getTime()`, the `.getUTC…()` methods, `end - start` and `start < end`. |
+| The parts of a date in the zone of the server | `const a = new Date().getDay()` | `.getDay()` counts in the server's time zone, which the Rust runtime does not know: use `.getUTCDay()`, or `date()` of `fyrqo/fmt` with a `timeZone`. |
 | `new Date(year, month, …)` | `const a = new Date(2026, 0).toISOString()` | `new Date()` takes one argument in portable code: `new Date(year, month, …)` is local time, which the Rust runtime does not know. Pass a number of milliseconds or an ISO date (`2026-12-12T09:45:30Z`). |
 | A date text without an offset | `const a = new Date('2026-12-12T10:00').toISOString()` | `new Date('2026-12-12T10:00')` has no offset, so JavaScript reads it in the server's local time zone, which the Rust runtime does not know: add `Z` for UTC or an offset such as `+05:30`. |
 | A date text in another format than ISO | `const a = new Date('12 Dec 2026').toISOString()` | `new Date('12 Dec 2026')`: portable code reads the ECMAScript date-time string format (`2026-12-12`, `2026-12-12T09:45:30.000Z`, `2026-12-12T15:15:30+05:30`); JavaScript engines read other text each their own way. |
@@ -191,7 +190,6 @@ Not compiled:
 | `.toLocaleDateString()` | `const a = o.a.toLocaleDateString()` | `.toLocaleDateString()` is not portable: use `date()` of `fyrqo/fmt`. |
 | `.toLocaleString()` | `const a = n.toLocaleString()` | `.toLocaleString()` is not portable: use `number()` or `date()` of `fyrqo/fmt`. |
 | `.unshift()` | `const a = xs.unshift(4)` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
-| `.with()` | `const a = xs.with(0, 4)` | `.with()` is not portable: use `xs.map((x, at) => (at === i ? item : x))`. |
 
 ## Files, hooks and route options
 

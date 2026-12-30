@@ -1,7 +1,9 @@
 /** Functions that a method of a list gets by their name: `rows.map(line)`, `texts.filter(Boolean)`. */
+import { asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf } from '../routes.ts'
 import { called, made, member, named } from '../targets/made.ts'
 import type { Node, Scope } from './emit.ts'
+import { restOf } from './functions.ts'
 
 /** Functions of JavaScript that read their first argument alone. */
 const OF_ONE = new Set(
@@ -22,9 +24,33 @@ function paramsOf(passed: Node, scope: Scope): number | undefined {
   if (passed.type !== 'Identifier') return undefined
   const b = scope.get(passed.name)
   if (!b) return OF_ONE.has(passed.name) ? 1 : undefined
-  if (b.kind === 'fn') return b.stays || b.async ? undefined : b.params
-  if (b.kind !== 'closure' || b.node.async) return undefined
+  if (b.kind === 'fn')
+    return b.stays || b.async || restOf(b.source?.fn) !== undefined ? undefined : b.params
+  if (b.kind !== 'closure' || b.node.async || restOf(b.node) !== undefined) return undefined
   return b.node.params.length
+}
+
+/** Whether the code of a function asks for the texts as they stand in the file, with `\\n` as two characters. */
+function readsRaw(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(readsRaw)
+  if (!isNode(node)) return false
+  if (node.type === 'MemberExpression' && nameOf(node.property) === 'raw') return true
+  return Object.entries(node).some(([key, part]) => key !== 'parent' && readsRaw(part))
+}
+
+/** `` sql`select ${id}` `` as `sql(['select ', ''], id)`, for a function of the app. */
+export function taggedCall(e: Node, scope: Scope): Node | undefined {
+  const tag = unwrapTs(e.tag)
+  const b = tag.type === 'Identifier' ? scope.get(tag.name) : undefined
+  const fn = b?.kind === 'fn' ? b.source?.fn : b?.kind === 'closure' ? b.node : undefined
+  if (!fn || readsRaw(fn)) return undefined
+  const texts = asNodes(e.quasi.quasis).map((part) => {
+    const { cooked }: Node = e.quasi.quasis.find((one: Node) => one === part)?.value ?? {}
+    return typeof cooked === 'string' ? made(part, { type: 'Literal', value: cooked }) : undefined
+  })
+  if (texts.includes(undefined)) return undefined
+  const parts = made(e, { type: 'ArrayExpression', elements: texts })
+  return called(e, tag, [parts, ...asNodes(e.quasi.expressions)])
 }
 
 /** A function in place that calls `passed` with what the method gives: up to `gets` values. */

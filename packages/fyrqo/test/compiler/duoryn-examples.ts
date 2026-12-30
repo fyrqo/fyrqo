@@ -1,10 +1,11 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
 export const EXAMPLES = `enum Size { Small, Large = 5, Huge }
 enum Tone { Soft = 'soft', Loud = 'loud' }
+enum Right { Read = 1 << 0, Write = 1 << 1, All = Read | Write }
 export function enums(ns: number[], text: string): string {
   const size: Size = ns.length > 2 ? Size.Huge : Size.Small
   const tone = Object.values(Tone).find((one) => one === text) ?? Tone.Loud
-  return JSON.stringify([size, tone, tone === Tone.Loud, Size, Tone, Object.keys(Size), { 0: 'a', 7: text, b: size }])
+  return JSON.stringify([size, tone, tone === Tone.Loud, Size, Tone, Object.keys(Size), Right, Right.All & ns.length, { 0: 'a', 7: text, b: size }])
 }
 interface Fruit { name: string; kind: string; n: number }
 const joined = (a: string, b: string) => a + b

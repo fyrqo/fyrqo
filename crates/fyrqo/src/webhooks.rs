@@ -23,7 +23,7 @@ fn is_base64(text: &str) -> bool {
 }
 
 /// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut s = crate::session::b64url(bytes).replace('-', "+").replace('_', "/");
     while !s.len().is_multiple_of(4) {
         s.push('=');

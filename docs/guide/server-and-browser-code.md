@@ -142,7 +142,7 @@ A variable belongs to the server unless its name starts with `FYRQO_PUBLIC_`.
 | Variable | Read it as | Where | Its value comes from |
 | --- | --- | --- | --- |
 | Public: `FYRQO_PUBLIC_API_URL` | `import.meta.env.FYRQO_PUBLIC_API_URL` | Anywhere: islands, components, loaders | The environment of `fyrqo build`: the value is written into the code |
-| Server: `DATABASE_URL`, `STRIPE_KEY` | The host's way: `process.env.DATABASE_URL` on Bun, Node and Deno, `ctx.platform.env.DATABASE_URL` on Cloudflare Workers and in code compiled to Rust ([Storage](/docs/storage#bindings-on-cloudflare)) | Loaders, actions, endpoints, middleware | The environment the server runs in |
+| Server: `DATABASE_URL`, `STRIPE_KEY` | The host's way: `process.env.DATABASE_URL` on a server, also in code compiled to Rust or Duoryn, `ctx.platform.env.DATABASE_URL` on Cloudflare Workers ([Storage](/docs/storage#bindings-on-cloudflare)) | Loaders, actions, endpoints, middleware | The environment the server runs in |
 
 ```tsx title="src/components/Search.tsx"
 const api = import.meta.env.FYRQO_PUBLIC_API_URL ?? '/api'
