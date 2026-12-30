@@ -65,7 +65,7 @@
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":157},
     "benchmarks": {"about":"what is measured: the comparison of the runtimes with its app, bare servers and results, and the loads of `bun run bench`","modules":13,"files":26},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":130},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":15},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":16},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":5,"files":23}
   },
@@ -925,6 +925,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/dev-same-content.md": {"module":".changeset"},
     ".changeset/gate-waits-for-proof.md": {"module":".changeset"},
     ".changeset/long-calculations-beside.md": {"module":".changeset"},
     ".changeset/packages-name-their-calls.md": {"module":".changeset"},
