@@ -19,11 +19,15 @@ import { TSCONFIG } from '#config/defaults'
 import { nameByNumber } from './enums.ts'
 import {
   ANSWER_MEMBERS,
+  areFields,
   CONTEXT_MEMBERS,
   isAnswer,
   isFile,
   isOfApp,
+  membersAt,
+  partOfContext,
   STORE_MEMBERS,
+  writtenIn,
 } from './known-types.ts'
 import {
   ADDRESS,
@@ -101,14 +105,17 @@ export interface Method {
   readonly is: 'method' | 'static' | 'getter'
 }
 
+/** Parameters by their number, each with the part of the context that it is: '' for all, `request`, `cookies`, `session`. */
+export type Contexts = ReadonlyMap<number, string>
+
 /** What a function takes and gives. */
 export interface Signature {
   readonly params: readonly Type[]
   readonly gives: Type
   /** Its type parameters. */
   readonly generic: readonly Type[]
-  /** Which of its parameters are the context of a request. */
-  readonly contexts: ReadonlySet<number>
+  /** Which of its parameters are the context of a request, or a part of it. */
+  readonly contexts: Contexts
 }
 
 /** What the checker says of a file. */
@@ -127,6 +134,8 @@ export interface Types {
   claimed(offset: number): Claimed | undefined
   /** The method or getter of a class that the name at an offset is one of. */
   method(offset: number): Method | undefined
+  /** Whether the name at an offset is a member of an object of the app, whatever else has methods with that name. */
+  field(offset: number): boolean
   /** What it finds wrong. Where it does, its types say nothing. */
   readonly errors: readonly { readonly start: number; readonly text: string }[]
 }
@@ -184,8 +193,8 @@ class Reader {
   private readonly signals = new Set<number>()
   /** Those of the objects, lists and tables that have nothing but signals in them. */
   private readonly ofSignals = new Set<number>()
-  /** Those of the contexts of a request. */
-  private readonly contexts = new Set<number>()
+  /** Those of the contexts of a request and of their parts, with the name of the part. */
+  private readonly contexts = new Map<number, string>()
   private node: Promise<number | undefined> | undefined
 
   constructor(
@@ -450,15 +459,21 @@ class Reader {
       this.functions &&
       CONTEXT_MEMBERS.every((name) => properties.some((p) => p.name === name))
     ) {
-      this.contexts.add(type.id)
+      this.contexts.set(type.id, '')
       return unclear('the context of a request')
+    }
+    const part = this.functions && partOfContext(symbol?.name, properties)
+    if (part) {
+      this.contexts.set(type.id, part)
+      return unclear(`the \`${part}\` of a context`)
     }
     if (['name', 'message', 'stack'].every(has)) return ERROR
     // A list of what was found and of its groups.
     if (symbol && /^RegExp(Match|Exec)Array$/.test(symbol.name)) return listOf({ is: 'text' }, 1)
     // Before the fields are read: those of an element of a page lead to all of the browser.
     const isInstance = symbol !== undefined && (symbol.flags & Class) !== 0
-    if (isInstance ? !(await isOfApp(symbol)) : properties.some((p) => p.flags & Method))
+    const methods = isInstance ? [] : properties.filter((p) => p.flags & Method)
+    if (isInstance ? !(await isOfApp(symbol)) : !(await areFields(this.is, methods)))
       return unclear('an object with methods')
     const [index, more] = await type.getIndexInfos()
     if (index) {
@@ -552,12 +567,12 @@ class Reader {
     if (!method || !of) return undefined
     const self = await this.read(await this.checker.getDeclaredTypeOfSymbol(of))
     if (method.is === 'getter')
-      return { params: [self], contexts: new Set(), gives: await this.read(type), generic: [] }
+      return { params: [self], contexts: new Map(), gives: await this.read(type), generic: [] }
     const [call, other] = await type.getCallSignatures()
     if (!call || other) return undefined
     const own = await this.signature(call)
     if (method.is === 'static') return own
-    const contexts = new Set([...own.contexts].map((i) => i + 1))
+    const contexts = new Map([...own.contexts].map(([i, part]) => [i + 1, part]))
     return { ...own, params: [self, ...own.params], contexts }
   }
 
@@ -577,7 +592,12 @@ class Reader {
     const read = await Promise.all(params.map((type) => this.read(type)))
     return {
       params: read,
-      contexts: new Set(params.flatMap(({ id }, i) => (this.contexts.has(id) ? [i] : []))),
+      contexts: new Map(
+        params.flatMap(({ id }, i) => {
+          const part = this.contexts.get(id)
+          return part === undefined ? [] : [[i, part] as const]
+        }),
+      ),
       gives: await this.dataOf(await this.awaited(await of.getReturnType()), answers),
       generic: await Promise.all((await of.getTypeParameters()).map((type) => this.read(type))),
     }
@@ -595,18 +615,6 @@ async function defaultOf(checker: Checker, file: string): Promise<TsType | undef
   const symbol = [...((await module?.getExports()) ?? [])].find(([name]) => name === 'default')?.[1]
   const [type] = symbol ? await checker.getTypeOfSymbol([symbol]) : []
   return type
-}
-
-/** The texts or numbers that a type or the items of a list are one of. None: it says something else. */
-async function writtenIn(checker: Checker, type: TsType): Promise<readonly (string | number)[]> {
-  const of = await checker.getNonNullableType(type)
-  const isList = await checker.isArrayType(of)
-  const [item] = isList && of.isTypeReference() ? await checker.getTypeArguments(of) : [of]
-  const all = item?.isUnionType() ? await item.getTypes() : item ? [item] : []
-  const written = all.flatMap((one) =>
-    one.isStringLiteralType() || one.isNumberLiteralType() ? [one.value] : [],
-  )
-  return written.length === all.length ? written : []
 }
 
 /** Whether `node` is a call of which nothing more is read: `DB.get(id)`, and not `DB.collection('users')` in front of it. */
@@ -658,11 +666,12 @@ async function answers(
     if (await reader.holds(type)) signals.add(at)
     if (await reader.holdsEach(type)) ofSignals.add(at)
   }
-  const methods = new Map<number, Method>()
-  for (const [i, symbol] of (await checker.getSymbolAtPosition(file, members)).entries()) {
-    const [at, method] = [members[i], symbol && (await reader.method(symbol))]
-    if (at !== undefined && method) methods.set(at, method)
-  }
+  const { methods, fields } = await membersAt(
+    reader,
+    await checker.getSymbolAtPosition(file, members),
+    members,
+    is,
+  )
   const signatures = new Map<number, Signature>()
   const all = [
     ...ofFunctions.map((type, i) => [functions[i], type] as const),
@@ -728,6 +737,7 @@ async function answers(
     claimed: (offset) => claimed.get(offset),
     given: (offset) => given.get(offset),
     method: (offset) => methods.get(offset),
+    field: (offset) => fields.has(offset),
     holds: (offset) => signals.has(offset),
     holdsEach: (offset) => ofSignals.has(offset),
     signature: (offset) => signatures.get(offset),

@@ -22,6 +22,7 @@ import { respellEnums } from './enums.ts'
 import { respellNames } from './file-names.ts'
 import { respellGroups } from './found-groups.ts'
 import { respellExports } from './handed-on.ts'
+import { respellObjects } from './objects.ts'
 import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
 import { respellWholeFiles } from './whole-files.ts'
@@ -222,6 +223,7 @@ export function scan(file: string, source: string): Scan {
     respellEnums(program)
     respellWholeFiles(program)
     respellClasses(program)
+    respellObjects(program)
   }
   respell(program)
   if (isNode(program)) {

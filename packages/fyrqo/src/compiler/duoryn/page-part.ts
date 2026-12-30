@@ -6,6 +6,7 @@
 
 import { type EmitContext, Emitter, type Node, type Scope } from '../rust/emit.ts'
 import { bindBehind } from '../rust/request.ts'
+import type { Contexts } from '../targets/checker.ts'
 import { type Fn, held, type Taken, type Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Input } from './endpoint.ts'
@@ -112,7 +113,7 @@ export function partOf(
     /** The page is the one behind its action. It tells whether that gives anything, by the place of `form`. */
     after?: ((at: number) => boolean) | undefined
     /** The loader as a function of its own. */
-    own: { readonly path: string; readonly context: ReadonlySet<number> }
+    own: { readonly path: string; readonly context: Contexts }
   },
   refuse: Refuse,
 ): { fn: Fn; inputs: Input[] } {

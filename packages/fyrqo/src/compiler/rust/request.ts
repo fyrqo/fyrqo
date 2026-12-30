@@ -125,6 +125,8 @@ const WHOLE: ReadonlyMap<string, RequestPart> = new Map([
   ['url.hostname', 'hostname'],
   ['url.port', 'port'],
   ['request.method', 'method'],
+  ['request.headers', 'headers'],
+  ['params', 'params'],
   ['path', 'place'],
   ['requestId', 'id'],
   ['route.id', 'route'],

@@ -851,6 +851,25 @@ fn askedHeader(name: Text) -> Option<Text> uses net {
     return Some(all.map(value => latin(value)).join(", "))
 }
 
+/// All headers, those with one name as one. Each line is `name: value`.
+fn askedHeaders() -> List<List<Text>> uses net {
+    var all = emptyList<List<Text>>()
+    var places = emptyMap<Text, Int>()
+    for line in requestHeaderLines() {
+        let end = line.indexOf(58)
+        let name = lossyText(line.slice(0, end))
+        let value = latin(line.slice(end + 2, line.len))
+        match places.get(name) {
+            Some(at) { all[at][1] += (if name == "cookie" { "; " } else { ", " }) + value }
+            None {
+                places[name] = all.len
+                all.push([name, value])
+            }
+        }
+    }
+    return all
+}
+
 /// The bytes of a header as JavaScript reads them, each as one character.
 private fn latin(data: Bytes) -> Text {
     var plain = true

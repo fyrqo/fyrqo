@@ -414,6 +414,9 @@ export type RequestPart =
   /** All values with a name, of which `query` is the first. */
   | 'queryAll'
   | 'header'
+  /** All headers, and all parameters of the route. */
+  | 'headers'
+  | 'params'
   | 'cookie'
   /** A variable of the environment: `ctx.platform.env.NAME`. */
   | 'env'

@@ -28,7 +28,7 @@ const fieldOf = (node: AnyNode | undefined): string | undefined =>
     : undefined
 
 /** Calls `visit` for the nodes in `node` that have the same `this`, until one gives `false`. */
-function sameThis(node: unknown, visit: (node: AnyNode) => boolean): boolean {
+export function sameThis(node: unknown, visit: (node: AnyNode) => boolean): boolean {
   if (Array.isArray(node)) return node.every((one) => sameThis(one, visit))
   if (!isNode(node)) return true
   if (!visit(node)) return false
@@ -38,7 +38,7 @@ function sameThis(node: unknown, visit: (node: AnyNode) => boolean): boolean {
 }
 
 /** Puts another node in the place of `node`. */
-function turn(node: AnyNode, into: AnyNode): void {
+export function turn(node: AnyNode, into: AnyNode): void {
   for (const key of Object.keys(node)) Reflect.deleteProperty(node, key)
   Object.assign(node, into)
 }

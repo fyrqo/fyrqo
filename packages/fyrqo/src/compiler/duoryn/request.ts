@@ -7,6 +7,7 @@ import type { Value } from '../targets/form.ts'
 import {
   ANSWER,
   FLAG,
+  HEADERS,
   listOf,
   maybe,
   missing,
@@ -30,6 +31,7 @@ import { json } from './json.ts'
 import { text } from './names.ts'
 import { own } from './origin.ts'
 import type { Printer } from './print.ts'
+import { fieldName, typeCode } from './record-types.ts'
 import { DUORYN } from './rules.ts'
 import { isSession, ofSession } from './session.ts'
 import { braces } from './steps.ts'
@@ -66,6 +68,8 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   if (part === 'response' || part === 'status' || part === 'ok' || part === 'sent')
     return sentPart(p, part, name)
   if (isSession(part)) return ofSession(p, part, name, at)
+  if (part === 'headers') return { code: 'askedHeaders()', type: HEADERS, made: true, own: true }
+  if (part === 'params') return paramsOf(p, at)
   if (part === 'body') return { code: `askedBody(${REQUEST})`, type: RECEIVED }
   if (part === 'url') return { code: REQUEST, type: URL, live: true }
   if (part === 'searchParams') return { code: REQUEST, type: SEARCH, live: true }
@@ -84,6 +88,20 @@ export function requested(p: Printer, of: Of<'request'>): Code {
   const code: Code = { code: part === 'cookie' ? noted(p, asked) : asked, type }
   // Code may have tested one of these before, but no call of `get()`.
   return part === 'param' || part === 'env' ? p.narrowed(code, at, false) : code
+}
+
+/** `ctx.params` as an object. */
+function paramsOf(p: Printer, at: number): Code {
+  const type = p.around.types.at(at)
+  if (type?.is !== 'record')
+    return p.refuse(DUORYN.builtin('`ctx.params` of a route without types'))
+  const fields = [...type.fields].map(([name, of]) => {
+    // `Object.keys()` names one that the path leaves out, or not.
+    if (of.is !== 'text') p.refuse(DUORYN.builtin('`ctx.params` with a part that may be missing'))
+    return `${fieldName(name)}: askedParam(${REQUEST}, ${text(name)}).getOr("")`
+  })
+  const code = `${typeCode(p.around, type)} { ${fields.join(', ')} }`
+  return { code, type, made: true, own: true }
 }
 
 /** `get()`, `has()` and `getAll()` of a form. */

@@ -1,6 +1,7 @@
 /** The Rust functions made of an app's own functions. */
 import { unwrapTs, walk } from '../ast.ts'
 import { patternNames } from '../routes.ts'
+import type { Contexts } from '../targets/checker.ts'
 import type { Body, Fn, Step } from '../targets/form.ts'
 import { EXIT } from './answers.ts'
 import { type About, type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
@@ -9,7 +10,7 @@ import { functionBody } from './print.ts'
 import { boxedName } from './recursion.ts'
 import { bindBehind } from './request.ts'
 
-const NO_CONTEXT: ReadonlySet<number> = new Set()
+const NO_CONTEXT: Contexts = new Map()
 
 /** What the runtime gives a function that it calls. */
 type Runs = ReturnType<typeof given>
@@ -70,7 +71,7 @@ export function functionOf(
   waits: boolean,
   runs: Runs,
   island = false,
-  context: ReadonlySet<number> = NO_CONTEXT,
+  context: Contexts = NO_CONTEXT,
 ): Fn {
   const all = paramsOf(fn)
   const list = all.filter((_, i) => !context.has(i))
@@ -82,9 +83,10 @@ export function functionOf(
   if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx', app: runs.ctx === 'app' })
   const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
   if (context.size) inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
-  const first = all.flatMap((p, i) =>
-    context.has(i) ? (bindBehind(em, p.param, '', inner) ?? []) : [],
-  )
+  const first = all.flatMap((p, i) => {
+    const part = context.get(i)
+    return part === undefined ? [] : (bindBehind(em, p.param, part, inner) ?? [])
+  })
   const others = list.flatMap((p, i) =>
     em.bind(p.param, param(`p${i}`), inner, { ...(i === 0 ? about : {}), ...p.about }),
   )

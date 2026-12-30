@@ -21,7 +21,7 @@ import { NotInRust } from '../rust/print.ts'
 import type { EnvBound } from '../rust/typed-bound.ts'
 import { changedCopy } from '../rust/typed-functions.ts'
 import { givenBy, type Stored } from '../rust/typed-stores.ts'
-import type { Types } from '../targets/checker.ts'
+import type { Contexts, Types } from '../targets/checker.ts'
 import { codeAt, PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
@@ -37,9 +37,8 @@ import {
   TEXT,
   type Type,
 } from '../targets/types.ts'
-import { isWritten } from './after.ts'
-import { makerOf, methodIn } from './class-functions.ts'
-import { CALLS, preferenceIn } from './deeds.ts'
+import { makerOf, memberOf, methodIn } from './class-functions.ts'
+import { preferenceIn } from './deeds.ts'
 import {
   actionOf,
   endpointOf,
@@ -64,6 +63,7 @@ import {
   partsIn,
 } from './page-part.ts'
 import { drawsHtml, isReactive, STORES_FROM } from './reactive.ts'
+import { risksOf } from './risks.ts'
 import { DUORYN, DUORYN_RULES, shared } from './rules.ts'
 import { type Item, topNames } from './scan.ts'
 import { SEARCH, SEARCH_OF, SENT } from './search.ts'
@@ -162,37 +162,6 @@ const ANSWERS_FROM: ReadonlyMap<string, Binding> = new Map<string, Binding>([
   ['fyrqo/openapi problem', { kind: 'builtin', name: 'problem' }],
   ['fyrqo/openapi paginate', { kind: 'builtin', name: 'openapi.paginate' }],
 ])
-
-/** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
-function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
-  if (typeof form !== 'object' || form === null) return out
-  const op = 'op' in form ? form.op : undefined
-  // A header or an address can hold a character that no answer may have.
-  const outside = op === 'fetch' || op === 'received' || op === 'bound'
-  const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
-  const headers =
-    op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
-  if (
-    outside ||
-    op === 'throw' ||
-    op === 'apply' ||
-    (op === 'matching' && !isWritten(Reflect.get(form, 'by'))) ||
-    op === 'setCookie' ||
-    op === 'setHeader' ||
-    op === 'paged' ||
-    (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||
-    checked ||
-    headers.length ||
-    (op === 'answer' && Reflect.get(form, 'made') !== undefined)
-  )
-    out.throws = true
-  if (CALLS.has(op) && 'to' in form) out.calls.add(String(form.to))
-  // An error in a `try` goes no further than its `catch`.
-  const parts =
-    op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
-  for (const part of parts) risksOf(part, out)
-  return out
-}
 
 /** `import.meta.env.NAME`, whose value is part of the build, and `process.env.NAME`. */
 function builtValue(e: Node, env: EnvOptions): Value | undefined {
@@ -421,6 +390,7 @@ export class Unit {
       lang: this.serving?.lang,
       bound: this.serving?.inEnv,
       ran: this.serving && [],
+      field: (at) => this.types.field(at),
       method: (at) => {
         const method = this.types.method(at)
         const source = method && this.serving?.sourceAt(method.file)
@@ -523,7 +493,10 @@ export class Unit {
     if (store) return { kind: 'stored', of: store.of, defines: true }
     const other = this.serving && this.otherName(found, live)
     if (other) return other
-    if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
+    if (constants.has(name)) {
+      const member = memberOf(found, this.pathOf, this.contexts)
+      return { kind: 'value', at: { is: 'constant', path, kept: 'copied' }, member }
+    }
     const make = makerOf(found, this.pathOf, this.contexts)
     if (make) return { kind: 'class', make }
     const failing = this.serving && failingOf(found, this.pathOf)
@@ -549,8 +522,8 @@ export class Unit {
   }
 
   /** Which parameters of the function at `at` of `source` are the context of a request. */
-  private readonly contexts = (source: Source, at: number): ReadonlySet<number> =>
-    this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Set()
+  private readonly contexts = (source: Source, at: number): Contexts =>
+    this.serving?.typesOf(source)?.signature(at)?.contexts ?? new Map()
 
   /** The function that `const isAddress = validAddress` has another name for. */
   private otherName({ in: source, name }: Found, live: boolean): Binding | undefined {

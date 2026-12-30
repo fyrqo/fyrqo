@@ -14,6 +14,7 @@ import { present, type RecordType, type Type } from '../targets/types.ts'
 import { looksAt } from './after.ts'
 import { Blanks } from './blank.ts'
 import { mayChange } from './changes.ts'
+import { OF_CLASS } from './classes.ts'
 import type { Called } from './code.ts'
 import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
@@ -171,17 +172,33 @@ export class App {
 
   /** Leaves out the constants of `unit` whose value may be another one later. */
   private fixed(unit: Unit): void {
-    for (const [name, { type }] of unit.values) {
-      const item = unit.source.scan.constants.get(name)
-      if (!item) continue
-      const change = changedIn(this.typed(), unit, name, (place, types, isIt) =>
-        mayChange(place, types, type, isIt),
-      )
-      if (!change) continue
-      const { source, line } = change
-      const where = source === unit.source ? `in line ${line}` : this.placed(source, line)
-      unit.attempt(name, () => unit.refuse(DUORYN.changed(name, where), item.at))
+    const { constants, functions } = unit.source.scan
+    for (const [name, { type }] of unit.values) this.fixedAs(unit, name, type, [name])
+    // The functions of an object at the top of the file, which other code may replace (`objects.ts`).
+    const ofObjects = new Map<string, string[]>()
+    for (const name of functions.keys()) {
+      const [object = ''] = name.split(OF_CLASS)
+      if (object === name || !constants.has(object)) continue
+      ofObjects.set(object, [...(ofObjects.get(object) ?? []), name])
     }
+    for (const [name, those] of ofObjects) {
+      const type = typeOfConstant(unit, name)
+      if (type) this.fixedAs(unit, name, type, those)
+    }
+  }
+
+  /** Leaves out `those` of `unit` when the constant `name`, which has the type `type`, may be changed. */
+  private fixedAs(unit: Unit, name: string, type: Type, those: readonly string[]): void {
+    const item = unit.source.scan.constants.get(name)
+    if (!item) return
+    const change = changedIn(this.typed(), unit, name, (place, types, isIt) =>
+      mayChange(place, types, type, isIt),
+    )
+    if (!change) return
+    const { source, line } = change
+    const where = source === unit.source ? `in line ${line}` : this.placed(source, line)
+    for (const one of those)
+      unit.attempt(one, () => unit.refuse(DUORYN.changed(name, where), item.at))
   }
 
   /** Notes that the function at `path` may cut through a character. Those that call it then throw as well. */
@@ -519,7 +536,8 @@ export class App {
     if (packaged) return { rule: packaged.rule, text: packaged.reason }
     const { line, reason } = unit.stays.get(name) ?? {}
     const where = unit === from && line ? `line ${line}` : this.placed(unit.source, line)
-    return DUORYN.staysJavaScript(name.replace(LIVE, '').replace(HEAD, ''), where, reason)
+    const shown = name.replace(LIVE, '').replace(HEAD, '').split(OF_CLASS).join('.')
+    return DUORYN.staysJavaScript(shown, where, reason)
   }
 
   private unitOf(source: Source): Unit | undefined {
@@ -692,6 +710,7 @@ export const UNKNOWN: Types = {
   holdsEach: () => false,
   signature: () => undefined,
   method: () => undefined,
+  field: () => false,
   given: () => undefined,
   claimed: () => undefined,
   errors: [],

@@ -8,6 +8,7 @@
 import { type AnyNode, asNode, claimOf, unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
+import type { Contexts } from '../targets/checker.ts'
 import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
@@ -118,7 +119,7 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { getterOf, type MethodOf, methodCallOf, type OwnFn } from './methods-of.ts'
+import { fieldCallOf, getterOf, type MethodOf, methodCallOf, type OwnFn } from './methods-of.ts'
 import { ident, isLent, isLocalized, keptOf, variable } from './names.ts'
 import { isNewAt, isWhole } from './new-parts.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
@@ -180,6 +181,7 @@ import {
   failureIn,
   functionValue,
   localFunction,
+  memberValue,
   namedCallback,
   namedFunction,
   type Ran,
@@ -218,6 +220,8 @@ export type Binding =
       keyed?: boolean
       /** A list that nobody else has as long as it grows (`lists-alone.ts`). */
       grows?: boolean
+      /** The function that a member of an object at the top of a file is, for a target with types: `users.find`. */
+      member?: (names: readonly string[]) => OwnFn | undefined
       /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
       forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -252,8 +256,10 @@ export type Binding =
       boxed?: string
       source?: Source
       stays?: true
+      /** A method that says `this`, which it loses when it is handed on: `ids.map(users.names)`. */
+      hasThis?: boolean
       /** Which parameters are the context of a request, for a target with types. `params` does not count them. */
-      context?: ReadonlySet<number>
+      context?: Contexts
       /** What it gives is a store or a member of one, for a target with types. */
       stored?: Stored | undefined
       /** The parameters that one that stays changes: it gets a copy of each. */
@@ -444,6 +450,8 @@ export interface EmitContext {
   typed?: true
   /** The method or getter of a class that the name at an offset is one of, for a target with types. */
   method?: (at: number) => MethodOf | undefined
+  /** For a target with types: whether the name at an offset is a member of an object of the app. */
+  field?: (at: number) => boolean
   /** Whether the name at an offset is a signal, for a target with types. */
   holds?: (at: number) => boolean
   /** Whether all that is in what the name at an offset holds are signals. */
@@ -749,6 +757,7 @@ export class Emitter {
       return { op: 'claimed', value, written, at: claim.type }
     }
     const e = unwrapTs(withContextFields(node, scope))
+    if (this.iterated.has(unwrapTs(node))) this.iterated.add(e)
     if (this.ctx.beside) return this.orBeside(e, scope)
     return (this.ctx.typed && storedValue(this, e, scope)) || this.portable(e, scope)
   }
@@ -898,6 +907,7 @@ export class Emitter {
         const keyed = this.ctx.typed ? madeBy(e, scope) : undefined
         if (keyed) {
           this.arity(e, 1, `new ${keyed}()`)
+          if (e.arguments[0]) this.checkIterable(e.arguments[0], scope)
           const [from] = this.args(e, scope)
           return { op: 'keyed', map: keyed === 'Map', from, at: e.start }
         }
@@ -1085,7 +1095,8 @@ export class Emitter {
     if (this.ctx.typed) noBoundValue(this, e, scope)
     const part =
       this.ctx.typed &&
-      (getterOf(this, e, scope) ??
+      (memberValue(this, e, scope) ??
+        getterOf(this, e, scope) ??
         requestPart(e, scope, this.ctx.lang) ??
         fetchMember(this, e, scope))
     if (part) return part
@@ -1163,10 +1174,11 @@ export class Emitter {
     this.calls = true
     const all: Node[] = e.arguments
     const { context } = fn
-    for (const i of context ?? []) {
+    for (const [i, part] of context ?? []) {
       const it = all[i] && unwrapTs(all[i])
       const b = it?.type === 'Identifier' ? scope.get(it.name) : undefined
-      if (b?.kind !== 'ctx' || b.app) this.fail(all[i] ?? e, CONTEXT.copied())
+      const isApp = b?.kind === 'ctx' && b.app
+      if (isApp || !it || behindContext(it, scope) !== part) this.fail(it ?? e, CONTEXT.copied())
     }
     const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
     const args = this.args({ ...e, arguments: given }, scope)
@@ -1223,7 +1235,8 @@ export class Emitter {
         bytesCall(this, e, scope) ??
         requestCall(this, e, scope) ??
         cookieCall(this, e, scope) ??
-        fetchCallOn(this, e, scope))
+        fetchCallOn(this, e, scope) ??
+        fieldCallOf(this, e, scope))
     if (part) return part
     const match = this.ctx.ran && typedMatch(this, e, scope)
     if (match) return match
@@ -1392,6 +1405,8 @@ export class Emitter {
     if (shown) return shown
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
+      const [from]: Node[] = e.arguments
+      if (from && this.ctx.typed && global === 'Object.fromEntries') this.checkIterable(from, scope)
       const args = this.args(e, scope)
       const first: Node | undefined = obj === 'Object' ? e.arguments[0] : undefined
       notAsObject(this, first, scope)

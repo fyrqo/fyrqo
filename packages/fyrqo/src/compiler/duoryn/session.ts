@@ -24,6 +24,9 @@ type SessionPart = (typeof PARTS)[number]
 export const isSession = (part: unknown): part is SessionPart & RequestPart =>
   PARTS.some((one) => one === part)
 
+/** Whether reading `part` may end with an error: the value may be another one than the app says. */
+export const mayMiss = (part: unknown): boolean => part === 'session' || part === 'sessionId'
+
 /** What the code reads of the session. An answer that is made after one was read is the visitor's own when they have one. */
 export function ofSession(p: Printer, part: SessionPart, name: string, at: number): Code {
   p.here = at

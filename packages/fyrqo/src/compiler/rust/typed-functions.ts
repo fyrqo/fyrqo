@@ -9,6 +9,7 @@ import { VALUES } from '../targets/rules/values.ts'
 import type { Binding, Emitter, Node, Scope } from './emit.ts'
 import { functionOf } from './functions.ts'
 import { browserOnly, changedAt, changesLater } from './later.ts'
+import { memberFn } from './methods-of.ts'
 import { variable } from './names.ts'
 import { namesIn } from './nodes.ts'
 
@@ -77,6 +78,12 @@ export function failureIn(run: () => unknown): PortableError | undefined {
   return undefined
 }
 
+/** `users.find` in `ids.map(users.find)`. */
+export function memberValue(em: Emitter, e: Node, scope: Scope): Value | undefined {
+  const fn = memberFn(e, scope)
+  return fn && !fn.hasThis ? namedFunction(em, e.property, fn) : undefined
+}
+
 /** `twice` in `apply(twice)`: a function of the app as a value. */
 export function namedFunction(em: Emitter, e: Node, b: Extract<Binding, { kind: 'fn' }>): Value {
   const { start: at, name } = e
@@ -105,11 +112,11 @@ export function namedCallback(
   const isWaited = node.type === 'AwaitExpression'
   const e: Node = unwrapTs(isWaited ? node.argument : node)
   const at = e.start
-  const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+  const b = e.type === 'Identifier' ? scope.get(e.name) : memberFn(e, scope)
   const make = !b && operatorIn(['String', 'Number', 'Boolean'], e.name)
   if (make) return { op: 'builtin', name: make, args: given.slice(0, 1), known: undefined, at }
   if (b?.kind === 'fn')
-    return (b.async && !isWaited) || b.params > given.length
+    return b.hasThis || (b.async && !isWaited) || b.params > given.length
       ? undefined
       : called(em, b, given.slice(0, b.params), at)
   if (!b && e.type !== 'MemberExpression') return undefined
