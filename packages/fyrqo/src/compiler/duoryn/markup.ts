@@ -31,7 +31,7 @@ import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { chunkOf, headText, passed, saidLines } from './speech.ts'
 import { bodyWritten, braces, statements } from './steps.ts'
-import { asText, isMissing, literal, type Of, truth } from './values.ts'
+import { asText, isMissing, literal, type Of, told, truth } from './values.ts'
 
 /** How a value is written that stands between two tags, or in a list there. */
 type Inside = Extract<Piece, { value: Value }>['is']
@@ -322,7 +322,7 @@ function logical(
 ): string[] {
   const first = p.value(left)
   if (operator === '??') {
-    if (!missing(first.type)) return added(p, first, to)
+    if (!missing(told(p, first).type)) return added(p, first, to)
     if (first.type.is === 'nothing') return [...unread(first.code), ...part(right)]
     const name = p.fresh('some')
     const there = added(p, { ...first, code: name, type: present(first.type) }, to)

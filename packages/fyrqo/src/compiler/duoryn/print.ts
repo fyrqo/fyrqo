@@ -592,6 +592,8 @@ export class Printer {
 
   /** `found`, an `Option` of a value of the type `of`: what is not found is `undefined`. */
   found(found: string, of: Type): Code {
+    // Nothing is drawn for a missing element, and none says that it is one (`told`).
+    if (of.is === 'markup') return { code: `${found}.getOr("")`, type: of }
     const type = maybe(of, 'undefined')
     this.typed(type)
     // `undefined` for one that is there, and for one that is not.

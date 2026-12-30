@@ -425,7 +425,7 @@ export function eitherWay(p: Printer, value: Value, made: (code: Code) => string
     return `(if ${test} { ${side(value.then)} } else { ${side(value.otherwise)} })`
   }
   if (value.op !== 'logical' || value.operator !== '??') return made(p.value(value))
-  const first = p.value(value.left)
+  const first = told(p, p.value(value.left))
   if (!missing(first.type)) return made(first)
   const second = eitherWay(p, value.right, made)
   if (first.type.is === 'nothing') return p.after(first.code, second)
@@ -522,7 +522,7 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
     return x === y
   }
   if (a.type.is === 'nothing' || b.type.is === 'nothing') {
-    const [value, other] = b.type.is === 'nothing' ? [a, b] : [b, a]
+    const [value, other] = b.type.is === 'nothing' ? [told(p, a), b] : [told(p, b), a]
     if (value.type.is === 'maybe' && value.type.of.is === 'maybe' && !loose) {
       const empty = missing(other.type)
       if (empty === 'either') p.refuse(DUORYN.whichMissing())
@@ -631,7 +631,7 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
   const first = perhaps(p, left, want)
   const side = (like: Type | undefined): Code => p.side(() => p.value(right, like), p.lostValue)
   if (operator === '??') {
-    if (!missing(first.type)) return first
+    if (!missing(told(p, first).type)) return first
     return orElse(p, first, side(want ?? present(first.type)))
   }
   // An object on the left of `&&` never gives itself, so it says nothing of the right.
@@ -667,6 +667,10 @@ function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Ty
   return { code, type, ...originOf(first, second) }
 }
 
+/** `code` where something asks whether it is missing. An element does not say it. */
+export const told = (p: Printer, code: Code): Code =>
+  code.type.is === 'markup' ? p.refuse(DUORYN.shownTruth()) : code
+
 /** `first`, or `second` where it is missing. */
 function orElse(p: Printer, first: Code, second: Code): Code {
   if (first.type.is === 'nothing') return { ...second, code: p.after(first.code, second.code) }
@@ -678,7 +682,7 @@ function orElse(p: Printer, first: Code, second: Code): Code {
 /** `value`, and `or` in place of `undefined`, but not of `null`. */
 function withDefault(p: Printer, { value, or }: Of<'default'>, want?: Type): Code {
   const first = perhaps(p, value, want)
-  const empty = missing(first.type)
+  const empty = missing(told(p, first).type)
   if (!empty || empty === 'null') return first
   const other = p.value(or, want ?? present(first.type))
   if (first.type.is !== 'maybe' || empty !== 'either') return orElse(p, first, other)

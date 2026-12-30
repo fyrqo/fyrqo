@@ -50,6 +50,21 @@ async function pages(sources: readonly string[], asks: Asks = {}): Promise<Made[
   })
 }
 
+test('whether an element is there is asked of the JavaScript', async () => {
+  const card = (body: string, props = 'props'): string =>
+    page('<Card />', `const Card = (${props}: { icon?: JSX.Element }) => ${body}\n`)
+  const all = await pages([
+    card('<p>{props.icon ?? <i>none</i>}</p>'),
+    card('{ const icon = props.icon ?? <i>none</i>; return <p>{icon}</p> }'),
+    card('<p>{icon}</p>', '{ icon = <i>none</i> }'),
+    card('<p>{props.icon === undefined ? 1 : 2}</p>'),
+    card('<p>{null != props.icon ? 1 : 2}</p>'),
+    card('<p>{props.icon ? 1 : 2}</p>'),
+    card('<p title={`${props.icon ?? 1}`}>a</p>'),
+  ])
+  for (const { why } of all) expect(why).toContain('An element is a text in Duoryn')
+})
+
 const page = (body: string, before = ''): string =>
   `${before}export default function Page({ url }: { url: URL }) { const q = url.searchParams.get('q')
 return ${body} }`
