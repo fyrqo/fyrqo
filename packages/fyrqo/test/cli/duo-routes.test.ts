@@ -58,6 +58,7 @@ describe('the routes that a server in Duoryn may answer', () => {
       hooks: undefined,
       told: false,
       audits: true,
+      shared: new Map(),
       begins: false,
       session: undefined,
       limits: undefined,
@@ -262,7 +263,6 @@ describe('the routes that a server in Duoryn may answer', () => {
     })
     const routes = [
       route('a', { layouts: [timed] }),
-      route('b', { page: shown }),
       route('c'),
       route('d', { endpoint: { GET: answer, revalidate: 5 } }),
       route('e', { endpoint: { GET: limited } }),
@@ -272,7 +272,6 @@ describe('the routes that a server in Duoryn may answer', () => {
     ]
     expect((await said({ routes })).stays).toEqual([
       { pattern: '/a', why: 'a layout above it does more than wrap pages' },
-      { pattern: '/b', why: 'a page and an endpoint at one address' },
       { pattern: '/c', why: 'it has no `+server.ts`' },
       { pattern: '/d', why: 'it exports `revalidate`' },
       { pattern: '/e', why: '`route()` has `rateLimit`' },

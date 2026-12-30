@@ -264,6 +264,7 @@ export function calledCode({
   uses,
   spoken,
   noted,
+  shared,
   limit,
 }: {
   hooks: ServerHooks
@@ -276,6 +277,8 @@ export function calledCode({
   spoken: boolean
   /** What the program notes of a request. */
   noted: Notes | undefined
+  /** Some address has a page and an endpoint. */
+  shared: boolean
   limit: (hooks: readonly string[]) => string
 }): string {
   const own = [
@@ -304,10 +307,15 @@ ${calls}
   const byRoute = leaves || routes.size > 0
   // With `handle` the answer is in the language of the request before that sees it, else at the end.
   const inside = spoken && handle !== undefined
-  const out = (answer: string): string =>
-    leaves
+  // The hooks after a route see what `Accept` has decided.
+  const keyed = (answer: string): string =>
+    shared ? `negotiated(route, asked.method, ${answer})` : answer
+  const out = (made: string): string => {
+    const answer = keyed(made)
+    return leaves
       ? `match leaving(route, asked, ${STATE}, ${answer}) { Some(last) { return Ok(Some(last)) } None { return Err(${text(HALF)}) } }`
       : `return Ok(Some(${inside ? inLanguage(answer) : answer}))`
+  }
   const failed = leaves
     ? `let why = thrownAfter(reason, ${STATE}.given)
             match failed(route, why) { Some(answer) { ${out('answer')} } None { return Err(why) } }`

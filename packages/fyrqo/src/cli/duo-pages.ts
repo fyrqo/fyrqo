@@ -341,7 +341,7 @@ export function pageCode(
     uses: string
     limit: string
     /** `searchCode` of a page with a `search`. */
-    search: { lines: readonly string[]; given: string } | undefined
+    search: { lines: readonly string[]; given?: string } | undefined
     islands?: Endpoint['islands']
     /** The app has an `<Image>`, and the first one that may leads the page. The page is drawn before its layouts. */
     images: boolean
@@ -358,7 +358,7 @@ export function pageCode(
     const i = last - n
     const given =
       i === last
-        ? `${search ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}`
+        ? `${search?.given ? `, ${search.given}` : ''}${after?.form ? ', form' : ''}`
         : `, ${i + 1 === last ? inner : `p${i + 1}.html`}`
     const drawn = `${parts[i]}(${givenTo(hooks)}${given})?`
     if (!images) return `let p${i} = ${drawn}`

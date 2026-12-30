@@ -12,6 +12,7 @@ import type { RouteDef } from '#router'
 import { ACTION, ENDPOINT_METHODS } from '#router/rules'
 import { type App, type AppOptions, type SessionSettings, sessionsCode } from '#server'
 import type { ResolvedConfig } from './config.ts'
+import { type Half, halvesOf, nameOf, type Shared, sharedBy } from './duo-halves.ts'
 import type { AppHooks } from './duo-hooks.ts'
 import { besideKept, KEPT_FILE, type Kept, keptBy } from './duo-kept.ts'
 import { limitsOf, type ServedLimits, type Trusted } from './duo-limits.ts'
@@ -44,6 +45,8 @@ export interface ServedRoute {
   readonly rules?: ReadonlyMap<string, AnswerRules>
   /** The program gives out the copies of it, which the JavaScript makes (`revalidate`). */
   readonly kept?: Kept | undefined
+  /** Which of a page and an endpoint at one address it is. */
+  readonly half?: Half
   /** Of a page: why the rules leave its forms to the JavaScript. */
   readonly action?: string | undefined
 }
@@ -235,7 +238,7 @@ function pageNeeds({ page, endpoint, layouts }: RouteDef): string | undefined {
   if (page?.ssr === false) return 'the browser renders it (`ssr = false`)'
   const exported = others(page, OF_PAGE)
   if (exported.length) return exports(exported)
-  if (endpoint) return 'a page and an endpoint at one address'
+  if (endpoint) return 'a page and an endpoint at one address, with `api.version`'
   for (const layout of layouts)
     if (others(layout, OF_LAYOUT).length) return 'a layout above it does more than wrap pages'
   return undefined
@@ -314,6 +317,8 @@ export interface DuoRoutes {
   around: string[]
   may: ServedRoute[]
   stays: Stay[]
+  /** The addresses with a page and an endpoint. */
+  shared: ReadonlyMap<string, Shared>
   /** The program can send the app's files itself. */
   files: boolean
   /** What the build has made of routes too: not where the host of a request chooses the language of a page. */
@@ -374,12 +379,19 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
   const limits = around.length ? undefined : limitsOf(config, app.routes, app.options ?? {})
   const may: ServedRoute[] = []
   const stays: Stay[] = []
-  for (const route of app.routes) {
-    const copies = servedCopies(config, app, route)
-    const why = copies ? undefined : needs(route, config.api.validateResponses)
+  // What an endpoint and a page at one address have by path would be the JavaScript's to tell apart there.
+  const apart = app.options?.api?.version === undefined
+  const all = app.routes.flatMap((route) => halvesOf(route, apart))
+  const shared = sharedBy(apart ? app.routes : [])
+  for (const { route, half, why: clash } of all) {
+    // The JavaScript has one shelf for an address, so no copy of one of two answers to GET is on it.
+    const isAsked = shared.get(route.pattern)?.get || half?.of === 'endpoint'
+    const copies = isAsked ? undefined : servedCopies(config, app, route)
+    const why = copies ? undefined : (clash ?? needs(route, config.api.validateResponses))
     const file = join(config.routesDir, route.id, '+server.ts')
     const page = why || copies || !route.page ? undefined : servedPage(config, app, route)
     const { pattern } = route
+    const named = nameOf({ pattern, ...(half && { half }) })
     const rulesFor = (targets?: readonly string[]) =>
       rulesOfRoute(
         route,
@@ -389,17 +401,17 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
         targets,
       )
     const rules = why ? '' : rulesFor(copies && [route.page ? 'page' : 'GET'])
-    if (why) stays.push({ pattern, why })
+    if (why) stays.push({ pattern: named, why })
     else if (typeof page === 'string') stays.push({ pattern, why: page })
     else if (!page && !copies && !existsSync(file))
-      stays.push({ pattern, why: 'it has no `+server.ts`' })
-    else if (typeof rules === 'string') stays.push({ pattern, why: rules })
+      stays.push({ pattern: named, why: 'it has no `+server.ts`' })
+    else if (typeof rules === 'string') stays.push({ pattern: named, why: rules })
     else if (copies) {
       may.push({ ...copies, id: route.id, rules })
       for (const method of besideKept(route))
         stays.push({ pattern: `${method} ${pattern}`, why: 'beside answers with `revalidate`' })
     } else if ([...rules.values()].some(({ revalidate }) => revalidate))
-      stays.push({ pattern, why: 'a rule for `revalidate`' })
+      stays.push({ pattern: named, why: 'a rule for `revalidate`' })
     else {
       const served = page ?? { pattern, file }
       if (!page && route.endpoint?.OPTIONS)
@@ -410,6 +422,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
       const posts = route.page?.action ? rulesFor([ACTION]) : undefined
       may.push({
         ...served,
+        ...(half && { half }),
         id: route.id,
         rules: typeof posts === 'object' ? new Map([...rules, ...posts]) : rules,
         action: typeof posts === 'string' ? posts : undefined,
@@ -432,6 +445,7 @@ export function duoRoutes(config: ResolvedConfig, app: BuiltRoutes): DuoRoutes {
     compared: report && [...new Set((report.inventory.headers ?? []).flatMap(namedBy))],
     may: around.length ? [] : may,
     stays,
+    shared,
     tags: app.options?.etag ?? ETAG,
     refusesSearch: (app.options?.invalidSearch ?? INVALID_SEARCH) === '400',
     session:

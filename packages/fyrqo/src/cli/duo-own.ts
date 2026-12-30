@@ -1,7 +1,8 @@
 /** The functions of a server in Duoryn that answer the routes themselves, and which of them answers what. */
-import { ENDPOINT_NEEDS, FORM, SEARCH_OF, type ServerText, text } from '#compiler/duoryn'
+import { ENDPOINT_NEEDS, FORM, type ServerText, text } from '#compiler/duoryn'
 import { CACHE_PAGE } from '#config/defaults'
 import { isRecord } from '#config/guards'
+import { type Place, searchOf } from './duo-halves.ts'
 import { STATE } from './duo-hooks.ts'
 import { type KeptWith, keptCode } from './duo-kept.ts'
 import { PageTexts, pageCode } from './duo-pages.ts'
@@ -77,11 +78,11 @@ export function callsOf(own: OwnRoutes, hooks: boolean): string {
     .join('\n')
 }
 
-/** The functions that answer the routes `sorted`, and which of them answers what. */
+/** The functions that answer the routes of `places`, and which of them answers what. */
 export function runnersOf(
-  sorted: readonly string[],
+  places: readonly Place[],
   endpoints: ServerText['endpoints'],
-  parts: Pick<MainParts, 'routes' | 'timeout'> & {
+  parts: Pick<MainParts, 'timeout'> & {
     uses: string
     lasts: (name: string) => boolean
     hooks: boolean
@@ -94,11 +95,11 @@ export function runnersOf(
     sure,
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
-  const { routes, timeout, uses, lasts, hooks, images, kept: copies } = parts
+  const { timeout, uses, lasts, hooks, images, kept: copies } = parts
   const runners: string[] = []
   const texts = new PageTexts()
-  const own = sorted.map((pattern, i) => {
-    const { file, page, rules, kept } = routes.find((route) => route.pattern === pattern) ?? {}
+  const own = places.map(({ pattern, route }, i) => {
+    const { file, page, rules, kept } = route ?? {}
     if (kept) {
       if (!endpoints.some((e) => e.file === file)) return []
       const name = `kept_${i}`
@@ -110,7 +111,7 @@ export function runnersOf(
       const made = endpoints.find((e) => e.file === file && e.method === 'GET')
       if (!made) return []
       const name = `page_${i}`
-      const schemas = operations[`${SEARCH_OF} ${pattern}`]
+      const schemas = searchOf(operations, route)
       const drawn = (name: string, of: typeof made, method: 'GET' | 'POST'): string => {
         const all = [...(of.layouts ?? []), of.name]
         const form = of.inputs.find(({ part }) => part === FORM)
@@ -157,7 +158,7 @@ export function runnersOf(
         const all = isRecord(schemas) ? schemas : {}
         const cache = rules?.get(method)?.cache
         const lasting = [endpoint.name, ...innerOf(endpoint)].some(lasts)
-        const search = searchCode(operations[`${SEARCH_OF} ${pattern}`], roots, endpoint.inputs)
+        const search = searchCode(searchOf(operations, route), roots, endpoint.inputs)
         const more = { timeout, lasts: lasting, hooks, cache, search }
         const operation = `${method} ${pattern}`
         const check = responseCheck(name, made, operation, all.responses, roots, { uses, hooks })

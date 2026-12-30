@@ -179,7 +179,9 @@ function statement(p: Printer, step: Step): string[] {
     case 'return':
       return returned(p, step)
     case 'throw': {
-      const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
+      // What an endpoint throws is none of its answers: its `cache` and the hooks of its method are not for that.
+      const isAnswer = p.loops.length === 0 && p.gives?.is !== 'answer'
+      const answer = isAnswer ? redirected(p, step.error, step.at) : undefined
       if (p.gives?.is === 'leaving' && !answer && !p.tries) p.refuse(DUORYN.afterThrows())
       return answer ? [p.returned(answer, true)] : p.thrown(failure(p, step.error))
     }

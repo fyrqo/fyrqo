@@ -103,6 +103,8 @@ export const redirectStatus = (o: LanguageOptions): number =>
 /** The settings of the languages, and what they say of a request. */
 export const languageCode = (
   o: LanguageOptions,
+  /** Some address has a page and an endpoint. */
+  shared: boolean,
 ): string => `private const ${LANGUAGES}: Languages = ${languagesCode(o)}
 
 /// What the address of a request and its reader say of its language.
@@ -117,15 +119,15 @@ private fn spokenAt(path: Text) -> Spoken uses net {
 private fn isHere(spoken: Spoken) -> Bool { return spoken.moved == "" && !spoken.missing${o.neutralPaths || o.persistCountry ? ' && spoken.vary.len == 0' : ''} }
 
 /// The answer in the language of a request.
-private fn told(route: Int, sent: Asked, spoken: Spoken, request: Request) -> Response uses ${ENDPOINT_NEEDS} {
+private fn told(place: Int, sent: Asked, spoken: Spoken, request: Request) -> Response uses ${ENDPOINT_NEEDS} {
     // An endpoint has one address, whatever the reader speaks.
     let leads = spoken.moved != ""${o.routing === 'prefix' ? ' && false' : ' && request.method != "GET" && request.method != "HEAD"'}
-    if leads || (isPage(route) && !isHere(spoken)) { return inTurn(request, "") }
+    if leads || (isPage(${shared ? 'halfOf(place, request.method)' : 'place'}) && !isHere(spoken)) { return inTurn(request, "") }
     var asked = sent
     asked.lang = spoken.lang
     asked.place = spoken.path
     asked.vary = spoken.vary
-    return routed(route, asked, request)
+    return routed(place, asked, request)
 }
 `
 
