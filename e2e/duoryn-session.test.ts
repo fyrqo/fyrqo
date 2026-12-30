@@ -40,13 +40,9 @@ describe.skipIf(!hasDuoryn)('sessions in a server in Duoryn', () => {
   }, 600_000)
   afterAll(() => app?.end())
 
-  test('only what changes the session, or has no type, stays in the JavaScript', () => {
+  test('only what has no type stays in the JavaScript', () => {
     const kept = both.log.split('\n').filter((line) => / {2}\S*\/\S*: /.test(line))
-    expect(kept.map((line) => line.trim().replace(/: .*/, '')).sort()).toEqual([
-      '/in',
-      '/other',
-      '/out',
-    ])
+    expect(kept.map((line) => line.trim().replace(/: .*/, '')).sort()).toEqual(['/other'])
   })
 
   for (const [what, cookie] of [...mine, ...others])

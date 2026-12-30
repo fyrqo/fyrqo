@@ -149,6 +149,7 @@ type TypedOnly =
   | 'matching'
   | 'answer'
   | 'setCookie'
+  | 'setSession'
   | 'setHeader'
   | 'sentHeader'
   | 'together'

@@ -638,6 +638,7 @@ export class App {
     const around = (last: boolean): readonly Wanted[] =>
       hooks.filter(({ hook }) => isLast(hook) === last)
     const own = route ? [...(route.layouts ?? []).map((unit) => ({ ...route, unit })), route] : []
+    this.sessionInTurn(around, own, route)
     for (const one of [...around(false), ...own, ...around(true)]) {
       const said = this.says(one.unit.path(one.name))
       const again = [...said.read].find((name) => set.has(name))
@@ -649,6 +650,30 @@ export class App {
       }
       for (const name of said.set) set.add(name)
     }
+  }
+
+  /** The same of the session. The loaders of a page and its layouts run side by side, so none reads what another one changes. */
+  private sessionInTurn(
+    around: (last: boolean) => readonly Wanted[],
+    own: readonly Wanted[],
+    route?: Wanted,
+  ): void {
+    const said = ({ unit, name }: Wanted) => this.says(unit.path(name)).session
+    const reads = (one: Wanted): boolean => said(one).read
+    const changed = (all: readonly Wanted[]): boolean => all.some((one) => said(one).changed)
+    // The page behind an action is given what that has changed, and the hooks after it are not.
+    const [first, acted] = [false, true].map((is) =>
+      around(false).filter(({ action = false }) => action === is),
+    )
+    const [before = [], actions = [], after] = [first, acted, around(true)]
+    const late =
+      before.find((one, i) => reads(one) && changed(before.slice(0, i))) ??
+      own.find((one) => reads(one) && changed([...before, ...own.filter((of) => of !== one)])) ??
+      after.find((one) => reads(one) && changed([...before, ...own, ...actions]))
+    if (!late) return
+    const { unit, name } = route ?? late
+    const at = unit.known.get(name)?.fn.at ?? 0
+    unit.attempt(name, () => unit.refuse(DUORYN.sessionLater(), at))
   }
 
   private hooksOf(hooks: readonly HookOf[] = []): Wanted[] {

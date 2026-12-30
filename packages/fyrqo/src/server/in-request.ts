@@ -90,6 +90,13 @@ export function askedOf(app: App): Pick<RequestScope, 'ctx' | 'status'> | undefi
 }
 
 /** Whether `handleError` is at work. An error of its own is not for it: it would have the same one again, for good. */
+/** Changes the session as the action of the page did in the server in front, which has told the log of it. */
+export async function asBefore(change: () => Promise<void>): Promise<void> {
+  const visit = current()?.visit
+  if (visit) visit.toldBefore = true
+  await change()
+  if (visit) visit.toldBefore = false
+}
 export const isTelling = (): boolean => current()?.telling === true
 
 /** Runs `handleError`: `isTelling()` in it, and in all that it starts. */

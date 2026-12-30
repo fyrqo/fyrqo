@@ -87,7 +87,7 @@ export function callsOf(own: OwnRoutes, hooks: boolean): string {
 export function runnersOf(
   places: readonly Place[],
   endpoints: ServerText['endpoints'],
-  parts: Pick<MainParts, 'timeout'> & {
+  parts: Pick<MainParts, 'timeout' | 'session'> & {
     uses: string
     lasts: (name: string) => boolean
     hooks: boolean
@@ -102,6 +102,7 @@ export function runnersOf(
   }: { operations: Json; roots: ReadonlyMap<string, string>; sure: SureChecks },
 ): { own: OwnRoutes; runners: string[] } {
   const { timeout, uses, lasts, hooks, images, kept: copies, errors } = parts
+  const sessions = parts.session !== undefined
   const runners: string[] = []
   const texts = new PageTexts()
   const own = places.map(({ pattern, route }, i) => {
@@ -156,7 +157,7 @@ export function runnersOf(
           cache: undefined,
           search: searchCode(schemas, roots, action.inputs),
         }),
-        actionCode(own, inner, uses, hooks, behind),
+        actionCode(own, inner, uses, hooks, behind, sessions),
       )
       return [shown, { method: 'POST', name: own, acts: true, forms: true, action: true }]
     }

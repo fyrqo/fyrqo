@@ -23,6 +23,7 @@ export function risksOf(
     (op === 'request' && mayMiss(Reflect.get(form, 'part'))) ||
     (op === 'matching' && !isWritten(Reflect.get(form, 'by'))) ||
     op === 'setCookie' ||
+    op === 'setSession' ||
     op === 'setHeader' ||
     op === 'paged' ||
     (op === 'sentHeader' && !isWritten(Reflect.get(form, 'value'))) ||

@@ -160,6 +160,8 @@ export class Printer {
     })
   }
 
+  /** The code changes the session, itself or by a function that it gives the context to. */
+  session = false
   /** The variable with what the code adds to the answer. A function that is a value would change a copy of it. */
   answers(): string {
     return this.sent ?? this.refuse(DUORYN.functionActs())

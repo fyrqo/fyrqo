@@ -297,6 +297,7 @@ export type Value =
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie
+  | SetSession
   /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
   | { op: 'setHeader'; name: string; value: Value; at: number }
   /** `response.headers.set(name, value)` and its like in an `after` hook. Without a value, the header goes. */
@@ -516,6 +517,17 @@ export interface SetCookie {
   maxAge: Value | undefined
   /** The rest of the header, from its first `;` on. */
   rest: string
+  at: number
+}
+
+/** What changes `ctx.session`, for a target with types. */
+export interface SetSession {
+  op: 'setSession'
+  way: 'set' | 'delete' | 'regenerate' | 'destroy'
+  /** The key of `set` and `delete`. */
+  name: string
+  /** What `set` keeps. */
+  value: Value | undefined
   at: number
 }
 

@@ -205,7 +205,7 @@ export function changesAnswers(p: Printer, form: unknown): boolean {
     const known = typeof name === 'string' && typeof at === 'number'
     const part: unknown = op === 'request' ? Reflect.get(of, 'part') : undefined
     if (known && part === 'cookie') read.push({ name, at, loop })
-    if (isSession(part)) session = true
+    if (isSession(part) || op === 'setSession') session = true
     const before = read.length
     const inner = loop || op === 'loop' || op === 'while' || op === 'each'
     for (const child of Object.values(of)) walk(child, inner)

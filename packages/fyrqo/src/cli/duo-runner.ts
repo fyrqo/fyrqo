@@ -134,6 +134,8 @@ export const actionCode = (
   uses: string,
   hooks: boolean,
   page: string | undefined,
+  /** The app has sessions: the page sees what the action did to that of the visitor. */
+  sessions: boolean,
 ): string => `private fn ${name}(${takenBy(hooks)}) -> Result<Answer> uses ${uses} {
     match ${made}(asked, ${hooks ? `${STATE}, ` : ''}request) {
         Ok(answer) { return Ok(answer) }
@@ -143,7 +145,7 @@ export const actionCode = (
               page
                 ? `
             let gave = thrownWith(reason)
-            if isOutcome(gave.reason) { match ${page}(asked, ${hooks ? `${STATE}, ` : ''}request, gave) { Ok(answer) { return Ok(answer) } Err(_why) { } } }`
+            if isOutcome(gave.reason) { match ${page}(${sessions ? 'sessionNow(asked, gave.given)' : 'asked'}, ${hooks ? `${STATE}, ` : ''}request, gave) { Ok(answer) { return Ok(answer) } Err(_why) { } } }`
                 : ''
             }
             return Err(outcome)

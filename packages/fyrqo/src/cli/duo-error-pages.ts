@@ -18,6 +18,7 @@ import type { OwnRoutes } from './duo-own.ts'
 import { frameOf } from './duo-pages.ts'
 import type { BuiltRoutes, ServedPage, ServedRoute, Stay } from './duo-routes.ts'
 import { type AnswerRules, rulesOfRoute } from './duo-rules.ts'
+import { answering } from './duo-session.ts'
 
 /** Its pattern, which rules by path see. */
 const EVERY = '/[...nowhere]'
@@ -328,6 +329,7 @@ export function nowhereCode(
   asks: string,
   around: Around,
   speaks: boolean,
+  sessions: boolean,
 ): string {
   if (!nowhere) return ''
   const { shown, paged, others } = nowhere
@@ -341,6 +343,17 @@ export function nowhereCode(
       : `{ ${page} }`
   })
   const json = `failure(404, title(404), "Not found")`
+  const asksFirst = `    var asked = askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>())
+    asked.failed = "404 Not found"
+${speaks ? '    asked.lang = spoken.lang\n    asked.place = spoken.path\n    asked.vary = spoken.vary\n' : ''}${asks}`
+  const ends = (made: string, inWords = false): string =>
+    answering(
+      sessions,
+      String(place),
+      made,
+      '""',
+      (answer) => `return own(${place}, request, ${inWords ? inLanguage(answer) : answer})`,
+    )
   return `/// The addresses that the JavaScript answers though they have no route.
 private const NOT_ROUTES: List<Text> = ${listText([...others])}
 
@@ -351,17 +364,15 @@ private fn nowhere(request: Request, path: Text${speaks ? ', spoken: Spoken' : '
 ${
   paged
     ? `    if !requestHeader("accept").contains("text/html") {
-        if !hasTurn(false) { return full() }
-        return own(${place}, request, withHeader(variedOnAccept(${json}), "cache-control", "no-store".asBytes()))
+${sessions ? asksFirst : ''}        if !hasTurn(false) { return full() }
+        ${ends(`withHeader(variedOnAccept(${json}), "cache-control", "no-store".asBytes())`)}
     }
     let page = ${pages.length > 1 ? pages.join('') : (pages[0] ?? '').slice(2, -2)}
     if page == ${ELSEWHERE} { return inTurn(request, "") }
-    var asked = askedFor(path, request.method, emptyList<Text>(), emptyList<Option<Text>>())
-    asked.failed = "404 Not found"
-${speaks ? '    asked.lang = spoken.lang\n    asked.place = spoken.path\n    asked.vary = spoken.vary\n' : ''}${asks}    if !hasTurn(false) { return full() }
-    return match errorPage(page, 404, "Not found", asked, ${hooks ? `${NOTHING_PASSED}, ` : ''}request) { Ok(made) { own(${place}, request, ${speaks ? inLanguage('made') : 'made'}) } Err(_reason) { beside(request, "") } }`
+${asksFirst}    if !hasTurn(false) { return full() }
+    match errorPage(page, 404, "Not found", asked, ${hooks ? `${NOTHING_PASSED}, ` : ''}request) { Ok(made) { ${ends('made', speaks)} } Err(_reason) { return beside(request, "") } }`
     : `    if !hasTurn(false) { return full() }
-    return own(${place}, request, withHeader(${json}, "cache-control", "no-store".asBytes()))`
+${sessions ? asksFirst : ''}    ${ends(`withHeader(${json}, "cache-control", "no-store".asBytes())`)}`
 }
 }
 `

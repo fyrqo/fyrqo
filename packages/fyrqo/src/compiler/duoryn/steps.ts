@@ -34,6 +34,7 @@ import type { Printer } from './print.ts'
 import { hasNames } from './record-types.ts'
 import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { sessionSet } from './session.ts'
 import { math } from './sums.ts'
 import { equals, type Of, truth } from './values.ts'
 import { loopIn, named } from './views.ts'
@@ -135,6 +136,7 @@ function statement(p: Printer, step: Step): string[] {
       return change(p, step)
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
+      if (step.value.op === 'setSession') return sessionSet(p, step.value)
       if (step.value.op === 'setHeader') return headerSet(p, step.value)
       if (step.value.op === 'sentHeader') return sentHeaderSet(p, step.value)
       if (step.value.op === 'bound') return [`let _ = ${boundCall(p, step.value)}`]

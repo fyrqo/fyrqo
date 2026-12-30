@@ -234,6 +234,7 @@ function worked(
     | 'received'
     | 'spoken'
     | 'setCookie'
+    | 'setSession'
     | 'setHeader'
     | 'sentHeader'
     | 'log'
@@ -310,9 +311,10 @@ function worked(
     case 'spoken':
       return said(p, value)
     case 'setCookie':
+    case 'setSession':
     case 'setHeader':
     case 'sentHeader':
-      return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
+      return p.refuse(DUORYN.builtin('the result of cookies.set(), session.set() or setHeader()'))
     case 'log':
       return logged(p, value)
     case 'rust':

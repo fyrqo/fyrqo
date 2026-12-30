@@ -529,6 +529,16 @@ export const DUORYN = {
     () =>
       'The answer is made when an `after` hook runs, so its cookies have to be set before, such as in a `before` hook.',
   ),
+  lateSession: refusedElsewhere(
+    'an `after` hook that changes the session',
+    () =>
+      'The answer is made when an `after` hook runs, so the session has to change before, such as in the route.',
+  ),
+  sessionLater: refusedElsewhere(
+    'reading the session after something before it on the way of the request may have changed it',
+    () =>
+      'A hook, a layout or the route may change the session before this reads it, which has no Duoryn form yet. Hand the value on in `ctx.locals`.',
+  ),
   cookieLater: refusedElsewhere(
     'reading a cookie that something before it on the way of the request may have set',
     (name: string) =>

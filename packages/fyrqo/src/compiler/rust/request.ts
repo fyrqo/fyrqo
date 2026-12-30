@@ -212,12 +212,29 @@ export const SET_COOKIE = refused(
 
 /** What changes the session. */
 export const SET_SESSION = refused(
-  'changing the session',
+  'changing the session with a name that is worked out, or by its owner',
   inEndpoint(
-    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { set(name: string, value: string): void } }) => {\n  ctx.session.set('user', 'ada')\n  return json(1)\n}",
+    "import { json } from 'fyrqo/server'\nexport const POST = (ctx: { session: { delete(name: string): void } }) => {\n  const name = 'user'\n  ctx.session.delete(name)\n  return json(1)\n}",
   ),
-  () => 'The JavaScript writes sessions. Reading one has a form.',
+  () =>
+    "Write the name where the session is changed: `ctx.session.set('user', user.id)`. `regenerate({ owner })` and `destroy({ everywhere })` have no form here, as the JavaScript keeps whose sessions they are.",
 )
+
+const SESSION_WAYS = ['set', 'delete', 'regenerate', 'destroy'] as const
+type SessionWay = (typeof SESSION_WAYS)[number]
+const isSessionWay = (way: string): way is SessionWay => SESSION_WAYS.some((one) => one === way)
+
+/** `ctx.session.set('user', user.id)`, `.delete('user')`, `.regenerate()` and `.destroy()`. */
+function sessionChange(em: AnswerEmitter, e: Node, way: SessionWay, scope: Scope): Value {
+  const [given, value, more]: (Node | undefined)[] = e.arguments
+  const name = given && literalOf(given)
+  const isKeyed = way === 'set' || way === 'delete'
+  const isWritten = typeof name === 'string' && !(name in {})
+  if (more || !value !== (way !== 'set') || (isKeyed ? !isWritten : given))
+    return em.fail(given ?? e, SET_SESSION())
+  const kept = value && em.value(value, scope)
+  return { op: 'setSession', way, name: String(name ?? ''), value: kept, at: e.start }
+}
 
 /** Headers set on the context that a target with types has no form for. */
 export const SET_HEADER = refused(
@@ -243,8 +260,8 @@ const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
 /** `ctx.cookies.set('theme', theme, { maxAge: 3600 })` and `ctx.cookies.delete('theme')`. */
 export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
   const path = behindContext(e.callee, scope)
-  if (/^session\.(set|delete|regenerate|destroy)$/.test(path ?? ''))
-    return em.fail(e, SET_SESSION())
+  const way = path?.startsWith('session.') ? path.slice(8) : undefined
+  if (way && isSessionWay(way)) return sessionChange(em, e, way, scope)
   if (path !== 'cookies.set' && path !== 'cookies.delete') return undefined
   const deletes = path === 'cookies.delete'
   const [name, ...others] = e.arguments

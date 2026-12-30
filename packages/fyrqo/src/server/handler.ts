@@ -283,7 +283,7 @@ export function createAppHandler(app: App): Handler {
       dev,
       (event) => {
         visit.otherSession = true
-        visit.audit(event)
+        if (!visit.toldBefore) visit.audit(event)
       },
       sessionStore,
       owners,
