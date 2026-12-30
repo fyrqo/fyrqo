@@ -101,13 +101,13 @@ for (const [name, config] of Object.entries(APPS))
       const before = numbers(await scrape('duo')).get(total) ?? 0
       let killed = 0
       for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
-        let line = ''
+        // One that ends by itself meanwhile, as they do when the first is gone, is no mistake.
         try {
-          line = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+          const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+          if (!line.includes(`${both.build}/server/app`)) continue
+          process.kill(Number(pid), 'SIGKILL')
+          killed++
         } catch {}
-        if (!line.includes(`${both.build}/server/app`)) continue
-        process.kill(Number(pid), 'SIGKILL')
-        killed++
       }
       expect(killed).toBeGreaterThan(0)
       let up = false
