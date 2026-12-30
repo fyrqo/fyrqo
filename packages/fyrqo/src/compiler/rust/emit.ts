@@ -180,7 +180,7 @@ import {
   responseValue,
   standardJson,
 } from './request.ts'
-import { respelled } from './respelled.ts'
+import { placed, respelled } from './respelled.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COLLECTIONS } from './rules/collections.ts'
@@ -2062,17 +2062,24 @@ export class Emitter {
     return { op: 'each', way, on, helpers, takes, gives, start, at: e.start }
   }
 
+  /** A body or a constant that is one expression, as a target writes it whose files are read as they are. */
+  placed(e: Node): Node {
+    const isBlock = e.type === 'BlockStatement' || e.type === 'FunctionBody'
+    return this.ctx.typed || isBlock ? e : placed(e, this.ctx.comparisons)
+  }
+
   /** The value of a function's body: an expression, or a block whose `return` gives it. */
   fnBodyValue(fn: Node, scope: Scope): Value {
     const shown = this.waited.has(fn)
-    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-      if (shown) this.shows(fn.body)
-      return this.value(fn.body, scope)
+    const body = this.placed(fn.body)
+    if (body.type !== 'BlockStatement' && body.type !== 'FunctionBody') {
+      if (shown) this.shows(body)
+      return this.value(body, scope)
     }
     const label = this.uid('__cb')
     this.fn.ret.push({ kind: 'label', label, shown })
     try {
-      return { op: 'body', label, steps: this.steps(fn.body.body, scope.child()) }
+      return { op: 'body', label, steps: this.steps(body.body, scope.child()) }
     } finally {
       this.fn.ret.pop()
     }

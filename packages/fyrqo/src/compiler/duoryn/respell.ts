@@ -6,6 +6,7 @@
 
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { LOOPS } from '../rust/nodes.ts'
+import { decidedInPlace } from '../targets/decided.ts'
 import { sortedInPlace } from '../targets/directions.ts'
 import { entered } from '../targets/entering.ts'
 import { gathered } from '../targets/gathered.ts'
@@ -109,6 +110,7 @@ const WAYS = [...EXPRESSIONS, withoutMarks, sortedCopy, swapped, sortedInPlace, 
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {
+  decidedInPlace(tree)
   entered(tree, 'duoryn')
   rewrite(tree)
 }

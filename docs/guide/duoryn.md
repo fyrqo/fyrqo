@@ -284,6 +284,7 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 - `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. What it sorts by, and which way, may be known only when the request comes: `rows.toSorted((a, b) => (a[key] < b[key] ? -1 : 1) * (down ? -1 : 1))` with `key: 'name' | 'city'`. The comparison may have a name, `rows.toSorted(byName)`, or stand in a table of the same file: `const ways = { name: byName, price: byPrice }` and `rows.toSorted(ways[by] ?? ways.name)`. An order by `localeCompare()` stays JavaScript.
 - A list of texts and numbers, `[row.id, row.name].join(',')`.
 - Functions in a table or a list: `const ops = { add: (a: number, b: number) => a + b, … }` with `ops[op](4, 2)`, and `rules.every((rule) => rule(row))`. All functions of one table take and give the same types.
+- A choice whose value nobody takes: `open ? add(row) : skip(row)`, `row.open && out.push(row)`.
 - `title.normalize('NFD').replace(/[\u0300-\u036f]/g, '')`, a text without accents, as the address of a page needs it. A text with letters that Duoryn does not take apart as JavaScript does, such as Korean, is answered by the JavaScript.
 - `findLast()` and `reduceRight()` whose function does not ask for the index, `Object.assign({}, a, b)`, and values that change places: `[a, b] = [b, a]`.
 - `try`, `catch` and `finally`, where no `return`, `break` or `continue` leaves a `try` that has a `finally`.

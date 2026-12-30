@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 import { parseSync } from 'oxc-parser'
 import { type AnyNode, asNodes } from '../../src/compiler/ast.ts'
+import { emitModule, scanModule } from '../../src/compiler/rust/index.ts'
 import { comparedInPlace, comparisonsOf } from '../../src/compiler/targets/comparisons.ts'
+import { PortableError } from '../../src/compiler/targets/errors.ts'
 
 /** How many comparisons without a place of their own `code` has left, and the names it still declares. */
 function rest(code: string): { sorts: string[]; left: boolean } {
@@ -81,4 +83,60 @@ test('what may be another comparison when the code runs stays as it is', () => {
     `${WAYS}\nexport const f = (xs, next) => xs.toSorted(ways[next()])`,
   ])
     expect(rest(code), code).toEqual({ sorts: ['MemberExpression'], left: true })
+})
+
+/** The code of `text` for Rust, or why there is none. */
+function rust(text: string): string {
+  try {
+    const scan = scanModule('/x/src/lib/a.ts', 'src/lib/a.ts', text)
+    const made: unknown = emitModule(scan, { resolve: () => undefined })
+    return typeof made === 'string' ? made : JSON.stringify(made)
+  } catch (error) {
+    if (error instanceof PortableError) return `refused: ${error.reason}`
+    throw error
+  }
+}
+
+test('a call of a function out of a table or a list says which one it is', () => {
+  const ops = 'const ops = { add: (a, b) => a + b, half: (a) => Math.floor(a / 2) }'
+  const checks =
+    "const checks = [{ name: 'small', ok: (n) => n < 3 }, { name: 'whole', ok: (n) => n % 1 === 0 }]"
+  for (const code of [
+    `${ops}\nexport const f = (op) => ops[op](4, 2)`,
+    `export const f = (op, base) => { const own = { up: (n) => n + base, down: (n) => n - base }; return [1, 2].map(own[op]) }`,
+    `${ops}\nexport const f = (op) => { const run = ops[op]; if (!run) return Object.keys(ops); return run(4, 2) }`,
+    `${ops}\nexport const f = (op) => (ops[op] ?? ops.add)(4, 2)`,
+    `${checks}\nexport const f = (n) => checks.filter((one) => !one.ok(n)).map((one) => one.name)`,
+    `${checks}\nexport const f = (n) => { const bad = checks.find(({ ok }) => !ok(n)); return bad ? bad.name : 'fine' }`,
+    `${checks}\nconst NAMES = checks.map((one) => one.name)\nexport const f = () => NAMES`,
+    `export const f = (n) => { const steps = [(k) => k + 1, (k) => k * 2]; return steps.reduce((at, step) => step(at), n) }`,
+  ])
+    expect(rust(code), code).not.toStartWith('refused')
+})
+
+test('a list of functions that code uses in another way has no form in Rust', () => {
+  const list = 'const steps = [(k) => k + 1, (k) => k * 2]'
+  for (const code of [
+    // The function itself is handed on.
+    `${list}\nexport const f = (g) => steps.map((step) => g(step))`,
+    `${list}\nexport const f = () => steps`,
+    `${list}\nexport const g = (one) => { steps.push(one) }\nexport const f = (n) => steps.map((step) => step(n))`,
+    // One without the function would stop here with a `TypeError`.
+    `const rules = [{ ok: (n) => n > 1 }, { name: 'none' }]\nexport const f = (n) => rules.map((rule) => rule.ok(n))`,
+    `const steps = [function (k) { return this.n + k }]\nexport const f = (n) => steps.map((step) => step(n))`,
+  ])
+    expect(rust(code), code).toStartWith('refused')
+})
+
+test('a choice whose value nobody takes is an `if`', () => {
+  const push = 'const out = []; for (const x of xs)'
+  for (const code of [
+    `export const f = (xs) => { ${push} x > 1 ? out.push(x) : null; return out }`,
+    `export const f = (xs) => { ${push} x > 1 && out.push(x); return out }`,
+    `export const f = (xs) => { ${push} x || out.push(x); return out }`,
+    `export const f = (xs) => { ${push} x ?? out.push(x); return out }`,
+    `export const f = (xs) => { const out = []; xs.forEach((x) => (x > 1 ? out.push(x) : out.push(-x))); return out }`,
+  ])
+    expect(rust(code), code).not.toStartWith('refused')
+  expect(rust(`export const f = (xs) => { xs; return 1 }`)).toStartWith('refused')
 })

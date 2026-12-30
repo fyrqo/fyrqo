@@ -84,19 +84,20 @@ export function handler(
       for (const [name, binding] of inner.vars)
         if (!existing.has(name) && binding.kind === 'value') binding.field = true
   }
-  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-    em.keep(fn.body)
-    em.waits(fn.body)
-    if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
-    const isAnswer = answers(fn.body, inner)
+  const body = em.placed(fn.body)
+  if (body.type !== 'BlockStatement' && body.type !== 'FunctionBody') {
+    em.keep(body)
+    em.waits(body)
+    if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(body, inner)})`
+    const isAnswer = answers(body, inner)
     if (kind === 'before')
       return isAnswer
-        ? `${binds} Ok(fyrqo::app::Before::Answer(${responseOf(em, fn.body, inner)}))`
-        : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(fn.body, inner)}))`
+        ? `${binds} Ok(fyrqo::app::Before::Answer(${responseOf(em, body, inner)}))`
+        : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(body, inner)}))`
     // An `after` arrow without a block returns what its expression is only when that is an answer.
     if (kind === 'after' && !isAnswer)
-      return `${binds} let __v = ${em.expr(fn.body, inner)}; fyrqo::answers::decision(__v).await?; Ok(${given})`
-    return `${binds} Ok(${responseOf(em, fn.body, inner)})`
+      return `${binds} let __v = ${em.expr(body, inner)}; fyrqo::answers::decision(__v).await?; Ok(${given})`
+    return `${binds} Ok(${responseOf(em, body, inner)})`
   }
   const tail =
     kind === 'data' || kind === 'job'
@@ -106,5 +107,5 @@ export function handler(
         : kind === 'after'
           ? `Ok(${given})`
           : 'Err(fyrqo::other("The handler returned no response"))'
-  return `${binds} ${em.block(fn.body.body, inner)}\n#[allow(unreachable_code)] ${tail}`
+  return `${binds} ${em.block(body.body, inner)}\n#[allow(unreachable_code)] ${tail}`
 }

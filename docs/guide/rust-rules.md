@@ -57,7 +57,7 @@ Not compiled:
 | Custom elements in server code | `export class Clock extends HTMLElement {}` | A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there. |
 | Class expressions | `const Cart = [class {}]` | A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
 | Objects of a class, `new Name()` | `const w = new WeakMap()` | `new WeakMap()` is not portable. A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
-| Functions as values | `const table = { double: (x) => x * 2 }` | A function value here is not portable. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
+| Functions as values | `const table = [{ double: (x) => x * 2 }, { none: 1 }]` | A function value here is not portable. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | The `retry` of an `<ErrorBoundary>` as a value |  | `retry` is a function. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a value that is not a function of the app | `const f = o.a; f()` | `f` can't be called here. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a function without a name | `(() => 1)()` | This call is not portable: give the function a name, `const f = () => …`, and call `f()`. |
@@ -91,7 +91,7 @@ Not compiled:
 | An assignment to module state that reads it again |  | Use a simple increment or an app store for a read-modify-write operation. |
 | Other assignments to module state |  | `\|=` is not portable on module state. |
 | Updates of module state that call or wait for something |  | Only pure value transforms are portable in a module read-modify-write. Compute other inputs first or use an app store. |
-| The name of a function as a value | `const table = [twice]` | `twice` can't be used as a value here. |
+| The name of a function as a value | `const table = [[twice]]` | `twice` can't be used as a value here. |
 | A function of Fyrqo without a Rust form | `const a = paginate(3)` | `paginate` is not portable. |
 | `Array` | `const a = Array(n)` | `Array()` is not portable: `n` items are `[...'.'.repeat(n)].map((_, i) => …)`, and a copy of a list is `[...xs]`. |
 | `Intl` | `const f = new Intl.NumberFormat('en')` | `new Intl.NumberFormat()` is not portable: `number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes. |

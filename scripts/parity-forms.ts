@@ -22,6 +22,11 @@ const ops = {
   steps: async (n) => (n <= 0 ? 0 : 1 + (await ops.steps(n - 1))),
   fail(n) { if (n > 0) throw new Error(\`no \${n}\`); return n },
 }
+const SUMS = { add: (a, b) => a + b, half: (a) => Math.floor(Number(a) / 2), a: function (a, b) { return [b, a] } }
+const CHECKS = [
+  { name: 'small', ok: (n) => Math.abs(Number(n)) < 3, about: { max: 3 } },
+  { name: 'whole', ok: (n) => { const k = Number(n); return Number.isInteger(k) }, about: undefined },
+]
 class AppError extends Error {
   readonly code: string = 'app'
   constructor(message: string, readonly extra?: unknown) { super(\`app: \${message}\`); this.name = 'AppError' }
@@ -114,6 +119,17 @@ export const FORMS: readonly string[] = [
   'const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); const byId = (a, b) => b.id - a.id; const all = [...ROWS, ...ROWS, { id: 0, name: d.s, tags: [] }]; const ways = { name: byName, id: byId }; const by = d.i > 1 ? "name" : "id"; const own = [...all]; own.sort(ways[by]); return [own, all.toSorted(byName), [...all].sort(d.n ? byId : byName)]',
   'const down = d.n > 0; const ways = { up: (a, b) => a - b, down: (a, b) => (down ? b - a : a - b) }; const by = String(d.s); const xs = d.xs.map(Number).filter((x) => !Number.isNaN(x)); return [xs.toSorted(ways[by]), [...xs].sort(ways[by] ?? ways.down)]',
   'const ways = { a: (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0), b: (a, b) => a.id - b.id }; const by = d.i > 1 ? "a" : d.i < 0 ? "b" : "c"; const way = ways[by]; if (!way) return "none"; return [...ROWS, { id: 0, name: d.s, tags: [] }].sort(way)',
+  'const out = []; for (const n of [1, d.i, d.n]) { n > 1 ? out.push(n) : n < 0 ? out.push("less") : null; n && out.push(String(n)); n || out.push("none") } d.s ?? out.push("no text"); return out',
+  'let n = 0; const seen = new Set(); d.xs.forEach((x) => (x ? seen.add(String(x)) : (n += 1))); d.b && n++; return [n, [...seen]]',
+  'const by = String(d.s); try { return SUMS[by](d.n, d.i) } catch (e) { return e instanceof TypeError }',
+  'const by = d.i > 1 ? "add" : "half"; const fromSums = SUMS[by]; return [fromSums(d.n, d.i), SUMS[by](d.i, 1), SUMS.a(1, 2), (SUMS[String(d.s)] ?? SUMS.half)(d.i, 2)]',
+  'const base = d.i; const own = { up: (n) => n + base, down(n) { const k = n - base; return k * 2 } }; const by = d.n > 0 ? "up" : "down"; return [1, 2].map(own[by])',
+  'const by = String(d.s); const fromSums = SUMS[by]; if (!fromSums) return ["none", d.s in SUMS, Object.keys(SUMS)]; return fromSums(d.n, d.i)',
+  'let all = d.i; for (const by of ["add", "half", "add"]) all = SUMS[by](all, 3); return all',
+  'return [CHECKS.filter((one) => !one.ok(d.n)).map((one) => one.name), CHECKS.every(({ ok }) => ok(d.i)), CHECKS.length]',
+  'const broken = CHECKS.find((one) => !one.ok(d.n)); return broken ? { failed: broken.name, max: broken.about?.max ?? null } : "fine"',
+  'const steps = [(n) => n + 1, (n) => n * 2, (n) => { let k = n; for (let i = 0; i < 2; i++) k += i; return k }]; let n = d.i; for (const step of steps) n = step(n); return [n, steps.reduce((at, step) => step(at), d.i), steps.map((step, i) => [i, step(1)]), steps.slice(1).some((step) => step(d.i) > 3)]',
+  'const seen = []; const tell = [(n) => { seen.push(["a", n]) }, (n) => { seen.push(["b", n]) }]; for (const n of [1, d.i]) tell.forEach((one) => { one(n) }); return seen',
   'const asked = { down: d.i > 2, way: -d.i }; return ROWS.concat(ROWS).toSorted((a, b) => (asked.down ? (a.name < b.name ? 1 : a.name > b.name ? -1 : 0) : a.id - b.id) || asked.way * (a.id - b.id))',
   'return [ops.find(d.n), ops.find(2), ops.all(), ops.limit, ops.names.long, ops.names.deep.zero]',
   'return [ops.label(1), ops.label(d.n), ops.label(d.s, d.s), ops.names.of(d.i), ops.names.deep.twice(d.i)]',

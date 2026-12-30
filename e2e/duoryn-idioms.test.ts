@@ -25,6 +25,27 @@ const rules = [(row: Row) => row.id > 1, (row: Row) => row.name !== 'fig']
 let n = 1
 for (const name of ['add', 'sub', 'add'] as const) n = ops[name](n, 3)
 return json([ops[op](4, 2), q in ops ? ops[q as 'a'](3, 5) : null, rows.map((row) => show[as](row)), rows.filter((row) => rules.every((rule) => rule(row))), rules[0]!(rows[0]!), n])`,
+  'rules-named': `${ROWS}
+const rules = [
+  { name: 'id', ok: (row: Row) => row.id > 1 },
+  { name: 'fig', ok: (row: Row) => row.name !== 'fig' },
+]
+const broken = rows.map((row) => rules.filter((rule) => !rule.ok(row)).map((rule) => rule.name))
+const first = rules.find((rule) => !rule.ok(rows[q.length % rows.length]!))
+const names: string[] = []
+for (const { name, ok } of rules) if (rows.every((row) => ok(row))) names.push(name)
+return json({ broken, first: first ? first.name : 'fine', names })`,
+  'does-or-not': `${ROWS}
+const out: string[] = []
+const seen = new Set<string>()
+let n = 0
+const up = () => { n += 1 }
+q === 'a' ? out.push('a') : q ? out.push('other') : null
+rows.forEach((row) => row.id > 1 && out.push(row.name))
+for (const row of rows) seen.has(row.name) || seen.add(row.name)
+q && up()
+q === 'n' ? up() : (n += 10)
+return json([out, [...seen], n])`,
   'maybe-json': `${ROWS}
 const m = rows.map((row) => row.n).sort((a, b) => a - b).slice(q.length)
 const mid = Math.floor(m.length / 2)

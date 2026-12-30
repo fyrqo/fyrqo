@@ -19,6 +19,21 @@ interface Ways {
 const isWays = (one: Order | Ways): one is Ways =>
   one !== undefined && 'test' in one && !('type' in one)
 
+/** Whether `code` gives the same each time: also `String(name)` and `name.toLowerCase()`. */
+export function isSame(code: AnyNode): boolean {
+  const e = unwrapTs(code)
+  if (isStill(e, new Set())) return true
+  const args = asNodes(e.arguments)
+  if (e.type !== 'CallExpression' || e.optional === true) return false
+  const callee = asNode(e.callee)
+  if (callee?.type === 'Identifier')
+    return callee.name === 'String' && args.length === 1 && args.every(isSame)
+  const call = methodCall(e)
+  return (
+    !!call && /^(toLowerCase|toUpperCase|trim)$/.test(call.name) && !args.length && isSame(call.on)
+  )
+}
+
 /** Whether code only looks at what is there, and not at the items that are compared. */
 export function isStill(code: AnyNode, names: ReadonlySet<string>): boolean {
   const e = unwrapTs(code)

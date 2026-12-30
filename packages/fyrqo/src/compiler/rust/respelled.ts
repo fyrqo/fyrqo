@@ -1,6 +1,7 @@
 /** Other ways to write statements of an app before they become Rust, as its files are read as they are. */
 import { type AnyNode, asNode, asNodes, isNode } from '../ast.ts'
 import { type Comparisons, comparedInPlace, comparesByName } from '../targets/comparisons.ts'
+import { decidedInPlace, decides } from '../targets/decided.ts'
 import { sortedInPlace } from '../targets/directions.ts'
 import { entered, isEntered } from '../targets/entering.ts'
 import { gathered, gatheredList } from '../targets/gathered.ts'
@@ -71,11 +72,35 @@ export function respelled(
   const enters = isEntered(statements, 'rust')
   const known = statements[0] && comparisons?.(statements[0])
   const compares = known && comparesByName(statements, known) ? known : undefined
-  if (!enters && !compares && !isOther(statements)) return statements
+  const chooses = decides(statements)
+  if (!enters && !compares && !chooses && !isOther(statements)) return statements
   const own = structuredClone(statements)
   if (compares) comparedInPlace(own, compares, false)
+  // Calls out of a table are choices as well.
+  if (chooses || compares) decidedInPlace(own)
   // What `delete()` gives has a form here.
   if (enters) entered(own, 'rust')
   rewrite(own)
   return own
+}
+
+/**
+ * `e`, the whole body of a function or a constant, with the functions in place that it takes out of a table or a list. It
+ * becomes a block when it needs functions of its own.
+ */
+export function placed(
+  e: AnyNode,
+  comparisons?: (at: AnyNode) => Comparisons | undefined,
+): AnyNode {
+  const known = comparisons?.(e)
+  const compares = known && comparesByName(e, known) ? known : undefined
+  if (!compares && !decides(e)) return e
+  const tree = [made(e, { type: 'ReturnStatement', argument: structuredClone(e) })]
+  if (compares) comparedInPlace(tree, compares, false)
+  decidedInPlace(tree)
+  rewrite(tree)
+  const [first, more] = tree
+  const alone = !more && asNode(first?.argument)
+  if (alone) return alone
+  return made(e, { type: 'BlockStatement', body: tree })
 }

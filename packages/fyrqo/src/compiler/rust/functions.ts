@@ -152,12 +152,13 @@ export const boxedFn = (rustName: string, params: readonly Param[], result: stri
 
 /** A function's body. `takes`: its parameters. */
 export function bodyOf(em: Emitter, fn: Node, scope: Scope, takes: readonly Step[]): Body {
-  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-    em.keep(fn.body)
-    em.gives(fn.body)
-    const gives = em.given(fn.body, scope)
+  const body = em.placed(fn.body)
+  if (body.type !== 'BlockStatement' && body.type !== 'FunctionBody') {
+    em.keep(body)
+    em.gives(body)
+    const gives = em.given(body, scope)
     return { takes, does: { gives, ending: em.ending() }, calls: em.calls }
   }
-  const steps = em.steps(fn.body.body, scope)
+  const steps = em.steps(body.body, scope)
   return { takes, does: { steps }, calls: em.calls }
 }

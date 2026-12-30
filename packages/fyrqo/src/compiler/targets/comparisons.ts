@@ -6,8 +6,11 @@
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
 import { FUNCTIONS } from '../rust/answers.ts'
-import { inEitherWay, isStill } from './directions.ts'
+import { type Picked, pickedBy } from './choices.ts'
+import { inEitherWay } from './directions.ts'
 import { called, made, member, methodCall } from './made.ts'
+import { calledInPlace, callsOutOf, type Tables, tablesIn } from './tables.ts'
+import { each, readNames } from './walk.ts'
 
 /** The comparisons of a file by their names, and those in a table by the names there. */
 export interface Comparisons {
@@ -15,36 +18,16 @@ export interface Comparisons {
   readonly tables: ReadonlyMap<string, ReadonlyMap<string, AnyNode>>
   /** `const sorter = ways[by]`: what else has a name and leads to one of them. */
   readonly picked: ReadonlyMap<string, AnyNode>
+  /** Functions that the code calls out of a table. */
+  readonly calls: Tables
 }
 
 /** On code that has parts of another place in the file: no piece of the source says the same. */
 export const ELSEWHERE = 'elsewhere'
 
-/** A comparison, `list` where all stays in its place, `texts` for the order of a sort without one, or a choice. */
-type Chosen =
-  | { readonly fn: AnyNode }
-  | 'list'
-  | 'texts'
-  | { readonly test: AnyNode; readonly yes: Chosen; readonly no: Chosen }
-
-/** The names of variables that `node` reads, without those of fields. */
-function read(node: unknown, out: Map<string, number>): void {
-  if (Array.isArray(node)) for (const one of node) read(one, out)
-  // A type is gone when the code runs.
-  if (!isNode(node) || /^TS(Type|Interface|.*Keyword)/.test(node.type)) return
-  const name = node.type === 'Identifier' ? nameOf(node) : undefined
-  if (name) out.set(name, (out.get(name) ?? 0) + 1)
-  const field = node.type === 'MemberExpression' ? 'property' : 'key'
-  for (const [key, part] of Object.entries(node))
-    if (key !== 'parent' && (key !== field || node.computed === true)) read(part, out)
-}
-
-function each(node: unknown, visit: (one: AnyNode) => void): void {
-  if (Array.isArray(node)) for (const one of node) each(one, visit)
-  if (!isNode(node)) return
-  visit(node)
-  for (const [key, part] of Object.entries(node)) if (key !== 'parent') each(part, visit)
-}
+/** A comparison, `list` where all stays in its place, or `texts` for the order of a sort without one. */
+type Compares = { readonly fn: AnyNode } | 'list' | 'texts'
+type Chosen = Picked<Compares>
 
 /**
  * `(a, b) => a.price - b.price`. It reads nothing but the two that it compares, and what is the same wherever it stands:
@@ -60,7 +43,7 @@ function comparison(
     return undefined
   const own = new Set(scopeNames(fn))
   const names = new Map<string, number>()
-  read([fn.params, fn.body], names)
+  readNames([fn.params, fn.body], names)
   if ([...names.keys()].some((name) => !own.has(name) && !isFixed(name))) return undefined
   // What is written in place has no name of its own.
   return made(fn, {
@@ -75,7 +58,7 @@ function comparison(
 /** Whether a comparison only asks for fields. Then what it compares are objects, which have no order of their own. */
 function asksForFields(fn: AnyNode): boolean {
   const [all, asked] = [new Map<string, number>(), new Map<string, number>()]
-  read(fn.body, all)
+  readNames(fn.body, all)
   each(fn.body, (one) => {
     const on = one.type === 'MemberExpression' && one.computed !== true ? nameOf(one.object) : ''
     if (on && nameOf(one.property) !== 'length') asked.set(on, (asked.get(on) ?? 0) + 1)
@@ -120,9 +103,9 @@ function namesOnly(node: AnyNode): AnyNode | undefined {
 }
 
 /** Whether the code in `scope` only looks into the table `name`, `ways[by]`, and writes nothing there. */
-function onlyLookedInto(scope: unknown, name: string): boolean {
+export function onlyLookedInto(scope: unknown, name: string): boolean {
   const all = new Map<string, number>()
-  read(scope, all)
+  readNames(scope, all)
   let looks = 0
   each(scope, (one) => {
     if (one.type === 'MemberExpression' && nameOf(one.object) === name) looks++
@@ -171,7 +154,8 @@ function comparisonsIn(part: AnyNode, program: AnyNode): Comparisons {
     const to = nameOf(asNode(one.left ?? one.argument))
     if (/^(Assignment|Update)Expression$/.test(one.type) && to) changed.add(to)
   })
-  const isFixed = (name: string): boolean => declared.get(name) === 1 && !changed.has(name)
+  // One that nothing declares is JavaScript's own, such as `Math`.
+  const isFixed = (name: string): boolean => (declared.get(name) ?? 1) === 1 && !changed.has(name)
   const own = [...values].filter(([name]) => isFixed(name))
   const alone = new Map<string, AnyNode>()
   for (const [name, { value }] of own) {
@@ -188,12 +172,12 @@ function comparisonsIn(part: AnyNode, program: AnyNode): Comparisons {
   for (const [name, { value }] of own) {
     if (alone.has(name) || tables.has(name) || value.type === 'FunctionDeclaration') continue
     const names = new Map<string, number>()
-    read(value, names)
+    readNames(value, names)
     const reads = [...names.keys()]
     if (reads.some((one) => tables.has(one)) && reads.every(isFixed) && !hasFields(value, tables))
       picked.set(name, value)
   }
-  return { alone, tables, picked }
+  return { alone, tables, picked, calls: tablesIn(program, new Map(own), shared, isFixed) }
 }
 
 /** `const ways = …` of `export const ways = …`. */
@@ -214,8 +198,26 @@ export function comparisonsOf(tree: unknown): (at: AnyNode) => Comparisons | und
   }
 }
 
+/** Whether all code that reads the list `name` at the top of a file gets one with numbers in its place: see `listed.ts`. */
+export function isListed(
+  tree: unknown,
+  name: string,
+  comparisons: ((at: AnyNode) => Comparisons | undefined) | undefined,
+): boolean {
+  let found = false
+  return (
+    asNodes(asNode(tree)?.body).every((part) => {
+      const names = new Map<string, number>()
+      readNames(part, names)
+      if (!names.has(name)) return true
+      found = true
+      return comparisons?.(part)?.calls.lists.has(name) === true
+    }) && found
+  )
+}
+
 /** Whether `code` reads a field of something else than of a table: it may have another value later. */
-function hasFields(code: AnyNode, tables: Comparisons['tables']): boolean {
+export function hasFields(code: AnyNode, tables: ReadonlyMap<string, unknown>): boolean {
   let found = false
   each(code, (one) => {
     if (one.type === 'MemberExpression' && !tables.has(nameOf(one.object) ?? '')) found = true
@@ -224,46 +226,23 @@ function hasFields(code: AnyNode, tables: Comparisons['tables']): boolean {
 }
 
 /** What `code` gives a sort. `undefined`: nobody can tell. */
-function chosen(
-  code: AnyNode | undefined,
-  known: Comparisons,
-  otherwise?: Chosen,
-): Chosen | undefined {
-  const e = code && unwrapTs(code)
-  if (!e) return undefined
-  if (FUNCTIONS.has(e.type)) return { fn: e }
-  if (e.type === 'Identifier') {
-    const name = nameOf(e) ?? ''
-    const fn = known.alone.get(name)
-    return fn ? { fn } : chosen(known.picked.get(name), known, otherwise)
-  }
-  const [left, right, test] = [asNode(e.left), asNode(e.right), asNode(e.test)]
-  if (e.type === 'LogicalExpression' && (e.operator === '??' || e.operator === '||')) {
-    const last = chosen(right, known, otherwise)
-    return last && chosen(left, known, last)
-  }
-  if (e.type === 'ConditionalExpression' && test && isStill(test, new Set())) {
-    const yes = chosen(asNode(e.consequent), known, otherwise)
-    const no = chosen(asNode(e.alternate), known, otherwise)
-    return yes && no && { test, yes, no }
-  }
-  const table = e.type === 'MemberExpression' ? known.tables.get(nameOf(e.object) ?? '') : undefined
-  const by = asNode(e.property)
-  if (!table || !by || e.optional === true) return undefined
-  const fixed = e.computed ? (by.type === 'Literal' ? by.value : undefined) : nameOf(by)
-  if (typeof fixed === 'string') {
-    const fn = table.get(fixed)
-    return fn ? { fn } : otherwise
-  }
-  if (!isStill(by, new Set())) return undefined
-  // Without a comparison JavaScript orders by the texts of the items, and those of objects are all the same.
-  const last = otherwise ?? ([...table.values()].every(asksForFields) ? 'list' : 'texts')
-  return [...table].reduceRight<Chosen>((no, [name, fn]) => {
-    const is = made(by, { type: 'Literal', value: name, raw: JSON.stringify(name) })
-    const asks = made(by, { type: 'BinaryExpression', operator: '===', left: by, right: is })
-    return { test: asks, yes: { fn }, no }
-  }, last)
-}
+const chosen = (code: AnyNode, known: Comparisons): Chosen | undefined =>
+  pickedBy<Compares>(code, {
+    one: (e) => {
+      const fn = FUNCTIONS.has(e.type) ? e : known.alone.get(nameOf(e) ?? '')
+      return fn && { fn }
+    },
+    table: (name) => {
+      const table = known.tables.get(name)
+      return table && new Map([...table].map(([key, fn]) => [key, { fn }]))
+    },
+    picked: known.picked,
+    // Without a comparison JavaScript orders by the texts of the items, and those of objects are all the same.
+    none: (table) =>
+      [...table.values()].every((one) => typeof one !== 'string' && asksForFields(one.fn))
+        ? 'list'
+        : 'texts',
+  })
 
 /** `rows.sort(ways[by])` with the comparisons in place. */
 function sortedBy(node: AnyNode, known: Comparisons): AnyNode | undefined {
@@ -296,9 +275,10 @@ function sortedBy(node: AnyNode, known: Comparisons): AnyNode | undefined {
 /** The names of a table in the place of the table, where the code needs no more of it. */
 function namesInPlace(node: AnyNode, known: Comparisons): void {
   const of = namesOnly(node)
-  const table = known.tables.get(nameOf(of) ?? '')
-  if (!of || !table) return
-  const properties = [...table.keys()].map((name) => {
+  const name = nameOf(of) ?? ''
+  const names = known.tables.get(name) ?? known.calls.tables.get(name)?.entries
+  if (!of || !names) return
+  const properties = [...names.keys()].map((name) => {
     const key = made(of, { type: 'Literal', value: name, raw: JSON.stringify(name) })
     const value = made(of, { type: 'Literal', value: 0, raw: '0' })
     return made(of, { type: 'Property', kind: 'init', key, value, computed: false })
@@ -308,10 +288,11 @@ function namesInPlace(node: AnyNode, known: Comparisons): void {
 
 /** Whether a name of `known` stands in `code`. */
 export function comparesByName(code: unknown, known: Comparisons): boolean {
+  if (callsOutOf(code, known.calls)) return true
   if (!known.alone.size && !known.tables.size) return false
   const { alone, tables, picked } = known
   const names = new Map<string, number>()
-  read(code, names)
+  readNames(code, names)
   return [...names.keys()].some((name) => alone.has(name) || tables.has(name) || picked.has(name))
 }
 
@@ -319,7 +300,13 @@ export function comparesByName(code: unknown, known: Comparisons): boolean {
  * `const sorter = ways[by]`, of which the code only asks whether there is one: the name stands for the function. An
  * object has some functions that nobody wrote, such as `toString`.
  */
-function namedInstead(tree: unknown, known: Comparisons): void {
+function namedInstead(
+  tree: unknown,
+  known: {
+    readonly picked: ReadonlyMap<string, AnyNode>
+    readonly tables: ReadonlyMap<string, ReadonlyMap<string, unknown>>
+  },
+): void {
   const tests = new Map<string, number>()
   const tested = (node: unknown): void => {
     const name = nameOf(asNode(node))
@@ -330,7 +317,7 @@ function namedInstead(tree: unknown, known: Comparisons): void {
     if (/^(If|While)Statement$|^ConditionalExpression$/.test(one.type)) tested(one.test)
   })
   const all = new Map<string, number>()
-  read(tree, all)
+  readNames(tree, all)
   each(tree, (one) => {
     const name = one.type === 'VariableDeclarator' ? (nameOf(one.id) ?? '') : ''
     const [picks, init] = [known.picked.get(name), asNode(one.init)]
@@ -379,7 +366,7 @@ export function comparedInPlace(
     return (
       !more &&
       name !== undefined &&
-      (known.tables.has(name) || known.picked.has(name)) &&
+      (known.tables.has(name) || known.picked.has(name) || known.calls.picked.has(name)) &&
       left.get(name) === 1
     )
   }
@@ -387,11 +374,17 @@ export function comparedInPlace(
     if (Array.isArray(body) && body.some((one) => isNode(one) && isUnread(one)))
       body.splice(0, body.length, ...asNodes(body).filter((one) => !isUnread(one)))
   }
-  if (!isTyped) namedInstead(tree, known)
+  if (!isTyped) {
+    const { tables, picked } = known.calls
+    calledInPlace(tree, known.calls)
+    const names = new Map<string, ReadonlyMap<string, unknown>>(known.tables)
+    for (const [name, { entries }] of tables) names.set(name, entries)
+    namedInstead(tree, { picked: new Map([...known.picked, ...picked]), tables: names })
+  }
   // First what was picked from a table, then the table.
   for (let turn = 0; turn < 2; turn++) {
     left = new Map()
-    read(tree, left)
+    readNames(tree, left)
     cleared(tree)
     each(tree, (one) => {
       if (one.type === 'BlockStatement' || one.type === 'FunctionBody') cleared(one.body)
