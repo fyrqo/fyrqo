@@ -77,6 +77,12 @@ const label = (l: Level): string => { switch (l) { case Level.Low: return 'low';
 const kind: Kind = q === 'a' ? Kind.Open : Kind.Closed
 const row: { kind: Kind; level?: Level } = { kind, level }
 return json({ level, name: label(level), row, is: kind === Kind.Open, all: Object.values(Kind), keys: Object.keys(Kind), levels: Object.keys(Level), Kind, Level, mixed: [Mixed.None, Mixed.One, Mixed['two words']], Same, own: Own.B + Own.A, up: Kind[q === 'a' ? 'Open' : 'Closed'], from: Object.values(Kind).find((k) => k === q) ?? 'none' })`,
+  whole: `const row: shop.Row = { id: q.length, name: q, level: shop.Level.High }
+const all: number[] = [1, 2].map((n) => shop.twice(n)).concat([3].map(shop.twice))
+const shopping = { shop: 1 }
+let said = ''
+try { shop.check(row) } catch (e) { said = e instanceof shop.Wrong ? e.message + e.code : 'other' }
+return json({ total: shop.total([row, row]), all, said, rate: shop.RATE, label: shop.LABELS.high, none: shop.LABELS[q] ?? null, shopping: shopping.shop, high: row.level === shop.Level.High, waited: await shop.later(q), has: shop.KNOWN.has(q) })`,
   waited: `await Promise.resolve(); const n = await Promise.resolve(q.length); return json(n)`,
   swapped: `${ROWS}
 let first = q; let second = 'b'; const list = [...rows]
@@ -153,6 +159,20 @@ const FILES: Record<string, string> = Object.fromEntries(
   Object.entries(all).map(([name, body]) => [`src/routes/${name}/+server.ts`, endpoint(body)]),
 )
 FILES['src/enums.ts'] = ENUMS
+FILES['src/shop.ts'] = `import { Level } from './enums'
+export { Level } from './enums'
+export interface Row { id: number; name: string; level: Level }
+export const RATE = 1.5
+export const LABELS: Record<string, string> = { high: 'High', a: 'A' }
+export const KNOWN = new Set(['a', 'x'])
+export class Wrong extends Error { constructor(message: string, readonly code: number) { super(message) } }
+export const twice = (n: number): number => n * 2
+export const total = (rows: Row[]): number => rows.reduce((sum, row) => sum + row.id * RATE + (row.level === Level.High ? 1 : 0), 0)
+export function check(row: Row): void { if (row.name !== 'a') throw new Wrong('not ' + row.name, 7) }
+export const later = async (text: string): Promise<string> => text + '!'
+`
+FILES['src/routes/whole/+server.ts'] =
+  `import * as shop from '../../shop'\n${endpoint(COMPILED.whole ?? '')}`
 FILES['src/routes/enums/+server.ts'] = `import { Kind, Level, Mixed, Same } from '../../enums'
 enum Own { A = 2, B }
 ${endpoint(COMPILED.enums ?? '')}`

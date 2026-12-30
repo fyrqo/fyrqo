@@ -22,6 +22,7 @@ import { respellGroups } from './found-groups.ts'
 import { respellExports } from './handed-on.ts'
 import { respell } from './respell.ts'
 import { DUORYN } from './rules.ts'
+import { respellWholeFiles } from './whole-files.ts'
 
 /** A function or a constant at the top of the file. */
 export interface Item {
@@ -215,7 +216,10 @@ export function scan(file: string, source: string): Scan {
   if (wrong)
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
   const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
-  if (isNode(program)) respellEnums(program)
+  if (isNode(program)) {
+    respellEnums(program)
+    respellWholeFiles(program)
+  }
   respell(program)
   if (isNode(program)) {
     respellExports(file, program)

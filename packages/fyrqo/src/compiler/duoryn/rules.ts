@@ -401,8 +401,11 @@ export const DUORYN = {
   ),
   wholeFile: refused(
     'a whole file as a value, `import * as`',
-    inModule("import * as all from './rates.ts'\nexport const f = (n: number) => all.rate(n)"),
-    (source: string) => `Import the names that you use of \`${source}\`.`,
+    inModule(
+      "import * as all from './rates.ts'\nexport const f = (n: number) => Object.keys(all).length + n",
+    ),
+    (source: string) =>
+      `This needs all that \`${source}\` exports at once: import the names that you use of it, or read them as \`all.name\`.`,
   ),
   noExport: internal(
     'a name that the other file does not export, which TypeScript refuses first',

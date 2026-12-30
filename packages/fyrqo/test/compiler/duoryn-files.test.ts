@@ -93,7 +93,7 @@ export const a = (n: number) => (odd(n) ? 1 : 2)
 export const b = (n: number) => a(n) + 1
 export const c = () => hits
 export const d = () => data.a
-export const e = () => all.rate
+export const e = () => Object.keys(all)
 export const f = () => join('a', 'b')
 export const g = () => plain
 export const h = () => String(Kind.One)
@@ -112,7 +112,7 @@ export const ok = () => rate`,
     a: '9: `odd` (src/rates.ts, line 4) stays JavaScript, so what uses it does too: `Math.cosh()` has no Duoryn form yet.',
     b: '10: `a` (line 9) stays JavaScript, so what uses it does too: in `odd` (src/rates.ts, line 4), `Math.cosh()` has no Duoryn form yet.',
     c: '11: A program in Duoryn has no variables outside of its functions.',
-    e: '13: Import the names that you use of `./rates.ts`.',
+    e: '13: This needs all that `./rates.ts` exports at once: import the names that you use of it, or read them as `all.name`.',
     f: '14: This comes from `node:path`, which is no TypeScript file of the app: the compiler has no code of it.',
     g: '15: `./plain.js` is neither TypeScript nor JSON: write what you use of it as a constant.',
   })
