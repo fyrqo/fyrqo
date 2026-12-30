@@ -111,6 +111,9 @@ const attempt = (value: string): string =>
 export const FORMS: readonly string[] = [
   'const all = d.xs.map((x, i) => ({ x: Number(x), i })); return [all.toSorted((a, b) => (a.i % 3 - b.i % 3) * d.n), all.toSorted((a, b) => (d.i > 1 ? b.i - a.i : a.i - b.i)), [...all].sort((a, b) => (a.i - b.i) * (d.n ? -1 : 1))]',
   'const by = d.i > 1 ? "name" : "id"; const all = [...ROWS, ...ROWS, { id: 0, name: d.s, tags: [] }]; const same = [...all]; same.sort((a, b) => (a[by] < b[by] ? -1 : a[by] > b[by] ? 1 : 0) * d.i); return [same, all.toSorted((a, b) => (a[by] < b[by] ? -1 : a[by] > b[by] ? 1 : 0) * d.i || b.id - a.id)]',
+  'const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); const byId = (a, b) => b.id - a.id; const all = [...ROWS, ...ROWS, { id: 0, name: d.s, tags: [] }]; const ways = { name: byName, id: byId }; const by = d.i > 1 ? "name" : "id"; const own = [...all]; own.sort(ways[by]); return [own, all.toSorted(byName), [...all].sort(d.n ? byId : byName)]',
+  'const down = d.n > 0; const ways = { up: (a, b) => a - b, down: (a, b) => (down ? b - a : a - b) }; const by = String(d.s); const xs = d.xs.map(Number).filter((x) => !Number.isNaN(x)); return [xs.toSorted(ways[by]), [...xs].sort(ways[by] ?? ways.down)]',
+  'const ways = { a: (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0), b: (a, b) => a.id - b.id }; const by = d.i > 1 ? "a" : d.i < 0 ? "b" : "c"; const way = ways[by]; if (!way) return "none"; return [...ROWS, { id: 0, name: d.s, tags: [] }].sort(way)',
   'const asked = { down: d.i > 2, way: -d.i }; return ROWS.concat(ROWS).toSorted((a, b) => (asked.down ? (a.name < b.name ? 1 : a.name > b.name ? -1 : 0) : a.id - b.id) || asked.way * (a.id - b.id))',
   'return [ops.find(d.n), ops.find(2), ops.all(), ops.limit, ops.names.long, ops.names.deep.zero]',
   'return [ops.label(1), ops.label(d.n), ops.label(d.s, d.s), ops.names.of(d.i), ops.names.deep.twice(d.i)]',

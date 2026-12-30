@@ -9,6 +9,7 @@ import { type AnyNode, asNode, claimOf, unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
 import type { Contexts } from '../targets/checker.ts'
+import type { Comparisons } from '../targets/comparisons.ts'
 import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
@@ -483,6 +484,8 @@ type Stay = (
 export interface EmitContext {
   file: string
   source: string
+  /** The comparisons that stand somewhere in the file, for a target whose files are read as they are. */
+  comparisons?: (at: Node) => Comparisons | undefined
   /** Notes Rust paths this module depends on (other modules, `rust:` crates). */
   uses: Set<string>
   /** Each read of a module's `let` in the code that was emitted, by its Rust: see `reads`. */
@@ -2246,7 +2249,7 @@ export class Emitter {
   /** What the statements of a block do. */
   steps(given: Node[], scope: Scope): Step[] {
     // A target with types has read the whole file that way.
-    const stmts: Node[] = this.ctx.typed ? given : respelled(given)
+    const stmts: Node[] = this.ctx.typed ? given : respelled(given, this.ctx.comparisons)
     this.body ??= stmts
     this.leaving ??= leavingNames(stmts)
     // A target with types of its own needs no help to tell a number.

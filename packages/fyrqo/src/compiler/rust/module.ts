@@ -10,6 +10,7 @@ import type { RateLimit } from '#router/rules'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import { comparisonsOf } from '../targets/comparisons.ts'
 import { respellEnums } from '../targets/enum-objects.ts'
 import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
@@ -417,6 +418,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const ctx: EmitContext = {
     file: scan.file,
     source: scan.source,
+    comparisons: comparisonsOf(scan.program),
     types: objectTypes(scan.program),
     uses: new Set(),
     readStates: [],

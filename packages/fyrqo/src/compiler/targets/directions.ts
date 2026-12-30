@@ -20,7 +20,7 @@ const isWays = (one: Order | Ways): one is Ways =>
   one !== undefined && 'test' in one && !('type' in one)
 
 /** Whether code only looks at what is there, and not at the items that are compared. */
-function isStill(code: AnyNode, names: ReadonlySet<string>): boolean {
+export function isStill(code: AnyNode, names: ReadonlySet<string>): boolean {
   const e = unwrapTs(code)
   const both = [e.left, e.right].map(asNode)
   switch (e.type) {

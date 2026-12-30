@@ -15,6 +15,7 @@ import type { Node } from '../rust/emit.ts'
 import { callsGiven } from '../rust/promises.ts'
 import type { Questions } from '../targets/checker.ts'
 import { respellClasses } from '../targets/classes.ts'
+import { comparedInPlace, comparisonsOf } from '../targets/comparisons.ts'
 import { respellEnums } from '../targets/enum-objects.ts'
 import { PortableError } from '../targets/errors.ts'
 import { respellObjects } from '../targets/objects.ts'
@@ -220,6 +221,11 @@ export function scan(file: string, source: string): Scan {
     throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
   const islands = new Map(lang === 'ts' ? [] : islandsIn(program, file, source, lang))
   if (isNode(program)) {
+    const comparisons = comparisonsOf(program)
+    for (const one of asNodes(program.body)) {
+      const known = comparisons(one)
+      if (known) comparedInPlace(one, known, true)
+    }
     respellEnums(program)
     respellWholeFiles(program)
     respellClasses(program)

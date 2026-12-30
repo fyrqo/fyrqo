@@ -345,8 +345,11 @@ function sort(p: Printer, { of, keys, at }: Of<'sort'>): Code {
   // `sort` puts what is `undefined` last, without asking the comparison.
   if (!keys || missing(type.of)) return p.refuse(DUORYN.sortOrder())
   if (keys === 'text') {
-    if (type.of.is !== 'text') return p.refuse(DUORYN.sortOrder())
-    return { code: p.js('js_sorted', list.code), type, own: true }
+    if (type.of.is === 'text') return { code: p.js('js_sorted', list.code), type, own: true }
+    if (type.of.is !== 'number') return p.refuse(DUORYN.sortOrder())
+    const one = p.fresh('item')
+    const by = p.js('js_text_key', asText(p, { code: one, type: type.of }))
+    return { code: `${list.code}.sortedBy(${one} => ${by})`, type, own: true }
   }
   const from = keys.at(-1)?.turned ? `${list.code}.reversed()` : list.code
   const code = [...keys]

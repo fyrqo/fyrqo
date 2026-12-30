@@ -3,9 +3,11 @@
  * compiled loader is `($0) => marked($0)`, called with `post.text`. Names of the module stay as they are, because the
  * function lies in that module. A text says why an expression can't be taken out with the same result.
  */
+
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { codeIn, usedNames, walkCode } from '../module-parts.ts'
 import { FUNCTIONS, nameOf, scopeNames } from '../routes.ts'
+import { ELSEWHERE } from '../targets/comparisons.ts'
 import { isData } from './constants.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { PortableError } from './errors.ts'
@@ -184,6 +186,7 @@ class Taking {
   walk(at: AnyNode, bound: Names, later: boolean): void {
     const place = BOUND_TO_PLACE.get(at.type)
     if (place) throw new Impossible(place)
+    if (at[ELSEWHERE]) throw new Impossible('it sorts by a comparison that stands elsewhere')
     const own = at.type === 'Identifier' ? nameOf(at) : undefined
     if (own !== undefined) {
       if (!bound.has(own)) this.name(at, own)

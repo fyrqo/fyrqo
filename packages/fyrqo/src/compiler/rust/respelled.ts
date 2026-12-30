@@ -1,5 +1,6 @@
 /** Other ways to write statements of an app before they become Rust, as its files are read as they are. */
 import { type AnyNode, asNode, asNodes, isNode } from '../ast.ts'
+import { type Comparisons, comparedInPlace, comparesByName } from '../targets/comparisons.ts'
 import { sortedInPlace } from '../targets/directions.ts'
 import { entered, isEntered } from '../targets/entering.ts'
 import { gathered, gatheredList } from '../targets/gathered.ts'
@@ -63,10 +64,16 @@ function rewrite(code: unknown): void {
 }
 
 /** The statements with other ways to write some of them, for a target whose files are read as they are. */
-export function respelled(statements: AnyNode[]): AnyNode[] {
+export function respelled(
+  statements: AnyNode[],
+  comparisons?: (at: AnyNode) => Comparisons | undefined,
+): AnyNode[] {
   const enters = isEntered(statements, 'rust')
-  if (!enters && !isOther(statements)) return statements
+  const known = statements[0] && comparisons?.(statements[0])
+  const compares = known && comparesByName(statements, known) ? known : undefined
+  if (!enters && !compares && !isOther(statements)) return statements
   const own = structuredClone(statements)
+  if (compares) comparedInPlace(own, compares, false)
   // What `delete()` gives has a form here.
   if (enters) entered(own, 'rust')
   rewrite(own)

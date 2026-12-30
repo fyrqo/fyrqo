@@ -16,6 +16,27 @@ const rows: Row[] = [
 
 /** The body of an endpoint by its path. \`q\` is the query. */
 const COMPILED: Readonly<Record<string, string>> = {
+  'sort-named': `${ROWS}
+const byName = (a: Row, b: Row) => (a.name < b.name ? -1 : 1)
+const byN = (a: Row, b: Row) => a.n - b.n || b.id - a.id
+const own = [...rows]
+own.sort(q === 'a' ? byName : byN)
+return json([rows.toSorted(byName), rows.filter((row) => row.n > 1).sort(byN), own])`,
+  'sort-table': `${ROWS}
+const down = q === 'n'
+const byId = (a: Row, b: Row) => (down ? b.id - a.id : a.id - b.id)
+const ways = { id: byId, name: (a: Row, b: Row) => (a.name < b.name ? -1 : 1), 'by-kind': (a: Row, b: Row) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.n - b.n) }
+const by = q === 'a' ? 'name' : q === 'n' ? 'id' : 'by-kind'
+return json([[...rows].sort(ways[by]), rows.toSorted(ways['by-kind']), [...rows].sort(ways.id)])`,
+  'sort-picked': `${ROWS}
+const ways: Record<string, (a: Row, b: Row) => number> = { a: (a, b) => (a.name < b.name ? -1 : 1), n: (a, b) => b.n - a.n }
+const way = ways[q]
+if (!way) return json({ known: Object.keys(ways) }, { status: 400 })
+return json([[...rows].sort(way), [...rows].sort(ways[q] ?? ways.n)])`,
+  'sort-numbers': `const up = (a: number, b: number) => a - b
+const ways: Record<string, (a: number, b: number) => number> = { a: up, n: (a, b) => b - a }
+const all = [10, 9, 1, -2, 0.5, 100, 1e21]
+return json([[...all].sort(ways[q]), [...all].sort(), all.toSorted(up)])`,
   'date-parts': `${DATES}
 return json(TIMES.map((t) => { const d = new Date(t); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(), d.getTimezoneOffset()] }))`,
   'date-made': `const all = [new Date(2026, 2, 29, 2, 30), new Date(2026, 9, 25, 2, 30), new Date(2026, 0), new Date(99, 11, 31), new Date(2026, 13, -5, 30, 61, 61, 1001), new Date(2026, Number.NaN)]
