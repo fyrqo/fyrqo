@@ -80,11 +80,31 @@ return json({
   under: { ...patch, ...second }, list: rows.map((row) => (row.id < 3 ? { ...row, ...patch } : row)), defaults: rows.map((row) => ({ note: 'none', ...row })),
   settings, sum: settings.limit + settings.sort, names: [next.name, typed.note ?? 'no'], text: JSON.stringify({ limit: 10, ...options, page: 1 }),
 })`,
+  leftout: `${ROWS}
+const patch: Partial<Row> = {}
+if (q.includes('m')) patch.name = 'new'
+if (q.includes('t')) patch.note = q
+if (q.includes('n')) patch.n = 0
+if (q.includes('a')) patch.id = 9
+patch.kind ??= 'z'
+const read = JSON.parse('{"note":"r","id":5}') as Partial<Row>
+if (q.includes('n')) read.n = 1
+if (q.includes('t')) delete read.note
+const has = (row: Partial<Row>) => ({ keys: Object.keys(row), entries: Object.entries(row).map(([name, value]) => name + '=' + value), size: Object.values(row).length, note: 'note' in row, n: 'n' in row, name: Object.hasOwn(row, 'name') })
+const one: { a?: number; b: string; c?: string[] } = q ? { b: 'x', c: [q] } : { a: 1, b: 'y' }
+const names: Row = { n: 1, kind: 'k', name: q, id: 2 }
+const all: Record<string, boolean> = {}
+for (const [name, value] of Object.entries(patch)) if (value !== '') all[name] = true
+return json({ patch, read, next: { ...rows[0]!, ...patch }, last: { ...rows[1]!, ...read, name: 'end' }, has: [has(patch), has(read), has(rows[1]!), has(names)], one, keys: Object.keys(one), names, text: JSON.stringify(patch), empty: Object.keys(patch).length === 1, all, own: { all, ...patch } })`,
+  withitem: `${ROWS}
+const at = rows.findIndex((row) => row.name === q)
+const list = at < 0 ? rows : rows.with(at, { ...rows[at]!, name: 'z' })
+return json([list, rows.with(1, rows[0]!).length, [1, 2, 3].with(q.length % 3, 9), rows.map((row) => row.id)])`,
   labels: `type State = 'open' | 'closed' | 'late'
 const LABELS: Record<State, string> = { open: 'Open', closed: 'Closed', late: 'Late' }
 const COUNTS: { b: number; a: number } = { a: 1, b: 2 }
 const states: State[] = ['late', 'open']
-return json({ LABELS, COUNTS, all: states.map((state) => ({ state, label: LABELS[state] })), one: LABELS[q === 'n' ? 'closed' : 'open'] })`,
+return json({ LABELS, COUNTS, all: states.map((state) => ({ state, label: LABELS[state] })), entries: Object.entries(LABELS).map(([name, label]) => name + label), keys: Object.keys(COUNTS), more: { ...COUNTS, c: 3 }, texts: JSON.stringify(LABELS), sum: Object.values(COUNTS).reduce((a, b) => a * 10 + b, 0), is: q in LABELS, one: LABELS[q === 'n' ? 'closed' : 'open'] })`,
   mixed: `${ROWS}
 const line = (row: Row): string => [row.id, row.name, row.note ?? '', row.n > 1].join(',')
 const all = [1, 'a', true, q]

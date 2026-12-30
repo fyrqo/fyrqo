@@ -61,12 +61,8 @@ export function searchCode(
   const input = inputs.find(({ part }) => part === 'search')
   const check = (input || mayRefuse(schemas)) && searchCheck(schemas, roots)
   if (!check) return undefined
-  const exact = input?.exact ? ` || !${input.exact}(search.value)` : ''
   return {
-    lines: [
-      `let search = ${check}`,
-      `if search.issues.len > 0${exact} { return Err(${text(HALF)}) }`,
-    ],
+    lines: [`let search = ${check}`, `if search.issues.len > 0 { return Err(${text(HALF)}) }`],
     ...(input && { given: `${input.taker}(search.value)` }),
   }
 }
@@ -217,12 +213,6 @@ export function runner(
     lines.push(
       `if issues.len > 0 { return Ok(${own ? `madeFor(${refusal}, ${STATE}.given)` : refusal}) }`,
     )
-  }
-  for (const { part, exact } of [...inputs, ...hooked]) {
-    if (!exact || part === 'search') continue
-    // What was read the quick way is exact.
-    const slowly = part === 'body' && reader ? 'read.isNone() && ' : ''
-    lines.push(`if ${slowly}!${exact}(${part}.value) { return Err(${text(HALF)}) }`)
   }
   if (search) lines.unshift(...search.lines)
   const taken = ({ part, taker }: EndpointInput): string => {

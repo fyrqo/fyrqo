@@ -105,7 +105,7 @@ export function record(
   // A spread copies all that is there.
   const origin = originOf(...fields.values())
   const spread = written.filter((part) => 'code' in part)
-  const made = origin.made && spread.every((part) => isPlainly(p, part))
+  const made = !isMixed && origin.made && spread.every((part) => isPlainly(p, part))
   return { ...record, ...origin, made, type: instance ?? record.type }
 }
 

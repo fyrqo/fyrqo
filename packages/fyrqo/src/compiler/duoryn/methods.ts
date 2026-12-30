@@ -19,7 +19,7 @@ import { joined } from './items.ts'
 import { listed } from './keyed.ts'
 import { hasMixed } from './mixed.ts'
 import { text } from './names.ts'
-import { itemsOf } from './origin.ts'
+import { itemsOf, originOf } from './origin.ts'
 import { cutOf, unitsOf } from './positions.ts'
 import type { Printer } from './print.ts'
 import { queryMethod } from './queries.ts'
@@ -277,6 +277,20 @@ function onList(given: Given, of: Type): Code {
     case 'toReversed':
     case 'reverse':
       return { code: `${code}.reversed()`, type, ...itemsOf(on) }
+    case 'with': {
+      // A place that the list does not have is an error of JavaScript, and one from the end its own.
+      const [index, value] = args
+      if (!index || !value) return p.refuse(DUORYN.method(name))
+      const [all, at] = [p.fresh('all'), p.fresh('at')]
+      const spot = p.cut(p.js('js_spot', numeric(p, p.value(index)), `${all}.len`))
+      const next = p.value(value, of)
+      const lines = [
+        `var ${all} = ${code}`,
+        `let ${at} = ${spot}`,
+        `${all}[${at}] = ${p.fit(next, of)}`,
+      ]
+      return { code: p.block(lines, all), type, ...originOf(on, next) }
+    }
     case 'concat': {
       const others = args.map((arg) => {
         const value = p.value(arg, arg.op === 'list' ? type : of)

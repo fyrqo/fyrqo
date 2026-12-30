@@ -5,7 +5,6 @@ import { INHERITED } from '../targets/rules/values.ts'
 import {
   FLAG,
   listOf,
-  missing,
   NEVER,
   type RecordType,
   type TableType,
@@ -16,9 +15,10 @@ import {
 } from '../targets/types.ts'
 import { blankAs, blankOfAll } from './blank.ts'
 import type { Code } from './code.ts'
+import { eachField } from './fields.ts'
 import { keysOf } from './json.ts'
 import { text } from './names.ts'
-import { made, originOf } from './origin.ts'
+import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
 import { DUORYN } from './rules.ts'
@@ -148,14 +148,10 @@ function copied(p: Printer, to: string, from: Code, of: Type): string[] {
     return [before, `for ${name} in ${all}.keys() { ${to}.put(${name}, ${value}) }`]
   }
   if (type.is !== 'record') return p.refuse(DUORYN.otherType(typeText(type), 'an object'))
-  if (!made(from)) p.needsExact()
   return [
     before,
-    ...[...type.fields].map(([field, has]) => {
-      // Whether the name is there, the type does not say.
-      if (missing(has) && missing(has) !== 'null') p.refuse(DUORYN.looseFields(field))
-      const value = p.fit({ ...originOf(from), code: `${all}.${fieldName(field)}`, type: has }, of)
-      return `${to}.put(${text(field)}, ${value})`
+    ...eachField(p, { ...from, code: all }, type, (field, value) => {
+      return `${to}.put(${text(field)}, ${p.fit({ ...originOf(from), ...value }, of)})`
     }),
   ]
 }

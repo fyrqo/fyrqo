@@ -208,13 +208,6 @@ fn inOrder(names: List<Text>, known: List<Text>) -> Bool {
     return true
 }
 
-/// How many names JSON has at most: those in it, and what looks like one in its texts.
-fn namesIn(data: Bytes) -> Int {
-    var all = 0
-    for i in 0..data.len { if data[i] == 58 { all += 1 } }
-    return all
-}
-
 // Addresses
 
 /// `%C3%A9` as `é`. Without `strict`, what is no escape stays as it is, and bytes that are no text become `�`.

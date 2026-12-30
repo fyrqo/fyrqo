@@ -50,6 +50,7 @@ import {
   inputType,
   isFunction,
 } from './endpoint.ts'
+import { asWritten } from './fields.ts'
 import { paramTypes } from './function-code.ts'
 import { type HookOf, hookName, hookOf, isLast } from './hooks.ts'
 import { type Found, IMAGE_FILE, isFound, linkOf, type Source } from './links.ts'
@@ -767,6 +768,6 @@ export class Unit {
       ),
     )
     this.notChosen(value)
-    return { value, type, uses: ctx.uses }
+    return { value, type: asWritten(type, value), uses: ctx.uses }
   }
 }

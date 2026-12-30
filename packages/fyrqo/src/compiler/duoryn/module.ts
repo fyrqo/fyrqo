@@ -81,8 +81,6 @@ export class App {
   readonly carrying: RecordType[] = []
   /** What elements say that are empty texts. */
   readonly blanks = new Blanks()
-  /** The endpoints that show all fields of their input. */
-  readonly exact = new Set<string>()
   /** What functions do outside of the program, by their path. */
   private readonly done = new Map<string, ReturnType<typeof deedsIn>>()
   /** What functions with the context say of an answer, by their path. */
@@ -428,7 +426,6 @@ export class App {
     return (
       this.shared.size +
       this.cuts.size +
-      this.exact.size +
       this.loose.size +
       this.carrying.length +
       this.blanks.learned +

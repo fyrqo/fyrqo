@@ -5,7 +5,6 @@ import {
   listOf,
   mayLack,
   missing,
-  NEVER,
   present,
   type RecordType,
   TEXT,
@@ -14,6 +13,7 @@ import {
 } from '../targets/types.ts'
 import { hrefOf } from './addresses.ts'
 import type { Code } from './code.ts'
+import { listOfFields, namesOf, thoseThere } from './fields.ts'
 import { text } from './names.ts'
 import { holdsDate, made, originOf } from './origin.ts'
 import type { Printer } from './print.ts'
@@ -23,10 +23,9 @@ import { nameText, tableItems, tableKeys } from './tables.ts'
 import { entriesOf } from './tuples.ts'
 import { wholeText } from './whole.ts'
 
-/** An object whose fields are those of its type. */
+/** The type of an object whose fields are listed. */
 function known(p: Printer, code: Code): RecordType {
   if (code.type.is !== 'record' || code.type.tuple) return p.refuse(DUORYN.builtin('Object.keys()'))
-  if (!made(code)) p.needsExact()
   return code.type
 }
 
@@ -42,17 +41,7 @@ export function jsonFieldsOf(p: Printer, fields: readonly NamedField[]): string 
 /** `Object.keys(value)` */
 export function keysOf(p: Printer, code: Code): Code {
   if (code.type.is === 'table') return tableKeys(p, code)
-  const { fields } = known(p, code)
-  const names = [...fields].map(([name, type]) => {
-    if (missing(type) && missing(type) !== 'null') p.refuse(DUORYN.looseFields(name))
-    return text(name)
-  })
-  const type = listOf(TEXT)
-  return {
-    code: p.after(code.code, names.length ? `[${names.join(', ')}]` : p.empty(TEXT)),
-    type,
-    own: true,
-  }
+  return { code: namesOf(p, code, known(p, code)), type: listOf(TEXT), own: true }
 }
 
 /** `Object.values(value)` */
@@ -63,18 +52,13 @@ export function valuesOf(p: Printer, code: Code): Code {
     p.typed(type)
     return { code: tableItems(p, code, of, (_, value) => value.code), type, ...originOf(code) }
   }
-  const { fields } = known(p, code)
-  keysOf(p, code)
-  const of = [...fields.values()].reduce((a, b) => p.both(a, b), NEVER)
+  const is = known(p, code)
+  const of = thoseThere(p, is)
   const type = listOf(of)
   p.typed(type)
-  const all = p.fresh('all')
-  const items = [...fields].map(([name, own]) =>
-    p.fit({ code: `${all}.${fieldName(name)}`, type: own }, of),
-  )
-  if (items.length === 0) return { code: p.after(code.code, p.empty(of)), type }
+  if (is.fields.size === 0) return { code: p.after(code.code, p.empty(of)), type }
   return {
-    code: p.block([`let ${all} = ${code.code}`], `[${items.join(', ')}]`),
+    code: listOfFields(p, code, is, of, (_, value) => p.fit(value, of)),
     type,
     ...originOf(code),
   }
@@ -94,7 +78,6 @@ export function hasName(p: Printer, code: Code, key: Code | undefined): Code {
 /** `Object.entries(value)` */
 export function entries(p: Printer, code: Code): Code {
   if (code.type.is === 'table') return entriesOf(p, code, undefined)
-  keysOf(p, code)
   return entriesOf(p, code, known(p, code))
 }
 

@@ -229,7 +229,7 @@ export class ModuleText {
         const own = {
           before: (before?.inner ?? []).map(({ to, of }) => ({
             name: to.name,
-            inputs: this.inputs(of, of.unit.source === route.unit.source),
+            inputs: this.inputs(of),
           })),
           after: (after?.inner ?? []).map(({ to }) => hookNamed(to)),
         }
@@ -266,8 +266,8 @@ export class ModuleText {
     if (both) unit.refuse(DUORYN.localLate(both), unit.known.get(name)?.fn.at ?? 0)
   }
 
-  /** What takes the checked input that `of` has. `ordered`: the order of its fields is that of the schema. */
-  private inputs({ unit, name }: Wanted, ordered = true): EndpointInput[] {
+  /** What takes the checked input that `of` has. */
+  private inputs({ unit, name }: Wanted): EndpointInput[] {
     const { takers } = this
     const known = unit.known.get(name)
     return (known?.inputs ?? []).map(({ part, at }, i) => {
@@ -279,11 +279,7 @@ export class ModuleText {
         if (missing(type) !== 'undefined') unit.refuse(DUORYN.type('this `form`'), at)
         return { part, taker: takers.picker(present(type), at), type, named }
       }
-      const taker = takers.taker(type, at)
-      const shown = this.app.exact.has(unit.path(name))
-      if (shown && !ordered) unit.refuse(DUORYN.builtin('all of an input, in another file'), at)
-      const exact = shown ? takers.exact(type) : undefined
-      return { part, taker, exact, type, named }
+      return { part, taker: takers.taker(type, at), type, named }
     })
   }
 
@@ -318,7 +314,7 @@ export class ModuleText {
     instance?: Instance,
     constant?: string,
   ): Around {
-    const { taken, helpers, records, functions } = this
+    const { taken, helpers, records } = this
     const types = typesFor(unit.types, instance)
     return {
       types,
@@ -345,13 +341,6 @@ export class ModuleText {
       },
       tooLate: () => {
         if (self !== undefined) this.app.tooLate.add(self)
-      },
-      exact: () => {
-        const inputs = self === undefined ? undefined : this.app.knownOf(self)?.inputs
-        // It is written once more when one is found to need it.
-        if (self === undefined || !inputs?.length || functions.get(self)?.exact) return false
-        this.app.exact.add(self)
-        return true
       },
       loosens: () => {
         // JavaScript would get what the function gives as it is.
@@ -462,11 +451,10 @@ export class ModuleText {
       const acts = endpoint || context || this.app.acts(path) || this.app.does(path)
       const tells = context && saysSome(this.app.says(path)) ? this.told(to.unit, gives) : undefined
       const name = named('f_', to.name, this.taken)
-      const exact = this.app.exact.has(path)
       const loose = this.app.loosens(path) || this.app.asks(path)
       const speaks = !endpoint && this.app.speaks(path)
       const blank = this.app.blanks.of(path)
-      const is = { name, params, gives, throws, own, endpoint, acts, exact, loose, speaks, blank }
+      const is = { name, params, gives, throws, own, endpoint, acts, loose, speaks, blank }
       const [once, halves] = [this.app.acts(path), this.app.cuts.has(path)]
       called = { ...is, context, tells, once, halves }
       this.functions.set(key, called)

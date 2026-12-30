@@ -6,7 +6,7 @@
  * `fromJson` refuses more than `JSON.parse`, such as a name that is there twice. It is more lenient in two places: it
  * leaves out names that the record does not have, and to it a `null` is a missing value.
  */
-import { type EndpointInput, fieldName, holdsNames, type Type, text } from '#compiler/duoryn'
+import { type EndpointInput, fieldName, type Type, text } from '#compiler/duoryn'
 import { fits, patternsOf } from './validator-duoryn.ts'
 import type { CheckNode, Limit } from './validator-nodes.ts'
 
@@ -59,12 +59,9 @@ export class SureChecks {
   /** The function that reads a body as `input` takes it when `check` surely lets it through, or `undefined`. */
   reader(check: string, input: EndpointInput): string | undefined {
     const fits = this.tests(check, input.type, input.named, '_v')
-    // `fromJson` leaves out other names, so an endpoint that shows them all needs to know that there are none.
-    const names = input.exact ? this.counted(check, input.type, '_v') : ''
-    if (!fits || names === undefined) return undefined
-    const tests = input.exact ? [...fits, `namesIn(_b) == ${names}`] : fits
+    if (!fits) return undefined
     const name = `sure_${this.code.length}`
-    const all = tests.length ? `if ${tests.join(' && ')} { Some(_v) } else { None }` : 'Some(_v)'
+    const all = fits.length ? `if ${fits.join(' && ')} { Some(_v) } else { None }` : 'Some(_v)'
     // Whether each missing value is one that is not there.
     const none = all.includes('_none') ? `let _none = _b.indexOf("null", 0) == _b.len ` : ''
     this.code.push(
@@ -74,27 +71,6 @@ export class SureChecks {
 }`,
     )
     return name
-  }
-
-  /** How many names JSON of the type has that has no others, or `undefined` where that is not sure or in another order. */
-  private counted(check: string, type: Type, value: string): string | undefined {
-    const n = this.nodes.get(check)
-    if (type.is === 'list') {
-      const each = holdsNames(type.of) ? n?.item && this.counted(n.item, type.of, '_') : '0'
-      // One number for all items.
-      return each && /^[\d+() ]+$/.test(each) ? `${each} * ${value}.len` : undefined
-    }
-    if (type.is !== 'record' || type.tuple) return holdsNames(type) ? undefined : '0'
-    const fields = [...type.fields]
-    if (n?.fields.some(({ name }, i) => name !== fields[i]?.[0])) return undefined
-    const all = fields.map(([name, of], i) => {
-      const at = `${value}.${fieldName(name)}`
-      if (of.is === 'maybe')
-        return holdsNames(of) ? undefined : `(if ${at}.isSome() { 1 } else { 0 })`
-      const inner = this.counted(n?.fields[i]?.check ?? '', of, at)
-      return inner && (inner === '0' ? '1' : `1 + ${inner}`)
-    })
-    return all.includes(undefined) ? undefined : `(${all.join(' + ') || '0'})`
   }
 
   private tests(check: string, type: Type, named: (type: Type) => string, value: string): Tests {

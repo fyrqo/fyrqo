@@ -171,14 +171,6 @@ export class Printer {
     return this.around.refuse(refusal, at)
   }
 
-  /**
-   * What is written shows all fields of an object that came from outside. Of the checked input of an endpoint, the program
-   * can make sure that it has those of its type and no others, before the endpoint begins.
-   */
-  needsExact(): void {
-    if (!this.around.exact?.()) this.refuse(DUORYN.outsideFields())
-  }
-
   /** What is written shows all of the JSON of a `type` that may have come from outside: its records carry that. */
   showsAll(type: Type): void {
     const open = [...recordsIn(type)].filter((one) => !this.around.carried(one))

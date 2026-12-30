@@ -11,9 +11,6 @@ const holds = (type: Type, isIt: (type: Type) => boolean): boolean =>
 /** Whether there is an object in it, whose fields are more than its type may say. */
 export const holdsRecord = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|unclear)$/.test(is))
-/** Whether there is something in it that has names in JSON. */
-export const holdsNames = (type: Type): boolean =>
-  holds(type, ({ is }) => /^(record|table|unclear)$/.test(is))
 export const holdsDate = (type: Type): boolean => holds(type, ({ is }) => is === 'date')
 const holdsObject = (type: Type): boolean =>
   holds(type, ({ is }) => /^(record|list|table|unclear)$/.test(is))

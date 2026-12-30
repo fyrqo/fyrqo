@@ -97,6 +97,17 @@ export function spreadOver(p: Printer, from: Code, value: Code, under: Code, key
 const merged = (p: Printer, texts: readonly string[]): string =>
   p.js('js_merged', `[${texts.join(', ')}]`)
 
+/**
+ * Before `record.name = …`, where the field may be left out: of a record that the program made, what it has so far. In
+ * JSON the new field comes behind it.
+ */
+export function carriedBefore(p: Printer, on: string, type: RecordType, name: string): string[] {
+  if (!p.around.carried(type)) return []
+  const all = `${on}.${CARRIED}`
+  const isNew = `${all} == ${text('')} && ${on}.${fieldName(name)}.isNone()`
+  return [`if ${isNew} { ${all} = ${jsonOfItem(p, { code: on, type })} }`]
+}
+
 /** After `record.name = …`: what the record in the variable `on` carries has the new value too. */
 export function carriedAfter(p: Printer, on: string, type: RecordType, name: string): string[] {
   const of = type.fields.get(name)

@@ -68,8 +68,6 @@ export interface Called {
   readonly halves?: boolean
   /** It does more than give a result, or asks another server, which its first line has to say. */
   readonly acts?: boolean
-  /** Of an endpoint: its input has the fields of its types and no others, which the program sees to. */
-  readonly exact?: boolean | undefined
   /** An object that it gives may not have all fields that it has in JavaScript, or in another order, or is from outside. */
   readonly loose?: boolean
   /** It is told the language of the request, before all else. */
@@ -115,8 +113,6 @@ export interface Around {
   tooLate(): void
   /** Notes what the program leaves to the JavaScript, when a request gets there. */
   loses(error: PortableError): void
-  /** Notes that the input of the endpoint has to be exact. False where there is none, or that was not enough. */
-  exact?(): boolean
   /** Notes that an object here has fewer fields than in JavaScript, or in another order. False where none may. */
   loosens(): boolean
   /** What the elements in fields say that are empty texts, and those that functions give. */

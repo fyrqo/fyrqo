@@ -4,8 +4,9 @@ import type { Place, Step, Value } from '../targets/form.ts'
 import { missing, type RecordType, type Type } from '../targets/types.ts'
 import type { Key } from '../targets/view.ts'
 import { addressSet } from './addresses.ts'
-import { carriedAfter } from './carried.ts'
+import { carriedAfter, carriedBefore } from './carried.ts'
 import type { Code, Level } from './code.ts'
+import { mayBeLeftOut } from './fields.ts'
 import { keyText } from './keyed.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
@@ -104,7 +105,8 @@ export function setPart(
     if ('name' in place) p.sets(place.name, item)
     return [...lines, `${on.code}.push(${item.code})`, ...carriedUp(p, levels)]
   }
-  const { lines, on: held, levels } = reached(p, place, through)
+  const { lines: before, on: held, levels } = reached(p, place, through)
+  const lines = [...before]
   const { code: on, type } = held
   const outer = carriedUp(p, levels)
   /** The value for a place of the type `of`. */
@@ -117,9 +119,12 @@ export function setPart(
     list.is === 'list' ? given(list.of) : p.refuse(DUORYN.method('push'), at)
   if (type.is === 'record') {
     const { name, of } = fieldOf(p, type, key)
-    // The type does not say whether it had the name before, and so where among the others it stands.
-    if (missing(of) && missing(of) !== 'null') p.refuse(DUORYN.looseFields(name), at)
     const field = `${on}.${fieldName(name)}`
+    // One that was not there comes behind the others.
+    const isOpen = mayBeLeftOut(p, type, name)
+    if (isOpen && !p.around.carried(type) && !p.loosens()) p.refuse(DUORYN.looseFields(name), at)
+    if (isOpen && 'name' in place) p.sets(place.name, { ...held, made: false })
+    if (isOpen) lines.push(...carriedBefore(p, on, type, name))
     const carries = [...carriedAfter(p, on, type, name), ...outer]
     if (adds) return [...lines, `${field}.push(${grown(of)})`, ...carries]
     const set = [`${field} = ${given(of)}`, ...carries]
@@ -140,12 +145,12 @@ export function setPart(
     return [...lines, ...addressSet(p, on, key, p.value(value)), ...outer]
   if (type.is !== 'table') return p.refuse(DUORYN.computedField(), at)
   const { name, line } = nameFor(p, key)
-  const before = [...lines, line]
-  if (adds) return [...before, `${on}[${name}].push(${grown(type.of)})`, ...outer]
+  const named = [...lines, line]
+  if (adds) return [...named, `${on}[${name}].push(${grown(type.of)})`, ...outer]
   const set = `${on}.put(${name}, ${given(type.of)})`
-  if (operator !== '??') return [...before, set, ...outer]
+  if (operator !== '??') return [...named, set, ...outer]
   if (missing(type.of)) p.refuse(DUORYN.whichMissing(), at)
-  return [...before, `if !${on}.has(${name}) { ${[set, ...outer].join('; ')} }`]
+  return [...named, `if !${on}.has(${name}) { ${[set, ...outer].join('; ')} }`]
 }
 
 /** `delete byKind[kind]` */

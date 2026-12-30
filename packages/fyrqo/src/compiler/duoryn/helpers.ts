@@ -127,6 +127,23 @@ const HELPERS = apart(
     js_from_json: {
       code: `private fn js_from_json(_t: Text) -> Result<Bool> { return if _t == "" { Err(${JSON.stringify(HALF)}) } else { Ok(true) } }`,
     },
+    /** The names of an object in JSON, or none where there is no JSON. */
+    js_names: {
+      code: `private fn js_names(_t: Text) -> List<Text> {
+    var _names = emptyList<Text>()
+    if _t == "" { return _names }
+    match readJson(_t.asBytes()) {
+        Ok(_j) {
+            match _j {
+                Fields(_n, _v) { for _name in _n { if !_names.contains(_name) { _names.push(_name) } } }
+                else {}
+            }
+        }
+        Err(_why) {}
+    }
+    return _names
+}`,
+    },
     /** The JSON of an object with the fields of these, one over the other. */
     js_merged: {
       code: `private fn js_merged(_all: List<Text>) -> Text {
