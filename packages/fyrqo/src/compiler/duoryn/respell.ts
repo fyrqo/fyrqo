@@ -57,6 +57,79 @@ function sortedCopy(node: AnyNode): AnyNode | undefined {
   return called(node, member(node, copy, 'sort'), call.args)
 }
 
+/** `[...list]`, turned round. */
+function turned(at: AnyNode, list: AnyNode): AnyNode {
+  const spread = made(list, { type: 'SpreadElement', argument: list })
+  const copy = made(list, { type: 'ArrayExpression', elements: [spread] })
+  return called(at, member(at, copy, 'reverse'))
+}
+
+/** `rows.findLast(isOpen)` and `rows.reduceRight(add, 0)`, whose function does not ask where in the list it is. */
+function fromTheEnd(node: AnyNode): AnyNode | undefined {
+  const call = methodCall(node)
+  const [callback, start, more] = call?.args ?? []
+  const finds = call?.name === 'findLast'
+  if (!call || !callback || more || (finds ? start : call.name !== 'reduceRight' || !start))
+    return undefined
+  const f = unwrapTs(callback)
+  const params = asNodes(f.params)
+  if (!/^(Arrow)?FunctionExpression$/.test(f.type) || params.length > (finds ? 1 : 2))
+    return undefined
+  if (params.some(({ type }) => type === 'RestElement')) return undefined
+  return called(node, member(node, turned(node, call.on), finds ? 'find' : 'reduce'), call.args)
+}
+
+/** `Object.assign({}, a, b)`: a new object of what they have. */
+function assigned(node: AnyNode): AnyNode | undefined {
+  const call = methodCall(node)
+  const [first, ...others] = call?.args ?? []
+  if (call?.name !== 'assign' || nameOf(call.on) !== 'Object' || !first || !others.length)
+    return undefined
+  if (call.on.type !== 'Identifier' || unwrapTs(first).type !== 'ObjectExpression') return undefined
+  if (others.some(({ type }) => type === 'SpreadElement')) return undefined
+  const spread = others.map((one) => made(one, { type: 'SpreadElement', argument: one }))
+  const properties = [...asNodes(unwrapTs(first).properties), ...spread]
+  return made(node, { type: 'ObjectExpression', properties })
+}
+
+/** The place of a name that is not in the file: its type is that of its value. */
+const NOWHERE = { start: -1, end: -1 }
+
+/** `[a, b] = [b, a]`: what is there now has names, and then each place gets its new value. */
+function swapped(node: AnyNode): AnyNode | undefined {
+  const to = asNode(node.expression)
+  if (node.type !== 'ExpressionStatement' || to?.type !== 'AssignmentExpression') return undefined
+  const [left, right] = [asNode(to.left), asNode(to.right)]
+  if (to.operator !== '=' || left?.type !== 'ArrayPattern' || !right) return undefined
+  const list = unwrapTs(right)
+  if (list.type !== 'ArrayExpression') return undefined
+  const [targets, values] = [asNodes(left.elements), asNodes(list.elements)]
+  const isWhole = (all: unknown, some: readonly AnyNode[]): boolean =>
+    Array.isArray(all) && all.length === some.length
+  if (!isWhole(left.elements, targets) || !isWhole(list.elements, values)) return undefined
+  if (targets.length !== values.length) return undefined
+  if (!targets.every(({ type }) => /^(Identifier|MemberExpression)$/.test(type))) return undefined
+  if (values.some(({ type }) => type === 'SpreadElement')) return undefined
+  const names = values.map((_, i) => ({ type: 'Identifier', name: `__now${i}`, ...NOWHERE }))
+  const id = made(left, { type: 'ArrayPattern', elements: names })
+  const declarator = made(node, { type: 'VariableDeclarator', id, init: right })
+  const held = made(node, {
+    type: 'VariableDeclaration',
+    kind: 'const',
+    declarations: [declarator],
+  })
+  const set = targets.map((target, i) => {
+    const expression = made(target, {
+      type: 'AssignmentExpression',
+      operator: '=',
+      left: target,
+      right: named(values[i] ?? target, `__now${i}`),
+    })
+    return made(target, { type: 'ExpressionStatement', expression })
+  })
+  return made(node, { type: 'BlockStatement', body: [held, ...set] })
+}
+
 /** `{ length: size }` */
 function lengthOf(size: AnyNode): AnyNode {
   const key = named(size, 'length')
@@ -257,7 +330,7 @@ function goingOn(node: AnyNode): void {
   }
 }
 
-const WAYS = [sortedCopy, filled, filledBy, counted, closing]
+const WAYS = [sortedCopy, fromTheEnd, assigned, swapped, filled, filledBy, counted, closing]
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {

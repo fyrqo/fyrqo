@@ -6,12 +6,12 @@ import { type FunctionType, maybe, missing, NEVER, type Type } from '../targets/
 import { Blanks, hasBlanks } from './blank.ts'
 import type { Around, Called } from './code.ts'
 import { saidByCalls } from './contexts.ts'
-import { ENDPOINT_NEEDS } from './names.ts'
+import { ENDPOINT_NEEDS, nameIn } from './names.ts'
 import { Printer } from './print.ts'
 import { changesAnswers } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { isMany, LANGUAGE } from './speech.ts'
-import { ends, indent, nameIn, statements } from './steps.ts'
+import { ends, indent, statements } from './steps.ts'
 
 /** Variables that hold something that was not `made` here, or that is not `own`. */
 export interface Mixed {

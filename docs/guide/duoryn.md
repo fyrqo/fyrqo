@@ -280,6 +280,7 @@ An answer is `json()`, `Response.json()`, [`problem()`](/docs/openapi), `new Res
 - Values that may be missing, where `null` and `undefined` stay two things. Unions of texts and numbers with `typeof`, and unions of objects that a field like `kind` tells apart. An object has the fields of its type.
 - `{ ...(note && { note }) }`, `const { id, ...rest } = row` of an object that your code made, and a `reduce()` that fills an object or a list.
 - `sort()` and `toSorted()` by numbers, `(a, b) => a.price - b.price`, or by texts, `(a, b) => (a.name < b.name ? -1 : 1)`, with several of them behind `||`. An order by `localeCompare()` stays JavaScript.
+- `findLast()` and `reduceRight()` whose function does not ask for the index, `Object.assign({}, a, b)`, and values that change places: `[a, b] = [b, a]`.
 - `try`, `catch` and `finally`, where no `return`, `break` or `continue` leaves a `try` that has a `finally`.
 - Tuples, objects used as tables (`Record<string, Row>`), `Map` and `Set` with texts or numbers as keys, `Object.entries()`, `Object.fromEntries()`, `Object.groupBy()`, `Map.groupBy()`, `Array.from()`, `key in table` and `delete table[key]`.
 - Functions as values: callbacks with a `return` anywhere but in a loop, functions that you hand to a component, and functions inside others, which may call themselves or change a variable, a list or an object around them, but not both. Rest parameters, `(...prices: number[]) =>`, of a function that its file only calls. Type parameters, where each call makes clear what they are.

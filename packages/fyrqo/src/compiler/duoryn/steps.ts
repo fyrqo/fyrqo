@@ -26,7 +26,7 @@ import { failure } from './failures.ts'
 import { localSet } from './hooks.ts'
 import { iterated } from './items.ts'
 import { change, keyValues } from './keyed.ts'
-import { text } from './names.ts'
+import { nameIn, text } from './names.ts'
 import { originOf } from './origin.ts'
 import { eachTogether, keptOutside } from './outside.ts'
 import { dropPart, setPart } from './parts.ts'
@@ -118,9 +118,7 @@ function statement(p: Printer, step: Step): string[] {
       const gives = p.value(step.value, says)
       const isNone = says?.is === 'maybe' && gives.type.is === 'nothing'
       const value: Code = isNone ? { code: p.fit(gives, says), type: says, made: true } : gives
-      const name = p.fresh('part')
-      p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
-      return [`let ${name} = ${value.whole ?? value.code}`]
+      return kept(p, step.name, value)
     }
     case 'group':
       return statements(p, step.steps)
@@ -375,10 +373,11 @@ function unset(p: Printer, type: Type): string {
   }
 }
 
-/** The variable of the app that a helper goes to as it is, to name the helper by it. `or`: when there is none. */
-export function nameIn(takes: readonly Step[], helper: string, or: string): string {
-  const step = takes.find((s) => s.op === 'let' && 'name' in s.value && s.value.name === helper)
-  return step?.op === 'let' ? step.place.name : or
+/** Works `value` out now, for what asks for `name` later. */
+function kept(p: Printer, name: string, value: Code): string[] {
+  const made = p.fresh('part')
+  p.hold(name, value.whole ? wholeNumber(made) : { ...value, code: made })
+  return [`let ${made} = ${value.whole ?? value.code}`]
 }
 
 function declared(
@@ -394,6 +393,8 @@ function declared(
     p.hold(place.name, p.value(value))
     return []
   }
+  // A name that is not in the file (`respell.ts`).
+  if (at < 0) return kept(p, place.name, p.value(value))
   const known = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
   const isRest = value.op === 'function' && value.rests && known.is === 'function'
   const says = isRest ? (known.rests ?? known) : known

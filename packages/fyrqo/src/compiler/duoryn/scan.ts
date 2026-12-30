@@ -273,7 +273,8 @@ export function questionsOf(
   for (const { at, node } of [...functions.values(), ...constants.values()]) {
     names.add(at)
     each(node, (part) => {
-      if (part.type === 'Identifier') names.add(part.start)
+      // One that `respell.ts` made is nowhere in the file.
+      if (part.type === 'Identifier' && part.start >= 0) names.add(part.start)
       // A name in the place of a pattern: TypeScript has a type for the pattern, and none for its key.
       if (part.type === 'Identifier' && part.ofPattern) waits.push(part.start)
       // `<Icon />` and `<props.icon />`: the component may be a value, of which more is known there.

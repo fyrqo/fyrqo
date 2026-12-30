@@ -67,6 +67,20 @@ return json({ id, kind, others, names: Object.keys(others) })`,
 const sums = rows.reduce<Record<string, number>>((all, row) => { if (row.n === 1) return all; all[row.kind] = (all[row.kind] ?? 0) + row.n; return all }, {})
 const names = rows.reduce<string[]>((all, { name }, i) => { if (i % 2) all.push(name); return all }, [])
 return json({ sums, names, n: rows.length })`,
+  'by-name': `${ROWS}
+const check = (row: Row, at: number): void => { if (row.n > 2 && at > 3 && q === '2') throw new Error(row.name) }
+let said = 'fine'
+try { rows.forEach(check) } catch (e) { said = e instanceof Error ? e.message : '' }
+return json({ said, last: rows.findLast((row) => row.kind === 'a')?.id, none: rows.findLast(({ id }) => id > 9) ?? null })`,
+  swapped: `${ROWS}
+let first = q; let second = 'b'; const list = [...rows]
+;[first, second] = [second, first]
+for (let i = list.length - 1; i > 0; i--) { const j = (i * 7) % (i + 1); [list[i], list[j]] = [list[j]!, list[i]!] }
+let [a, b] = [1, 1]; for (let i = 0; i < 20; i++) [a, b] = [b, a + b]
+return json({ first, second, ids: list.map((row) => row.id), a, b, back: rows.reduceRight((all, row) => all + row.id, q) })`,
+  assigned: `${ROWS}
+const base = { page: 1, size: 20, q: 'none' }
+return json([Object.assign({}, base, { q }), Object.assign({ z: 1 }, rows[1]!, { id: 7 }), base])`,
   finally: `let steps = ''
 try { steps += 'a'; if (q === 'x') throw new Error('no') } catch { steps += 'b' } finally { steps += 'c' }
 for (const n of [1, 2, 3]) { try { for (const m of [1, 2]) { if (m === n) break; steps += m } } finally { steps += n } }

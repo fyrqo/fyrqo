@@ -1,5 +1,16 @@
 /** Functions as an app writes them, which all have a form in Duoryn. */
 export const EXAMPLES = `interface Fruit { name: string; kind: string; n: number }
+const joined = (a: string, b: string) => a + b
+export function backwards(ns: number[], text: string): string {
+  let [a, b] = [ns[0] ?? 0, ns.length]
+  ;[a, b] = [b, a]
+  const row = [...ns, 7, 8]
+  ;[row[0], row[1]] = [row[1] ?? 0, row[0] ?? 0]
+  const last = ns.findLast((n) => n > 1)
+  const all = Object.assign({}, { a, text }, { text: joined(text, '!') })
+  const more = Object.assign({ a: 1, b: 'x' }, { b: text })
+  return JSON.stringify([a, b, row, last ?? null, ns.reduceRight((t, n) => t + n + ',', ''), all, more])
+}
 export function sortedWays(all: Fruit[]) {
   const names = (rows: Fruit[]): string => rows.map((row) => row.name + row.kind + row.n).join()
   return [
@@ -662,6 +673,12 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [undefined, undefined],
   ],
   retold: ERRORS,
+  backwards: [
+    [[], 'a'],
+    [[1], ''],
+    [[3, -9, 2], 'x y'],
+    [[4, -51], 'b'],
+  ],
   sortedWays: [[[]], [FRUITS]],
   closes: [[0], [2], [-1]],
   queued: [[[]], [[1]], [[1, 2]], [[1, 2, 3, 4]]],

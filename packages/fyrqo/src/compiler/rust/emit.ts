@@ -2536,11 +2536,22 @@ export class Emitter {
 
   /** `list.forEach((item, index) => …)`, a loop whose turn a `return` ends. */
   private forEach(e: Node, scope: Scope): Step {
-    const cb = this.inPlace(e, 'forEach')
-    this.arity(e, 1, '.forEach()')
     const label = this.uid('__loop')
     const [item, index] = [this.uid('__item'), this.uid('__i')]
+    const [passed] = e.arguments
+    const given = [itemOf(item), { op: 'position', name: index } as const]
+    const named =
+      this.ctx.ran && passed && !isFn(unwrapTs(passed))
+        ? namedCallback(this, passed, { method: 'forEach', given, scope })
+        : undefined
+    const cb = named ? undefined : this.inPlace(e, 'forEach')
+    this.arity(e, 1, '.forEach()')
     const over = this.value(unwrapTs(e.callee).object, scope)
+    if (named || !cb) {
+      const steps: Step[] = named ? [{ op: 'do', value: named }] : []
+      const helpers = { list: this.uid('__arr'), item, index }
+      return { op: 'loop', label, over, helpers, takes: [], steps, at: e.start }
+    }
     const inner = scope.child()
     const [ofItem, ofIndex]: Node[] = cb.params
     const list = unwrapTs(e.callee).object
