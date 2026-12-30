@@ -45,9 +45,10 @@ pub(super) struct Peers {
 }
 
 impl Peers {
-    /// Those of the processes apart: they say what they know of the calls to the same place.
+    /// Those of the processes apart: they say what they know of the calls to the same place. One counts for the others
+    /// of the program, which take the calls when none of these runs.
     pub fn apart(&self) -> Peers {
-        Peers { verdicts: self.verdicts.clone(), ..Peers::default() }
+        Peers { verdicts: self.verdicts.clone(), running: AtomicUsize::new(1), ..Peers::default() }
     }
 }
 

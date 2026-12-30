@@ -128,11 +128,15 @@ fn a_number_is_kept() {
 #[test]
 fn a_server_that_stops_leaves_none_behind() {
     in_time(Duration::from_secs(60), async || {
-        for pause in [260, 300, 340, 400] {
-            let server = Server::start(&format!("stops-{pause}"), None).await;
+        // One more for all calls, or one for the long ones.
+        for (pause, aside) in [260, 300, 340, 400].into_iter().flat_map(|pause| [(pause, false), (pause, true)]) {
+            let options = serde_json::json!({ "aside": aside });
+            let server = Server::with(&format!("stops-{pause}-{aside}"), None, options).await;
             server.visit("a.ts#work", 8, Duration::from_millis(pause)).await;
             let beside = server.files.beside();
+            let since = std::time::Instant::now();
             server.running.stop().await;
+            assert!(since.elapsed() < Duration::from_secs(5), "{:?} with {aside}", since.elapsed());
             until("none left", async || {
                 let left = std::process::Command::new("pgrep").args(["-f", &beside]).output().unwrap();
                 left.stdout.is_empty()
@@ -199,5 +203,28 @@ fn an_app_that_says_how_many_run_gets_none_apart() {
         let by = server.visit("a.ts#work", 12, Duration::from_millis(1200)).await;
         assert_eq!((by.len(), server.processes()), (1, 1));
         server.running.stop().await;
+    });
+}
+
+/// Its processes need as long to load as this file says: a stop does not wait for one that is not there yet.
+#[test]
+fn a_stop_waits_for_no_process_that_still_loads() {
+    in_time(Duration::from_secs(40), async || {
+        if most() < 2 {
+            return;
+        }
+        let slow = format!("if (process.env.{}) await Bun.sleep(20_000)\n{JS}", d::ENV_ASIDE);
+        let files = Files::new("loads", &slow);
+        let app = Arc::new(App::builder().beside(files.beside()).build().unwrap());
+        let running = fyrqo_server::serve(app, options(serde_json::json!({})), Vec::new()).await.unwrap();
+        let server = Server { files, running };
+        until("one apart loads", async || {
+            server.visit("a.ts#work", 8, Duration::from_millis(300)).await;
+            server.processes() > 1
+        })
+        .await;
+        let since = std::time::Instant::now();
+        server.running.stop().await;
+        assert!(since.elapsed() < Duration::from_secs(5), "{:?}", since.elapsed());
     });
 }

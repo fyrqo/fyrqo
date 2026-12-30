@@ -38,7 +38,7 @@ const me = (): number => {
   return process.pid
 }
 export default function Form(props: PageProps<'/form'>): JSX.Element {
-  return <p>{props.form?.name ?? 'nobody'}, {me()}.</p>
+  return <p title={String(me())}>{props.form?.name ?? 'nobody'}</p>
 }
 `,
 }
@@ -64,7 +64,7 @@ const FORM = {
 async function asked(url: string, path: string, init: RequestInit = {}) {
   const answer = await fetch(url + path, init)
   const text = await answer.text()
-  const me = /"me":(\d+)|, (?:<!--.*?-->)*(\d+)/.exec(text)
+  const me = /"me":(\d+)|title="(\d+)"/.exec(text)
   return {
     status: answer.status,
     type: answer.headers.get('content-type'),

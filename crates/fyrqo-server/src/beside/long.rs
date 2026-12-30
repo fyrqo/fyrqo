@@ -158,17 +158,25 @@ impl Apart {
                         continue;
                     }
                     let runner = (self.make)();
-                    match runner.start().await {
+                    let started = tokio::select! {
+                        () = stop.cancelled() => return,
+                        started = runner.start() => started,
+                    };
+                    // What the last one takes over is known once it is there.
+                    let mut pause = WANT;
+                    match started {
                         Ok(()) => {
                             let one = One { runner, used: AtomicU64::new(self.now()) };
                             self.running.write().unwrap_or_else(PoisonError::into_inner).push(one);
                         }
-                        Err(why) => eprintln!("{why} Long calculations stay with the processes that run."),
+                        Err(why) => {
+                            eprintln!("{why} Long calculations stay with the processes that run.");
+                            pause = Duration::from_millis(d::INIT_RETRY_MAX);
+                        }
                     }
-                    // What the last one takes over is known once it is there.
                     tokio::select! {
                         () = stop.cancelled() => return,
-                        () = tokio::time::sleep(WANT) => {}
+                        () = tokio::time::sleep(pause) => {}
                     }
                 }
                 _ = look.tick() => self.rest().await,
