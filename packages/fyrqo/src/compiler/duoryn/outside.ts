@@ -19,7 +19,7 @@ import { text } from './names.ts'
 import type { Printer } from './print.ts'
 import { textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
-import type { Of } from './values.ts'
+import { numeric, type Of } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
 /** The constant of the generated main with `server.fetch`. */
@@ -29,7 +29,8 @@ export const CALLS = 'CALLS'
 const ASKS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 /** The record of a call, and the lines before it for headers that are worked out and not sent. */
-function asking(p: Printer, { method, url, headers, body, at }: Of<'fetch'>): [string, string[]] {
+function asking(p: Printer, value: Of<'fetch'>): [string, string[]] {
+  const { method, url, headers, body, ends, at } = value
   p.here = at
   const href = textOf(p, url, 'fetch() of something other than a text')
   const kept: string[] = []
@@ -46,7 +47,16 @@ function asking(p: Printer, { method, url, headers, body, at }: Of<'fetch'>): [s
   const data = body ? `Some(${textOf(p, body, 'a body that is not a text')})` : p.none(TEXT)
   p.done ||= !ASKS.has(method)
   const again = ASKS.has(method) && !outsideOf(p, at).late(at)
-  const fields = { method: text(method), href, names, values, body: data, again: String(again) }
+  const limit = ends ? `Some(${numeric(p, p.value(ends))})` : p.none(NUMBER)
+  const fields = {
+    method: text(method),
+    href,
+    names,
+    values,
+    body: data,
+    ends: limit,
+    again: String(again),
+  }
   const all = Object.entries(fields).map(([name, code]) => `${name}: ${code}`)
   return [`Asking { ${all.join(', ')} }`, kept]
 }

@@ -99,6 +99,13 @@ export async function around(base: string, path: string) {
   'src/routes/out/caught/+server.ts': asking(
     "try {\n    const answer = await fetch(path.startsWith('/') ? `${base}${path}` : path)\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.message : 'unknown' }, { status: 502 })\n  }",
   ),
+  // A time limit of their own, for one call and for each of two.
+  'src/routes/out/limit/+server.ts': asking(
+    "const ms = Number(ctx.url.searchParams.get('ms') ?? '')\n  try {\n    const answer = await fetch(base + path, { headers: { 'x-one': 'c' }, signal: AbortSignal.timeout(ms) })\n    return json({ text: (await answer.text()).length })\n  } catch (e) {\n    return json({ failed: e instanceof Error ? e.message : 'unknown' }, { status: 502 })\n  }",
+  ),
+  'src/routes/out/limits/+server.ts': asking(
+    "const [one, two] = await Promise.all([\n    fetch(base + path, { signal: AbortSignal.timeout(ctx.url.searchParams.has('ms') ? 100 : 5_000) }),\n    fetch(`${base}/slow`),\n  ])\n  return json([one.status, two.status])",
+  ),
   'src/routes/out/changed/+server.ts': asking(
     "const answer = await fetch(base + path)\n  const user: User = await answer.json()\n  user.name = 'new'\n  user.tags.push('more')\n  return json({ user })",
     "import type { User } from '../../../lib/user'\n",
@@ -235,6 +242,10 @@ export async function otherServer(): Promise<{ url: string; sent(): number; stop
   return { url: `http://127.0.0.1:${at.port}`, sent: () => sent, stop }
 }
 
+/** Limits that a call has itself: none is reached, one is, and what is no time. */
+const limits = (path: string, all: readonly (string | number)[]): [string][] =>
+  all.map((ms) => [`/out/limit?path=${path}&ms=${ms}`])
+
 const paths = (route: string, all: readonly string[]): [string][] =>
   all.map((path) => [`${route}?path=${encodeURIComponent(path)}`])
 
@@ -260,6 +271,7 @@ export const NARROW_CASES: [string, RequestInit?][] = [
   ...paths('/out/caught', ['http://localhost:1/', 'http://example.com/']),
   ...paths('/out/json', ['/long', '/slow', '/away/twice']),
   ...paths('/out/both', ['/user', '/long', '/slow', '/away/twice']),
+  ...limits('/slow', [100, 100.9, 2000]),
   ['/out/send?path=/slow', { method: 'POST' }],
   ['/out/send?path=/long', { method: 'POST' }],
 ]
@@ -295,6 +307,12 @@ export const CALL_CASES: [string, RequestInit?][] = [
   ...paths('/out/each', ['/user']),
   ...paths('/out/caught', ['/user', '/cut', '/away/loop', '/large', 'http://127.0.0.1:1/']),
   ...paths('/out/caught', ['nowhere', 'ftp://example.com/', 'http://a:b@127.0.0.1/']),
+  ...limits('/user', [2000, 1e9, 1e300, -1, 'NaN']),
+  ...limits('/slow', [0, 0.5, 100, 5000]),
+  ...limits('/away', [2000]),
+  ...paths('/out/limits', ['/user', '/slow']),
+  ['/out/limits?ms=1&path=/slow'],
+  ['/out/limits?ms=1&path=/user'],
   ...paths('/out/page', ['/user', '/user/more', '/user/wrong', '/broken']),
   ...['/echo', '/away/seen', '/away/get', '/missing', '/broken', '/gzip'].map(
     (path): [string, RequestInit] => [

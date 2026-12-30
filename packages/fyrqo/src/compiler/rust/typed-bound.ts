@@ -5,7 +5,8 @@
  */
 
 import { unwrapTs } from '../ast.ts'
-import type { Bound, Value } from '../targets/form.ts'
+import type { Value } from '../targets/form.ts'
+import type { Bound } from '../targets/outside.ts'
 import { type Refusal, refusedElsewhere } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
 import { behindContext } from './request.ts'
