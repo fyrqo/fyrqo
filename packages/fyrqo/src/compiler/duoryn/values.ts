@@ -7,6 +7,7 @@ import {
   type Empty,
   FLAG,
   holdsAny,
+  JSON_TEXT,
   listOf,
   maybe,
   missing,
@@ -14,6 +15,7 @@ import {
   NUMBER,
   nothing,
   present,
+  same,
   TEXT,
   type Type,
   typeText,
@@ -35,6 +37,7 @@ import { carries, errorPart, isOwn, madeError } from './failures.ts'
 import { formatted, localText } from './formats.ts'
 import { perhaps } from './hooks.ts'
 import { at0, item, iterated, list, spliced } from './items.ts'
+import { jsonOfItem } from './json.ts'
 import { entry, keyed, sizeOf } from './keyed.ts'
 import { logged } from './log.ts'
 import { component, flow, image, island, markup, regionValue } from './markup.ts'
@@ -67,10 +70,18 @@ export const flag = (code: string): Code => ({ code, type: FLAG })
 /** `test ? then : otherwise` */
 function choice(p: Printer, value: Of<'choice'>, want: Type | undefined): Code {
   if (isMissing(p, value.test)) return p.value(value.otherwise, want)
-  const test = p.test(value.test)
+  const test = p.shows(false, () => p.test(value.test))
   // What `catch` gives is always an error here, so the other side never runs.
   if (value.test.op === 'isError') return p.value(value.then, want)
   const [yes, no] = either(p, value.then, value.otherwise, want)
+  // Where only the JSON counts, the two need no type in common. `undefined` has none.
+  const hasJson = ({ type }: Code): boolean =>
+    type.is !== 'never' && (missing(type) ?? 'null') === 'null'
+  if (p.writesJson && hasJson(yes) && hasJson(no) && !same(yes.type, no.type)) {
+    const [then, otherwise] = [jsonOfItem(p, yes), jsonOfItem(p, no)]
+    const code = `(if ${test} { ${then} } else { ${otherwise} })`
+    return { code, type: JSON_TEXT, made: true, own: true }
+  }
   const type = p.both(yes.type, no.type)
   const code = `(if ${test} { ${p.fit(yes, type)} } else { ${p.fit(no, type)} })`
   return { code, type, ...originOf(yes, no), blank: blankOfAll(blankOf(yes), blankOf(no)) }
@@ -373,7 +384,11 @@ export function there(p: Printer, code: Code): Code {
 /** Two values that one thing may have. An object that is written out takes its type from the other one. */
 function either(p: Printer, a: Value, b: Value, want: Type | undefined): [Code, Code] {
   const side = (of: Value, like?: Type): Code =>
-    p.side(() => p.value(of, want ?? (like?.is === 'never' ? undefined : like)), p.lostValue)
+    p.side(
+      // Where only the JSON counts, each is written as what it is alone.
+      () => p.value(of, want ?? (like?.is === 'never' || p.writesJson ? undefined : like)),
+      p.lostValue,
+    )
   if (want || a.op !== 'record') {
     const first = side(a)
     return [first, side(b, present(first.type))]

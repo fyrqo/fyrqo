@@ -59,9 +59,10 @@ export function list(p: Printer, items: readonly Item[], want: Type | undefined)
     const codes = items.map(({ value }, i) => p.value(value, wants[i]))
     return tuple(p, codes, wanted)
   }
-  const of = wanted?.is === 'list' ? wanted.of : undefined
+  // `[]` on the other side of a choice says nothing of the items here.
+  const of = wanted?.is === 'list' && wanted.of.is !== 'never' ? wanted.of : undefined
   // Without a type that is wanted, each item is taken for one like those before it.
-  let like = of
+  let like: Type | undefined = of
   const parts = items.map(({ spread, value }): Part => {
     // The objects of a list that has no type may each lack a field that others have.
     const want = value.op === 'record' ? of : like

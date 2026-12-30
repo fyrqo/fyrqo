@@ -82,8 +82,13 @@ export function carries(p: Printer, { names, values, first, above }: Of<'carries
   const fields = names.map((name, i) => {
     const value = values[i]
     const code = value && p.value(value)
-    if (!code || missing(code.type)) return p.refuse(DUORYN.thrown())
-    return `${text(`${JSON.stringify(name)}:`)} + ${jsonOfItem(p, code)} + ","`
+    if (!code || missing(code.type) === 'either') return p.refuse(DUORYN.thrown())
+    const written = (of: Code): string =>
+      `${text(`${JSON.stringify(name)}:`)} + ${jsonOfItem(p, of)} + ","`
+    // A field that is `undefined` is not there.
+    return missing(code.type) === 'undefined'
+      ? p.match(code, (of) => `(${written(of)})`, '""')
+      : written(code)
   })
   const own = fields.length ? `(${fields.join(' + ')})` : text('')
   if (above && first) return { code: p.js('js_error_with', p.value(first).code, own), type: TEXT }
@@ -99,8 +104,18 @@ export function errorPart(p: Printer, code: string, name: string, at: number): C
   if (name === 'name') return { code: p.js('js_error_name', code), type: TEXT }
   // TypeScript lets code read one only behind a test of the class.
   const type = p.around.types.at(at)
-  if (!type || /^(unclear|never)$/.test(type.is) || missing(type) || !p.around.outside)
+  const empty = type && missing(type)
+  if (!type || /^(unclear|never)$/.test(type.is) || empty === 'either' || !p.around.outside)
     return p.refuse(DUORYN.errorValue())
+  if (empty === 'undefined' && type.is === 'maybe') {
+    const [own, read] = [p.fresh('own'), p.around.outside.reader(type.of, at)]
+    const some = `Some(${p.cut(`${read}(${own})`)})`
+    const lines = [`let ${own} = ${p.js('js_own_field', code, text(name))}`]
+    return {
+      code: p.block(lines, `(if ${own} == "" { ${p.none(type.of)} } else { ${some} })`),
+      type,
+    }
+  }
   const read = p.around.outside.reader(type, at)
   return { code: p.cut(`${read}(${p.js('js_own_field', code, text(name))})`), type }
 }

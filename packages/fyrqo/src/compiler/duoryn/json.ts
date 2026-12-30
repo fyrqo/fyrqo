@@ -134,6 +134,8 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
       // In a list, `undefined` is `null` as well.
       return p.match(code, (value) => jsonOf(p, value, around), '"null"')
     case 'list': {
+      // `[]`, whose items have no type.
+      if (type.of.is === 'never') return p.after(code.code, '"[]"')
       const item = p.fresh('item')
       const each = jsonOf(p, { code: item, type: type.of }, around)
       return `("[" + ${code.code}.map(${item} => ${each}).join(",") + "]")`
@@ -144,6 +146,8 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
       return jsonTable(p, code, type.of, around)
     case 'instance':
       return p.refuse(DUORYN.instance())
+    case 'error':
+      return p.refuse(DUORYN.errorValue())
     case 'unclear':
       return p.refuse(DUORYN.type(type.what))
     default:

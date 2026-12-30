@@ -435,7 +435,7 @@ export class Printer {
   value(value: Value, want?: Type): Code {
     if ('at' in value) this.here = value.at
     const { showing } = this
-    this.showing = showing && /^(record|list|bound|together)$/.test(value.op)
+    this.showing = showing && /^(record|list|choice|bound|together)$/.test(value.op)
     if (value.op === 'each') this.repeats(value)
     try {
       const before = this.loose
