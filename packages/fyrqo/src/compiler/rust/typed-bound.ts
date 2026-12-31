@@ -15,7 +15,7 @@ import { behindContext } from './request.ts'
 export interface BoundObject {
   /** The package. */
   readonly to: string
-  /** The paths of the methods that give another part of the object, and no promise: `collection`. */
+  /** The paths of the methods and properties that give another part of the object, and no promise: `collection`. */
   readonly parts: ReadonlySet<string>
   /** Those that change nothing: `collection.get`. */
   readonly asks: ReadonlySet<string>
@@ -82,6 +82,12 @@ export function isBoundCall(em: Pick<BoundEmitter, 'ctx'>, call: Node, scope: Sc
   return on.type === 'Identifier' && scope.get(on.name)?.kind === 'bound'
 }
 
+/** The part that is a property and no call: what `DB.guests` is. In `given` it has a list of its own, an empty one. */
+export function partNamed(on: Part | undefined, name: string): Part | undefined {
+  const path = on?.path ? `${on.path}.${name}` : name
+  return on?.of.parts.has(path) ? { of: on.of, path, args: [...on.args, []] } : undefined
+}
+
 /** What `node` is of an object: the object itself, or what a method of it gives. */
 export function partOf(em: BoundEmitter, node: Node, scope: Scope): Part | undefined {
   const e = unwrapTs(node)
@@ -104,6 +110,10 @@ export function partOf(em: BoundEmitter, node: Node, scope: Scope): Part | undef
     )
     const name = String(callee.property.name)
     return { of: on.of, path: on.path ? `${on.path}.${name}` : name, args: [...on.args, args] }
+  }
+  if (e.type === 'MemberExpression' && !e.computed && !e.optional) {
+    const part = partNamed(partOf(em, e.object, scope), String(e.property.name))
+    if (part) return part
   }
   const of =
     e.type === 'MemberExpression' || e.type === 'Identifier' ? inEnv(em, e, scope) : undefined

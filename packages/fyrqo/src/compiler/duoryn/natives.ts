@@ -3,7 +3,7 @@
 import { isAbsolute } from 'node:path'
 import { unwrapTs } from '../ast.ts'
 import type { Node } from '../rust/emit.ts'
-import type { BoundObject, EnvBound, Part } from '../rust/typed-bound.ts'
+import { type BoundObject, type EnvBound, type Part, partNamed } from '../rust/typed-bound.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Value } from '../targets/form.ts'
 import { exportedAs, type Files, type Found, isFound, linkOf, type Source } from './links.ts'
@@ -37,6 +37,8 @@ export function partIn(
   const partOf = (node: Node): Part | undefined => {
     const e = unwrapTs(node)
     if (e.type === 'Identifier') return named(e.name)
+    if (e.type === 'MemberExpression' && !e.computed && !e.optional)
+      return partNamed(partOf(e.object), String(e.property.name))
     if (e.type !== 'CallExpression' || e.optional) return undefined
     const callee = unwrapTs(e.callee)
     if (callee.type === 'Identifier') return e.arguments.length ? undefined : named(callee.name)

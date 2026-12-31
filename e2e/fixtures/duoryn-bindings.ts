@@ -19,8 +19,16 @@ const PACKAGE = {
       native: {
         duoryn: './native/shelf.duo',
         exports: ['DB', 'shelf'],
-        parts: ['collection'],
-        asks: ['version', 'collection.get', 'collection.find', 'collection.has', 'collection.odd'],
+        parts: ['collection', 'guests', 'guests.earlier'],
+        asks: [
+          'version',
+          'collection.get',
+          'collection.find',
+          'collection.has',
+          'collection.odd',
+          'guests.pass',
+          'guests.earlier.pass',
+        ],
         calls: ['collection.put', 'collection.remove', 'collection.bump'],
       },
     },
@@ -38,8 +46,11 @@ const PACKAGE = {
   /** Its Duoryn file doesn't have it. */
   clear(id: string): Promise<boolean>
 }
+export interface Guests { pass(token: string): Promise<{ user: string } | null> }
 export interface Shelf<S = Record<string, unknown>> {
   version(): Promise<string>
+  /** A property, and one within it: parts that are no calls. */
+  readonly guests: Guests & { readonly earlier: Guests }
   collection<N extends keyof S & string>(name: N): Collection<S[N]>
 }
 export const DB: Shelf
@@ -65,7 +76,8 @@ const collection = (name) => ({
   async bump(id) { note('bump'); return 1 },
   async clear(id) { note('clear'); return true },
 })
-export const DB = { async version() { note('version'); return '1' }, collection }
+const pass = (kind) => async (token) => { note(kind + '.pass'); return token === 'none' ? null : { user: kind + ' ' + token } }
+export const DB = { async version() { note('version'); return '1' }, collection, guests: { pass: pass('guests'), earlier: { pass: pass('guests.earlier') } } }
 export const shelf = () => DB
 `,
   'native/shelf.duo': `record Call { name: Text, id: Text }
@@ -104,6 +116,14 @@ fn call(path: Text, given: Text) -> Result<Text> uses env, files {
         note("version")
         return Ok("\\"1\\"")
     }
+    if path == "guests.pass" || path == "guests.earlier.pass" {
+        note(path)
+        // A property has a list of its own, an empty one.
+        if lists.len != path.split(".").len || lists[0] != "[]" { return Err("not given as lists: " + given) }
+        let token = fromJson<List<Text>>(lists[lists.len - 1])?[0]
+        let kind = path.slice(0, path.len - ".pass".len)
+        return Ok(if token == "none" { "null" } else { "{\\"user\\":" + toJson(kind + " " + token) + "}" })
+    }
     let name = fromJson<List<Text>>(lists[0])?[0]
     let args = partsOf(lists[1])?
     let id = fromJson<List<Text>>("[" + args[0] + "]")?[0]
@@ -141,9 +161,36 @@ type Any = string | number | bigint | boolean | null | Date | Uint8Array | Any[]
 export type Open = { [name: string]: Any }
 export const DB = shelf<Schema>()
 export const notes = DB.collection('notes')
+export const guests = DB.guests
 `,
   'src/routes/version/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const GET = async (ctx: RequestContext<'/version'>) => json({ version: await ctx.platform.env.DB.version() })
+`,
+  // A part that is a property: where it stands, by a name for it, out of another file, and in a hook before the route.
+  'src/routes/pass/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { guests, DB } from '../../../db.ts'
+type Ctx = RequestContext<'/pass/[id]'>
+export const GET = async (ctx: Ctx) => json(await ctx.platform.env.DB.guests.pass(ctx.params.id))
+export const POST = async (ctx: Ctx) => {
+  const { DB: db } = ctx.platform.env
+  const own = db.guests
+  const found = await own.pass(ctx.params.id)
+  return json({ found: found?.user ?? '-', earlier: await own.earlier.pass(ctx.params.id) })
+}
+export const PUT = async (ctx: Ctx) => json([await guests.pass(ctx.params.id), await DB.guests.earlier.pass('x')])
+`,
+  'src/routes/member/+server.ts': `import { json } from 'fyrqo/server'
+export const GET = () => json('for members')
+`,
+  'src/hooks.ts': `import type { Before } from 'fyrqo/server'
+import { guests } from './db.ts'
+const member: Before = async (ctx) => {
+  if (ctx.url.pathname !== '/member') return
+  const pass = await guests.pass(ctx.request.headers.get('x-token') ?? 'none')
+  if (!pass) return new Response('who are you?', { status: 401 })
+  ctx.setHeader('x-user', pass.user)
+}
+export const before = [member]
 `,
   'src/routes/clear/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const POST = async (ctx: RequestContext<'/clear/[id]'>) =>
@@ -434,6 +481,13 @@ const BOB = {
 /** What is asked, and which methods of the package that calls. */
 export const BOUND_CASES: readonly [path: string, calls: string[], init?: RequestInit][] = [
   ['/version', ['version']],
+  ['/pass/ann', ['guests.pass']],
+  ['/pass/none', ['guests.pass']],
+  ['/pass/ann', ['guests.pass', 'guests.earlier.pass'], { method: 'POST' }],
+  ['/pass/none', ['guests.pass', 'guests.earlier.pass'], { method: 'POST' }],
+  ['/pass/none', ['guests.pass', 'guests.earlier.pass'], { method: 'PUT' }],
+  ['/member', ['guests.pass']],
+  ['/member', ['guests.pass'], { headers: { 'x-token': 'ann' } }],
   ['/open/one', ['find']],
   ['/open/none', ['find']],
   ['/open/one', ['get'], { method: 'POST' }],

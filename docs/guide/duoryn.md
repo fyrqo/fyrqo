@@ -398,11 +398,11 @@ The package says so in its `package.json`:
 ```
 
 - `exports`: what the package exports of the object. A function that gives the object when it is called without arguments counts too: `export const DB = shelf<Schema>()`.
-- `parts`: the methods that give a part of the object at once. Everything else gives a promise.
+- `parts`: the methods and properties that give a part of the object at once, as `DB.collection('users')` and `DB.guests` do. Everything else gives a promise.
 - `asks`: the methods that change nothing. Only after these the JavaScript may do the request again when the program can't go on.
 - `calls`: the other methods that the file has. A method in neither list leaves its route to the JavaScript, and the build names it. Without `calls` the file is asked for every method.
 
-The file has one function, which gets the path of the method and the arguments of each call as JSON, here `collection.get` and `[["notes"],["first"]]`:
+The file has one function, which gets the path of the method and the arguments of each call as JSON, here `collection.get` and `[["notes"],["first"]]`. A property has an empty list there: `DB.guests.pass(token)` is `guests.pass` and `[[],["…"]]`:
 
 ```duoryn title="node_modules/shelf/native/shelf.duo"
 fn call(path: Text, given: Text) -> Result<Text> uses files {
