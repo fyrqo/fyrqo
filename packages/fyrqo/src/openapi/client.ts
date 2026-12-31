@@ -235,6 +235,11 @@ export interface ClientOptions {
   /** Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. */
   baseUrl?: string
   headers?: HeadersInit
+  /**
+   * What each call hands to `fetch` beside its own parts: `{ credentials: 'include' }` sends the visitor's cookies to
+   * another origin and takes those it sets. A hook sees it in `request.init`, and may change it for one call.
+   */
+  init?: Omit<RequestInit, 'method' | 'headers' | 'body' | 'signal'>
   fetch?: typeof fetch
   /** Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. */
   timeout?: number
@@ -249,7 +254,8 @@ export interface ClientOptions {
   /**
    * Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401
    * challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when
-   * the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs.
+   * the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the
+   * visitor's session cookie, see `init`.
    */
   auth?: ClientAuth
 }
@@ -479,7 +485,7 @@ function transport(
         const signal = caller && timer ? AbortSignal.any([caller, timer]) : (caller ?? timer)
         const request: ClientRequest = {
           url,
-          init: { method, headers: new Headers(headers) },
+          init: { ...options.init, method, headers: new Headers(headers) },
           attempt,
         }
         if (body !== undefined) request.init.body = body

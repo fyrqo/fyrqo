@@ -352,3 +352,44 @@ expectTypeOf(users.patch('/users/[id]', at)).resolves.toEqualTypeOf<{ name: stri
 const missing = await users.get('/users/[id]', { ...at, throw: false })
 if (!missing.ok && missing.status === 404)
   expectTypeOf(missing.problem).toEqualTypeOf<Infer<typeof Problem>>()
+
+// The same helpers for a route of another app (RFC 0055): its API, the route, and a method when it is not the default.
+expectTypeOf<ResponseOf<Users, '/users/[id]'>>().toEqualTypeOf<{ name: string }>()
+expectTypeOf<ResponseOf<Users, '/users/[id]', 'PUT'>>().toEqualTypeOf<{ name: string }>()
+expectTypeOf<ResponseOf<Users, '/users/[id]', 404>>().toEqualTypeOf<Infer<typeof Problem>>()
+expectTypeOf<ResponseOf<Users, '/users/[id]', 'POST', 404>>().toEqualTypeOf<Infer<typeof Problem>>()
+expectTypeOf<Params<Users, '/users/[id]'>>().toEqualTypeOf<{ id: string }>()
+expectTypeOf<Params<Users, '/users/[id]', 'PUT'>>().toEqualTypeOf<{ id: string }>()
+expectTypeOf<Params<Bookings, '/book'>>().toEqualTypeOf<Record<string, never>>()
+expectTypeOf<Query<Bookings, '/search'>>().toEqualTypeOf<{ q: string; limit: number }>()
+expectTypeOf<Body<Bookings, '/search'>>().toEqualTypeOf<{ name: string; role: 'admin' | 'user' }>()
+expectTypeOf<Body<Bookings, '/book', 'POST'>>().toEqualTypeOf<{ day: Date; seats: number }>()
+expectTypeOf<RequestOf<Bookings, '/book', 'POST'>['body']>().toEqualTypeOf<{
+  day: string
+  seats?: string | undefined
+}>()
+expectTypeOf<ErrorOf<Users, '/users/[id]'>>().toEqualTypeOf<{
+  status: 404
+  problem: Infer<typeof Problem>
+}>()
+expectTypeOf<Extract<ApiResult<Users, '/users/[id]'>, { ok: true }>['data']>().toEqualTypeOf<{
+  name: string
+}>()
+if (isApiError<Users, '/users/[id]'>(thrown) && thrown.status === 404)
+  expectTypeOf(thrown.problem).toEqualTypeOf<Infer<typeof Problem>>()
+if (isApiError<Users, '/users/[id]', 'POST'>(thrown))
+  expectTypeOf(thrown).toEqualTypeOf<ApiErrorOf<Users, '/users/[id]', 'POST'>>()
+// An API typed from its OpenAPI document names its paths as the document does.
+expectTypeOf<ResponseOf<Paths, '/api/a/{id}'>>().toEqualTypeOf<{ ok: true }>()
+expectTypeOf<ResponseOf<Paths, '/api/a/{id}', 404>>().toEqualTypeOf<{ title: string }>()
+expectTypeOf<Body<Paths, '/api/a/{id}'>>().toEqualTypeOf<{ name: string }>()
+// @ts-expect-error no such route
+export type NoRoute = ResponseOf<Users, '/user/[id]'>
+// @ts-expect-error the route has no DELETE
+export type NoMethod = ResponseOf<Users, '/users/[id]', 'DELETE'>
+// @ts-expect-error nor a GET, which is meant without a method
+export type NoGet = ResponseOf<Bookings, '/book'>
+// @ts-expect-error a body is of POST without a method, and the route has none
+export type NoPost = Body<Paths, '/api/list'>
+// @ts-expect-error no such route
+isApiError<Users, '/user/[id]'>(thrown)

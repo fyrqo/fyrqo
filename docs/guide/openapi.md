@@ -657,6 +657,9 @@ type E = ErrorOf<typeof getUser>                // { status: 404; problem: … }
 type All = RequestOf<typeof getUser>            // { params; query; body; headers }
 ```
 
+For [another app](/docs/services#types-of-another-apps-api) of the project, or a service of `clients`, name its API and then
+the route: `ResponseOf<Services['api'], '/users/[id]'>`.
+
 Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
 
 The client keeps a caller’s `Accept` and `Content-Type` headers. It decodes `application/json` and
@@ -947,7 +950,9 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
 
 ### Credentials in the typed client
 
-`credentials(hook)` gives the client the credential of each operation that asks for one:
+`credentials(hook)` gives the client the credential of each operation that asks for one. It is not the `credentials` of
+`fetch`: to send the visitor's session cookie to an API on another origin, use
+[`init: { credentials: 'include' }`](/docs/services#the-visitors-session).
 
 ```ts
 import { createClient, credentials } from 'fyrqo/client'

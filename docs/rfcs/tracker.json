@@ -134,6 +134,9 @@
     },
     "0054": {
       "adds": "`app.site`: the address of the site, for canonical links, a sitemap, `i18n.site` and `og.site`"
+    },
+    "0055": {
+      "adds": "`ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, declarations of each app for its callers"
     }
   },
   "features": [
@@ -1591,6 +1594,24 @@
       "rfc": "0054",
       "id": "site-defaults",
       "feature": "`i18n.site`, `og.site` and the `url` of a prerendered page take `app.site` as their default",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-names",
+      "feature": "`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError` take the API of another app, its route and a method",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-init",
+      "feature": "`createClient({ init })` goes to `fetch`: `{ credentials: 'include' }` sends the visitor's cookies to an API on another origin",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-declarations",
+      "feature": "An app sees the declarations of the other apps' endpoints, not their source: with other compiler options and without their global types",
       "status": "todo"
     }
   ]

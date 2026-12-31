@@ -398,7 +398,7 @@ bunx tsc -p .fyrqo/services/web/tsconfig.json
 bunx tsc -p .fyrqo/services/admin/tsconfig.json
 ```
 
-The projects extend the root compiler options and include local route, layout, job, channel and hook declarations. The combined declarations omit ambiguous keys. A single root type check can therefore report an unknown route for an overlapping path. Previously the first service silently supplied its types to the others. The service-specific HTTP client map remains available across projects.
+The projects extend the root compiler options, refer to the [declarations of the other apps](#each-app-with-options-of-its-own) and include local route, layout, job, channel and hook declarations. The combined declarations omit ambiguous keys. A single root type check can therefore report an unknown route for an overlapping path. Previously the first service silently supplied its types to the others. The service-specific HTTP client map remains available across projects.
 
 `fyrqo build web` resolves only the named entries. Run `fyrqo sync` for the full client registry, or `fyrqo build` to check and build everything. A partial build preserves the existing registry. Keep shared contracts in modules that can be imported without starting another service. The runtime and adapter are validated after the target's settings are merged. Use `fyrqo info --json` for service names, output directories, adapters, runtimes and detected Rust crate versions.
 
@@ -422,6 +422,99 @@ export async function GET(ctx: RequestContext<'/api/invoice/[id]'>) {
 ```
 
 A route a service's lists leave out isn't in its type. The calls are HTTP: each service runs where it's deployed, at the URL you give it. The call says nothing about the visitor, so check in this endpoint who may read the invoice, in a [`guard`](/docs/sessions#guards) or in the handler. For a service in another repository, see [Other services' APIs](/docs/openapi#other-services-apis).
+
+### Each app with options of its own
+
+A caller sees the types of another app, not its code. `fyrqo sync` has your TypeScript write the declarations of each
+app's endpoints, with the options and the global types of that app (`Env` on Cloudflare). The projects in
+`.fyrqo/services/<name>/tsconfig.json` refer to them. So `web` can be stricter than `api`, and needs none of its types:
+
+```sh
+bunx fyrqo sync
+bunx tsc -p .fyrqo/services/web/tsconfig.json
+```
+
+An editor reads the source behind the declarations. A change of a schema in `api` shows in `web` as you type, with no
+command in between. `fyrqo dev` and `fyrqo build` write the declarations again, for a `tsc` beside them.
+
+An app with a `tsconfig.json` of its own names the apps it calls in `references`, which `extends` does not hand on:
+
+```json title="services/web/tsconfig.json"
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noUncheckedIndexedAccess": true },
+  "include": [".", "../../.fyrqo/services/web/types", "../../.fyrqo/types/services.d.ts"],
+  "references": [{ "path": "../../.fyrqo/services/api/tsconfig.client.json" }]
+}
+```
+
+- **After a pull or in CI**, run `fyrqo sync` before `tsc -p`. `tsc -b` does not work with these projects: it would build `api` without the files that only its own project names.
+- **What only one app knows** has no meaning in another. When an endpoint answers with a global type of its app, `fyrqo sync` names the file, and callers read its source as before. Export the type from a module instead.
+- **In an editor**, a type that a handler infers from its own `Env` is `any` for callers. `tsc` has the right one. A schema in [`responses`](/docs/openapi) is right in both.
+- **Apps that share a routes folder** are one program, with one set of options. They refer to nothing.
+- **TypeScript has to be installed** in the project. Without it, there are no declarations and no references.
+
+### Types of another app's API
+
+`ResponseOf`, `Body`, `Query`, `Params`, `ErrorOf`, `RequestOf`, `ApiResult` and `ApiErrorOf` name [a part of a call](/docs/openapi#typed-client).
+For another app, write its API, the route, and the method when it is not the usual one (`POST` for `Body`, `GET` for the others):
+
+```ts title="src/lib/invoices.ts"
+import { type Body, isApiError, type ResponseOf, type Services } from 'fyrqo/client'
+
+type Billing = Services['billing']
+
+export type Invoice = ResponseOf<Billing, '/invoices/[id]'>
+export type Created = ResponseOf<Billing, '/invoices', 'POST', 201> // the body of one status
+export type NewInvoice = Body<Billing, '/invoices'>
+
+export function whyNot(e: unknown): string | undefined {
+  if (isApiError<Billing, '/invoices/[id]'>(e) && e.status === 404) return e.problem?.title
+}
+```
+
+A route that the app does not have is a type error that lists those it has. So is a method that the route does not answer.
+
+### The visitor's session
+
+A page at `app.example.com` that calls `api.example.com` calls another origin. A browser sends no cookies there unless
+the call says so, and shows the page no answer unless the API allows it. So both sides need a line.
+
+The page passes `credentials` to `fetch`, with `init`:
+
+```ts title="src/lib/api.ts"
+import { createClient, type Services } from 'fyrqo/client'
+
+export const api = createClient<Services['api']>({
+  baseUrl: 'https://api.example.com',
+  init: { credentials: 'include' },
+})
+```
+
+The API names the origin of the page and allows credentials:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { cors } from 'fyrqo/plugins'
+
+export default defineConfig({
+  services: {
+    web: { entry: 'services/web/server.ts' },
+    api: {
+      entry: 'services/api/server.ts',
+      plugins: [cors({ origins: ['https://app.example.com'], credentials: true })],
+    },
+  },
+})
+```
+
+- **Whose cookie.** The [session](/docs/sessions) is the API's: its answer to the sign-in sets the cookie, and the browser sends it to `api.example.com` alone. The server of `app.example.com` does not see it.
+- **Same site.** The session cookie is `SameSite=Lax`, which subdomains of one domain satisfy. An API at another domain (`api.example.net`) does not get it.
+- **Forms.** An origin in `cors()` may post forms and files too. It needs no entry in [`app.trustedOrigins`](/docs/security#cross-site-form-posts).
+- **In the page only.** A loader of `app.example.com` never gets that cookie, so `init` does nothing for it. Make these calls in an island, or give the loader a token of its own.
+
+`init` takes the other options of `fetch` too, such as `cache`. The method, the headers, the body and the signal are the
+client's own. [`credentials()`](/docs/openapi#credentials-in-the-typed-client) is something else: a token for each operation that asks for one.
 
 ## Isolation
 
