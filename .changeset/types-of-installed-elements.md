@@ -2,7 +2,7 @@
 'fyrqo': minor
 ---
 
-The elements of every package in your `package.json` that declares a `customElements` manifest are typed in JSX, also
+Changes (Pages): the elements of every package in your `package.json` that declares a `customElements` manifest are typed in JSX, also
 when a page imports them itself and `elements` does not name them: `<pm-badge tone="succes">` is a type error with the
 right word beside it. An attribute also takes a function or a signal, a number as text and a list as JSON. A manifest
 that cannot be read types nothing and stops no build.

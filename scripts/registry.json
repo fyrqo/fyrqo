@@ -18,7 +18,7 @@
   },
   "areas": {
     "api-docs": {"about":"the api-docs area of fyrqo (scripts/areas.ts): its source and its tests","modules":2,"files":18},
-    "cli": {"about":"the cli area of fyrqo (scripts/areas.ts): its source and its tests","modules":129,"files":622},
+    "cli": {"about":"the cli area of fyrqo (scripts/areas.ts): its source and its tests","modules":129,"files":624},
     "compiler": {"about":"the compiler area of fyrqo (scripts/areas.ts): its source and its tests","modules":9,"files":380},
     "config": {"about":"the config area of fyrqo (scripts/areas.ts): its source and its tests","modules":4,"files":69},
     "core": {"about":"the core area of fyrqo (scripts/areas.ts): its source and its tests","modules":2,"files":17},
@@ -3157,6 +3157,8 @@
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@acme/users-contract/package.json": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@acme/users-contract"},
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@fontsource-variable/inter/index.css": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@fontsource-variable/inter"},
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@fontsource-variable/inter/package.json": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@fontsource-variable/inter"},
+    "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/badge.d.ts": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements"},
+    "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/badge.js": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements"},
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/button.d.ts": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements"},
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/button.js": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements"},
     "packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/css/components/button.css": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/app/packages/@prismora/elements/css/components"},

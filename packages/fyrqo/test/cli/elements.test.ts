@@ -110,7 +110,7 @@ test('generate manifest attributes and event detail without copying arbitrary ty
   await buildApp(root)
   const types = readFileSync(join(root, '.fyrqo/types/elements.d.ts'), 'utf8')
   expect(types).toContain(`"mode"?: Value<'quiet' | 'loud'>`)
-  expect(types).toContain('"on:change-mode"?: Handler<{ "next": number; "source": unknown }>')
+  expect(types).toContain('"on:change-mode"?: Handler<{ "next": number; "source": any }>')
   expect(types).not.toContain('injected')
 })
 
@@ -130,7 +130,9 @@ test('types the elements of every package an app lists, and refuses what they do
               { name: 'label', type: { text: 'string' } },
               { name: 'nothing', type: { text: 'undefined' } },
             ],
-            events: [{ name: 'ui-pick', type: { text: 'CustomEvent<{ item: Item }>' } }],
+            events: [
+              { name: 'ui-pick', type: { text: 'CustomEvent<{ value: string; item: Item }>' } },
+            ],
           },
         ],
       },

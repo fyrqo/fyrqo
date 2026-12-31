@@ -78,6 +78,10 @@ function written(text: string) {
   return `Value<${parts.join(' | ')}>`
 }
 
+/**
+ * What a handler finds in `event.detail`. A field of a type that only the package knows is `any`: with `unknown`, a
+ * handler that names the package's own type for it (`CustomEvent<{ item: Item }>`) would be refused.
+ */
 function detail(text: string) {
   const param = /^CustomEvent<([\s\S]+)>$/.exec(text)?.[1]?.trim()
   if (!param) return 'unknown'
@@ -87,7 +91,8 @@ function detail(text: string) {
     if (!member.trim()) continue
     const field = /^\s*(\w+)(\??):\s*(.+)$/.exec(member)
     if (!field?.[1] || !field[3]) return 'unknown'
-    parts.push(`${JSON.stringify(field[1]) + field[2]}: ${simple(field[3])}`)
+    const type = simple(field[3])
+    parts.push(`${JSON.stringify(field[1]) + field[2]}: ${type === 'unknown' ? 'any' : type}`)
   }
   return `{ ${parts.join('; ')} }`
 }

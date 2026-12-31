@@ -2,5 +2,9 @@
   "name": "@prismora/elements",
   "private": true,
   "type": "module",
-  "exports": { "./button": { "types": "./button.d.ts", "default": "./button.js" }, "./css/*": "./css/*" }
+  "exports": {
+    "./badge": { "types": "./badge.d.ts", "default": "./badge.js" },
+    "./button": { "types": "./button.d.ts", "default": "./button.js" },
+    "./css/*": "./css/*"
+  }
 }
