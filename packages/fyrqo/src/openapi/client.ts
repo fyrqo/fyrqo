@@ -15,6 +15,7 @@ import {
   type SearchInput,
   searchString,
 } from '#router'
+import { lost } from './connection.ts'
 import { ApiError, type Result } from './errors.ts'
 import type { RetryPolicy } from './retry.ts'
 import type { WithoutProblem } from './route.ts'
@@ -219,7 +220,10 @@ export type ResponseHook = (
   request: ClientRequest,
   // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing keeps the response.
 ) => Response | void | Promise<Response | void>
-/** Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. */
+/**
+ * Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`).
+ * The call waits for it, and fails with what it throws, if it throws.
+ */
 export type ErrorHook = (error: unknown, request: ClientRequest) => unknown
 
 /**
@@ -249,7 +253,7 @@ export interface ClientOptions {
   onRequest?: RequestHook | readonly RequestHook[]
   /** On each answer, in order, before it is read: a hook may return another `Response`. */
   onResponse?: ResponseHook | readonly ResponseHook[]
-  /** Once per failed call, after its retries. */
+  /** Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. */
   onError?: ErrorHook | readonly ErrorHook[]
   /**
    * Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401
@@ -431,10 +435,15 @@ export function createDataClient<P>(options: ClientOptions = {}): DataClient<P> 
   })
 }
 
-function warnDeprecated(response: Response, op: string): boolean {
+/** Says that an operation is deprecated, unless `said` has it. Returns those it was said of. */
+function warnDeprecated(
+  response: Response,
+  op: string,
+  said: Set<string> | undefined,
+): Set<string> | undefined {
   const deprecated = response.headers.get('deprecation')
   const sunset = response.headers.get('sunset')
-  if (!deprecated && !sunset) return false
+  if ((!deprecated && !sunset) || said?.has(op)) return said
   const since =
     deprecated && /^@\d+$/.test(deprecated)
       ? new Date(Number(deprecated.slice(1)) * 1000).toJSON()
@@ -442,7 +451,7 @@ function warnDeprecated(response: Response, op: string): boolean {
   console.warn(
     `[fyrqo] ${op} is deprecated${since ? ` since ${since}` : ''}${sunset ? `, and goes away ${sunset}` : ''} (Deprecation, Sunset)`,
   )
-  return true
+  return (said ?? new Set<string>()).add(op)
 }
 
 /** An answer that is not 2xx, before the types of the call say more. */
@@ -498,12 +507,18 @@ function transport(
           response = await f(request.url, request.init)
           for (const hook of onResponse) response = (await hook(response, request)) ?? response
         } catch (e) {
+          // With an answer, a hook threw. The signal is asked, not the error: an app may abort with one of its own.
+          if (!response && !signal?.aborted) lost.add(Object(e))
           response = undefined
           failure = e
         }
+        let refused: Promise<unknown> | undefined
         // A 401 the `auth` now has a credential for: sent again, once, with it.
         if (auth && response?.status === 401 && !challenged401) {
           challenged401 = true
+          // Read now: the time limit goes on while a sign-in dialog is open, and ends the body too.
+          refused = read(response.clone())
+          refused.catch(() => {})
           if (await auth.challenge(response, op)) {
             response.body?.cancel().catch(() => {})
             continue
@@ -511,14 +526,8 @@ function transport(
         }
         // Bundlers define `process.env.NODE_ENV`, so a production bundle drops this; Node scripts have it too, and a
         // page loaded without a bundler has no `process`: no warning there.
-        if (
-          typeof process === 'object' &&
-          process.env.NODE_ENV !== 'production' &&
-          response &&
-          !warned?.has(op) &&
-          warnDeprecated(response, op)
-        )
-          warned = (warned ?? new Set<string>()).add(op)
+        if (typeof process === 'object' && process.env.NODE_ENV !== 'production' && response)
+          warned = warnDeprecated(response, op, warned)
         // Read here, so that an answer that breaks off is a failed try, as one that never came.
         if (response?.ok)
           try {
@@ -549,7 +558,7 @@ function transport(
         }
         if (response && !response.ok)
           try {
-            const data = await read(response)
+            const data = await (refused ?? read(response))
             const problem = typeof data === 'object' ? data : null
             failure = new ApiError<Refused>(response.status, problem, response)
           } catch (e) {
@@ -572,6 +581,7 @@ function transport(
 }
 
 export { type AuthHook, type AuthScheme, credentials } from './auth.ts'
+export { isNetworkError } from './connection.ts'
 export {
   ApiError,
   type ErrorStatus,

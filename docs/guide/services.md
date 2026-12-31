@@ -527,9 +527,9 @@ import { cors } from 'fyrqo/plugins'
 
 export default defineConfig({
   services: {
-    web: { entry: 'services/web/server.ts' },
+    web: { routes: { exclude: ['/api'] } },
     api: {
-      entry: 'services/api/server.ts',
+      routes: { include: ['/api'] },
       plugins: [cors({ origins: ['https://app.example.com'], credentials: true })],
     },
   },
@@ -540,6 +540,39 @@ export default defineConfig({
 - **Same site.** The session cookie is `SameSite=Lax`, which subdomains of one domain satisfy. An API at another domain (`api.example.net`) does not get it.
 - **Forms.** An origin in `cors()` may post forms and files too. It needs no entry in [`app.trustedOrigins`](/docs/security#cross-site-form-posts).
 - **In the page only.** A loader of `app.example.com` never gets that cookie, so `init` does nothing for it. Make these calls in an island, or give the loader a token of its own.
+
+**When the session has ended**, the API answers 401. `auth` can open a sign-in dialog and send the call again:
+
+```ts title="src/lib/api.ts"
+import { createClient, type Services } from 'fyrqo/client'
+import { askToSignIn } from './sign-in.ts' // opens the dialog: true once signed in, false when it is closed
+
+let dialog: Promise<boolean> | undefined
+
+export const api = createClient<Services['api']>({
+  baseUrl: 'https://api.example.com',
+  timeout: 10_000,
+  auth: {
+    add: (request) => {
+      request.init.credentials = 'include'
+    },
+    // Calls that are refused at the same time wait for the same dialog.
+    challenge: () => {
+      dialog ??= askToSignIn().finally(() => {
+        dialog = undefined
+      })
+      return dialog
+    },
+  },
+})
+```
+
+- **`add`** runs before each try. It can do what `init` does, so you need only one of them.
+- **`challenge`** runs once per call, on its first 401, and may take as long as it likes. After `true`, the same call goes again, with the whole `timeout`. After `false`, it fails with the 401.
+- **A `POST` goes again too.** That is right when the API refuses in a `guard` or a `before` hook, before anything is written. If a handler can answer 401 after a change, return `false` for it.
+- **The dialog** needs a client without this `auth` for its own call. A wrong password is a 401 too, and would open the dialog again.
+
+[`isNetworkError()`](/docs/openapi#typed-errors) tells a page without a connection from one that the API refused.
 
 `init` takes the other options of `fetch` too, such as `cache`. The method, the headers, the body and the signal are the
 client's own. [`credentials()`](/docs/openapi#credentials-in-the-typed-client) is something else: a token for each operation that asks for one.

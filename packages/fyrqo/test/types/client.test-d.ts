@@ -28,6 +28,7 @@ import {
   type Failure,
   type HttpMethod,
   isApiError,
+  isNetworkError,
   type Operation,
   type Params,
   type ProblemBody,
@@ -196,6 +197,18 @@ expectTypeOf<ApiError['status']>().toEqualTypeOf<number>()
 expectTypeOf<ApiError['problem']>().toEqualTypeOf<ProblemBody | null>()
 declare const thrown: unknown
 if (isApiError(thrown)) expectTypeOf(thrown).toEqualTypeOf<ApiError>()
+// `instanceof` knows the class, not what the endpoint declares: no `any`.
+if (thrown instanceof ApiError) {
+  expectTypeOf(thrown.status).toEqualTypeOf<number>()
+  expectTypeOf(thrown.problem).toEqualTypeOf<unknown>()
+  if (isApiError<Post>(thrown)) expectTypeOf(thrown).toExtend<ApiErrorOf<Post>>()
+}
+// It leaves what is typed already as it is.
+declare const known: ApiErrorOf<Post> | TypeError
+if (known instanceof ApiError) expectTypeOf(known).toEqualTypeOf<ApiErrorOf<Post>>()
+class ShopError extends ApiError {}
+expectTypeOf(new ShopError(404, null, new Response())).toExtend<ApiError>()
+expectTypeOf(isNetworkError).toEqualTypeOf<(error: unknown) => boolean>()
 if (isApiError<Post>(thrown)) expectTypeOf(thrown).toEqualTypeOf<ApiErrorOf<Post>>()
 expectTypeOf(isApiError).parameter(0).toBeUnknown()
 

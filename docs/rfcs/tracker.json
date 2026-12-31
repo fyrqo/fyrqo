@@ -136,7 +136,7 @@
       "adds": "`app.site`: the address of the site, for canonical links, a sitemap, `i18n.site` and `og.site`"
     },
     "0055": {
-      "adds": "`ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, declarations of each app for its callers"
+      "adds": "`ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, `isNetworkError`, declarations of each app for its callers"
     },
     "0056": {
       "adds": "`services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page"
@@ -1609,6 +1609,12 @@
       "rfc": "0055",
       "id": "call-init",
       "feature": "`createClient({ init })` goes to `fetch`: `{ credentials: 'include' }` sends the visitor's cookies to an API on another origin",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-network-error",
+      "feature": "`isNetworkError(error)`: no answer came to a call of the typed client, told apart from a timeout, an aborted call and what the API said",
       "status": "todo"
     },
     {

@@ -63,14 +63,33 @@ const field = (problem: unknown, key: string): string | undefined => {
   return typeof v === 'string' ? v : undefined
 }
 
+/** What an answer that is not 2xx comes with, before its endpoint says more. */
+type Refused = { status: number; problem: unknown }
+
 /**
  * A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
  * `null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
- * `isApiError<typeof getUser>(e)` types `problem` by `status`.
+ * `isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
  */
-export class ApiError<
-  F extends { status: number; problem: unknown } = { status: number; problem: ProblemBody | null },
-> extends Error {
+export interface ApiError<F extends Refused = { status: number; problem: ProblemBody | null }>
+  extends Error {
+  readonly status: F['status']
+  readonly problem: F['problem']
+  readonly response: Response
+}
+/** The class. Its `prototype` is what `instanceof` narrows to: that of a generic class would be `ApiError<any>`. */
+interface ApiErrorClass {
+  new <F extends Refused = { status: number; problem: ProblemBody | null }>(
+    status: F['status'],
+    problem: F['problem'],
+    response: Response,
+  ): ApiError<F>
+  readonly prototype: ApiError<Refused>
+}
+export const ApiError: ApiErrorClass = class<F extends Refused>
+  extends Error
+  implements ApiError<F>
+{
   constructor(
     readonly status: F['status'],
     readonly problem: F['problem'],

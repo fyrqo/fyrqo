@@ -4194,34 +4194,13 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 
 | Export | What it does |
 | --- | --- |
-| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `backoff` | Exponential backoff with full jitter, for `createClient({ retry: backoff() })` or one call's `retry`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
 | `createDataClient` | Create the opt-in data client. |
 | `credentials` | Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). |
 | `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract, a `route()` handler, or another app's API and its route): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`. |
-
-#### `ApiError`
-
-A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
-`isApiError<typeof getUser>(e)` types `problem` by `status`.
-
-```ts
-class ApiError<F extends {
-    status: number;
-    problem: unknown;
-} = {
-    status: number;
-    problem: ProblemBody | null;
-}> extends Error {
-    readonly status: F['status'];
-    readonly problem: F['problem'];
-    readonly response: Response;
-    constructor(status: F['status'], problem: F['problem'], response: Response);
-}
-```
+| `isNetworkError` | Whether a call failed because no answer came: no connection, or a server that nobody can reach. |
 
 #### `backoff`
 
@@ -4285,10 +4264,21 @@ path, a contract, a `route()` handler, or another app's API and its route):
 function isApiError<E = never, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, A, M>
 ```
 
+#### `isNetworkError`
+
+Whether a call failed because no answer came: no connection, or a server that nobody can reach. `false` for a
+timeout (`error.name === 'TimeoutError'`), a call that its `signal` ended, and an answer, also one that breaks off.
+An answer that CORS keeps from the page counts as none: a browser does not tell the page which it was.
+
+```ts
+function isNetworkError(error: unknown): boolean
+```
+
 ### Types of `fyrqo/client`
 
 | Type | What it is |
 | --- | --- |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of another app `isApiError<Services['api'], '/users/[id]'>(e)`). |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
 | `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
@@ -4307,7 +4297,7 @@ function isApiError<E = never, A extends HttpMethod | RouteWith<E, M> = 'GET', M
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`. |
 | `ClientSchemas` | The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. |
 | `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
-| `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. |
+| `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`). |
 | `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
 | `ErrorStatus` | Every status a call can fail with, 300 to 599: a finite union, so `status === 404` narrows. |
 | `Failure` | How a call to operation `O` can fail: `{ status, problem }` for each error status it declares, with that status' body, and for every other status the problem any server may send (`null` when the body isn't JSON). |
@@ -4326,6 +4316,18 @@ function isApiError<E = never, A extends HttpMethod | RouteWith<E, M> = 'GET', M
 | `ServiceApi` | One service's endpoints (RFC 0031 §3), by route id: `fyrqo sync` writes each service's routes (`params` and the `endpoint` module) into `Services`, and this types them as the app's own endpoints are typed, from the same `route()` schemas the service validates with. |
 | `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config: `createClient<Services['billing']>({ baseUrl })`. |
 | `SuccessStatus` | Every 2xx status. |
+
+#### `ApiError`
+
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `status` | `F['status']` |  |
+| `problem` | `F['problem']` |  |
+| `response` | `Response` |  |
 
 #### `ApiErrorOf`
 
@@ -4456,7 +4458,7 @@ Credentials for the operations that declare `security` (`credentials()` makes on
 | `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
-| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. |
 | `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the visitor's session cookie, see `init`. |
 
 #### `ClientRequest`
@@ -4500,7 +4502,8 @@ type DataClient<P> = Methods<P, true> & {
 
 #### `ErrorHook`
 
-Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error.
+Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`).
+The call waits for it, and fails with what it throws, if it throws.
 
 ```ts
 type ErrorHook = (error: unknown, request: ClientRequest) => unknown
@@ -4704,7 +4707,6 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | Export | What it does |
 | --- | --- |
 | `apiDts` | `.fyrqo/types/api.d.ts`: fills `ApiPaths` for `createClient()`. |
-| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `ArraySchema` | Array items checked by a single schema, created by `s.array(item)`. |
 | `BooleanSchema` | A boolean value from `s.boolean()`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
@@ -4756,27 +4758,6 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 
 ```ts
 function apiDts(doc: Json, module?: string): string
-```
-
-#### `ApiError`
-
-A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
-`isApiError<typeof getUser>(e)` types `problem` by `status`.
-
-```ts
-class ApiError<F extends {
-    status: number;
-    problem: unknown;
-} = {
-    status: number;
-    problem: ProblemBody | null;
-}> extends Error {
-    readonly status: F['status'];
-    readonly problem: F['problem'];
-    readonly response: Response;
-    constructor(status: F['status'], problem: F['problem'], response: Response);
-}
 ```
 
 #### `ArraySchema`
@@ -5366,6 +5347,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 
 | Type | What it is |
 | --- | --- |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of another app `isApiError<Services['api'], '/users/[id]'>(e)`). |
 | `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
 | `ApiSecuritySchemes` | The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so `route({ security })` takes only their names. |
@@ -5408,6 +5390,18 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 | `TypeOnly` | `type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types). |
 | `WebhookSpec` | An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks). |
+
+#### `ApiError`
+
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `status` | `F['status']` |  |
+| `problem` | `F['problem']` |  |
+| `response` | `Response` |  |
 
 #### `ApiErrorOf`
 
@@ -5456,7 +5450,7 @@ type Body<E, A extends HttpMethod | RouteWith<E, M, 'POST'> = 'POST', M extends 
 | `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
-| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. |
 | `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the visitor's session cookie, see `init`. |
 
 #### `Contract`

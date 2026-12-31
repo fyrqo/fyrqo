@@ -685,6 +685,9 @@ try {
 }
 ```
 
+After `e instanceof ApiError`, `status` is a number and `problem` is `unknown`: the class does not say which endpoint
+answered.
+
 `throw: false` resolves to a result instead, for every status, that you narrow with `ok` and `status`:
 
 ```ts
@@ -697,6 +700,23 @@ else console.error(r.status, r.problem)            // any other status: a plain 
 - **Undeclared statuses** (a `502` from a proxy, a `429` from a rate limit) get `ProblemBody | null`, the RFC 9457 fields any server may send. Statuses are a finite union (`ErrorStatus`, 300 to 599), so a check for a declared one narrows to its type alone.
 - **Types:** `ApiResult<E, M>` is what `throw: false` resolves to and `ApiErrorOf<E, M>` the error a call throws, for a route id, an OpenAPI path, a contract or a `route()` handler.
 - **Network failures and timeouts** still reject, also with `throw: false`: there is no answer to describe.
+
+A page often has to say which of them it was. `isNetworkError(error)` is `true` when no answer came. Each browser has other
+words for that, so the client notes it where it waits for the answer:
+
+```ts
+import { isApiError, isNetworkError } from 'fyrqo/client'
+
+export function messageFor(error: unknown): string {
+  if (isNetworkError(error)) return 'No connection. Please try again.'
+  if (error instanceof Error && error.name === 'TimeoutError') return 'This takes too long.'
+  if (isApiError(error)) return error.message // the problem's `detail` or `title`
+  throw error
+}
+```
+
+- **It is `false`** for a timeout, for a call that its `signal` ended, for an error of a hook, and for an answer, also one that breaks off.
+- **An answer that CORS refuses** counts as none. A browser does not tell the page the difference: look at its console.
 
 ### Timeouts, retries and hooks
 
@@ -728,7 +748,8 @@ await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 - **Hooks** take one function or a list:
   - `onRequest(req)` runs before each try, so a token is fresh on a retry. `req` is `{ url, init, attempt }`, and a hook may change `url` and `init` (`init.headers` is a `Headers`).
   - `onResponse(res, req)` runs on each answer before it is read, and may return another `Response` (after refreshing a token, say).
-  - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error.
+  - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error. The call waits for it. If it throws, the call fails with that error in place of the first one, also with `throw: false`, and the hooks after it do not run.
+  - What `onRequest` or `auth` throws is what the call fails with. There is no retry, and `onError` does not hear of it.
 
 The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` and {{size:client-auth}} with `credentials()` ([budgets](/docs/budgets)).
 
