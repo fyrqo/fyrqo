@@ -11,6 +11,7 @@ import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { I18nOptions, RulesByPath } from '#spec'
+import { writeAdapterTypes } from './adapter-types.ts'
 import { sharedInConfig } from './addresses.ts'
 import { browserFiles } from './browser-files.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
@@ -200,6 +201,12 @@ const iconsFor = (icon: ResolvedIcon, root: string) => ({
   extension: (dir: string) => extensionIcons(icon, dir, root),
 })
 
+/** Where the types of adapters say something. They are for editors, so a build goes on without them. */
+const said = [
+  (m: string): void => console.log(`  ${m}`),
+  (m: string): void => console.warn(`  ${m}`),
+] as const
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -216,6 +223,7 @@ async function buildInto(
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
+  await writeAdapterTypes([config], ...said)
   const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
@@ -371,7 +379,10 @@ export async function buildServices(
   for (const { message, fix } of sharedInConfig(app, services))
     console.warn(`  [fyrqo] ${message}, so ${fix}`)
   // Each build writes local types. A partial build must never replace a complete client registry.
-  if (!names.length) await writeServicesTypes(app, services)
+  if (!names.length) {
+    await writeAdapterTypes([app, ...services], ...said)
+    await writeServicesTypes(app, services)
+  }
   const read = new Map<string, string>()
   const taken = new Map<string, string>()
   await runApps(services, options.parallel ?? 1, async (config) => {

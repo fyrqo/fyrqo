@@ -3,7 +3,8 @@
  * the status (`responses: { 404: NotFound }`), or a plain RFC 9457 problem for a status it doesn't declare. Types,
  * plus the error class the client throws.
  */
-import type { ApiErrorOf, HttpMethod } from './helpers.ts'
+import type { ApiErrorOf } from './helpers.ts'
+import type { HttpMethod, MethodOf, RouteWith } from './named-route.ts'
 
 /** An RFC 9457 problem as any server may send it: what `problem` holds for a status the endpoint doesn't declare. */
 export interface ProblemBody {
@@ -82,10 +83,13 @@ export class ApiError<
 
 /**
  * Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI
- * path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
+ * path, a contract, a `route()` handler, or another app's API and its route):
+ * `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
  */
-export function isApiError<E = never, M extends HttpMethod = 'GET'>(
-  error: unknown,
-): error is [E] extends [never] ? ApiError : ApiErrorOf<E, M> {
+export function isApiError<
+  E = never,
+  A extends HttpMethod | RouteWith<E, M> = 'GET',
+  M extends MethodOf<E, A> = never,
+>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, A, M> {
   return error instanceof ApiError
 }

@@ -309,7 +309,8 @@ export const BUDGETS = {
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
   // Includes the base client and its response handling. 2.14 KB until the change of `client`: +48 B, 2,230 B.
-  'client-auth': 2.18 * 1024,
+  // 2.18 KB until the `init` option (RFC 0055): +4 B here, 2,233 B, and +9 B in `client`, inside its budget.
+  'client-auth': 2.19 * 1024,
 }
 
 export interface Size {

@@ -75,6 +75,9 @@ function present(request: ClientRequest, scheme: AuthScheme, credential: string)
  * call that got the 401 goes again, once, only when it is Fyrqo's own missing-credential problem: that one comes
  * before the guards, hooks and handler, so nothing of the app ran. Any other 401 (a handler's, a guard's, after a
  * write perhaps) is the answer. Operations that never answer 401 never get a credential.
+ *
+ * It is not `fetch`'s `credentials`: the cookies a browser keeps for another origin go with
+ * `createClient({ init: { credentials: 'include' } })`.
  */
 export function credentials(hook: AuthHook): ClientAuth {
   /** The scheme each operation (`GET /api/me`) was challenged with. */

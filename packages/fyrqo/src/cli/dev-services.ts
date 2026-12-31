@@ -6,6 +6,7 @@
  */
 import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
+import { writeAdapterTypes } from './adapter-types.ts'
 import { colour } from './colour.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { devApp } from './dev.ts'
@@ -87,21 +88,27 @@ export async function devServices(
   const generate = typeGenerators()
   // The types of all of them, first and after each rebuild: an editor open on one service sees the others' routes.
   let notes: ReadonlySet<string> | undefined
+  const fail = (message: string): void => console.error(`${colour('red', '✗')} ${message}`)
   const writeTypes = async (): Promise<void> => {
     try {
       const all = await loadServices(root, 'dev', overrides, selection?.names)
       notes ??= await scheduleNotes(all.services)
       await generate(all.app)
+      await writeAdapterTypes([all.app, ...all.services], (m) => console.log(`  ${m}`), fail)
       await writeServicesTypes(all.app, all.services, !selection?.names.length)
     } catch (e) {
-      console.error(`${colour('red', '✗')} ${e instanceof Error ? e.message : String(e)}`)
+      fail(e instanceof Error ? e.message : String(e))
     }
   }
   await writeTypes()
   let typesTimer: ReturnType<typeof setTimeout> | undefined
+  /** One after the other: two at once would write the same files. */
+  let writing: Promise<void> = Promise.resolve()
   const onBuilt = (): void => {
     clearTimeout(typesTimer)
-    typesTimer = setTimeout(() => void writeTypes(), 200)
+    typesTimer = setTimeout(() => {
+      writing = writing.then(writeTypes)
+    }, 200)
   }
   const apps = names.map((name) => unavailable(name, 'is starting', config))
   const start = async (name: string, at: number): Promise<void> => {

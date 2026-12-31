@@ -108,6 +108,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0052 Long calculations beside a JavaScript server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0052-long-calculations-in-javascript.md) | On Bun, Node and Deno, and in the JavaScript beside Duoryn and Rust, what calculates for long runs beside the workers, so that nobody waits for it | 1 of 1 |
 | [0053 A limit on the folder of the Rust builds](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0053-size-of-the-rust-cache.md) | `rust.cacheBytes`: the folder that all Rust builds share stays below a size, 10 GiB by default | 1 of 1 |
 | [0054 The address of the site, written once](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0054-address-of-the-site.md) | `app.site`: the address of the site, for canonical links, a sitemap, `i18n.site` and `og.site` | 0 of 3 |
+| [0055 Types and calls between the apps of a project](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0055-types-between-apps.md) | `ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, declarations of each app for its callers | 0 of 3 |
 | [0056 Static apps under one address](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0056-static-apps-under-one-address.md) | `services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page | 0 of 1 |
 
 ### Every feature
@@ -423,6 +424,12 @@ For production deployments, see [named services](/docs/services) and the
 - Each page has a canonical link at `app.site`, on every server, unless its `head` has one
 - The build writes a `sitemap.xml` of the prerendered pages of a site in one language, without those with `noindex`
 - `i18n.site`, `og.site` and the `url` of a prerendered page take `app.site` as their default
+
+#### RFC 0055: Types and calls between the apps of a project
+
+- `Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError` take the API of another app, its route and a method
+- `createClient({ init })` goes to `fetch`: `{ credentials: 'include' }` sends the visitor's cookies to an API on another origin
+- An app sees the declarations of the other apps' endpoints, not their source: with other compiler options and without their global types
 
 #### RFC 0056: Static apps under one address
 

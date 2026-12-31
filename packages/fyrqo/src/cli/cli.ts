@@ -10,6 +10,7 @@ import {
 import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { deployLists } from '#config/paths'
+import { writeAdapterTypes } from './adapter-types.ts'
 import { add, equivalents } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
@@ -320,11 +321,20 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
       relative(root, join(config.workDir, ...path))
         .split(sep)
         .join('/')
+    await writeAdapterTypes(
+      [config, ...services],
+      (m) => console.log(`  ${m}`),
+      (m) => {
+        console.error(m)
+        process.exitCode = 1
+      },
+    )
     if (services.length) {
-      const r = await writeServicesTypes(config, services)
+      const r = await writeServicesTypes(config, services, true, true)
       console.log(
         `  ${shown('types', 'services.d.ts')}: ${Object.keys(config.services).join(', ')} (${r.routes} route${r.routes === 1 ? '' : 's'})`,
       )
+      for (const note of r.notes) console.log(`  ${note}`)
     } else {
       const crates = findCrates(root, config.backend.crate)
       writeElementTypes(config)
@@ -381,12 +391,6 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
           `  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations${c.unsent}`,
         )
     }
-    await config.adapter?.types?.({
-      root,
-      srcDir: config.srcDir,
-      workDir: config.workDir,
-      log: (m) => console.log(`  ${m}`),
-    })
     return
   }
   if (command === 'i18n') {
