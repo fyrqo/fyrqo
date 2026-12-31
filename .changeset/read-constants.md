@@ -1,5 +1,5 @@
 ---
-'fyrqo': minor
+'fyrqo': patch
 ---
 
 A constant that an app only reads, such as a table of icons behind `paths[name]`, stays in the Duoryn server, whatever other
