@@ -12,8 +12,8 @@ fyrqo <command> [options]
 ```
 
 Use `fyrqo --help` or append `-h` or `--help` to a command, including nested commands such as
-`fyrqo i18n extract --help`. Help prints the command list and flags without running the command or
-loading project configuration. Arguments after `--` do not request help.
+`fyrqo i18n extract --help`. The help of a command has its own lines and the options that it reads. Help never runs the
+command or loads the project's configuration. Arguments after `--` do not request help.
 
 | Command | What it does |
 | --- | --- |
