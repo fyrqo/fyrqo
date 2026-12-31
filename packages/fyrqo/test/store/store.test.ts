@@ -239,6 +239,32 @@ describe('global stores', () => {
 })
 
 describe('persistence: the serialized form', () => {
+  test('a URL, which a browser does not copy to another tab, arrives there with the rest of its write', async () => {
+    const key = uid('url-tabs')
+    const tab = () =>
+      useStore(
+        defineStore(
+          uid('url'),
+          () => ({ link: signal(new URL('https://a.example/')), n: signal(0) }),
+          {
+            persist: { key, debounce: 0 },
+          },
+        ),
+      )
+    const [here, there] = [tab(), tab()]
+    here.link.value = new URL('https://b.example/path?q=1')
+    here.n.value = 2
+    await heard(30)
+    expect([there.link.value.href, there.n.value]).toEqual(['https://b.example/path?q=1', 2])
+    // What that tab writes now does not put the old address back.
+    there.n.value = 3
+    await heard(30)
+    const { d } = open(JSON.parse(localStorage.getItem(key) ?? 'null')) ?? {}
+    expect([String(d?.link), d?.n]).toEqual(['https://b.example/path?q=1', 3])
+    here.$dispose()
+    there.$dispose()
+  })
+
   test('a date and a set come back as a date and a set after a reload', async () => {
     const id = uid('typed-save')
     const make = () =>

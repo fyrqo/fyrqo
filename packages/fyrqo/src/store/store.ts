@@ -948,11 +948,13 @@ function encode(id: string, data: Data): unknown {
 /**
  * What a tab tells the others after a write: the store's `version`, the fields it changed, and when. A tab takes
  * only messages of its own version: a field of another shape can't be migrated alone, from a partial patch.
+ * `f: 1`: the fields are in the serialized form, as in a saved copy.
  */
 interface Message {
   v: number
   t: number
-  d: Data
+  f?: 1
+  d: unknown
 }
 
 /** The time of a change whose write has not left yet: later than any time another tab can send. */
@@ -1065,7 +1067,16 @@ function setupPersistence(
       }
     edited = false
     save()
-    if (on()) channel?.postMessage({ v: version, t, d } satisfies Message)
+    const tell = (message: Message): void => channel?.postMessage(message)
+    if (on())
+      try {
+        tell({ v: version, t, d })
+      } catch {
+        // A browser copies no `URL` to another tab, but its serialized form. What has none was reported by `save`.
+        try {
+          tell({ v: version, t, f: 1, d: serialize(d) })
+        } catch {}
+      }
   }
   // Writes what waits for its time.
   const due = (): void => {
@@ -1189,11 +1200,13 @@ function setupPersistence(
   // Other tabs (BroadcastChannel: every browser since 2022).
   if ((opts.sync ?? opts.storage !== 'session') && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(key)
-    channel.onmessage = async ({ data: { v, t, d } }: MessageEvent<Message>) => {
+    channel.onmessage = async ({ data }: MessageEvent<Message>) => {
+      const d = openEnvelope(data, { version })
       // Only while consent holds, as for this tab's own copy, and only from a tab of this version, before any
       // field or the clock moves: during a deploy, a tab of the app's previous (or next) version writes another
       // shape. Anything else sent on the channel (a tab of an older Fyrqo, without a version) is left alone too.
-      if (!on() || !d || v !== version) return
+      if (!on() || !d) return
+      const { t } = data
       const taken = merge(d, t, 'another tab')
       if (t > clock) clock = t
       await taken
