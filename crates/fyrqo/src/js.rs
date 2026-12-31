@@ -31,6 +31,7 @@ mod pattern;
 mod quick;
 pub mod radix;
 mod reads;
+mod signals;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
@@ -49,6 +50,7 @@ pub use pairs::Pairs;
 pub use part::Str;
 #[cfg(any(feature = "patterns", test))]
 pub use pattern::{Pattern, Replacing, groups};
+pub use signals::{peek, read};
 pub use text::Text;
 
 /// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through
@@ -1646,6 +1648,7 @@ pub fn object_from_entries(v: &Value) -> crate::Result<Value> {
 
 /// What `<For each={v}>` renders a row for: the items of an array, or the characters of a string by their index.
 pub fn rows(v: Value) -> Value {
+    let v = read(v);
     if matches!(v, Value::String(_)) { v.values() } else { v }
 }
 

@@ -2,6 +2,7 @@
  * JSX type definitions. Fyrqo compiles JSX away at build time, so there is no runtime
  * `jsx()` function: these types only drive editor checking and completion.
  */
+import type { ReadonlySignal } from './reactive.ts'
 
 type Booleanish = boolean | 'true' | 'false'
 type Value<T> = T | (() => T) | { readonly value: T }
@@ -401,7 +402,16 @@ type KnownElements = {
 }
 
 export declare namespace JSX {
-  type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[]
+  type Element =
+    | Node
+    | string
+    | number
+    | boolean
+    | null
+    | undefined
+    | ReadonlySignal<Element>
+    | (() => Element)
+    | Element[]
   interface ElementChildrenAttribute {
     children: unknown
   }

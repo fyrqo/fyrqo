@@ -46,6 +46,8 @@ export interface PageEmitter {
   calls: boolean
   uid(prefix: string): string
   fail(node: Node, refusal: Refusal): never
+  /** A value that the page shows at once: of a signal, what it holds. */
+  visible(node: Node, scope: Scope): Value
   expr(node: Node, scope: Scope): string
   value(node: Node, scope: Scope): Value
   bind(p: Node | undefined, value: Value, scope: Scope, about?: About): Step[]
@@ -109,7 +111,7 @@ export function childValue(em: PageEmitter, p: Child, scope: Scope): Value {
   if (p.kind === 'text') return { op: 'text', value: decodeEntities(p.text ?? '') }
   if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild') {
     em.shows(p.node.expression)
-    return em.value(p.node.expression, scope)
+    return em.visible(p.node.expression, scope)
   }
   return jsx(em, p.node, scope)
 }
@@ -226,7 +228,7 @@ function startTag(
     const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
     if (expr.type === 'JSXEmptyExpression') continue
     if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
-      read.raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.value(expr, scope) }
+      read.raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.visible(expr, scope) }
       continue
     }
     const lit = name === 'style' || isValue || asked ? undefined : literal(expr)
@@ -237,7 +239,7 @@ function startTag(
         push(` ${name}="${escapeAttr(String(lit.value))}"`)
       continue
     }
-    const value = em.value(expr, scope)
+    const value = em.visible(expr, scope)
     if (isValue) read.value = value
     if (holds && isValue) continue
     if (value.op === 'template') {
@@ -351,7 +353,8 @@ export function propsOf(
       else if (name === 'ref') continue
       else {
         const isOn = /^on[A-Z:]/.test(name)
-        value = em.expr(isOn ? forComponent(expr, { scope, file: em.ctx.file }) : expr, scope)
+        const given = isOn ? forComponent(expr, { scope, file: em.ctx.file }) : expr
+        value = em.expr(given, scope)
       }
     }
     entries.push({ name, code: value })
@@ -466,7 +469,7 @@ function rows(
     ...param(render.params[1], { op: 'position', name: i }, { known: 'number' }),
   ])
   const row = em.fnBodyValue(render, inner)
-  const list = `let ${arr} = fyrqo::js::rows(${em.expr(each, scope)});`
+  const list = `let ${arr} = fyrqo::js::rows(${rust(em.visible(each, scope))});`
   const loop = (inside: string): string =>
     `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
   const none = fallback?.()
@@ -549,11 +552,12 @@ export function flow(em: PageEmitter, kind: string, node: Node, scope: Scope): V
         bind = taking(em.bind(render.params[0], held(w), inner, about))
         then = em.fnBodyValue(render, inner)
       } else then = childrenValue(scope)
-      const test = em.expr(when, scope)
+      const test = rust(em.visible(when, scope))
+      const shown = knownOf(when, scope) ? test : `fyrqo::js::read(${test})`
       const otherwise = fallback(scope)
       return both(
         (give) =>
-          `{ let ${w} = ${test}; if ${w}.truthy() { ${bind} ${give(then)} } else { ${give(otherwise)} } }`,
+          `{ let ${w} = ${shown}; if ${w}.truthy() { ${bind} ${give(then)} } else { ${give(otherwise)} } }`,
       )
     }
     case 'For':

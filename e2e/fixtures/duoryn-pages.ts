@@ -376,9 +376,12 @@ export function mount() {
   return () => follow(() => '')
 }\n`,
   // Functions on tags, signals in an object, and code that only a browser runs in a file of its own.
-  'src/components/Read.tsx': `import { onMount, signal } from 'fyrqo'
+  'src/components/Read.tsx': `import { onMount, type ReadonlySignal, signal } from 'fyrqo'
 import { follow, mount } from '../lib/title.ts'
 const PATHS = { up: 'M1 2', down: 'M2 1' }
+const Name = ({ name, open }: { name: ReadonlySignal<string>; open: ReadonlySignal<boolean> }) => (
+  <i hidden={open} title={name}>{name} {name.value} {name.peek().length}</i>
+)
 export function Read({ name, open }: { name: string; open: boolean }) {
   const ui = { name: signal(name), open: signal(open), sheet: signal<{ title: string; body: () => string } | null>(null) }
   onMount(mount)
@@ -392,6 +395,7 @@ export function Read({ name, open }: { name: string; open: boolean }) {
         return ui.open.value ? <b title={() => text}>{() => text}</b> : <i>{text.length}</i>
       }}
       <path d={PATHS[open ? 'up' : 'down']} />
+      <Name name={ui.name} open={ui.open} />{ui.name}
       <button type="button" onClick={() => { ui.name.value = 'new' }}>{() => (ui.sheet.value ? ui.sheet.value.body() : 'set')}</button>
     </section>
   )

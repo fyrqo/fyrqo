@@ -41,3 +41,16 @@ test('an event, a ref and a component get the function itself', () => {
   // The server can't give a component a function to draw.
   expect(rust('<Card>{() => name.value}</Card>')).toContain('client:only')
 })
+
+test('a signal that is handed on stays one, and one that is read by its name is its value', () => {
+  const HANDED = 'fyrqo::Value::signal('
+  for (const jsx of [
+    '<Card of={name} />',
+    '<Card of={[name]} />',
+    '<Card of={{ name }} />',
+    '<p>{(name.value ? name : signal(1)).value}</p>',
+    '<p>{[name].map((one) => one.peek())}</p>',
+  ])
+    expect([jsx, rust(jsx).includes(HANDED)]).toEqual([jsx, true])
+  expect(rust('<p title={name}>{name} {name.value} {name.peek()}</p>')).not.toContain(HANDED)
+})

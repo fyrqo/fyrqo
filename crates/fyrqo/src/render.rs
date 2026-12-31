@@ -340,7 +340,7 @@ impl Render {
 
     /// A select scopes its value to its own options and nested option groups.
     pub fn with_selection(&self, attrs: &Value) -> Self {
-        let selection = match attrs.get("value") {
+        let selection = match crate::js::read(attrs.get("value")) {
             Value::Null | Value::Undefined => None,
             Value::Array(values) => Some(Arc::new(values.iter().map(Value::to_js_string).collect())),
             value => Some(Arc::new(std::collections::HashSet::from([value.to_js_string()]))),
@@ -369,7 +369,7 @@ impl Render {
             start.push('>');
             return start;
         }
-        let value = attrs.get("value");
+        let value = crate::js::read(attrs.get("value"));
         let has = |key: &str| matches!(attrs, Value::Object(o) if o.contains_key(key));
         let mut text = if name == "textarea" && !value.is_nullish() {
             escape(&value.to_js_string()).into_owned()
@@ -579,7 +579,7 @@ fn serialize_props(props: &Value, children: Value, only: bool, name: &str, warn:
             }
             continue;
         }
-        out.push((key, v));
+        out.push((key, crate::js::read(v)));
     }
     let json = Value::object(out).to_json().unwrap_or_else(|| "{}".into());
     if let Some(limit) = warn

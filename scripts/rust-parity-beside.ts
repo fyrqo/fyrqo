@@ -88,6 +88,8 @@ export const besideCases: Case[] = [
     { path: '/desk', method: 'POST', headers: form, body },
     { path: '/desk', method: 'POST', headers: { ...form, 'x-fyrqo-nav': '1' }, body },
   ]),
+  // An island whose values are functions, and which calls code that only a browser runs.
+  ...['', '?rows=2', '?rows=5'].map((search): Case => ({ path: `/reads${search}`, headers: html })),
   // A list of a module that the page and an endpoint share. The endpoint, a hook and the action change it in place.
   { path: '/api/shelf', status: 200 },
   { path: '/shelf', headers: html },

@@ -1,6 +1,5 @@
 import { For, type HeadData, type PageProps, Show } from 'fyrqo'
 import { Panel } from '../../components/Panel.tsx'
-import { Read } from '../../components/Read.tsx'
 
 export const head: HeadData = { title: 'Lists and conditions' }
 
@@ -36,7 +35,6 @@ export default function Page({ data }: PageProps<'/markup'>) {
       <p title={`${rows.length} "rows" & ${total}`}>
         {`${rows.length} <rows>`} {total} {1e21} {-0} {0.1 + 0.2} {total / 0}
       </p>
-      <Read rows={rows.length} />
       <ul>
         <For each={rows} fallback={<li>None</li>}>
           {(row, i) => (

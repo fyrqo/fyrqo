@@ -232,6 +232,10 @@ export const badGreeting = <Greeting name={1} />
 // JSX.Element: what a component renders.
 expectTypeOf<JSX.Element>().toExtend<Node | string | number | boolean | null | undefined | object>()
 expectTypeOf<'text'>().toExtend<JSX.Element>()
+// A signal is shown as its value.
+export const counted = <p title={signal('a')}>{signal(1)}</p>
+// @ts-expect-error an object is nothing to show, in a signal neither
+export const dated = <p>{signal(new Date())}</p>
 // @ts-expect-error a symbol is not an element
 expectTypeOf<symbol>().toExtend<JSX.Element>()
 

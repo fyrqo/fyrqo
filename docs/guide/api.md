@@ -163,7 +163,7 @@ const isThenable: (value: unknown) => value is PromiseLike<unknown>
 
 ```ts
 namespace JSX {
-    type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[];
+    type Element = Node | string | number | boolean | null | undefined | ReadonlySignal<Element> | (() => Element) | Element[];
     interface ElementChildrenAttribute {
         children: unknown;
     }
