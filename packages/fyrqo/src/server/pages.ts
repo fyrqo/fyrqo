@@ -265,11 +265,12 @@ function renderDocument(
     ...(propsWarn !== undefined ? { propsWarn } : {}),
   }
   const prerender = prerenders(ctx)
-  // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
-  // `i18n`, its own canonical link does).
+  // `app.site` says where the page is. `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about`
+  // as the one to index. With `i18n`, its own canonical link does both.
+  const site = app.options?.site
   if (
     status < 400 &&
-    slashes === 'ignore' &&
+    (site || slashes === 'ignore') &&
     !i18n &&
     !(head.links ?? []).some((l) => l.rel === 'canonical')
   )
@@ -277,7 +278,10 @@ function renderDocument(
       ...(head.links ?? []),
       {
         rel: 'canonical',
-        href: `${prerender ? '' : ctx.url.origin}${ctx.url.pathname}${ctx.url.search}`,
+        href: slashHref(
+          `${site ?? (prerender ? '' : ctx.url.origin)}${ctx.url.pathname}${ctx.url.search}`,
+          slashes,
+        ),
       },
     ]
   const extras = pageScope(pages, ctx, renderCtx, head, status, prerender)

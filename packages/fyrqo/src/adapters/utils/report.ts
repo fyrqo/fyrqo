@@ -4,10 +4,10 @@ import { join } from 'node:path'
 import type { HeaderRule } from '#config/headers'
 import { localePage, resolveLocale } from '#i18n/resolve'
 import { indexKey } from '#i18n/static'
-import type { I18nOptions } from '#spec'
 import { type EndpointHeaders, endpointHeaders } from './endpoints.ts'
 import { type NativeRenderJob, renderNative } from './index.ts'
 import { jobsAt } from './origin.ts'
+import { plainSite, type SiteOptions } from './sitemap.ts'
 
 export interface RenderReport {
   /** Only a detailed report needs the contents of an HTML file rendered by the native binary. */
@@ -71,14 +71,20 @@ export async function renderNativeFiles(
   return endpoints
 }
 
-/** Record robots exclusions while rendering. No second file pass or extra parsing on ordinary sites. */
+/**
+ * Record robots exclusions while rendering. No second file pass or extra parsing on ordinary sites. The pages of a site
+ * with languages are noted by language and path, those of any other by their address.
+ */
 export function indexingReport(
-  i: I18nOptions | undefined,
+  options: SiteOptions,
   base?: RenderReport,
   warn?: (message: string) => void,
 ) {
   const excluded = new Set<string>()
-  if (!i?.site || i.routing === 'none') return { report: base, excluded }
+  const plain = plainSite(options)
+  const i = plain ? undefined : options.i18n
+  const site = plain ?? i?.site
+  if (!site) return { report: base, excluded }
   const decoder = new TextDecoder()
   const report: RenderReport = {
     detail: true,
@@ -89,12 +95,12 @@ export function indexingReport(
       const end = html.indexOf('</head>')
       const head = end < 0 ? html : html.slice(0, end)
       if (path === '404.html' || !/\b(?:noindex|none|canonical|og:url)\b/i.test(head)) return
-      const loc = resolveLocale(i, { url: new URL(path, i.site).href })
+      const loc = i && resolveLocale(i, { url: new URL(path, site).href })
       // A page can have a second address (`/en`, where `/` opens in the reader's language): it names the first one.
-      const own = localePage(i, loc.path).languages.find((l) => l.code === loc.locale)
-      const expected = new URL(own?.href ?? path, i.site)
+      const own = loc && localePage(i, loc.path).languages.find((l) => l.code === loc.locale)
+      const expected = new URL(own?.href ?? path, site)
       const check = (kind: string, text: string | null) => {
-        if (!warn || !text) return
+        if (!i || !warn || !text) return
         const actual = URL.parse(text, expected)
         if (
           actual &&
@@ -124,7 +130,7 @@ export function indexingReport(
               !/(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(el.getAttribute('content') ?? '')
             )
               return
-            excluded.add(indexKey(loc.locale, loc.path))
+            excluded.add(loc ? indexKey(loc.locale, loc.path) : path)
           },
         })
         .transform(head)

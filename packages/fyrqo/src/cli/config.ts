@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { siteOrigin } from '#adapters/utils/origin'
 import type { ApiDocsOptions } from '#api-docs'
 import type { RustDriver } from '#compiler/rust'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
@@ -1702,9 +1703,15 @@ function resolveApp(config: FyrqoConfig) {
   const {
     beforePaint = [],
     beforePaintMaxBytes = d.BEFORE_PAINT_MAX_BYTES,
+    site: named,
     ...appOptions
   } = config.app ?? {}
-  const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
+  const site = siteOrigin(named)
+  const app = {
+    ...appOptions,
+    ...(site ? { site } : {}),
+    ...(config.navigation ? { navigation: config.navigation } : {}),
+  }
   return { app, beforePaint, beforePaintMaxBytes }
 }
 
@@ -1840,6 +1847,7 @@ async function resolveConfig(
       })
     : undefined
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
+  const address = app.site ? { site: app.site } : {}
   const api = await resolveApi(root, config.api, stage)
   noteReferencePages(api, config.api ?? {}, Object.keys(written.services ?? {}))
   const { data, rustDrivers } = resolveData(config.data)
@@ -1886,8 +1894,8 @@ async function resolveConfig(
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
-    ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
-    ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
+    ...(config.og ? { og: { ...address, ...(config.og === true ? {} : config.og) } } : {}),
+    ...(config.i18n ? { i18n: resolveI18n(root, { ...address, ...config.i18n }) } : {}),
     preferences: resolvePreferences(config),
     env: resolveEnvConfig(config.env, service),
     serverOnly: {

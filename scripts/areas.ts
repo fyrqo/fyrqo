@@ -205,6 +205,7 @@ export const AREAS = {
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',
+    sitemap: 'sitemap.ts',
   },
   'adapters/vercel': {},
   'targets/extension': { client: 'client.ts' },

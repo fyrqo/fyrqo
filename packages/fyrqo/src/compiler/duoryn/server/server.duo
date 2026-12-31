@@ -325,9 +325,9 @@ fn withItsSlash(asked: Asked) -> Asked {
     return out
 }
 
-/// The link of a page that says which of its two addresses counts. `own`: the page has one itself.
-fn canonicalLink(asked: Asked, own: Bool) -> Text uses net {
-    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(asked.site + asked.path + askedSearch()) + "\">" }
+/// The link of a page that says which of its addresses counts. `site`: its origin. `own`: the page has a link itself.
+fn canonicalLink(site: Text, path: Text, own: Bool) -> Text uses net {
+    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(site + path + askedSearch()) + "\">" }
 }
 
 // Routes

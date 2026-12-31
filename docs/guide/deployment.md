@@ -60,7 +60,7 @@ The names are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x
 - **Duoryn functions** become WebAssembly where Duoryn has no program for the system.
 - **npm packages with a native part** are those of the machine that builds. Build on the system of the server when you have some.
 - `fyrqo preview` can't start such a build.
-- **Pages with `prerender`** are made by the server, and a Rust server for another system can't run here. The build names them, and the server makes each one when it is asked for. A sitemap (`i18n.site`) and preview images (`og`) are made of finished pages: an app that has them stops the build. With the TypeScript runtime the pages are made as always, except those that call a Rust function, which stop the build.
+- **Pages with `prerender`** are made by the server, and a Rust server for another system can't run here. The build names them, and the server makes each one when it is asked for. A sitemap (`app.site`) and preview images (`og`) are made of finished pages: an app that has them stops the build. With the TypeScript runtime the pages are made as always, except those that call a Rust function, which stop the build.
 
 **Bun on the host.** The build needs Bun 1.4.5 or newer. A host that builds from your repository brings a version of its own, which may be older: [Cloudflare's](/docs/cloudflare#workers-builds) is. The first line of the build says so then.
 

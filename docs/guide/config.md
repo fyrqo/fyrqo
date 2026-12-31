@@ -71,6 +71,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.cors.exposeHeaders` | `string[]` | — | Response headers scripts may read. |
 | `backend.cors.maxAge` | `number` | `600` | Seconds browsers may cache a preflight. |
 | `app` | `object` | — | Document and request handling options. |
+| `app.site` | `string` | — | Where the site runs (`https://acme.dev`). Each page gets its canonical link from it, unless its `head` has one, and the build writes a `sitemap.xml` of the prerendered pages. Also the default of `i18n.site` and `og.site`. |
 | `app.lang` | `string` | `"en"` | `<html lang>`. |
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
@@ -525,7 +526,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
 | `i18n.translatePaths` | `boolean` | `false` | Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
-| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: the request's; prerendered pages without it get root-relative links. |
+| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: `app.site`, else the request's; prerendered pages without either get root-relative links. |
 | `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
 | `i18n.redirectStatus` | `number` | `302` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale: `301`, `302`, `303`, `307` or `308`. |
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
@@ -707,7 +708,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `BUN_FETCHES` | `65336` | the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS` |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
-| `PRERENDER_ORIGIN` | `"http://localhost"` | `i18n.site`, `og.site`, `staticAdapter({ origin })` |
+| `PRERENDER_ORIGIN` | `"http://localhost"` | `app.site`, `staticAdapter({ origin })` |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |

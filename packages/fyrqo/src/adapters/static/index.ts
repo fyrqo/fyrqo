@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   checkOutputFiles,
@@ -16,10 +16,11 @@ import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapter
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
+import { siteMap, writeSitemap } from '#adapters/utils/sitemap'
 import { ENV_ROUTES_EXCLUDE } from '#config/defaults'
 import type { FileRule, HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
-import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
+import { localizedRules, prefixRoot, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
@@ -32,7 +33,7 @@ import { sayRedirects } from './redirects.ts'
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
   dir?: string
-  /** Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. */
+  /** Origin of the pages while they are rendered, which they read as their `url`. Default `app.site`, else `http://localhost`. */
   origin?: string
   /** Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. */
   paths?: string[]
@@ -42,7 +43,7 @@ export interface StaticAdapterOptions {
 
 interface ContextLike extends HeadersContext {
   report?: RenderReport
-  /** `og.site`: where the site runs, if neither `origin` nor `i18n.site` says. */
+  /** `og.site`: where the site runs, if nothing else says it. */
   ogSite?: string
   trailingSlash?: TrailingSlash
   outDir: string
@@ -68,10 +69,11 @@ interface ServerEntry {
   ) => Promise<Response>
   routes: RouteDef[]
   options?: {
-    i18n?: Parameters<typeof sitemap>[0]
+    i18n?: I18nOptions
     rules?: RulesByPath[]
     rateLimit?: Record<string, RateLimitRule>
     headers?: HeaderRule[]
+    site?: string
   }
 }
 
@@ -292,7 +294,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         )
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const site = siteOrigin(options.origin, app?.i18n?.site, ctx.ogSite)
+      const site = siteOrigin(options.origin, app?.i18n?.site, app?.site, ctx.ogSite)
 
       const all = staticFiles(jobs, i18n)
       // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
@@ -309,19 +311,22 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       checkOutputFiles(folders, out)
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
-      const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
+      const { report, excluded } = indexingReport(app ?? {}, ctx.report, ctx.log)
       const endpoints = await renderFiles(report ? { ...ctx, report } : ctx, out, all, entry, site)
       if (!site) {
         const holds = ({ page, anyStatus, file }: Job): boolean =>
           page && !anyStatus && holdsLocalhost(readFileSync(join(out, file), 'utf8'))
         sayLocalhost(
           all.filter(holds).map((job) => job.path),
-          '`staticAdapter({ origin })`',
+          '`app.site`',
           ctx.log,
         )
       }
       if (ctx.previews) await ctx.previews(out, written)
       let headers = ctx.headers ?? []
+      // Route paths, not files: domain pages have absolute URLs and host folders.
+      const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
+      writeSitemap(out, routes, siteMap(app ?? {}, paths, excluded, ctx.trailingSlash))
       if (i18n) {
         if (root) {
           writeFileSync(join(out, root.file), root.html)
@@ -330,14 +335,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           )
           ctx.report?.rendered('/', true, root.html)
         }
-        // Route paths, not files: domain pages have absolute URLs and host folders.
-        const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
         headers = localizedRules(headers, i18n, paths)
         if (options.localeWorker) await writeLocaleWorker(out, i18n, paths, ctx.trailingSlash)
-        const map = existsSync(join(out, 'sitemap.xml'))
-          ? undefined
-          : sitemap(i18n, paths, excluded, ctx.trailingSlash)
-        if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       const typed = endpointRules(endpoints, headers)

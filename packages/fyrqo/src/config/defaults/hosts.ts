@@ -9,7 +9,7 @@ export const ENV_RUST_FOUND = 'FYRQO_RUST_FOUND'
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
 export const STATIC_DIR = 'static'
-/** Where a build says its pages are when the config does not name the site's address (`i18n.site`, `og.site`). */
+/** Where a build says its pages are when the config does not name the site's address (`app.site`). */
 export const PRERENDER_ORIGIN = 'http://localhost'
 
 // What the workers of one server tell each other

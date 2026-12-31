@@ -9217,7 +9217,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
-| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. |
+| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `app.site`, else `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 | `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 

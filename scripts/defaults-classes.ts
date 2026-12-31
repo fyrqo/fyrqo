@@ -378,7 +378,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
   CHANNEL_VISITOR_HEADER: fixed(CHANNEL_PROTOCOL),
-  PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
+  PRERENDER_ORIGIN: option('`app.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
   ISR_STATES: fixed(OWN_PARTS),
   ROUTE_HEADER: fixed(OWN_PARTS),

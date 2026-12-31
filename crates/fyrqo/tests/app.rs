@@ -257,6 +257,16 @@ fn trailing_slash_never_always_ignore() {
         assert_eq!(status, 200);
         assert!(body.contains("<link rel=\"canonical\" href=\"http://site.test/blog/hi?a=1\">"), "{body}");
     }
+    // `app.site`: each page names its address there, in every mode (RFC 0054).
+    for (mode, end) in [(TrailingSlash::Never, ""), (TrailingSlash::Always, "/"), (TrailingSlash::Ignore, "")] {
+        let site = Some("https://acme.dev".to_string());
+        let a = app(AppOptions { trailing_slash: Some(mode), site, ..AppOptions::default() });
+        let (_, _, body) = send(&a, req("GET", &format!("/blog/hi{end}?a=1"), &[HTML], ""));
+        let link = format!("<link rel=\"canonical\" href=\"https://acme.dev/blog/hi{end}?a=1\">");
+        assert!(body.contains(&link), "{body}");
+        let (status, _, body) = send(&a, req("GET", &format!("/blog/missing{end}"), &[HTML], ""));
+        assert!(status == 404 && !body.contains("canonical"), "{body}");
+    }
 }
 
 #[test]

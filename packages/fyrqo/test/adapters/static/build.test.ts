@@ -250,14 +250,12 @@ export const options = { i18n: ${JSON.stringify(options)} }
         for (const address of [beside, `${beside}.html`])
           expect([address, ask(out, address)]).toEqual([address, `${page} ar`])
       }
-      // With `none` no address says a language, so there is no sitemap.
+      // With `none` no address says a language: the sitemap has each page once.
       const map = join(out, 'sitemap.xml')
-      expect(existsSync(map)).toBe(routing === 'query')
-      if (routing === 'none') return
       const urls = [...readFileSync(map, 'utf8').matchAll(/<loc>(.*?)<\/loc>/g)].map(
         (m) => new URL(m[1] ?? ''),
       )
-      expect(urls).toHaveLength(pages.length * 2)
+      expect(urls).toHaveLength(pages.length * (routing === 'none' ? 1 : 2))
       for (const url of urls)
         expect([url.href, ask(out, url.href)]).toEqual([url.href, `${url.pathname} en`])
     })

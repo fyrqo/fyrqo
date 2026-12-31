@@ -42,6 +42,8 @@ export interface AppOptions {
   deferMaxTasks?: number
   /** Default `never`. */
   trailingSlash?: TrailingSlash
+  /** Origin of the site (`https://acme.dev`), for the canonical link of each page. */
+  site?: string
   /** Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some). */
   csrf?: boolean
   /** Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403. */

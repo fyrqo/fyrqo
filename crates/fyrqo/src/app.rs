@@ -2036,15 +2036,22 @@ impl Inner {
         prerender: bool,
         status: u16,
     ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
-        // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
-        // `i18n`, its own canonical link does).
+        // `app.site` says where the page is. `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names
+        // `/about` as the one to index. With `i18n`, its own canonical link does both.
+        let slashes = crate::paths::slash_mode(self.options.trailing_slash);
+        let site = self.options.site.as_deref();
         if status < 400
             && self.i18n.is_none()
-            && crate::paths::slash_mode(self.options.trailing_slash) == "ignore"
+            && (site.is_some() || slashes == "ignore")
             && !head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"))
         {
-            let origin = if prerender { String::new() } else { ctx.url.origin() };
-            let href = format!("{origin}{}{}", ctx.url.pathname, ctx.url.search);
+            let origin = match site {
+                Some(site) => site.to_string(),
+                None if prerender => String::new(),
+                None => ctx.url.origin(),
+            };
+            let path = crate::paths::slash_href(ctx.url.pathname.clone(), slashes);
+            let href = format!("{origin}{path}{}", ctx.url.search);
             head.links.push(vec![("rel".into(), "canonical".into()), ("href".into(), href)]);
         }
         let prefs = self.options.preferences.as_ref().filter(|p| !p.declared.is_empty());

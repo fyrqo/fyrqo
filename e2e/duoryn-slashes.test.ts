@@ -57,7 +57,7 @@ for (const [name, config] of Object.entries(SLASH_APPS))
     test('the program does it itself', () =>
       both.withoutJavaScript(async () => {
         const end = name.startsWith('never') ? '' : '/'
-        const root = name.includes('site') ? '/en' : ''
+        const root = name.endsWith('languages and a site') ? '/en' : ''
         for (const path of ['/about', '/still', '/items/7']) {
           const init = { signal: AbortSignal.timeout(2000) }
           expect((await got(both.duo, root + path + end, init)).status, path).toBe(200)
@@ -67,5 +67,11 @@ for (const [name, config] of Object.entries(SLASH_APPS))
         const slash = name.startsWith('always') ? '/' : ''
         expect(body).toContain(`/linked${slash}">`)
         expect(body).toContain(`<title>At ${root}/linked${slash}</title>`)
+        // With `app.site`, the program writes the link of a page that has none.
+        if (name.endsWith(', with a site')) {
+          const about = await got(both.duo, `/about${end}?a=1`, {})
+          const of = `https://shop.example/about${slash}?a=1`
+          expect(about.body).toContain(`<link rel="canonical" href="${of}">`)
+        }
       }))
   })

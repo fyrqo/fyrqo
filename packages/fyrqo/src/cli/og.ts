@@ -590,7 +590,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
     }
     if (!origin && !warned && image.startsWith('/')) {
       log(
-        'og: no `og.site` and no canonical link: image URLs are relative, and some apps will not show them',
+        'og: no `app.site` and no canonical link: image URLs are relative, and some apps will not show them',
       )
       warned = true
     }

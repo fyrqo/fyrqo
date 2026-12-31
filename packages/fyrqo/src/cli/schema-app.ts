@@ -190,6 +190,9 @@ export const appSpec: Spec = {
   type: 'object',
   doc: 'Document and request handling options.',
   keys: {
+    site: str(
+      'Where the site runs (`https://acme.dev`). Each page gets its canonical link from it, unless its `head` has one, and the build writes a `sitemap.xml` of the prerendered pages. Also the default of `i18n.site` and `og.site`.',
+    ),
     lang: str('`<html lang>`.', d.LANG),
     prerender: {
       type: 'enum',

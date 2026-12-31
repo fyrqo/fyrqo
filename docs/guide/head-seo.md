@@ -18,7 +18,6 @@ export const head = {
     { property: 'og:image', content: 'https://acme.dev/og/pricing.png' },
     { name: 'twitter:card', content: 'summary_large_image' },
   ],
-  links: [{ rel: 'canonical', href: 'https://acme.dev/pricing' }],
 }
 ```
 
@@ -30,16 +29,33 @@ export const head = ({ data }: { data: Post }) => ({ title: `${data.title} · Bl
 
 Layouts and pages are merged from the root down. `title` and `description` are replaced by deeper levels, while `meta` and `links` accumulate.
 
-The function gets the page's `url` as well, for a canonical link or a link to share. A [prerendered](/docs/rendering) page
-is rendered once, by the build, which has to know where the site runs: it takes `i18n.site`, else `og.site`
-(`staticAdapter({ origin })` comes before both). Without one of them `url` starts with `http://localhost`. The build then
-names the pages whose links or tags hold that address. In an app with none of these settings, write the address yourself:
+The function gets the page's `url` as well, for a link to share.
 
-```ts
-export const head = ({ url }: { url: URL }) => ({
-  links: [{ rel: 'canonical', href: `https://acme.dev${url.pathname}` }],
-})
+## The address of your site
+
+Say once where the site runs:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ app: { site: 'https://acme.dev' } })
 ```
+
+- **Canonical links.** Each page has a `<link rel="canonical">` with its address there, with the slash that
+  [`app.trailingSlash`](/docs/routing) gives it. It tells search engines which address counts when a page answers at
+  several, such as a preview address. The query is part of it, so `?page=2` stays a page of its own. A page or layout with a
+  canonical link in its `head` keeps that one, and error pages have none.
+- **`sitemap.xml`.** The build lists the [prerendered](/docs/rendering) pages in it, without those with a `robots` tag that
+  says `noindex`. A `public/sitemap.xml` or a route at `/sitemap.xml` of your own takes its place. Write that route when
+  pages come from a server, whose addresses the build does not know. Name the file in your `public/robots.txt`:
+  `Sitemap: https://acme.dev/sitemap.xml`.
+- **Everything else that needs the address.** A prerendered page is rendered once, by the build, and has the site in its
+  `url`. `i18n.site` and `og.site` are the same site unless you set them.
+
+With [`i18n`](/docs/i18n), the canonical link and the sitemap are those of each language.
+
+Without any of these settings, the `url` of a prerendered page starts with `http://localhost`, and the build names the
+pages whose links or tags hold that address.
 
 ## Structured data
 
@@ -101,7 +117,7 @@ Twitter tags from the page and reads local raster headers for type and dimension
 (PNG, JPEG, WebP, GIF and AVIF). This check does not decode the pixels. The build checks
 each local image, including a separate Twitter image. With multiple `og:image` tags,
 provide per-image dimensions and types explicitly. External HTTP(S) images stay external
-and the build never fetches them. Set `og.site` or an absolute canonical link so the build
+and the build never fetches them. Set `app.site` or an absolute canonical link so the build
 can identify same-origin URLs and make generated links absolute.
 
 By default, a missing or invalid local image fails the build with the affected routes and paths.
@@ -165,7 +181,8 @@ When no font has a letter, the picture shows a box in its place, and the build n
 - A Speculation Rules script and `@view-transition` ([Instant navigation](/docs/navigation))
 - `<link rel="preload">` for your main fonts' Latin subsets (no layout shift from late font swaps)
 - `modulepreload` for `client:load` islands
-- With [`i18n`](/docs/i18n): `<html lang dir>` for the page's locale, `hreflang` alternates for every locale and `x-default`, a canonical link (unless you set one), `og:locale`, and a translated title, description and meta content. Set `i18n.site` for absolute links and a `sitemap.xml` with every page's alternates
+- With [`i18n`](/docs/i18n): `<html lang dir>` for the page's locale, `hreflang` alternates for every locale and `x-default`, a canonical link (unless you set one), `og:locale`, and a translated title, description and meta content. Set [`app.site`](#the-address-of-your-site) for absolute links and a `sitemap.xml` with every page's alternates
+- With [`app.site`](#the-address-of-your-site): a canonical link on every page and a `sitemap.xml`
 - Security headers, when the [`securityHeaders()`](/docs/security) plugin is listed (`preset: 'strict'` turns them all on)
 
 None of it is forced: each has a switch, listed under [On by default](/docs/config#on-by-default). The viewport tag takes
