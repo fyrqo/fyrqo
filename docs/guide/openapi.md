@@ -36,6 +36,7 @@ export const GET = route(
 
 - **Schemas:** `s.string()` (`.min`, `.max`, `.email()`, `.uuid()`, `.url()`, `.pattern()`), `s.number()`, `s.integer()`, `s.boolean()`, `s.enum([...])`, `s.array()`, `s.object()` (`.strict()`), `s.union()`, `s.unknown()`, plus `.optional()`, `.nullable()`, `.default()`, `.describe()`, `.named()`. They emit **JSON Schema 2020-12** and implement **Standard Schema**.
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
+- **`ctx.locals`:** the method's own `before` types it. So do the hooks of `src/hooks.ts`. For what a layout or the file itself adds, name the route: `async (ctx: RequestContext<'/api/users/[id]'>, { params }) => …`. See [Typed `locals`](/docs/middleware#typed-locals).
 - **Responses:** `responses` maps each status (or `default`) to its body's schema. It documents the endpoint, types the client's errors by status ([Typed errors](#typed-errors)), and checks your handler's answers in development ([Response validation](#response-validation)).
 
 ## Response validation
@@ -53,7 +54,7 @@ In `fyrqo dev` and in tests (`loadApp`), each endpoint's answer is checked again
 ```
 
 - **What is checked:** `application/json` and `+json` bodies (`problem()`'s `application/problem+json` included) whose status has a schema. Other answers, statuses the route doesn't declare, and `HEAD` requests go out as they are.
-- **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default).
+- **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default). For tests against a build, [turn it on in a build of its own](/docs/testing#answers-of-a-build).
 - **Both runtimes:** the Rust runtime checks the same answers against the JSON Schemas the build writes into `operations.json`, and answers with the same bytes. A library schema without JSON Schema is checked by its library on the TS runtime only.
 
 ## Contract first
@@ -498,6 +499,19 @@ The page is Fyrqo's own, rendered on the server from the document at build time,
 - **The whole API**: environments (`servers`), authentication, webhooks, a schemas section with anchors, and the changelog between versions.
 - **Light and dark**: it follows the system, with a toggle (kept in `localStorage`).
 - **Small**: about 3.9 kB of script (gzip) for search, the switchers and Try it. Without JavaScript, everything else still reads.
+
+**In development only.** Give both plugins `enabled: { dev: true }`. A build then has neither of them, on every server:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { apiDocs, openapi } from 'fyrqo/plugins'
+
+export default defineConfig({
+  plugins: [openapi({ enabled: { dev: true } }), apiDocs({ enabled: { dev: true } })],
+})
+```
+
+To write the document in a build and not serve it, use `openapi({ serve: { dev: true }, output: 'openapi.json' })`.
 
 **Who may read it.** Everybody, unless your app refuses. The document and the reference page are not routes: they have no layout, and no `guard` and no `before` hook runs for them. Compare `ctx.url.pathname` in [`handle`](/docs/middleware). Here that is enough, since each has one address, with no locale prefix and no translation:
 

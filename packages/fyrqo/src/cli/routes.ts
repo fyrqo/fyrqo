@@ -20,6 +20,7 @@ import { buildRules, fileRoute, type ResolvedRules, RULE_KEYS, routeTargets } fr
 import { scanRoutes } from '#router/scan'
 import type { RulesByPath } from '#spec'
 import { type AppGates, type ServerCached, serverCached } from './render-options.ts'
+import { endpointSummaries } from './route-summaries.ts'
 
 /** One route as `fyrqo routes` shows it. */
 export interface RouteLine {
@@ -33,6 +34,8 @@ export interface RouteLine {
    * has `revalidate` and only the server caches it.
    */
   rules: { target: string; rules: ResolvedRules; cached?: ServerCached | undefined }[]
+  /** What the endpoint says each method is for (`route({ summary })`, or its contract's), by method. */
+  summaries?: Readonly<Record<string, string>>
   /** Rule exports that are not literals: their values are known only once the route runs. */
   computed: string[]
 }
@@ -65,6 +68,7 @@ export async function routeReport(
     }
     return found
   }
+  const summaries = endpointSummaries()
   const gates: AppGates = { ...app, ...(hooks ? { before: read(hooks).before } : {}) }
   const lines = routes
     .map((r): RouteLine => {
@@ -84,7 +88,7 @@ export async function routeReport(
         pattern: r.pattern,
         kind: r.page && r.endpoint ? 'page + endpoint' : r.page ? 'page' : 'endpoint',
         served: routeKept(lists, r.pattern) && routeKept(deployed, r.pattern),
-        ...(r.endpoint ? { layouts: route.layoutIds ?? [] } : {}),
+        ...(r.endpoint ? { layouts: route.layoutIds ?? [], summaries: summaries(r.endpoint) } : {}),
         rules: routeTargets(route).map((target) => {
           const rules = buildRules(route, target, paths, method)
           const kept = target === 'page' || target === 'GET'
@@ -123,6 +127,7 @@ export function formatRouteReport(
   const rows = report.routes.flatMap((r) => [
     `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
     ...(r.layouts ? [`    layouts ${r.layouts.join(', ') || 'none'}`] : []),
+    ...Object.entries(r.summaries ?? {}).map(([method, text]) => `    ${method.padEnd(7)} ${text}`),
     ...r.rules.flatMap((rule) => ruleLines(rule, bodyBytes)),
     ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
   ])

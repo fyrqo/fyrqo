@@ -197,12 +197,13 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be
   open), and `cors`, `bodyLimit` and `timeout` are warnings naming the rule.
 
-`fyrqo routes` prints the layouts that cover each endpoint, then each route's effective rules, for its page and each
-method, and where each value came from:
+`fyrqo routes` prints the layouts that cover each endpoint, the [`summary`](/docs/openapi) of its methods, then each route's
+effective rules, for its page and each method, and where each value came from:
 
 ```text
 ✓ /admin/users  page + endpoint
     layouts +layout, admin/+layout
+    GET     List the users
     page    cache: private  ← admin/+layout
     GET     rateLimit: 20 per 60s by session  ← admin/+layout
     POST    bodyLimit: 1000000 bytes  ← /api/**
