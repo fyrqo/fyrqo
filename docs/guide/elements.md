@@ -201,7 +201,8 @@ export const State = () => <pm-badge tone="succes">Active</pm-badge>
 
 An attribute takes the values its manifest lists, a function or a signal that gives one of them, and nothing
 (`undefined`). An attribute is text in HTML, so a number may be written as text and a list as JSON. Fyrqo reads primitive
-types, unions of literals, simple arrays and flat event details. A type of the package's own name stays open, and so do
+types, unions of literals and simple arrays. `event.detail` has the type of the manifest, with names of the package's own
+where the manifest says where they are imported from (`type.references` of the standard). Other names stay open, and so do
 tags without a manifest. TypeScript allows extra hyphenated JSX names, so validate runtime data separately. A package
 that is not in your `package.json` is typed for the tags you name in `elements`.
 
