@@ -3,6 +3,7 @@ import { CLEAR_PAGES_AHEAD, LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defa
 import { NAV_HEADER } from '#config/defaults-navigation'
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch, varyWith } from '#config/http'
+import { sameBody } from '#config/made'
 import { HttpError } from '#router/answers'
 import { bodies, buffered } from '#router/codecs'
 import type * as Spec from '#spec'
@@ -148,6 +149,7 @@ function sameDefaults(from: Response, to: Response): Response {
 export function inPlaceOf(from: Response, to: Response): Response {
   const body = bodies.get(from)
   if (body !== undefined) bodies.set(to, body)
+  sameBody(from, to)
   return sameDefaults(from, to)
 }
 

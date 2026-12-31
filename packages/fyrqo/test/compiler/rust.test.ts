@@ -948,11 +948,7 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('for (const x of 5) console.log(x)'), /`5` is not iterable/)
   fails(loader('return [...null]'), /`null` is not iterable/)
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
-  // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
-  const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
-  fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
-  fails(loader('return [...ctx.url.searchParams]'), only)
-  fails(loader('return ctx.url.searchParams.has("q")'), only)
+  // A FormData is iterable in JavaScript; here only `get(name)` reads it.
   const form = 'const form = await ctx.request.formData();'
   const fields = /A form's fields are read by name in portable code: `form\.get\(name\)`/
   fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)

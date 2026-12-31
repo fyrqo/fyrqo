@@ -130,7 +130,7 @@ export const LANGUAGE = {
   ),
   functionValue: refused(
     'functions as values',
-    'const table = { double: (x) => x * 2 }',
+    'const table = [{ double: (x) => x * 2 }, { none: 1 }]',
     () => `A function value here is not portable. ${CLOSURE}`,
   ),
   functionEarly: refusedElsewhere(
@@ -347,7 +347,7 @@ export const LANGUAGE = {
   ),
   valueHere: refused(
     'the name of a function as a value',
-    'const table = [twice]',
+    'const table = [[twice]]',
     (name: string) => `\`${name}\` can't be used as a value here.`,
   ),
   builtinHere: refused(

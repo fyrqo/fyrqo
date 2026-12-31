@@ -1,4 +1,5 @@
 /** Regular expressions in Duoryn. The names here are those of its standard module `pattern`. */
+
 import type { Value } from '../targets/form.ts'
 import { FLAG, type FunctionType, listOf, maybe, nothing, TEXT } from '../targets/types.ts'
 import { type Code, NOTHING } from './code.ts'
@@ -104,17 +105,34 @@ export function matching(p: Printer, value: Extract<Value, { op: 'matching' }>):
       return { code: p.js('js_parts', pattern, on), type: listOf(TEXT) }
     case 'replace':
     case 'replaceFirst': {
-      const { by } = value
+      const { by, takes = 0 } = value
       const all = String(way === 'replace')
       if (!by) return p.refuse(DUORYN.unfinished(), at)
-      if (by.op === 'function')
+      if (takes > value.sure) return p.refuse(DUORYN.groupsTaken(), at)
+      if (takes && by.op === 'function') {
+        const wants = { ...CHANGE, params: [listOf(TEXT, takes + 1)] }
+        const code = p.js('js_changed_by', pattern, on, p.value(by, wants).code, all)
+        return { code: p.risky(code), type: TEXT }
+      }
+      // One of the module has the types that a call gives it.
+      const named = by.op === 'function' ? (by.fn?.params.length ?? 1) : undefined
+      if (named !== undefined && named > value.sure + 1) return p.refuse(DUORYN.groupsTaken(), at)
+      const wants = named === undefined ? undefined : { ...CHANGE, params: Array(named).fill(TEXT) }
+      const other = there(p, p.value(by, wants))
+      if (other.type.is === 'function') {
+        const { params, gives } = other.type
+        const isText = [...params, gives].every((type) => type.is === 'text')
+        if (!isText || params.length > value.sure + 1) return p.refuse(DUORYN.groupsTaken(), at)
+        if (params.length === 1)
+          return { code: p.risky(p.js('js_changed', pattern, on, other.code, all)), type: TEXT }
+        const [change, found] = [p.fresh('change'), p.fresh('found')]
+        const given = params.map((_, i) => `${found}[${i}]`).join(', ')
+        const code = p.js('js_changed_by', pattern, on, `${found} => ${change}(${given})`, all)
         return {
-          code: p.risky(p.js('js_changed', pattern, on, p.value(by, CHANGE).code, all)),
+          code: p.risky(p.block([`let ${change}: ${p.typed(other.type)} = ${other.code}`], code)),
           type: TEXT,
         }
-      const other = there(p, p.value(by))
-      if (other.type.is === 'function')
-        return { code: p.risky(p.js('js_changed', pattern, on, other.code, all)), type: TEXT }
+      }
       if (other.type.is !== 'text') return p.refuse(DUORYN.unfinished(), at)
       const code = p.js('js_replaced', pattern, on, other.code, all)
       // `$1` and `$&` in it stand for what was found.

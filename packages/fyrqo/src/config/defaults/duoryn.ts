@@ -51,17 +51,17 @@ export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
  * one part of `DUORYN_WAITING_PART` of the memory that the server may use, at least `DUORYN_WAITING_LEAST`.
  */
 export const DUORYN_WAITING_PART = 4
-/** Bytes that one of them takes: each waits in a process beside the workers. */
+/** Bytes that one of them takes when it waits in a process beside the workers: a large upload, or one for a Rust server. */
 export const DUORYN_WAITING_BYTES = 135_000
 export const DUORYN_WAITING_LEAST = 256
-/** Each is a process. Without the option they take no more than one part of so many of those that the system allows. */
+/** Each may be a process. Without the option they take no more than one part of so many of those that the system allows. */
 export const DUORYN_WAITING_PROCESSES = 2
 /** The most: Duoryn lets a million wait, and some are for `DUORYN_KEPT` and for two times `DUORYN_MOST_WORKERS`. */
 export const DUORYN_WAITING_MOST = 772_000
 /** How the server that starts the program tells it their number, where the config has none. */
 export const DUORYN_WAITING_ENV = 'FYRQO_FRONT_WAITING'
-/** The oldest Duoryn that makes a server: one of an older release can alter an answer in parts for a slow visitor. */
-export const DUORYN_SERVER_LEAST = '0.17.0'
+/** The oldest Duoryn that makes a server: 0.19 loses the second request of a connection whose first answer another process gives. */
+export const DUORYN_SERVER_LEAST = '0.20.0'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 65_536
 /** The server's program in `dist/server`. */
@@ -159,6 +159,44 @@ export const DUORYN_NOTES = 6_289_920
 /** The same for what the code of a route writes with `console`, and how many numbers there are for it (`lines.duo`). */
 export const DUORYN_LINES = 6_150_144
 export const DUORYN_LINE_PLACES = 8192
+/**
+ * The numbers for the requests that the JavaScript has while no process waits for them (`lanes.duo`): where they begin, how
+ * many processes with the JavaScript are asked this way, how many requests have a place, with two numbers each.
+ */
+export const DUORYN_CALLS = 6_018_048
+export const DUORYN_LANES = 256
+export const DUORYN_CALL_PLACES = 65_536
+/** The processes of the program that read the answers. With four processors one gave 66,000 a second, two 68,000 and four 69,000. */
+export const DUORYN_LANE_READERS = 2
+/** The most bytes of a request or of a part of an answer that go in one piece. A longer request goes over HTTP. */
+export const DUORYN_LANE_BYTES = 65_536
+/** Bytes that a reader takes at once, and those of a visitor's answer that the JavaScript hears of at once. */
+export const DUORYN_LANE_READ = 262_144
+export const DUORYN_LANE_TOLD = 65_536
+/** Bytes of one answer that may be on their way to its visitor: the JavaScript waits before it makes more. */
+export const DUORYN_LANE_WINDOW = 262_144
+/** Milliseconds between two tries to reach a process with the JavaScript, and until a reader looks whether the server stops. */
+export const DUORYN_LANE_AGAIN = 50
+export const DUORYN_LANE_WAIT = 200
+/** Milliseconds between two looks for requests whose worker has died. */
+export const DUORYN_LANE_SWEEP = 10_000
+/** Milliseconds between two questions of the JavaScript whether a visitor still waits. */
+export const DUORYN_LANE_ASK = 1000
+/** What the first byte of a connection says of it: requests come on it, or answers go back. */
+export const DUORYN_LANE_ASKS = 1
+export const DUORYN_LANE_ANSWERS = 2
+/** What a frame of the JavaScript is: a whole answer, the beginning, a part and the end of one, a broken one, a question. */
+export const DUORYN_FRAME_WHOLE = 1
+export const DUORYN_FRAME_BEGINS = 2
+export const DUORYN_FRAME_PART = 3
+export const DUORYN_FRAME_ENDS = 4
+export const DUORYN_FRAME_BREAKS = 5
+export const DUORYN_FRAME_WAITS = 6
+/** What the program says back: how much of an answer its visitor has, or that nobody waits for it. */
+export const DUORYN_FRAME_SENT = 1
+export const DUORYN_FRAME_LEFT = 2
+/** What the name of the socket for such requests has at its end. */
+export const DUORYN_LANE_SOCKET = '.calls'
 /** How the server that starts the program tells it the time zone of the machine, such as `Europe/Berlin`. */
 export const DUORYN_ZONE = 'FYRQO_ZONE'
 /** How the server that starts the program tells it `profile.slow`, in nanoseconds. */

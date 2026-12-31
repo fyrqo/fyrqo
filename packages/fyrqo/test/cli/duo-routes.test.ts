@@ -328,7 +328,7 @@ describe('where a server in Duoryn runs', () => {
       runtime: 'duoryn',
       system: 'linux-x64',
     })
-    await expect(checkDuorynServer(config)).rejects.toThrow('needs Duoryn 0.17.0 or newer')
+    await expect(checkDuorynServer(config)).rejects.toThrow('needs Duoryn 0.20.0 or newer')
   })
 
   test('not with an adapter, and the error says what to do', () => {

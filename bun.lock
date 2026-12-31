@@ -7,7 +7,7 @@
       "devDependencies": {
         "@biomejs/biome": "^2.6.12",
         "@changesets/cli": "^3.2.0",
-        "@cloudflare/workers-types": "^5.20261225.1",
+        "@cloudflare/workers-types": "^5.20261227.1",
         "@types/bun": "^1.5.0",
         "ajv": "8",
         "axe-core": "^4.14.1",
@@ -96,7 +96,7 @@
         "@resvg/resvg-wasm": "^2.6.2",
         "@tauri-apps/api": "^2.13.0",
         "fake-indexeddb": "^6.0.0",
-        "satori": "^0.67.1",
+        "satori": "^0.67.2",
       },
     },
   },
@@ -157,7 +157,7 @@
 
     "@clack/prompts": ["@clack/prompts@1.9.0", "", { "dependencies": { "@clack/core": "1.6.0", "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ=="],
 
-    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261225.1", "", {}, "sha512-3c/yTUEo8Th4aKwTkBikA+Q00JJKyvAT94K6Akj3dsopC+x0buwN1znORnK9MxG7DCCTHDugozhUjRa/ej1SJg=="],
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261227.1", "", {}, "sha512-IOfKM+ZSuVV98MrvvPOaHxArNLGr253KD8hLmrYJhBiiWKYydffJpN18qr78mxt16g0nEQ2djrYM27gRppFDBA=="],
 
     "@fontsource/inter": ["@fontsource/inter@6.0.1", "", {}, "sha512-OEfXjNhEHDwkhyLHPWjk3ru0vV65JPP8eL5ga9n28bENQk7YPkkSOzcHwOkuFECruvrKhT1j0a7ezGOVhdIGwg=="],
 
@@ -409,7 +409,7 @@
 
     "require-from-string": ["require-from-string@2.0.2", "", {}, "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="],
 
-    "satori": ["satori@0.67.1", "", { "dependencies": { "@shuding/opentype.js": "1.4.0-beta.0", "css-background-parser": "^0.1.0", "css-gradient-parser": "^0.0.17", "css-to-react-native": "^3.0.0", "emoji-regex-xs": "^2.0.1", "escape-html": "^1.0.3", "fflate": "0.7.5", "linebreak": "^1.1.0", "parse-css-color": "^0.2.1", "postcss-value-parser": "^4.2.0" } }, "sha512-i3DW4mMm7dBmHpMQHVztnhrrXZ5uBJVYToOJitUHHgCM1G3MMRVCb9FMvlX2H66TrhuBTOa7ETk7aHmpCokMLQ=="],
+    "satori": ["satori@0.67.2", "", { "dependencies": { "@shuding/opentype.js": "1.4.0-beta.0", "css-background-parser": "^0.1.0", "css-gradient-parser": "^0.0.17", "css-to-react-native": "^3.0.0", "emoji-regex-xs": "^2.0.1", "escape-html": "^1.0.3", "fflate": "0.7.5", "linebreak": "^1.1.0", "parse-css-color": "^0.2.1", "postcss-value-parser": "^4.2.0" } }, "sha512-WV+LGfQ/gYJvkONCI9Xq3NBW4mxLoMHOTGfyUvoh0sounlvugUFplKf81Pi4kjIiAtkO6uluIdOCikrp6aNJCw=="],
 
     "semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 

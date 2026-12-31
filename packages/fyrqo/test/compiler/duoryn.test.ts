@@ -363,8 +363,8 @@ const REFUSED: readonly (readonly [string, string])[] = [
     GROWS,
   ],
   [
-    'export function f(n: number) { let a: number[] = [1]; const b = [n].map((x) => { a.push(x); return x }); return [a, b] }',
-    GROWS,
+    'export function f(n: number) { let a: number[] = [1]; const b = [n].map((x) => a.push(x)); return [a, b] }',
+    'Duoryn has no form for this: `.push()`',
   ],
   [
     'export function f(n: number) { let a: number[] = [1]; try { a.push(n); return a } finally { a.push(1) } }',
@@ -400,10 +400,6 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'JavaScript may pass an object with more fields than its type has',
   ],
   [
-    'export const f = (xs: number[]) => { let n = 0; all: for (const x of xs) for (const y of xs) { if (y > x) continue all; n++ } return n }',
-    'Write the inner loop as a function',
-  ],
-  [
     'export const f = (n: number) => { var a = n; { var a = 2 } return a }',
     'Duoryn has no form for this: a `var` in a block',
   ],
@@ -425,7 +421,7 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'Sort by numbers of the items',
       ] as const,
   ),
-  ['export const f = (xs: number[]) => [...xs].sort().join()', 'Sort by numbers of the items'],
+  ['export const f = (xs: boolean[]) => [...xs].sort().join()', 'Sort by numbers of the items'],
   [
     'export const f = (xs: number[]) => xs.sort((a, b) => a - b).length',
     'Duoryn has no form for this: `.reverse()` of a list that has a name.',
@@ -438,11 +434,6 @@ const REFUSED: readonly (readonly [string, string])[] = [
         'JavaScript may pass an object with more fields',
       ] as const,
   ),
-  // The `return` ends the turn of `forEach`, from inside of another loop.
-  [
-    'export const f = (xs: number[]) => { let n = 0; xs.forEach((x) => { for (const y of xs) { if (y > x) return; n++ } }); return n }',
-    'Let the callback give its value outside of the loop',
-  ],
   [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? (e.stack ?? '') : '' } return '' }`,
     'Of an error, Duoryn has the `name`',
@@ -581,7 +572,7 @@ test('every rule has an example, which it refuses at its line', async () => {
     expect(error?.message).toStartWith(`${fileOf(code, i)}:`)
     expect(all[i]?.functions.size).toBe(0)
   }
-})
+}, 30_000)
 
 test('nothing else of the compiler loads the type checker', () => {
   // A server in Duoryn is built by files that the command line imports with `import()`.

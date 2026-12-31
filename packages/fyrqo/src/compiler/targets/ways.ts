@@ -4,9 +4,10 @@
  */
 
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
-import { nameOf } from '../routes.ts'
+import { nameOf, scopeNames } from '../routes.ts'
 import { LOOPS, literal, namesIn } from '../rust/nodes.ts'
-import { inEitherWay, sortedInPlace } from './directions.ts'
+import { inEitherWay } from './directions.ts'
+import { enteringSteps } from './entering.ts'
 import { called, made, member, methodCall, NOWHERE, named } from './made.ts'
 
 /** `[...list]`, turned round. */
@@ -90,11 +91,53 @@ function returnsIn(body: unknown, inLoop = false): { at: AnyNode; inLoop: boolea
   )
 }
 
+/** Whether a block in `code`, which is no function of its own, has another variable `name`. */
+function hidesIn(code: unknown, name: string | undefined): boolean {
+  if (Array.isArray(code)) return code.some((one) => hidesIn(one, name))
+  if (!isNode(code) || /Function/.test(code.type)) return false
+  return (
+    (!!name && scopeNames(code).includes(name)) ||
+    Object.entries(code).some(([key, part]) => key !== 'parent' && hidesIn(part, name))
+  )
+}
+
+/**
+ * The statements of `(all, row) => all.set(row.id, row)` and of a body that returns `all.set(…)`, with that as a step
+ * before `return all`.
+ */
+function givingAll(body: AnyNode, all: AnyNode): AnyNode[] {
+  const isAll = (on: AnyNode): boolean => on.type === 'Identifier' && nameOf(on) === nameOf(all)
+  const back = (at: AnyNode): AnyNode =>
+    made(at, { type: 'ReturnStatement', argument: named(at, nameOf(all) ?? '') })
+  const stepsOf = (value: AnyNode | undefined): AnyNode[] | undefined => {
+    const steps = value && enteringSteps(value, isAll)
+    return steps && [...steps, back(steps.at(-1) ?? body)]
+  }
+  const within = (code: unknown): void => {
+    if (Array.isArray(code)) for (const one of code) within(one)
+    if (!isNode(code) || /Function/.test(code.type)) return
+    const steps = code.type === 'ReturnStatement' ? stepsOf(asNode(code.argument)) : undefined
+    if (steps) {
+      for (const key of Object.keys(code)) Reflect.deleteProperty(code, key)
+      Object.assign(code, made(steps[0] ?? body, { type: 'BlockStatement', body: steps }))
+      return
+    }
+    for (const [key, part] of Object.entries(code)) if (key !== 'parent') within(part)
+  }
+  if (!/^(BlockStatement|FunctionBody)$/.test(body.type)) return stepsOf(body) ?? []
+  const statements = asNodes(body.body)
+  const last = statements.at(-1)
+  const end = last?.type === 'ReturnStatement' ? stepsOf(asNode(last.argument)) : undefined
+  const own = end ? [...statements.slice(0, -1), ...end] : statements
+  within(own)
+  return own
+}
+
 /**
  * `rows.reduce((all, row) => { all[row.kind] = row; return all }, {})`: a function that makes the object, fills it in a
  * loop and gives it.
  */
-function filledBy(node: AnyNode): AnyNode | undefined {
+export function filledBy(node: AnyNode): AnyNode | undefined {
   const call = methodCall(node)
   const [callback, start, more] = call?.args ?? []
   if (call?.name !== 'reduce' || !callback || !start || more) return undefined
@@ -102,14 +145,19 @@ function filledBy(node: AnyNode): AnyNode | undefined {
   const body = asNode(f.body)
   const [all, item, index, last] = asNodes(f.params)
   if (!/^(Arrow)?FunctionExpression$/.test(f.type) || f.async || f.generator) return undefined
-  if (!/^(BlockStatement|FunctionBody)$/.test(body?.type ?? '') || !body) return undefined
+  if (!body) return undefined
   if (all?.type !== 'Identifier' || !item || item.type === 'AssignmentPattern' || last)
     return undefined
   if (!/^(Array|Object|New)Expression$/.test(unwrapTs(start).type)) return undefined
-  const statements = asNodes(body.body)
+  const name = nameOf(all)
+  // Only `set()` and `add()` of these two give what they are called on.
+  const isKeyed = /^(Map|Set)$/.test(nameOf(unwrapTs(start).callee) ?? '')
+  const isBlock = /^(BlockStatement|FunctionBody)$/.test(body.type)
+  if (!isBlock && !isKeyed) return undefined
+  if (isBlock && hidesIn(body.body, name)) return undefined
+  const statements = isKeyed ? givingAll(body, all) : asNodes(body.body)
   const end = statements.at(-1)
   const returns = returnsIn(statements)
-  const name = nameOf(all)
   const isAll = ({ at, inLoop }: { at: AnyNode; inLoop: boolean }): boolean => {
     const value = asNode(at.argument)
     return !inLoop && !!value && value.type === 'Identifier' && nameOf(value) === name
@@ -195,6 +243,38 @@ export function keysOver(node: AnyNode): void {
   node.right = called(over, member(over, named(over, 'Object'), 'keys'), [over])
 }
 
+/** What `queue.shift()`, `list.push(item)` and `list.splice(at, 1)` give, read before or behind the change. */
+function given(call: AnyNode, name: string, on: AnyNode, args: readonly AnyNode[]) {
+  const number = (value: number): AnyNode => made(call, { type: 'Literal', value })
+  const sliced = (list: AnyNode, ...from: AnyNode[]): AnyNode =>
+    called(call, member(call, list, 'slice'), from)
+  const [at, count, more] = args
+  switch (name) {
+    case 'pop':
+    case 'shift':
+      if (at) return undefined
+      return { value: called(call, member(call, on, 'at'), [number(name === 'shift' ? 0 : -1)]) }
+    case 'push':
+    case 'unshift':
+      return { value: member(call, on, 'length'), isBehind: true }
+    case 'splice': {
+      const place = at && unwrapTs(at)
+      const isMinus = place?.type === 'UnaryExpression' && place.operator === '-'
+      const start = place && literal((isMinus && asNode(place.argument)) || place)?.value
+      const size = count && literal(count)?.value
+      // The place is worked out twice, and a size below 0 takes nothing.
+      if (!at || more || (typeof start !== 'number' && place?.type !== 'Identifier'))
+        return undefined
+      const rest = sliced(on, structuredClone(at))
+      if (!count) return { value: rest }
+      return typeof size === 'number' && size >= 0
+        ? { value: sliced(rest, number(0), structuredClone(count)) }
+        : undefined
+    }
+  }
+  return undefined
+}
+
 /** `const next = queue.shift()` as two statements: it takes the item, and then it is gone. */
 export function takenOut(statement: AnyNode): AnyNode[] {
   const [declarator, more] = asNodes(statement.declarations)
@@ -202,61 +282,14 @@ export function takenOut(statement: AnyNode): AnyNode[] {
   if (statement.type !== 'VariableDeclaration' || !declarator || !init || more) return [statement]
   const call = unwrapTs(init)
   const { name, on, args } = methodCall(call) ?? {}
-  if ((name !== 'pop' && name !== 'shift') || on?.type !== 'Identifier' || args?.length)
-    return [statement]
-  const place = made(call, { type: 'Literal', value: name === 'shift' ? 0 : -1 })
-  const reads = called(call, member(call, on, 'at'), [place])
-  const behind = { start: statement.end, end: statement.end }
-  const taking = { ...called(call, member(call, { ...on }, name)), ...behind }
+  if (!name || on?.type !== 'Identifier' || !args) return [statement]
+  const gives = given(call, name, on, args)
+  if (!gives) return [statement]
+  const there = gives.isBehind ? statement.start : statement.end
+  const behind = { start: there, end: there }
+  const taking = { ...called(call, member(call, { ...on }, name), args), ...behind }
   const takes = { type: 'ExpressionStatement', expression: taking, ...behind }
-  Object.assign(call, reads)
-  return [statement, takes]
-}
-
-/** Whether a statement in `code` is one that `respelled` writes another way. */
-function isOther(code: unknown): boolean {
-  if (Array.isArray(code)) return code.some(isOther)
-  if (!isNode(code)) return false
-  if (code.type === 'ForInStatement' || swapped(code) || sortedInPlace(code)) return true
-  if (code.type === 'VariableDeclaration') {
-    const taking = methodCall(asNode(asNodes(code.declarations)[0]?.init))?.name
-    if (taking === 'pop' || taking === 'shift') return true
-  }
-  return Object.entries(code).some(([key, part]) => key !== 'parent' && isOther(part))
-}
-
-function rewrite(code: unknown): void {
-  if (Array.isArray(code)) {
-    for (const one of code) rewrite(one)
-    if (code.some((one) => isNode(one) && one.type === 'VariableDeclaration') && code.every(isNode))
-      code.splice(0, code.length, ...code.flatMap(takenOut))
-    return
-  }
-  if (!isNode(code)) return
-  for (const [key, part] of Object.entries(code)) if (key !== 'parent') rewrite(part)
-  if (code.type === 'ForInStatement') {
-    // Without a type, what is gone through may be missing: then there is nothing to go through.
-    const over = asNode(code.right)
-    const none = over && made(over, { type: 'ObjectExpression', properties: [] })
-    if (over)
-      code.right = made(over, {
-        type: 'LogicalExpression',
-        operator: '??',
-        left: over,
-        right: none,
-      })
-    keysOver(code)
-  }
-  const other = swapped(code) ?? sortedInPlace(code)
-  if (!other) return
-  for (const key of Object.keys(code)) Reflect.deleteProperty(code, key)
-  Object.assign(code, other)
-}
-
-/** The statements with other ways to write some of them, for a target whose files are read as they are. */
-export function respelled(statements: AnyNode[]): AnyNode[] {
-  if (!isOther(statements)) return statements
-  const own = structuredClone(statements)
-  rewrite(own)
-  return own
+  for (const key of Object.keys(call)) Reflect.deleteProperty(call, key)
+  Object.assign(call, gives.value)
+  return gives.isBehind ? [takes, statement] : [statement, takes]
 }

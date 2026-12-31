@@ -2,6 +2,7 @@
 // beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request. Small files are in
 // the memory from the start, which all workers share: then that look is all that a request asks of the disk.
 use http
+use server
 use web
 
 /// What some files are sent with. `mark`: the end of their tags, where files of several languages have one address.

@@ -19,8 +19,16 @@ const PACKAGE = {
       native: {
         duoryn: './native/shelf.duo',
         exports: ['DB', 'shelf'],
-        parts: ['collection'],
-        asks: ['version', 'collection.get', 'collection.find', 'collection.has', 'collection.odd'],
+        parts: ['collection', 'guests', 'guests.earlier'],
+        asks: [
+          'version',
+          'collection.get',
+          'collection.find',
+          'collection.has',
+          'collection.odd',
+          'guests.pass',
+          'guests.earlier.pass',
+        ],
         calls: ['collection.put', 'collection.remove', 'collection.bump'],
       },
     },
@@ -38,8 +46,11 @@ const PACKAGE = {
   /** Its Duoryn file doesn't have it. */
   clear(id: string): Promise<boolean>
 }
+export interface Guests { pass(token: string): Promise<{ user: string } | null> }
 export interface Shelf<S = Record<string, unknown>> {
   version(): Promise<string>
+  /** A property, and one within it: parts that are no calls. */
+  readonly guests: Guests & { readonly earlier: Guests }
   collection<N extends keyof S & string>(name: N): Collection<S[N]>
 }
 export const DB: Shelf
@@ -65,7 +76,8 @@ const collection = (name) => ({
   async bump(id) { note('bump'); return 1 },
   async clear(id) { note('clear'); return true },
 })
-export const DB = { async version() { note('version'); return '1' }, collection }
+const pass = (kind) => async (token) => { note(kind + '.pass'); return token === 'none' ? null : { user: kind + ' ' + token } }
+export const DB = { async version() { note('version'); return '1' }, collection, guests: { pass: pass('guests'), earlier: { pass: pass('guests.earlier') } } }
 export const shelf = () => DB
 `,
   'native/shelf.duo': `record Call { name: Text, id: Text }
@@ -104,6 +116,14 @@ fn call(path: Text, given: Text) -> Result<Text> uses env, files {
         note("version")
         return Ok("\\"1\\"")
     }
+    if path == "guests.pass" || path == "guests.earlier.pass" {
+        note(path)
+        // A property has a list of its own, an empty one.
+        if lists.len != path.split(".").len || lists[0] != "[]" { return Err("not given as lists: " + given) }
+        let token = fromJson<List<Text>>(lists[lists.len - 1])?[0]
+        let kind = path.slice(0, path.len - ".pass".len)
+        return Ok(if token == "none" { "null" } else { "{\\"user\\":" + toJson(kind + " " + token) + "}" })
+    }
     let name = fromJson<List<Text>>(lists[0])?[0]
     let args = partsOf(lists[1])?
     let id = fromJson<List<Text>>("[" + args[0] + "]")?[0]
@@ -136,12 +156,41 @@ export const BOUND_FILES: Readonly<Record<string, string>> = {
   ),
   'src/db.ts': `import { shelf } from 'shelf'
 export interface User { name: string; age: number; tags: string[]; mail?: string }
-export interface Schema { users: User; notes: { text: string }; crews: { all: User[]; lead?: User } }
+export interface Schema { users: User; notes: { text: string }; crews: { all: User[]; lead?: User }; open: Open & { _key: string } }
+type Any = string | number | bigint | boolean | null | Date | Uint8Array | Any[] | { [name: string]: Any }
+export type Open = { [name: string]: Any }
 export const DB = shelf<Schema>()
 export const notes = DB.collection('notes')
+export const guests = DB.guests
 `,
   'src/routes/version/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const GET = async (ctx: RequestContext<'/version'>) => json({ version: await ctx.platform.env.DB.version() })
+`,
+  // A part that is a property: where it stands, by a name for it, out of another file, and in a hook before the route.
+  'src/routes/pass/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { guests, DB } from '../../../db.ts'
+type Ctx = RequestContext<'/pass/[id]'>
+export const GET = async (ctx: Ctx) => json(await ctx.platform.env.DB.guests.pass(ctx.params.id))
+export const POST = async (ctx: Ctx) => {
+  const { DB: db } = ctx.platform.env
+  const own = db.guests
+  const found = await own.pass(ctx.params.id)
+  return json({ found: found?.user ?? '-', earlier: await own.earlier.pass(ctx.params.id) })
+}
+export const PUT = async (ctx: Ctx) => json([await guests.pass(ctx.params.id), await DB.guests.earlier.pass('x')])
+`,
+  'src/routes/member/+server.ts': `import { json } from 'fyrqo/server'
+export const GET = () => json('for members')
+`,
+  'src/hooks.ts': `import type { Before } from 'fyrqo/server'
+import { guests } from './db.ts'
+const member: Before = async (ctx) => {
+  if (ctx.url.pathname !== '/member') return
+  const pass = await guests.pass(ctx.request.headers.get('x-token') ?? 'none')
+  if (!pass) return new Response('who are you?', { status: 401 })
+  ctx.setHeader('x-user', pass.user)
+}
+export const before = [member]
 `,
   'src/routes/clear/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const POST = async (ctx: RequestContext<'/clear/[id]'>) =>
@@ -166,6 +215,43 @@ export const PUT = async (ctx: Ctx) => {
 export const DELETE = async (ctx: Ctx) => {
   await ctx.platform.env.DB.collection('users').remove(ctx.params.id)
   return new Response(null, { status: 204 })
+}
+`,
+  // A document of any fields, alone in the answer.
+  'src/routes/open/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { DB } from '../../../db.ts'
+type Ctx = RequestContext<'/open/[id]'>
+export const GET = async (ctx: Ctx) => json(await DB.collection('open').find(ctx.params.id))
+export const POST = async (ctx: Ctx) => json(await DB.collection('open').get(ctx.params.id))
+export const PUT = async () => {
+  await DB.collection('open').put('new', { _key: 'new', n: 7 })
+  return json(await DB.collection('open').find('new'))
+}
+`,
+  'src/routes/tested/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { DB } from '../../../db.ts'
+type Ctx = RequestContext<'/tested/[id]'>
+export const GET = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  if (!one) return json({ error: 'nothing' }, { status: 404 })
+  return json(one)
+}
+export const PATCH = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  return one ? json(one) : json(null, { status: 404 })
+}
+export const POST = async (ctx: Ctx) => {
+  const one = await DB.collection('open').get(ctx.params.id)
+  return json({ one, is: [one === undefined, one == null, !!one], more: one !== undefined ? [one] : [] })
+}
+export const PUT = async (ctx: Ctx) => {
+  const one = await DB.collection('open').find(ctx.params.id)
+  if (one === null) return json('none')
+  return json({ found: one ? { one } : null })
+}
+export const DELETE = async (ctx: Ctx) => {
+  const one = await DB.collection('open').get(ctx.params.id)
+  return json(one)
 }
 `,
   'src/routes/raw/[id]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
@@ -382,7 +468,8 @@ export function fillShelf(shelf: string): void {
   writeFileSync(join(shelf, 'users-ada'), ADA)
   writeFileSync(join(shelf, 'notes-first'), '{ "text" : "é \\u00e9" }')
   writeFileSync(join(shelf, 'crews-all'), CREW)
-  for (const name of ['users-bob', 'notes-second', 'notes-new'])
+  writeFileSync(join(shelf, 'open-one'), '{"_key":"one","b":[1,{"a":null}],"2":1.50,"1":"x"}')
+  for (const name of ['users-bob', 'notes-second', 'notes-new', 'open-new'])
     rmSync(join(shelf, name), { force: true })
 }
 
@@ -394,6 +481,25 @@ const BOB = {
 /** What is asked, and which methods of the package that calls. */
 export const BOUND_CASES: readonly [path: string, calls: string[], init?: RequestInit][] = [
   ['/version', ['version']],
+  ['/pass/ann', ['guests.pass']],
+  ['/pass/none', ['guests.pass']],
+  ['/pass/ann', ['guests.pass', 'guests.earlier.pass'], { method: 'POST' }],
+  ['/pass/none', ['guests.pass', 'guests.earlier.pass'], { method: 'POST' }],
+  ['/pass/none', ['guests.pass', 'guests.earlier.pass'], { method: 'PUT' }],
+  ['/member', ['guests.pass']],
+  ['/member', ['guests.pass'], { headers: { 'x-token': 'ann' } }],
+  ['/open/one', ['find']],
+  ['/open/none', ['find']],
+  ['/open/one', ['get'], { method: 'POST' }],
+  ['/open/none', ['get'], { method: 'POST' }],
+  ['/open/new', ['put', 'find'], { method: 'PUT' }],
+  ...(['GET', 'PATCH', 'POST', 'PUT', 'DELETE'] as const).flatMap((method) =>
+    ['one', 'none'].map((id): [string, string[], RequestInit] => [
+      `/tested/${id}`,
+      [/GET|PUT|PATCH/.test(method) ? 'find' : 'get'],
+      { method },
+    ]),
+  ),
   ['/direct', ['version']],
   ['/users/ada', ['get']],
   ['/users/none', ['get']],

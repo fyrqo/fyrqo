@@ -41,6 +41,31 @@ export function handedOver(p: Printer, from: Code, type: RecordType, to: RecordT
   return [written(isAll && made(from) ? '""' : jsonOfItem(p, from))]
 }
 
+/**
+ * What `{ a, ...rest } = from` carries. An object from outside may have fields that its type does not say: they are in
+ * `rest`, and in the JSON that `from` was made of.
+ */
+export function withoutFields(
+  p: Printer,
+  from: Code,
+  type: RecordType,
+  rest: RecordType,
+  names: readonly string[],
+): string[] {
+  if (made(from) && !p.around.carried(type)) return p.around.carried(rest) ? [NO_MORE] : []
+  // The module is written once more, where both carry their JSON.
+  const open = [type, rest].filter((one) => !p.around.carried(one))
+  if (open.length && !p.around.carries(open)) p.refuse(DUORYN.rest())
+  const list = `[${names.map(text).join(', ')}]`
+  return [
+    written(
+      names.length
+        ? p.js('js_fields_left', `${from.code}.${CARRIED}`, list)
+        : `${from.code}.${CARRIED}`,
+    ),
+  ]
+}
+
 /** A part of an object literal: something spread into it, or the fields that it names. */
 export type LiteralPart = Code | readonly NamedField[]
 

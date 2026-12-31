@@ -10,11 +10,18 @@ import {
   type Type,
   typeText,
 } from '../targets/types.ts'
-import { isPlainly, jsonOfParts, type LiteralPart, ofLiteral, spreadOver } from './carried.ts'
+import {
+  isPlainly,
+  jsonOfParts,
+  type LiteralPart,
+  ofLiteral,
+  spreadOver,
+  withoutFields,
+} from './carried.ts'
 import type { Code } from './code.ts'
 import type { NamedField } from './json.ts'
 import { text } from './names.ts'
-import { made as isMade, originOf } from './origin.ts'
+import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName, fieldsOf, hasNames } from './record-types.ts'
 import { DUORYN } from './rules.ts'
@@ -118,16 +125,21 @@ export function restOf(p: Printer, { name, names, at }: Of<'rest'>): Code {
     const without = `[${names.map(text).join(', ')}]`
     return { ...from, code: p.js('js_without', from.code, without) }
   }
-  if (type.is !== 'record' || type.tuple || p.around.carried(type)) return p.refuse(DUORYN.rest())
-  // An object from outside may have fields that its type does not say, and they would be in it.
-  if (!isMade(from)) return p.refuse(DUORYN.rest())
+  if (type.is !== 'record' || type.tuple) return p.refuse(DUORYN.rest())
   const left = [...type.fields].filter(([key]) => !names.includes(key))
-  const is: Type = { is: 'record', name: undefined, fields: new Map(left) }
+  const leftOut = new Set([...(type.leftOut ?? [])].filter((key) => !names.includes(key)))
+  const is: RecordType = {
+    is: 'record',
+    name: undefined,
+    fields: new Map(left),
+    ...(leftOut.size ? { leftOut } : {}),
+  }
+  const more = withoutFields(p, from, type, is, names)
   const fields = left.map(([key, of]) => {
     p.around.blanks.put(is, key, of, { code: '', type: of, blank: p.around.blanks.in(type, key) })
     return `${fieldName(key)}: ${from.code}.${fieldName(key)}`
   })
-  return { ...from, code: `${p.typed(is)} { ${fields.join(', ')} }`, type: is }
+  return { ...from, code: `${p.typed(is)} { ${[...fields, ...more].join(', ')} }`, type: is }
 }
 
 /** Whether a literal has its fields in another order than `type`: they are worked out in the order of the literal. */

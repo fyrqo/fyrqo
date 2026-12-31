@@ -8,6 +8,8 @@ import { type Both, bothServers, got, hasDuoryn } from './fixtures/duoryn-both.t
 
 /** What the program does itself. */
 const WORKS: Readonly<Record<string, string>> = {
+  hasown:
+    "const L: Record<string, string> = { a: 'x' }; return json(Object.hasOwn(L, q) ? L[q] : 'none')",
   qa1: "const p = new URLSearchParams(ctx.url.searchParams); p.append('a b', 'ä&=+%~*'); return json([p.toString(), p.size, [...p.keys()], [...p.values()]])",
   qa2: "const p = new URLSearchParams(ctx.url.search); p.delete('q', 'zz'); p.set('new', `${rows.length}`); return json([...p.entries()])",
   qa3: 'const { page, ...rest } = Object.fromEntries(ctx.url.searchParams); return json([page ?? null, rest])',
@@ -240,8 +242,6 @@ const STAYS: Readonly<Record<string, string>> = {
     "const v: string | string[] = q ? [q] : 'one'; return json(Array.isArray(v) ? v.length : v)",
   unknownbody:
     "const v: unknown = JSON.parse('{\"a\":1}'); return json(typeof v === 'object' && v !== null && 'a' in v)",
-  hasown:
-    "const L: Record<string, string> = { a: 'x' }; return json(Object.hasOwn(L, q) ? L[q] : 'none')",
   collator: 'return json(rows.map((r) => r.name).sort((a, b) => a.localeCompare(b)))',
   classy:
     'class P { constructor(readonly n: number) {} twice() { return this.n * 2 } } return json(new P(4).twice())',

@@ -6,7 +6,7 @@ import type { Code, Loop } from './code.ts'
 import { reached } from './parts.ts'
 import type { Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { braces, passed, statements } from './steps.ts'
+import { braces, looped, statements } from './steps.ts'
 import { wholeNumber } from './whole.ts'
 
 /** A loop that changes the items where they are: `for (const line of order.lines) line.total = line.price * line.count`. */
@@ -23,7 +23,7 @@ export function loopIn(p: Printer, step: Extract<Step, { op: 'loop' }>, view: Vi
     if (helpers.index) p.hold(helpers.index, wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
-  return [...lines, `for ${index} in 0..${on.code}.len ${braces(body)}`, ...passed(loop)]
+  return [...lines, ...looped(p, loop, [`for ${index} in 0..${on.code}.len ${braces(body)}`])]
 }
 
 /** `const row = rows[i]`: what the name means is where it is. */

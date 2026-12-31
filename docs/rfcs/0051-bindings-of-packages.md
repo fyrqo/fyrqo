@@ -49,10 +49,11 @@ export default defineConfig({ bindings: { DB: 'some-package' } })
 - `exports` names what the package exports of the object: the object itself, or a function that gives it when it is called
   without arguments. The compiler follows them by name: `export const DB = database<Schema>()` in a file of the app is the
   object too. A function with arguments is not known, as nothing says what they change.
-- `parts` names the methods that give another part of the object and no promise: `DB.collection('users')`. Everything else
-  gives a promise, and is called with `await`.
+- `parts` names the methods and properties that give another part of the object and no promise: `DB.collection('users')`,
+  `DB.guests`. Everything else gives a promise, and is called with `await`.
 - The file has `fn call(path: Text, given: Text) -> Result<Text>`. For `DB.collection('users').get('ann')` the path is
-  `collection.get`, and `given` is `[["users"],["ann"]]`: the arguments of each call as JSON. `undefined` is `null` there.
+  `collection.get`, and `given` is `[["users"],["ann"]]`: the arguments of each call as JSON. `undefined` is `null` there. A property has an
+  empty list: `DB.guests.pass(token)` is `guests.pass` with `[[],["…"]]`.
 - `Ok` has the result as JSON, and an empty text for `undefined`. `Err` has the message of an error that the call throws.
 - `asks` names the paths that change nothing. An empty `Err` of one of these says that the function can't tell the result.
   The JavaScript then runs the route from its start, as it does wherever the program can't go on.

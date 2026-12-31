@@ -8,6 +8,7 @@
 import { isNode, unwrapTs } from '../ast.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Kept } from '../targets/form.ts'
+import { called, made } from '../targets/made.ts'
 import { madeBy, making } from './collections.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { knownOf } from './known.ts'
@@ -168,7 +169,13 @@ export class TopLevel {
 
   private value(init: Node | null | undefined, render = false): string {
     const em = new Emitter(this.ctx, { async: false, ret: [{ kind: 'fn' }], island: false, render })
-    return init ? em.expr(init, this.scope.child()) : `${VALUE}::Undefined`
+    const own = init && em.placed(init)
+    if (own?.type === 'BlockStatement') {
+      const fn = { params: [], body: own, expression: false, async: false, generator: false }
+      const run = called(own, made(own, { type: 'ArrowFunctionExpression', ...fn }))
+      return em.expr(run, this.scope.child())
+    }
+    return own ? em.expr(own, this.scope.child()) : `${VALUE}::Undefined`
   }
 
   /** `const name = init`. */

@@ -1,7 +1,7 @@
 /** What changes inside of an object that nobody else has: `order.address.city = city`, `grid[y][x] += 1`. */
 
 import type { Place, Step, Value } from '../targets/form.ts'
-import { missing, type RecordType, type Type } from '../targets/types.ts'
+import { missing, type RecordType, same, type Type } from '../targets/types.ts'
 import type { Key } from '../targets/view.ts'
 import { addressSet } from './addresses.ts'
 import { carriedAfter, carriedBefore } from './carried.ts'
@@ -29,14 +29,14 @@ const isValue = (key: Key): key is Value => typeof key !== 'string' && 'op' in k
 /** The field `key` of the record `type`, which has to be there. */
 function fieldOf(p: Printer, type: RecordType, key: Key): { name: string; of: Type } {
   const of = typeof key === 'string' ? type.fields.get(key) : undefined
-  if (typeof key !== 'string' || !of || type.tuple) return p.refuse(DUORYN.computedField())
+  if (typeof key !== 'string' || !of || type.tuple) return p.refuse(DUORYN.chosenField())
   return { name: key, of }
 }
 
 /** The name in a table that `key` says, in a variable. */
 function nameFor(p: Printer, key: Key): { name: string; line: string } {
   if (key === '__proto__') p.refuse(DUORYN.method(key))
-  if (typeof key !== 'string' && !isValue(key)) return p.refuse(DUORYN.computedField())
+  if (typeof key !== 'string' && !isValue(key)) return p.refuse(DUORYN.chosenField())
   const name = p.fresh('name')
   const code =
     typeof key === 'string' ? text(key) : p.cut(p.js('js_own', nameText(p, p.value(key))))
@@ -75,7 +75,7 @@ function into(p: Printer, { lines, on, levels }: Reached, key: Key): Reached {
     const line = `let ${name} = ${keyText(p, type, there(p, p.value(key.get, type.key)))}`
     return next(`${code}[${name}]`, type.of, [line, isThere(name)], [])
   }
-  if (type.is !== 'table') return p.refuse(DUORYN.computedField())
+  if (type.is !== 'table') return p.refuse(DUORYN.chosenField())
   const { name, line } = nameFor(p, key)
   return next(`${code}[${name}]`, type.of, [line, isThere(name)], [])
 }
@@ -91,13 +91,63 @@ export function reached(p: Printer, place: Place, through: readonly Key[]): Reac
   return { ...all, on: { ...all.on, levels: all.levels } }
 }
 
+/**
+ * `counts[row.state] += 1` and `lists[row.state].push(row)` of an object with fields of one type, where TypeScript knows
+ * which of them `key` may name. `undefined`: it does not, or a field may be left out.
+ */
+function chosenPart(
+  p: Printer,
+  { on, levels }: Reached,
+  key: Value,
+  names: readonly string[] | undefined,
+  write: (of: Type) => (field: string) => string,
+): string[] | undefined {
+  const { code, type } = on
+  if (type.is !== 'record' || type.tuple || !names?.length) return undefined
+  const fields = names.map((name) => ({ name, of: type.fields.get(name) }))
+  const of = fields[0]?.of
+  const isKnown = fields.every(
+    (field) => of && field.of && same(field.of, of) && !mayBeLeftOut(p, type, field.name),
+  )
+  if (!of || !isKnown) return undefined
+  const name = p.fresh('name')
+  const line = `let ${name} = ${nameText(p, p.value(key))}`
+  const next = write(of)
+  const sides = names.map((one) =>
+    [next(`${code}.${fieldName(one)}`), ...carriedAfter(p, code, type, one)].join('; '),
+  )
+  // It is one of these: the program has looked at each that code only claims.
+  const last = sides.pop() ?? ''
+  const all = sides.reduceRight(
+    (other, side, i) => `if ${name} == ${text(names[i] ?? '')} { ${side} } else { ${other} }`,
+    last,
+  )
+  return [line, all, ...carriedUp(p, levels)]
+}
+
 /** `sums[kind] = 1`, and `byKind[kind].push(row)` where the step `adds` something. */
 export function setPart(
   p: Printer,
-  { place, through = [], operator, value, adds, sure, at }: Extract<Step, { op: 'set' }>,
+  { place, through = [], operator, value, adds, sure, at, keyAt }: Extract<Step, { op: 'set' }>,
   key: Key,
 ): string[] {
   p.here = at
+  const names = keyAt === undefined || operator ? undefined : p.around.types.chosen(keyAt)
+  if (names && isValue(key) && !sure) {
+    const to = reached(p, place, through)
+    const next = p.fresh('next')
+    let given = ''
+    const lines = chosenPart(p, to, key, names, (of) => {
+      if (adds && of.is !== 'list') return p.refuse(DUORYN.method('push'), at)
+      const want = adds && of.is === 'list' ? of.of : of
+      const code = p.fitted(p.value(value, want), want)
+      if ('name' in place) p.sets(place.name, code)
+      given = `let ${next} = ${code.code}`
+      return (field) => (adds ? `${field}.push(${next})` : `${field} = ${next}`)
+    })
+    const [name = '', ...rest] = lines ?? []
+    if (lines) return [...to.lines, name, given, ...rest]
+  }
   if (adds && !sure) {
     const { lines, on, levels } = reached(p, place, [...through, key])
     if (on.type.is !== 'list') return p.refuse(DUORYN.method('push'), at)
@@ -143,7 +193,7 @@ export function setPart(
   }
   if (type.is === 'address' && !operator && !adds)
     return [...lines, ...addressSet(p, on, key, p.value(value)), ...outer]
-  if (type.is !== 'table') return p.refuse(DUORYN.computedField(), at)
+  if (type.is !== 'table') return p.refuse(DUORYN.chosenField(), at)
   const { name, line } = nameFor(p, key)
   const named = [...lines, line]
   if (adds) return [...named, `${on}[${name}].push(${grown(type.of)})`, ...outer]
@@ -166,7 +216,7 @@ export function dropPart(
     const { name, line } = nameFor(p, key)
     return [...lines, line, `${code}.remove(${name})`, ...outer]
   }
-  if (type.is !== 'record') return p.refuse(DUORYN.computedField(), at)
+  if (type.is !== 'record') return p.refuse(DUORYN.chosenField(), at)
   const { name, of } = fieldOf(p, type, key)
   if (missing(of) !== 'undefined') return p.refuse(DUORYN.looseFields(name), at)
   const none = `${code}.${fieldName(name)} = ${p.none(of)}`

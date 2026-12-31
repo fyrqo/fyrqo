@@ -3,7 +3,12 @@ import cluster from 'node:cluster'
 import { closeSync, existsSync, fstatSync, statSync } from 'node:fs'
 import { fileAnswers } from '#config/at-once'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
-import { ACTED_HEADER, COUNTED_HEADER, PEER_HEADER } from '#config/defaults-duoryn'
+import {
+  ACTED_HEADER,
+  COUNTED_HEADER,
+  DUORYN_LANE_SOCKET,
+  PEER_HEADER,
+} from '#config/defaults-duoryn'
 import { type Maybe, thenOver } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
@@ -35,6 +40,7 @@ import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { Lanes } from './lanes.ts'
 import { clearSocketFiles } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { serveNode } from './node.ts'
@@ -156,22 +162,25 @@ function besideOutcome(request: Request): Pick<Connection, 'acted'> & { request:
   return outcomeApart(request)
 }
 
-/** The connection that a server of ours in front has, which says who asks. */
-function visitorBehind(
+/** Answers a request from a server of ours in front, which says who asks. */
+function answerBehind(
+  server: FyrqoServer,
   request: Request,
-  srv: Parameters<typeof bunUpgrader>[0],
-  tcp: boolean,
-): Connection {
+  upgradeWebSocket?: Connection['upgradeWebSocket'],
+  tcp = false,
+): Maybe<Response> {
   const remoteAddress = request.headers.get(PEER_HEADER) || undefined
   request.headers.delete(PEER_HEADER)
   const counted = request.headers.get(COUNTED_HEADER)?.split(',').map(Number)
   if (counted) request.headers.delete(COUNTED_HEADER)
-  return {
+  const { request: seen, acted } = besideOutcome(request)
+  return server.answer(seen, {
     remoteAddress,
     gone: remoteAddress === undefined && tcp,
     counted,
-    upgradeWebSocket: bunUpgrader(srv, request),
-  }
+    upgradeWebSocket,
+    ...(acted ? { acted } : {}),
+  })
 }
 
 /** One `Bun.serve` per address, all answering with `server`; an address Bun can't open stops the start, named. */
@@ -245,9 +254,7 @@ function openAll(
         try {
           let answered: Maybe<Response>
           if (behind) {
-            const visitor = visitorBehind(request, srv, tcp)
-            const { request: seen, acted } = besideOutcome(request)
-            answered = server.answer(seen, acted ? { ...visitor, acted } : visitor)
+            answered = answerBehind(server, request, bunUpgrader(srv, request), tcp)
           } else {
             listener ??= { srv, tcp, eager: false }
             const connection = new BunConnection(listener, request)
@@ -274,6 +281,15 @@ function openAll(
     }
   }
   return opened
+}
+
+/** The sockets on which a server in Duoryn hands requests over without waiting for them, each beside one for HTTP. */
+async function openLanes(server: FyrqoServer, addresses: readonly Address[]): Promise<Lanes[]> {
+  const own = addresses.flatMap((address) =>
+    address.kind === 'unix' ? [{ ...address, path: address.path + DUORYN_LANE_SOCKET }] : [],
+  )
+  await clearSocketFiles(own)
+  return own.map(({ path }) => new Lanes(path, (request) => answerBehind(server, request)))
 }
 
 /** The admin listener (`server.admin`): plain HTTP, the internal endpoints only. */
@@ -421,11 +437,12 @@ export async function serveOn(
   })
   const streams = new EventStreams()
   const servers = openAll(server, opts, tls, worker, streams, behind)
+  const lanes = behind ? await openLanes(server, opts.addresses) : []
   const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
   await startOrClose(server, opts, () => {
-    for (const s of listeners) void s.stop(true)
+    for (const s of [...listeners, ...lanes]) void s.stop(true)
   })
   const tcp = servers.find((s) => s.port !== undefined)
   let removeSignals = (): void => {}
@@ -447,9 +464,13 @@ export async function serveOn(
           await Promise.all(listeners.map((s) => s.stop(false)))
         },
         () => {
-          for (const s of listeners) void s.stop(true)
+          for (const s of [...listeners, ...lanes]) void s.stop(true)
         },
-        () => listeners.reduce((sum, s) => sum + s.pendingRequests, -streams.count()),
+        () =>
+          [...listeners.map((s) => s.pendingRequests), ...lanes.map((lane) => lane.pending)].reduce(
+            (sum, count) => sum + count,
+            -streams.count(),
+          ),
       ),
   }
   removeSignals = onSignals(opts, running.stop, { server })

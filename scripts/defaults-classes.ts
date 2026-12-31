@@ -14,6 +14,9 @@
 import { type DefaultClass, fixed, option } from './defaults-class.ts'
 import { WORKERS } from './defaults-classes-workers.ts'
 
+/** Two parts of one build speak so. */
+const BETWEEN_US = 'The two ends of a socket come from one build, and nobody else speaks there.'
+
 const ENV_NAME =
   'The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same.'
 const PLATFORM_ICONS = 'The sizes the platform asks for.'
@@ -620,6 +623,35 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_KEPT: fixed(
     'Bounds memory only, as `duoryn.waiting`: the places of compiled routes that wait, while the JavaScript is slow.',
   ),
+  DUORYN_CALLS: fixed('Where numbers begin that only the program sees.'),
+  DUORYN_LANES: fixed('More processes with the JavaScript are asked over HTTP, as before.'),
+  DUORYN_CALL_PLACES: fixed(
+    'Bounds memory only: a request that finds no place goes over HTTP. `duoryn.waiting` limits how many there are.',
+  ),
+  DUORYN_LANE_READERS: fixed('Measured: more of them give no more answers.'),
+  DUORYN_LANE_BYTES: fixed('A longer request goes over HTTP, and a longer answer in parts.'),
+  DUORYN_LANE_READ: fixed('Decides only how the reads are cut.'),
+  DUORYN_LANE_TOLD: fixed('Decides only how often the JavaScript hears how far an answer is.'),
+  DUORYN_LANE_WINDOW: fixed('Bounds the memory of one long answer whose visitor is slow.'),
+  DUORYN_LANE_AGAIN: fixed('Until the JavaScript has started again its requests go over HTTP.'),
+  DUORYN_LANE_WAIT: fixed(
+    'How soon a reader sees that the server stops. An answer wakes it at once.',
+  ),
+  DUORYN_LANE_SWEEP: fixed(
+    'Counts are right again so long after a process of the program has died.',
+  ),
+  DUORYN_LANE_ASK: fixed('How soon the JavaScript hears that a visitor has gone.'),
+  DUORYN_LANE_ASKS: fixed(BETWEEN_US),
+  DUORYN_LANE_ANSWERS: fixed(BETWEEN_US),
+  DUORYN_FRAME_WHOLE: fixed(BETWEEN_US),
+  DUORYN_FRAME_BEGINS: fixed(BETWEEN_US),
+  DUORYN_FRAME_PART: fixed(BETWEEN_US),
+  DUORYN_FRAME_ENDS: fixed(BETWEEN_US),
+  DUORYN_FRAME_BREAKS: fixed(BETWEEN_US),
+  DUORYN_FRAME_WAITS: fixed(BETWEEN_US),
+  DUORYN_FRAME_SENT: fixed(BETWEEN_US),
+  DUORYN_FRAME_LEFT: fixed(BETWEEN_US),
+  DUORYN_LANE_SOCKET: fixed(BETWEEN_US),
   DUORYN_WAITING_PART: option('`duoryn.waiting`'),
   DUORYN_WAITING_PROCESSES: option('`duoryn.waiting`'),
   DUORYN_WAITING_MOST: fixed('More than these Duoryn does not let wait.'),

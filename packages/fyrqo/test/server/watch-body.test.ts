@@ -57,3 +57,13 @@ test('`Response` stays the class it was', () => {
   noteResponses()
   expect(Response).toBe(once)
 })
+
+test('a copy of an answer is made of the same', async () => {
+  const first = new Response('a', { headers: { 'x-a': '1' } })
+  const copy = new Response(first.body, first)
+  expect(madeOf(copy)).toBe('a')
+  expect(await copy.text()).toBe('a')
+  const other = new Response('b')
+  expect(madeOf(new Response(other.body, new Response('c')))).toBeUndefined()
+  expect(madeOf(new Response(stream(), new Response('c')))).toBeUndefined()
+})

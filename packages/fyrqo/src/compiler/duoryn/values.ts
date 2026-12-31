@@ -26,7 +26,7 @@ import { answerPart } from './after.ts'
 import { bigLiteral, bigOf, bigOrder } from './big.ts'
 import { blankAs, blankOf, blankOfAll, blankOfFalse, orElement, whether } from './blank.ts'
 import { boundValue } from './bound.ts'
-import { builtin } from './builtins.ts'
+import { asNumber, builtin, numberOf } from './builtins.ts'
 import { bytesPart } from './bytes.ts'
 import { apply, call, lifted } from './calls.ts'
 import { claimed, sure } from './claimed.ts'
@@ -43,8 +43,8 @@ import { logged } from './log.ts'
 import { component, flow, image, island, markup, regionValue } from './markup.ts'
 import { method } from './methods.ts'
 import { sameMixed, typeName } from './mixed.ts'
-import { nameIn, PREFERENCES, text } from './names.ts'
-import { itemsOf, originOf } from './origin.ts'
+import { PREFERENCES, text } from './names.ts'
+import { originOf } from './origin.ts'
 import { fetched, received, together } from './outside.ts'
 import { part } from './page-shown.ts'
 import { matching } from './patterns.ts'
@@ -55,11 +55,13 @@ import { fieldName } from './record-types.ts'
 import { isIndex, record, restOf } from './records.ts'
 import { answered, failure, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
+import { sort } from './sorts.ts'
 import { passed, said } from './speech.ts'
-import { bodyValue, statements } from './steps.ts'
+import { bodyValue } from './steps.ts'
 import { math } from './sums.ts'
 import { inside, looked } from './tables.ts'
 import { texts } from './texts.ts'
+import { asked, isUntyped, untypedIs } from './untyped.ts'
 import { web } from './web.ts'
 import { literalNumber, wholeCompare, wholeNumber, wholeText } from './whole.ts'
 
@@ -335,46 +337,6 @@ function worked(
   }
 }
 
-/** `[...items].sort((a, b) => a.price - b.price)`. Each sort leaves what is equal in its order, so the first key is last. */
-function sort(p: Printer, { of, keys, at }: Of<'sort'>): Code {
-  const list = there(p, p.value(of))
-  p.here = at
-  const { type } = list
-  if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
-  if (type.is !== 'list') return p.refuse(DUORYN.method('sort'))
-  // `sort` puts what is `undefined` last, without asking the comparison.
-  if (!keys || missing(type.of)) return p.refuse(DUORYN.sortOrder())
-  if (keys === 'text') {
-    if (type.of.is !== 'text') return p.refuse(DUORYN.sortOrder())
-    return { code: p.js('js_sorted', list.code), type, own: true }
-  }
-  const from = keys.at(-1)?.turned ? `${list.code}.reversed()` : list.code
-  const code = [...keys]
-    .reverse()
-    .reduce((sorted, { item, takes, value, descending, compared }) => {
-      const name = p.fresh(nameIn(takes, item, 'item'))
-      const { risks } = p
-      let isText = false
-      const key = p.scoped(() => {
-        p.hold(item, { code: name, type: type.of, ...originOf(list) })
-        const before = statements(p, takes)
-        const own = there(p, p.value(value))
-        isText = compared && own.type.is === 'text'
-        if (isText) return p.block(before, p.js('js_text_key', own.code))
-        const by = numeric(p, own)
-        // Without a `-0`, which equals `0` in JavaScript.
-        return p.block(before, `(${descending ? `(-${by})` : by} + 0.0)`)
-      })
-      // How often JavaScript asks for it, and whether it does at all, depends on the engine.
-      if (p.risks > risks) p.refuse(DUORYN.sortOrder(), at)
-      // Items that are the same stay as they were.
-      return isText && descending
-        ? `${sorted}.reversed().sortedBy(${name} => ${key}).reversed()`
-        : `${sorted}.sortedBy(${name} => ${key})`
-    }, from)
-  return { code, type, ...itemsOf(list) }
-}
-
 /** The value, once it is sure that it is there. */
 export function there(p: Printer, code: Code): Code {
   if (missing(code.type)) p.refuse(DUORYN.mayBeMissing(typeText(code.type)))
@@ -522,7 +484,11 @@ const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
   const loose = operator === '==' || operator === '!='
-  const [a, b] = [side(p, left, right, loose), side(p, right, left, loose)]
+  const sideOf = (of: Value, other: Value): Code =>
+    /^(null|undefined)$/.test(other.op)
+      ? asked(p, of, () => side(p, of, other, loose))
+      : side(p, of, other, loose)
+  const [a, b] = [sideOf(left, right), sideOf(right, left)]
   p.here = at
   const whole = wholeCompare(operator, a, b)
   if (whole) return flag(whole)
@@ -548,6 +514,7 @@ export function equals(p: Printer, a: Code, b: Code, loose = false): string {
   }
   if (a.type.is === 'nothing' || b.type.is === 'nothing') {
     const [value, other] = b.type.is === 'nothing' ? [a, b] : [b, a]
+    if (isUntyped(value.type)) return untypedIs(p, value, missing(other.type) ?? 'either', loose)
     if (value.type.is === 'markup') {
       const isNull = !loose && missing(other.type) !== 'undefined'
       // One that may be `null` may be left out as well.
@@ -596,6 +563,8 @@ export function truth(p: Printer, { code, type, blank }: Code): string {
       return `(${code} != decimal(0))`
     case 'mixed':
       return p.js('js_mixed_true', code)
+    case 'json':
+      return p.js('js_json_true', code)
     case 'maybe':
       return /^(list|record|table|keyed|function|date|address|search|answer)$/.test(
         present(type).is,
@@ -620,7 +589,10 @@ export function condition(p: Printer, value: Value): string {
   if (value.op === 'lost') return lost(p.lost(value.error))
   if (value.op === 'logical' && value.operator !== '??')
     return `(${p.test(value.left)} ${value.operator} ${p.side(() => p.test(value.right), lost)})`
-  return truth(p, perhaps(p, value))
+  return truth(
+    p,
+    asked(p, value, () => perhaps(p, value)),
+  )
 }
 
 function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
@@ -631,7 +603,7 @@ function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
       if (value.op === 'number') return literalNumber(-value.value)
       return negative(p, p.value(value))
     case '+':
-      return { code: numeric(p, p.value(value)), type: NUMBER }
+      return asNumber(p, value)
     case 'typeof':
       return value.op === 'function'
         ? { code: '"function"', type: TEXT }
@@ -644,7 +616,7 @@ function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
 const negative = (p: Printer, code: Code): Code =>
   code.type.is === 'big'
     ? { code: `(-${code.code})`, type: BIG }
-    : { code: `(-${numeric(p, code)})`, type: NUMBER }
+    : { code: `(-${numberOf(p, code).code})`, type: NUMBER }
 
 /** What `type` is when it does not count as true. */
 const falsy = (type: Type): Type => {
@@ -656,7 +628,7 @@ const falsy = (type: Type): Type => {
 
 /** Whether `test` is the name of what is always `null` here, so that the side for another value never runs. */
 export const isMissing = (p: Printer, test: Value): boolean =>
-  test.op === 'name' && p.value(test).type.is === 'nothing'
+  test.op === 'name' && asked(p, test, () => p.value(test)).type.is === 'nothing'
 
 function logical(p: Printer, { operator, left, right }: Of<'logical'>, want?: Type): Code {
   const first = perhaps(p, left, want)

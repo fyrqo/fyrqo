@@ -116,6 +116,20 @@ impl Keyed {
         self.entries.push(Some((key, value)));
     }
 
+    /// `map.get(key).push(item)`, for a `Map` whose lists nobody else has. `maybe`: `map.get(key)?.push(item)`.
+    ///
+    /// # Errors
+    /// A `TypeError` for anything but a list, and without `maybe` for a key that is not there.
+    pub fn grow(&mut self, key: Value, item: Value, maybe: bool) -> crate::Result<()> {
+        let there = self.place(key).and_then(|at| self.entries[at].as_mut()).map(|(_, value)| value);
+        match there {
+            Some(list) if !maybe || !list.is_nullish() => super::changes::push(list, item)?,
+            _ if maybe => {}
+            _ => drop(Value::Undefined.read("push")?),
+        }
+        Ok(())
+    }
+
     /// `set.add(value)`.
     pub fn add(&mut self, value: Value) {
         self.set(value, Value::Undefined);
@@ -234,6 +248,25 @@ mod tests {
         assert_eq!(map.get(Value::from(5)).to_number(), 50.0);
         map.clear();
         assert_eq!(text(&map.doubles()), "[]");
+    }
+
+    #[test]
+    fn the_list_of_a_group_grows_where_it_is() {
+        let mut map = Keyed::default();
+        map.set(Value::str("a"), Value::array(vec![Value::from(1)]));
+        map.set(Value::str("none"), Value::Null);
+        let copy = map.get(Value::str("a"));
+        for maybe in [false, true] {
+            map.grow(Value::str("a"), Value::from(2), maybe).unwrap();
+        }
+        assert_eq!(text(&map.entries()), r#"[["a",[1,2,2]],["none",null]]"#);
+        assert_eq!(text(&copy), "[1]");
+        for key in ["b", "none"] {
+            map.grow(Value::str(key), Value::from(2), true).unwrap();
+            let wrong = map.grow(Value::str(key), Value::from(2), false).unwrap_err().to_string();
+            assert!(wrong.contains("(reading 'push')"), "{wrong}");
+        }
+        assert_eq!(map.size().to_number(), 2.0);
     }
 
     #[test]

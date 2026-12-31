@@ -108,6 +108,19 @@ test('a file with one endpoint that has no form stays JavaScript as a whole, and
   expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['0'])
 }, 30_000)
 
+test('a function of `replace()` takes no group that a match may lack, and not its place', async () => {
+  const get = (by: string) =>
+    `const at = (all: string, a: string, i: number) => all + a + i\nexport const GET = (ctx: Ctx) => json({ a: (ctx.url.searchParams.get('q') ?? '').replace(${by}) })`
+  const { endpoints, stays } = await compile([
+    get('/(a)|(b)/g, (all, a: string, b: string) => a + b + all'),
+    get('/(a)/g, at'),
+    get('/(a)(b)?/g, (all, a: string) => a + all'),
+  ])
+  const reason = expect.stringContaining('takes more than the match and the groups')
+  expect(stays.map(({ message }) => message)).toEqual([reason, reason])
+  expect(endpoints.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['2'])
+}, 30_000)
+
 test('work after the answer that sets a local of the request stays JavaScript, and stops no build', async () => {
   const { stays } = await compile([
     "export const GET = async (ctx: Ctx & { defer(work: () => Promise<void>): void; locals: { after: string } }) => {\n  ctx.defer(async () => {\n    ctx.locals.after = 'it'\n  })\n  return json({ at: 1 })\n}",

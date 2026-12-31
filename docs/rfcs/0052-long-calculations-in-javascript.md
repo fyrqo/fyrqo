@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-30
 - Author(s): axxra
-- Status: accepted (2026-12-30; the founder asked that nothing blocks other requests, in any language)
+- Status: implemented (2026-12-30; accepted on 2026-12-30, the founder asked that nothing blocks other requests, in any language)
 
 ## Summary
 

@@ -372,6 +372,29 @@ private fn js_units(_t: Text) -> JsUnits {
     return Ok(_t)
 }`,
   },
+  /**
+   * A text without accents. For the letters of Europe and Vietnam, for Chinese and for most signs Duoryn has what
+   * JavaScript gives, which `duoryn-letters.test.ts` compares for each. The other letters are for the JavaScript:
+   * it takes those of Korean and Japanese apart.
+   */
+  js_without_marks: {
+    code: `private fn js_without_marks(_t: Text) -> Result<Text> {
+    if _t.isAscii() { return Ok(_t) }
+    let _all = _t.asBytes()
+    var _i = 0
+    while _i < _all.len {
+        let _first = _all[_i]
+        let _size = if _first < 128 { 1 } else if _first < 224 { 2 } else if _first < 240 { 3 } else { 4 }
+        var _c = if _size == 1 { _first } else { _first % if _size == 2 { 32 } else if _size == 3 { 16 } else { 8 } }
+        for _k in 1.._size { _c = _c * 64 + _all[_i + _k] % 64 }
+        _i += _size
+        let _plain = (_c < 1425 && _c != 884 && _c != 894 && _c != 903 && (_c < 1155 || _c > 1161)) || (_c > 7679 && _c < 8400 && _c != 8126 && _c != 8175 && _c != 8189 && _c != 8192 && _c != 8193) || (_c > 8490 && _c < 9001) || (_c > 9002 && _c < 11503) || (_c > 11775 && _c < 12330) || (_c > 12542 && _c < 42607) || (_c > 125258 && _c < 194560)
+        if !_plain { return Err("\\u0004") }
+    }
+    return Ok(plainLetters(_t))
+}`,
+    uses: 'unicode',
+  },
   /** `String.fromCharCode(...units)`. One that is half a character has no text here. */
   js_from_units: {
     code: `private fn js_from_units(_all: List<Float>) -> Result<Text> {

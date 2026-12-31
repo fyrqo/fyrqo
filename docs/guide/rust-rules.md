@@ -57,7 +57,7 @@ Not compiled:
 | Custom elements in server code | `export class Clock extends HTMLElement {}` | A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there. |
 | Class expressions | `const Cart = [class {}]` | A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
 | Objects of a class, `new Name()` | `const w = new WeakMap()` | `new WeakMap()` is not portable. A class is portable at the top of a file when its constructor only sets the fields and its methods only read them. Use plain objects and functions for the others. |
-| Functions as values | `const table = { double: (x) => x * 2 }` | A function value here is not portable. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
+| Functions as values | `const table = [{ double: (x) => x * 2 }, { none: 1 }]` | A function value here is not portable. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | The `retry` of an `<ErrorBoundary>` as a value |  | `retry` is a function. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a value that is not a function of the app | `const f = o.a; f()` | `f` can't be called here. Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`). Declare another one by its own name, `const all = () => …`, and call it by that. |
 | Calling a function without a name | `(() => 1)()` | This call is not portable: give the function a name, `const f = () => …`, and call `f()`. |
@@ -91,7 +91,7 @@ Not compiled:
 | An assignment to module state that reads it again |  | Use a simple increment or an app store for a read-modify-write operation. |
 | Other assignments to module state |  | `\|=` is not portable on module state. |
 | Updates of module state that call or wait for something |  | Only pure value transforms are portable in a module read-modify-write. Compute other inputs first or use an app store. |
-| The name of a function as a value | `const table = [twice]` | `twice` can't be used as a value here. |
+| The name of a function as a value | `const table = [[twice]]` | `twice` can't be used as a value here. |
 | A function of Fyrqo without a Rust form | `const a = paginate(3)` | `paginate` is not portable. |
 | `Array` | `const a = Array(n)` | `Array()` is not portable: `n` items are `[...'.'.repeat(n)].map((_, i) => …)`, and a copy of a list is `[...xs]`. |
 | `Intl` | `const f = new Intl.NumberFormat('en')` | `new Intl.NumberFormat()` is not portable: `number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes. |
@@ -142,12 +142,15 @@ Not compiled:
 | `.replaceAll()` and `.matchAll()` without the flag `g` | `const a = text.replaceAll(/a/, 'b')` | `.replaceAll()` throws for a regular expression without the flag `g`: add it. |
 | A function given to `.replace()` by its name, and one that takes the named groups as an object | `const a = text.replace(/a/g, String)` | Write the function where it is used, with a parameter for each group: `text.replace(/(\w)-(\w)/g, (all, first, second) => second + first)`. |
 | A `Map` or a `Set` that leaves the function it is made in | `const seen = new Set(xs); return json({ seen })` | `seen` is a `Set`, which only the function that makes it can use: it can't be passed on, returned or kept elsewhere. Give a copy of what is in it: `[...seen]`. |
-| Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
+| Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x, y) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
 | A `Map` or a `Set` as the result of `set()` or `add()` | `const seen = new Set(xs); const same = seen.add(1)` | `.add()` gives the `Set` itself, which can't be used here. Call it as a statement of its own. |
 | Changing a `Map` or a `Set` of a module |  | `seen` is a `Set` of the module, which Rust only reads. Keep what changes in `ctx.kv` or in the database: each process has its own copy of `seen` anyway. |
 | Changing a `Map` or a `Set` while a loop goes over it |  | `seen` changes while this loop goes over it. Go over a copy: `for (const … of [...seen])`. |
 | A `Map` or a `Set` in `ctx.defer()`, or in a `computed()` when it changes after that |  | `seen` is used by code that runs later. Take what that needs out of it before: `const all = [...seen]`. |
 | Changing a `Map` or a `Set` in JSX |  | `seen` changes inside of JSX. Do that before the JSX. |
+| A `URLSearchParams` that leaves the function that uses it | `const params = ctx.url.searchParams; return json({ params })` | A `URLSearchParams` can only be used where it is: it is not passed on, returned or kept elsewhere. Give what is in it: `Object.fromEntries(params)`, `[...params]` or `params.toString()`. |
+| Other methods of a `URLSearchParams` | `const params = new URLSearchParams('b=1&a=2'); params.sort()` | `.sort()` of a `URLSearchParams` is not portable here. Portable are `size`, `get`, `getAll`, `has`, `toString` and `forEach`, `set`, `append` and `delete` as statements of their own, and `keys()`, `values()` and `entries()` where they are read, as in `[...]`. |
+| Changing the `searchParams` of an address | `ctx.url.searchParams.set('page', '2')` | `.set()` would change the address as well. Change a copy: `const params = new URLSearchParams(ctx.url.searchParams)`. |
 | Other methods of strings, lists and numbers | `const a = text.normalize()` | `.normalize()` is not portable. |
 | `.then()`, `.catch()` and `.finally()` | `const a = twice(n).then((x) => x)` | `.then()` is not portable: `await` the call, and go on with its value. |
 | An iterator kept as a value | `const a = xs.keys()` | `.keys()` gives an iterator, which is portable in `for…of`, in `const [a, b] = …` and in `[...xs.keys()]`, which makes an array of it. |
@@ -171,7 +174,7 @@ Not compiled:
 | Members every JavaScript value has, read without a call | `const a = o.constructor` | `constructor` is there on every value in JavaScript, and not in portable code, which reads the fields a value has of its own. |
 | A call of an async function that nothing waits for | `load()` | Nothing waits for `load()` here. JavaScript goes on without it, and the Rust server can't: write `await load(…)`. Work that goes on after the answer is `ctx.defer(load(…))`, data that a page streams is `defer(load(…))`, and several run at once in `await Promise.all([…])`. |
 | A call of an async function where nothing can wait |  | `load()` is async, and nothing can wait for it here: write `await load(…)` in an `async` function. What a constant of the module would wait for, load in the function that uses it. |
-| Members of a value from Fyrqo that only JavaScript servers have | `const a = ctx.url.hash` | `hash` of a URL is not portable: the Rust runtime has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams.get(name)`. |
+| Members of a value from Fyrqo that only JavaScript servers have | `const a = ctx.url.hash` | `hash` of a URL is not portable: the Rust runtime has `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams`. |
 | A computed member of a value from Fyrqo | `const a = ctx.url[text]` | Read this value by the name of its member: a computed one is not portable. |
 | Passing on what a hook gets |  | `app` can't be passed on: use it where you need it, and pass on what its members give. |
 | `.copyWithin()` | `const a = xs.copyWithin(0, 1)` | `.copyWithin()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...]`. |
@@ -182,14 +185,14 @@ Not compiled:
 | `.has()` | `const a = xs.has(1)` | `.has()` is not portable: ask for the value: `form.get(name) !== null`, `xs.includes(x)`. |
 | `.hasOwnProperty()` | `const a = o.hasOwnProperty('a')` | `.hasOwnProperty()` is not portable: ask for the key: `Object.keys(o).includes(key)`. |
 | `.pop()` | `const a = [xs.pop()]` | `.pop()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`. |
-| `.push()` | `const a = xs.push(4)` | `.push()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [...xs, item]`. |
+| `.push()` | `const a = [xs.push(4)]` | `.push()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [...xs, item]`. |
 | `.reduceRight()` | `const a = xs.reduceRight((a, b, i) => a + b * i, 0)` | `.reduceRight()` is not portable: without the position of the item it works. Or reduce the reversed copy: `[...xs].reverse().reduce(…)`. |
 | `.shift()` | `const a = [xs.shift()]` | `.shift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs.slice(1)`, and read the first item as `xs[0]`. |
-| `.splice()` | `const a = xs.splice(0, 1)` | `.splice()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
+| `.splice()` | `const a = [xs.splice(0, 1)]` | `.splice()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `[...xs.slice(0, i), ...xs.slice(i + 1)]`. |
 | `.substr()` | `const a = text.substr(1)` | `.substr()` is not portable: use `slice` or `substring`. |
 | `.toLocaleDateString()` | `const a = o.a.toLocaleDateString()` | `.toLocaleDateString()` is not portable: use `date()` of `fyrqo/fmt`. |
 | `.toLocaleString()` | `const a = n.toLocaleString()` | `.toLocaleString()` is not portable: use `number()` or `date()` of `fyrqo/fmt`. |
-| `.unshift()` | `const a = xs.unshift(4)` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
+| `.unshift()` | `const a = [xs.unshift(4)]` | `.unshift()` is not portable: it changes the array itself, which the Rust build does not do. Make a new array: `xs = [item, ...xs]`. |
 
 ## Files, hooks and route options
 

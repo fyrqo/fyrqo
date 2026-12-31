@@ -8,6 +8,7 @@ import type { Refusal } from '../targets/rule.ts'
 import { VALUES } from '../targets/rules/values.ts'
 import type { EmitContext, Node, Scope } from './emit.ts'
 import type { ModuleKind } from './kind.ts'
+import { behindContext } from './request.ts'
 import { CONTEXT as CONTEXT_RULES } from './rules/context.ts'
 
 /**
@@ -65,11 +66,11 @@ function closed(what: string, members: Members, ...also: string[]): Shape {
 }
 
 /** A URL: `ctx.url`, `conn.url`, and the `url` of pages, layouts, error pages and `head`. */
-const ADDRESS: Shape = {
+export const ADDRESS: Shape = {
   ...closed(
     'a URL',
     plain('href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search'),
-    'searchParams.get(name)',
+    'searchParams',
   ),
   there: true,
   holds: 'text',
@@ -277,6 +278,33 @@ export function shapeAt(
   if (e.type !== 'MemberExpression') return other?.(e)
   const name = memberName(e)
   return name === undefined ? undefined : shapeIn(shapeAt(e.object, scope, other), name)
+}
+
+/**
+ * What `new URL(…)` is a copy of, when that is the address of the request: `new URL(ctx.request.url)` is `ctx.url` here,
+ * which nothing changes.
+ */
+export function sameAddress(node: Node, scope: Scope): Node | undefined {
+  const e = unwrapTs(node)
+  const [from, base]: Node[] = e.type === 'NewExpression' ? e.arguments : []
+  if (!from || base || e.callee.name !== 'URL' || scope.get('URL')) return undefined
+  if (isAddress(from, scope)) return from
+  if (behindContext(from, scope) !== 'request.url') return undefined
+  const request = unwrapTs(unwrapTs(from).object)
+  if (request.type === 'Identifier') return contextMember('\0ctx', 'url', e)
+  return { ...contextMember('', 'url', e), object: request.object }
+}
+
+/** The shape of an address where `e` is a copy of that of the request. */
+export const sameShape = (e: Node, scope: Scope): Shape | undefined =>
+  sameAddress(e, scope) && ADDRESS
+
+/** Whether `node` is an address: `ctx.url`, `props.url` or a name for one. */
+export function isAddress(node: Node, scope: Scope): boolean {
+  const e = unwrapChain(node)
+  const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+  if (b?.kind === 'value' && b.address) return true
+  return shapeAt(e, scope, (other) => sameShape(other, scope)) === ADDRESS
 }
 
 /** What the member `e` is known to be, when Fyrqo gives the value it is read from. */

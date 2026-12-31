@@ -190,14 +190,17 @@ export const unread = (code: string): string[] =>
 export type Out = Extract<Step, { op: 'stop' | 'next' }>
 
 /** A `try`, whose statements run in a loop that they leave with an error. */
-export interface Tried {
+export interface Tried extends Ways {
   /** The variable for the text of the error. */
   readonly error: string
+  thrown: boolean
+}
+
+/** Where the statements in a loop go when they leave one around it as well. */
+export interface Ways {
   /** The variable for the number of the way out in `outs`. */
   readonly exit: string
-  /** Where the statements go when they leave a loop around the `try`. */
   readonly outs: Out[]
-  thrown: boolean
 }
 
 /** A loop of the Duoryn that is being written. */
@@ -207,6 +210,7 @@ export interface Loop {
   /** It is a `forEach`, a turn of which a `return` ends. */
   readonly callback?: boolean
   readonly tried?: Tried
+  ways?: Ways
   /** What runs before its next turn. */
   readonly update?: () => string[]
   /** An error in it goes to a `try` around it, which a check after the loop goes on with. */

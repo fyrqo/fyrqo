@@ -25,18 +25,18 @@ const METHODS: readonly (readonly [name: string, instead: string, example: strin
   ['has', 'ask for the value: `form.get(name) !== null`, `xs.includes(x)`.', 'xs.has(1)'],
   ['hasOwnProperty', 'ask for the key: `Object.keys(o).includes(key)`.', "o.hasOwnProperty('a')"],
   ['pop', itself('`xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`'), '[xs.pop()]'],
-  ['push', itself('`xs = [...xs, item]`'), 'xs.push(4)'],
+  ['push', itself('`xs = [...xs, item]`'), '[xs.push(4)]'],
   [
     'reduceRight',
     'without the position of the item it works. Or reduce the reversed copy: `[...xs].reverse().reduce(…)`.',
     'xs.reduceRight((a, b, i) => a + b * i, 0)',
   ],
   ['shift', itself('`xs.slice(1)`, and read the first item as `xs[0]`'), '[xs.shift()]'],
-  ['splice', itself('`[...xs.slice(0, i), ...xs.slice(i + 1)]`'), 'xs.splice(0, 1)'],
+  ['splice', itself('`[...xs.slice(0, i), ...xs.slice(i + 1)]`'), '[xs.splice(0, 1)]'],
   ['substr', 'use `slice` or `substring`.', 'text.substr(1)'],
   ['toLocaleDateString', 'use `date()` of `fyrqo/fmt`.', 'o.a.toLocaleDateString()'],
   ['toLocaleString', 'use `number()` or `date()` of `fyrqo/fmt`.', 'n.toLocaleString()'],
-  ['unshift', itself('`xs = [item, ...xs]`'), 'xs.unshift(4)'],
+  ['unshift', itself('`xs = [item, ...xs]`'), '[xs.unshift(4)]'],
 ]
 
 const methodRules = new Map(
@@ -123,7 +123,7 @@ export const VALUES = {
     'the parts of a date in the zone of the server',
     'const a = new Date().getDay()',
     (name: string) =>
-      `\`.${name}()\` counts in the server's time zone, which the Rust runtime does not know: use \`.${name.replace('get', 'getUTC')}()\`, or \`date()\` of \`fyrqo/fmt\` with a \`timeZone\`.`,
+      `\`.${name}()\` counts in the server's time zone, which the Rust runtime does not know: use \`.${name.replace('et', 'etUTC')}()\`, or \`date()\` of \`fyrqo/fmt\` with a \`timeZone\`.`,
   ),
   dateParts: refused(
     '`new Date(year, month, …)`',

@@ -1560,13 +1560,17 @@
       "rfc": "0052",
       "id": "long-calculations",
       "feature": "Long calculations on Bun, Node and Deno, and in the JavaScript beside Duoryn and Rust, in processes (Deno: threads) beside the workers, found by the server itself",
-      "status": "todo"
+      "status": "done",
+      "commit": "55f2ba0",
+      "date": "2026-12-30"
     },
     {
       "rfc": "0053",
       "id": "rust-cache-size",
       "feature": "The shared folder of the Rust builds stays below `rust.cacheBytes`; what no build has used for the longest time goes first",
-      "status": "todo"
+      "status": "done",
+      "commit": "55f2ba0",
+      "date": "2026-12-30"
     }
   ]
 }

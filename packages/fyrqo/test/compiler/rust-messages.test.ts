@@ -98,7 +98,7 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
     ],
     [
       '`api` holds functions',
-      'return json(Object.keys(api))',
+      'return json(Object.values(api))',
       'return json(api.all())',
       'const api = { all: () => [1] }',
       'const api = { all: () => [1] }',

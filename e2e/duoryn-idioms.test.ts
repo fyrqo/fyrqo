@@ -16,6 +16,101 @@ const rows: Row[] = [
 
 /** The body of an endpoint by its path. \`q\` is the query. */
 const COMPILED: Readonly<Record<string, string>> = {
+  'table-calls': `${ROWS}
+const ops = { add: (a: number, b: number) => a + b, sub: (a: number, b: number) => a - b, a: (a: number, b: number) => a * b }
+const show = { text: (row: Row) => row.name.toUpperCase(), id: (row: Row) => '#' + row.id }
+const op = q === 'a' ? 'sub' : 'add'
+const as = q === 'n' ? 'id' : 'text'
+const rules = [(row: Row) => row.id > 1, (row: Row) => row.name !== 'fig']
+let n = 1
+for (const name of ['add', 'sub', 'add'] as const) n = ops[name](n, 3)
+return json([ops[op](4, 2), q in ops ? ops[q as 'a'](3, 5) : null, rows.map((row) => show[as](row)), rows.filter((row) => rules.every((rule) => rule(row))), rules[0]!(rows[0]!), n])`,
+  'rules-named': `${ROWS}
+const rules = [
+  { name: 'id', ok: (row: Row) => row.id > 1 },
+  { name: 'fig', ok: (row: Row) => row.name !== 'fig' },
+]
+const broken = rows.map((row) => rules.filter((rule) => !rule.ok(row)).map((rule) => rule.name))
+const first = rules.find((rule) => !rule.ok(rows[q.length % rows.length]!))
+const names: string[] = []
+for (const { name, ok } of rules) if (rows.every((row) => ok(row))) names.push(name)
+return json({ broken, first: first ? first.name : 'fine', names })`,
+  'does-or-not': `${ROWS}
+const out: string[] = []
+const seen = new Set<string>()
+let n = 0
+const up = () => { n += 1 }
+q === 'a' ? out.push('a') : q ? out.push('other') : null
+rows.forEach((row) => row.id > 1 && out.push(row.name))
+for (const row of rows) seen.has(row.name) || seen.add(row.name)
+q && up()
+q === 'n' ? up() : (n += 10)
+return json([out, [...seen], n])`,
+  'outer-loops': `${ROWS}
+const out: string[] = []
+all: for (const row of rows) {
+  for (const tag of ['a', 'n', 'x']) {
+    if (tag === q) continue all
+    let i = 0
+    while (true) {
+      if (++i > 3) break
+      if (row.id === 3 && tag === 'n') break all
+      if (i === 2 && row.id === 2) continue all
+    }
+    out.push(row.id + tag + i)
+  }
+}
+let n = 0
+turns: for (let i = 0; i < 5; i++) {
+  for (let k = 0; ; k++) {
+    try { if (k > i) continue turns; if (i === 3) break turns } catch { n = -1 }
+    n += k
+  }
+}
+const first: string[] = []
+rows.forEach((row) => { for (const other of rows) { if (other.id > row.id) return; first.push(row.name + other.id) } first.push('-') })
+return json([out, n, first])`,
+  'points-and-numbers': `const mail = q || 'someone@example.com'
+const mask = (text: string) => text.replace(/^(.)(.*)(@.*)$/, (_all, a: string, b: string, c: string) => a + '*'.repeat(b.length) + c)
+const texts = ['ff8000', 'a', '', 'Ä.ß', 'one, two', mail]
+return json({
+  masked: mask(mail),
+  pairs: texts.map((text) => text.match(/../g)),
+  firsts: texts.map((text) => text.replace(/^./, (c) => c.toUpperCase())),
+  between: texts.map((text) => text.split(/.,/)),
+  numbers: texts.map((text) => [+text, -text.length, +(text.length / 3).toFixed(2), +!text, +(text === 'a')]),
+  found: +(mail.match(/[0-9]+/)?.[0] ?? '7') + 1,
+})`,
+  'maybe-json': `${ROWS}
+const m = rows.map((row) => row.n).sort((a, b) => a - b).slice(q.length)
+const mid = Math.floor(m.length / 2)
+if (q === 'a') return json(m[99])
+if (q === 'n') return json(undefined, { status: 203 })
+return json(m.length % 2 ? m[mid] : ((m[mid - 1] ?? 0) + (m[mid] ?? 0)) / 2)`,
+  slug: `const slug = (title: string) => title.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+const plain = (text: string) => text.normalize('NFD').replace(/\\p{M}/gu, '')
+return json(['Crème Brûlée & Co.', 'Ελλάδα Ώρα', 'Đặng Thị Ngọc Trâm', 'Ёлка', 'ÅÄÖ ßøł', '東京 2026', 'n\\u0303o\\u0308 e\\u0323\\u0302', '\\u{1f34e} ok', q].map((title) => [slug(title), plain(title)]))`,
+  'sort-named': `${ROWS}
+const byName = (a: Row, b: Row) => (a.name < b.name ? -1 : 1)
+const byN = (a: Row, b: Row) => a.n - b.n || b.id - a.id
+const own = [...rows]
+own.sort(q === 'a' ? byName : byN)
+return json([rows.toSorted(byName), rows.filter((row) => row.n > 1).sort(byN), own])`,
+  'sort-table': `${ROWS}
+const down = q === 'n'
+const byId = (a: Row, b: Row) => (down ? b.id - a.id : a.id - b.id)
+const ways = { id: byId, name: (a: Row, b: Row) => (a.name < b.name ? -1 : 1), 'by-kind': (a: Row, b: Row) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.n - b.n) }
+const by = q === 'a' ? 'name' : q === 'n' ? 'id' : 'by-kind'
+return json([[...rows].sort(ways[by]), rows.toSorted(ways['by-kind']), [...rows].sort(ways.id)])`,
+  'sort-picked': `${ROWS}
+const ways: Record<string, (a: Row, b: Row) => number> = { a: (a, b) => (a.name < b.name ? -1 : 1), n: (a, b) => b.n - a.n }
+const way = ways[q]
+if (!way) return json({ known: Object.keys(ways) }, { status: 400 })
+return json([[...rows].sort(way), [...rows].sort(ways[q] ?? ways.n)])`,
+  'sort-numbers': `const up = (a: number, b: number) => a - b
+const ways: Record<string, (a: number, b: number) => number> = { a: up, n: (a, b) => b - a }
+const all = [10, 9, 1, -2, 0.5, 100, 1e21]
+return json([[...all].sort(ways[q]), [...all].sort(), all.toSorted(up)])`,
   'date-parts': `${DATES}
 return json(TIMES.map((t) => { const d = new Date(t); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(), d.getTimezoneOffset()] }))`,
   'date-made': `const all = [new Date(2026, 2, 29, 2, 30), new Date(2026, 9, 25, 2, 30), new Date(2026, 0), new Date(99, 11, 31), new Date(2026, 13, -5, 30, 61, 61, 1001), new Date(2026, Number.NaN)]
@@ -147,6 +242,60 @@ return json({ id, kind, others, names: Object.keys(others) })`,
 const sums = rows.reduce<Record<string, number>>((all, row) => { if (row.n === 1) return all; all[row.kind] = (all[row.kind] ?? 0) + row.n; return all }, {})
 const names = rows.reduce<string[]>((all, { name }, i) => { if (i % 2) all.push(name); return all }, [])
 return json({ sums, names, n: rows.length })`,
+  dedupe: `${ROWS}
+const seen = new Set<string>(); const kinds = new Set<string>(); const late = new Set<number>()
+const names = rows.filter((row) => !seen.has(row.name) && seen.add(row.name)).map((row) => row.id)
+const first = rows.filter((row) => (kinds.has(row.kind) ? false : kinds.add(row.kind))).map((row) => row.id)
+const every = rows.every((row) => row.n > 1 && late.add(row.id))
+return json({ names, first, every, late: [...late], seen: seen.size, kinds: [...kinds] })`,
+  'dedupe-block': `${ROWS}
+const seen = new Set<string>([q]); const bad: string[] = []
+const list = rows.filter((row) => { const key = row.kind; if (seen.has(key)) return false; seen.add(key); return true })
+const ok = rows.some((row) => { if (row.name === q) return true; bad.push(row.name); return false })
+return json([list.map((row) => row.id), [...seen], ok, bad])`,
+  gathered: `${ROWS}
+const byId = rows.reduce((all, row) => all.set(row.id, row.name), new Map<number, string>())
+const counts = rows.reduce((all, { kind }) => all.set(kind, (all.get(kind) ?? 0) + 1), new Map<string, number>())
+const some = rows.reduce((all, row) => { if (row.name === q) return all; return all.add(row.kind).add(row.name) }, new Set<string>().add('z'))
+return json([[...byId], Object.fromEntries(counts), counts.size, some.size, [...rows.reduce((all, row) => all.add(row.n), new Set<number>())]])`,
+  counted: `${ROWS}
+const counts = { a: 0, b: 0, c: 0 }; const lists: Record<'a' | 'b' | 'c', number[]> = { a: [], b: [], c: [] }
+const all = { by: { a: 1.5, b: 0, c: 0 }, n: 0 }
+const isKind = (kind: string): kind is 'a' | 'b' | 'c' => kind === 'a' || kind === 'b' || kind === 'c'
+for (const { kind, n, id } of rows) if (isKind(kind)) { counts[kind]++; lists[kind].push(id); all.by[kind] += n; all.n++ }
+const key: 'a' | 'b' = q === 'x' ? 'a' : 'b'; counts[key] = q.length
+return json({ counts, lists, all })`,
+  replacer: `const vars: Record<string, string> = { name: q, two: '2' }
+const fill = (t: string) => t.replace(/\\{(\\w+)\\}/g, (all, key: string) => vars[key] ?? all)
+const camel = (_: string, letter: string): string => letter.toUpperCase()
+const plain = (): string => '_'
+return json([fill('{name}, {none} and {two}'), 'a-bc-d'.replace(/-(\\w)/g, camel), ('12px ' + q).replace(/(\\d)(\\d)/, (_, a, b) => b + a), q.replace(/([a-z])/g, (one, same) => one + same), 'x-y'.replace(/-/g, () => '+'), 'x-y'.replace(/-/, plain)])`,
+  'replace-by': `return json(['a-bc-d'.replace(/-(\\w)/g, upper), ('12px ' + q).replace(/(\\d)(\\d)/, turned), 'x-y'.replace(/-/, line)])`,
+  // A row that a `Partial` was spread over keeps the order of its fields, and one from outside has more than its type.
+  'rest-of': `type Item = { id: number; name: string; price?: number; tags: string[] }
+const items: Item[] = [{ id: 1, name: 'a', tags: ['x'] }, { id: 2, name: 'b', price: 3, tags: [] }]
+const patch: Partial<Item> = q ? { price: q.length } : {}
+const next = items.map((item) => (item.id === 1 ? { ...item, ...patch } : item))
+const given = JSON.parse('{"secret":"s","x":' + q.length + ',"id":7,"more":[1,2],"in":{"b":[2]}}') as { id: number; secret: string; more: number[] }
+const { secret, ...safe } = given; const { price, ...bare } = next[0] ?? { id: 0, name: '', tags: [] }
+return json({ next: next.map(({ tags, ...rest }) => ({ ...rest, count: tags.length })), left: next.map(({ name, ...rest }) => rest), safe, both: { ...safe, hidden: secret.length }, keys: Object.keys(safe), bare, price: price ?? null })`,
+  'same-json': `${ROWS}
+return json([JSON.stringify(rows[0]) === JSON.stringify(rows[1]), JSON.stringify(rows[0]).length])`,
+  months: `${ROWS}
+const by = new Map<string, number[]>(); const low = new Map<string, string[]>()
+for (const row of rows) { const l = by.get(row.name.slice(0, 2)); if (l) l.push(row.id); else by.set(row.name.slice(0, 2), [row.id]) }
+for (const row of rows) { let l = low.get(\`\${row.kind.toUpperCase()}-\${q}\`); if (!l) { l = []; low.set(\`\${row.kind.toUpperCase()}-\${q}\`, l) } l.push(row.name) }
+return json([[...by], [...low]])`,
+  chained: `const m = new Map<string, number>().set('a', 1).set(q, 2); m.set('b', 3).set('a', q.length)
+const s = new Set([1]).add(2).add(q.length); s.add(7).add(1)
+return json([[...m], [...s]])`,
+  deleted: `const s = new Set(['a', 'b']); if (!s.delete(q)) s.add(q)
+const m = new Map([['a', 1], ['2', 2]]); const had = m.delete(q); const size = m.size
+const gone = (key: string): string => { const own = new Set(['a']); if (own.delete(key)) return 'gone' + own.size; return 'none' + own.size }
+return json([[...s], had, size, gone(q), gone('a')])`,
+  'taken-out': `const list = [1, 2, 3, 4]; const n = list.push(q.length, 6); const cut = list.splice(1, 2)
+const at = list.indexOf(4); const [one] = list.splice(at, 1); const m = list.unshift(0); const rest = list.splice(-1)
+return json({ n, cut, one: one ?? null, m, rest, list })`,
   'by-name': `${ROWS}
 const check = (row: Row, at: number): void => { if (row.n > 2 && at > 3 && q === '2') throw new Error(row.name) }
 let said = 'fine'
@@ -256,6 +405,11 @@ export const later = async (text: string): Promise<string> => text + '!'
 `
 FILES['src/routes/whole/+server.ts'] =
   `import * as shop from '../../shop'\n${endpoint(COMPILED.whole ?? '')}`
+FILES['src/routes/replace-by/+server.ts'] =
+  `const upper = (_: string, letter: string) => letter.toUpperCase()
+function turned(_: string, a: string, b: string): string { return b + a }
+const line = () => '_'
+${endpoint(COMPILED['replace-by'] ?? '')}`
 FILES['src/routes/enums/+server.ts'] = `import { Kind, Level, Mixed, Same } from '../../enums'
 enum Own { A = 2, B }
 ${endpoint(COMPILED.enums ?? '')}`

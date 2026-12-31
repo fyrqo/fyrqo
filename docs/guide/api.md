@@ -28,10 +28,10 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `createRoot` | Creates a detached ownership scope. |
 | `currentScope` | The active request or render scope (server only), or `null` in the browser. |
 | `effect` | Runs `fn` now and again whenever a signal it read changes. |
-| `ErrorBoundary` | Renders `fallback` instead of `children` when they throw. |
+| `ErrorBoundary` | Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense` region that streams later, or while rendering or updating in the browser. |
 | `For` | Renders `children` for each item of `each`. |
 | `getOwner` | Returns the active owner, for libraries that need to re-enter it later. |
-| `href` | A link to a route, checked by the compiler. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
 | `isSignal` | True for objects with a reactive `.value` (signals and computeds). |
 | `isThenable` | True for promises and other thenables. |
 | `JSX` |  |
@@ -42,8 +42,8 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `provide` | Runs `fn` in a new scope where `ctx` resolves to `value`. |
 | `runInScope` | Runs `fn` with `s` as the active scope. |
 | `runWithOwner` | Runs `fn` with `owner` as the active owner. |
-| `setScopeLookup` | Server only. |
-| `settled` | Tracks a promise's outcome so it can be read synchronously. |
+| `setScopeLookup` | Server only: how `currentScope` finds the request's scope after an `await`. |
+| `settled` | Tracks a promise's outcome so it can be read synchronously: `pending` until it settles. |
 | `Show` | Renders `children` when `when` is truthy, otherwise `fallback`. |
 | `Signal` | A writable reactive value. |
 | `signal` | Creates a writable signal. |
@@ -358,22 +358,22 @@ function useContext<T>(ctx: Context<T>): T
 | `AwaitProps` |  |
 | `Component` | A function component. |
 | `Context` |  |
-| `EndpointHandler` | An endpoint function. |
+| `EndpointHandler` | An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
-| `Equals` | When a new value counts as the old one, so nothing is told. |
+| `Equals` | When a new value counts as the old one, so nothing is told: `Object.is` by default, `false` to tell every time (a value changed in place), or a comparison (`shallow` and `deep` from `fyrqo/store`). |
 | `ErrorBoundaryProps` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
 | `ForProps` |  |
-| `Guard` | `export const guard` in a page, layout or endpoint. |
+| `Guard` | `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's covers every route below it, outermost first). |
 | `HeadData` |  |
-| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
 | `IslandState` | The current state of one connected island when `app.islands.lifecycle` is enabled. |
-| `KeyedForProps` | `For` with a `key`. |
+| `KeyedForProps` | `For` with a `key`: rows are matched by key, and the item and its position are accessors. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
-| `LayoutProps` | Props of a layout. |
-| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
+| `LayoutProps` | Props of a layout: `LayoutProps<'/blog'>` (the folder, route groups kept: `'/(app)'`) infers `data` from the layout's `loader`. |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to, minus the answers it may return (a `Response`, `error()`). |
 | `Locals` | `ctx.locals`. |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageProps` | Props of a page. |
@@ -382,15 +382,15 @@ function useContext<T>(ctx: Context<T>): T
 | `Platform` | What the host passes with each request. |
 | `ReadonlySignal` | A read-only reactive value. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
-| `RouteId` | Every route id. |
-| `RouteInfo` | `ctx.route`. |
-| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
+| `RouteId` | Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`… |
+| `RouteInfo` | `ctx.route`: the route the request matched. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals` declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then the route's own (its page's and its endpoint's). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
-| `SearchParams` | `ctx.search` / `props.search` of a route. |
-| `Session` | `ctx.session` (the `sessions()` plugin). |
-| `SessionData` | What sessions hold, by key. |
+| `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
+| `Session` | `ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie. |
+| `SessionData` | What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`: `declare module 'fyrqo/router' { interface SessionData { userId: string } }`. |
 | `Settled` | A promise's outcome, once known. |
 | `ShowProps` |  |
 | `SignalOptions` | Options of `signal` and `computed`. |
@@ -805,32 +805,32 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 
 | Export | What it does |
 | --- | --- |
-| `bootValue` | What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`. |
+| `bootValue` | What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`: a store's setup can start from the browser's state, so its island renders it the first time. |
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
 | `deep` | Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order). |
 | `defineStore` | Defines a global store. |
-| `draft` | Turns a function that changes a draft into one that gives the next value. |
-| `history` | Undo and redo for the store it is given to. |
+| `draft` | Turns a function that changes a draft into one that gives the next value: what it didn't touch is shared with the previous value, and nothing changed gives the previous value back. |
+| `history` | Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
 | `invalidate` | Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use. |
 | `linked` | A writable value that is `compute(source)` again each time `source` changes, and what was written in between. |
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
-| `merge` | Deep-merges a partial into the value. |
+| `merge` | Deep-merges a partial into the value: `undefined` leaves a part as it is, `null` sets it, a missing object is made. |
 | `move` | Moves the item at `from` to `to` (both clamped to the list). |
 | `mutation` | A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own change, even with others on the page), and the resources it makes stale. |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
-| `preference` | A reader preference (text size, density, motion…). |
-| `provideStore` | Runs `fn` (the components below) with an instance of `def` of their own. |
+| `preference` | A reader preference (text size, density, motion…): the server renders it into the first HTML as an attribute of `<html>`, so CSS styles the page right from the first paint, with no flash. |
+| `provideStore` | Runs `fn` (the components below) with an instance of `def` of their own: `useStore(def)` inside gets it, the nearest provider winning. |
 | `reactive` | Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a changed property updates. |
-| `readonly` | The same signal, typed read-only. |
+| `readonly` | The same signal, typed read-only: what a store returns for a field only its functions change. |
 | `reconcile` | `next`, sharing what is equal to `old`. |
 | `remove` | Removes the items a test picks, or the items with a key. |
 | `resource` | Async data with its state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
 | `select` | A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default). |
-| `set` | Writes `value` into a reactive object property by property. |
+| `set` | Writes `value` into a reactive object property by property: what is equal stays, so only what changed updates. |
 | `setIn` | Sets the value at a path, copying only the objects on it (and making the missing ones). |
-| `shallow` | Own keys, or array items, compared with `Object.is`. |
+| `shallow` | Own keys, or array items, compared with `Object.is`: a copy with the same contents is equal. |
 | `toRaw` | The object behind a reactive one (the value itself otherwise). |
 | `upsert` | Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. |
 | `useStore` | Returns the store instance shared by the islands on this page. |
@@ -1170,43 +1170,43 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | Type | What it is |
 | --- | --- |
 | `At` | The type of the value at `P` in `T`. |
-| `Change` | A field that differs from the baseline, by path (`email`, `address.city`). |
+| `Change` | A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is. |
 | `Changes` |  |
-| `DeepPartial` | Every part of `T` optional, deeply. |
-| `FetchContext` | What a fetcher gets. |
+| `DeepPartial` | Every part of `T` optional, deeply: what `merge` takes. |
+| `FetchContext` | What a fetcher gets: a signal that aborts when its answer is no longer wanted. |
 | `HistoryControls` | What `history()` gives a store. |
 | `HistoryHost` | What a store gives the `history()` it is created with. |
 | `HistoryOptions` |  |
-| `KeyFilter` | The entries `invalidate` marks stale. |
+| `KeyFilter` | The entries `invalidate` marks stale: a key (or the start of one), or a test of each key. |
 | `KeyOptions` | Options of `upsert` and `remove` by key. |
-| `Linked` | A `linked` value. |
+| `Linked` | A `linked` value: read and written like a signal. |
 | `MergeOptions` | Options of `merge`. |
 | `Mutation` | What `mutation` returns. |
 | `MutationOptions` | Options of `mutation`. |
-| `Path` | Every path into `T`. |
+| `Path` | Every path into `T`: object keys and array indexes, up to eight deep. |
 | `PersistOptions` |  |
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
-| `Previous` | What `compute` is given besides the source's value. |
-| `ReadonlyStore` | A store defined with `writable. |
+| `Previous` | What `compute` is given besides the source's value: the source and value before it changed. |
+| `ReadonlyStore` | A store defined with `writable: false`: only its own functions change it. |
 | `ReconcileOptions` | Options of `reconcile`. |
 | `RefetchOn` | When a resource fetches again on its own, if its data is stale. |
 | `Resource` | What `resource` returns. |
-| `ResourceKey` | A cache key. |
+| `ResourceKey` | A cache key: a string, or an array whose first items can be matched as a prefix (`['product']`). |
 | `ResourceOptions` | Options of `resource`. |
-| `ResourceStatus` | Where a resource is. |
+| `ResourceStatus` | Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed. |
 | `RetryOptions` | Retries of a failed fetch. |
 | `StorageDriver` | Storage drivers. |
 | `StorageKind` |  |
 | `Store` |  |
-| `StoreData` | A store's data by field, as `$snapshot()` gives it. |
+| `StoreData` | A store's data by field, as `$snapshot()` gives it: the value of each signal, and each `reactive` object. |
 | `StoreDefinition` |  |
 | `StoreHistory` | Undo and redo for a store (`history()`); loaded only by apps that use it. |
 | `StoreMeta` | What `useStore` adds to the fields `T` of a store. |
 | `StoreOptions` |  |
-| `StorePatch` | What `$patch()` takes. |
+| `StorePatch` | What `$patch()` takes: any of a store's fields that hold state, without the read-only ones. |
 | `UseStoreOptions` |  |
-| `Writable` | A value that can be read and written. |
+| `Writable` | A value that can be read and written: a `signal`, a `linked` value. |
 
 #### `At`
 
@@ -1579,17 +1579,17 @@ What a before-paint module reads and sets before the first paint. See [Before th
 
 | Export | What it does |
 | --- | --- |
-| `beforePaint` | A before-paint module's default export. |
+| `beforePaint` | A before-paint module's default export: `export default beforePaint(() => { … })`. |
 | `cookie` | A cookie's value, or `null`. |
 | `json` | The value stored under `key` parsed as JSON, or `null` when missing or invalid. |
 | `local` | The string in `localStorage` under `key`, or `null`; never throws. |
-| `media` | Whether a media query matches. |
+| `media` | Whether a media query matches: `media('(prefers-color-scheme: dark)')`. |
 | `ready` | Runs `fn` once the document is parsed, before islands start (deferred and module scripts run after this). |
-| `reflect` | Puts `value` on `el` as `persist.reflect` does. |
-| `root` | `document.documentElement`. |
+| `reflect` | Puts `value` on `el` as `persist.reflect` does: `true` is an empty attribute; `null`, `undefined`, `false` and an omitted value remove it. |
+| `root` | `document.documentElement`: where attributes and CSS variables go. |
 | `session` | The string in `sessionStorage` under `key`, or `null`; never throws. |
-| `set` | Hands a JSON value to the page's runtime. |
-| `store` | The saved data of `defineStore(id, …, { persist })`, or `null`. |
+| `set` | Hands a JSON value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it. |
+| `store` | The saved data of `defineStore(id, …, { persist })`, or `null`: none, unreadable, expired or of another version. |
 
 #### `beforePaint`
 
@@ -1687,7 +1687,7 @@ function store(id: string, options?: SavedStore): Record<string, unknown> | null
 
 | Type | What it is |
 | --- | --- |
-| `ReflectTarget` | Where `reflect` puts a value. |
+| `ReflectTarget` | Where `reflect` puts a value: an attribute (`'data-mode'`, or `{ attribute, omit }` with values that leave it off) or a CSS custom property (`{ property: '--sidebar-width' }`). |
 | `SavedStore` | Where a persisted store is saved, as its `persist` options say. |
 
 #### `ReflectTarget`
@@ -1731,8 +1731,8 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | `beforeNavigate` | Runs before every client navigation. |
 | `closeLayers` | What Back and Forward do to overlays, told the state of the entry arrived at. |
 | `historyLayer` | Gives an open overlay (dialog, menu, sheet) its own history entry, so the back button (Android back, iOS swipe, browser back) closes it instead of leaving the page. |
-| `href` | A link to a route, checked by the compiler. |
-| `navigate` | Goes to `href`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `navigate` | Goes to `href`: a client navigation when the router runs, otherwise a normal page load. |
 | `navigation` | Reactive navigation state. |
 | `refresh` | Reloads the current page's data and HTML, keeping scroll and island state. |
 | `useNavigation` | Returns the navigation state; using it makes the component an island. |
@@ -1880,34 +1880,34 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 
 | Export | What it does |
 | --- | --- |
-| `background` | Runs a hook after the response has been sent, never delaying it. |
+| `background` | Runs a hook after the response has been sent, never delaying it: `after = [background(audit)]`. |
 | `bestFit` | The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any. |
-| `defer` | Returns a loader value that streams. |
+| `defer` | Returns a loader value that streams: the page is sent without waiting for it, and `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives. |
 | `defineDeploymentPeer` | Handle private handoff notifications. |
 | `defineDeploymentState` | Restore one bounded snapshot or delta into standby storage after authenticating the sender. |
-| `definePlugin` | Makes a plugin. |
+| `definePlugin` | Makes a plugin: `export const tenant = definePlugin({ name: 'tenant', derive, before, … })`. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
-| `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device. |
+| `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. |
 | `error` | Creates an `HttpError` to throw or return. |
-| `fetchPublic` | `fetch` for an address that a visitor typed. |
-| `href` | A link to a route, checked by the compiler. |
+| `fetchPublic` | `fetch` for an address that a visitor typed: a link to preview, a webhook to call. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
-| `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
+| `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses. |
 | `localeHandler` | Forward non-redirects to the host and apply locale policy after a successful page response. |
 | `localePage` | Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. |
 | `localeRedirect` | Create a read-only edge redirect helper. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
-| `memoryPubSub` | A `PubSub` within one process. |
-| `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
-| `notFound` | Creates a 404 `HttpError` to throw or return. |
-| `redirect` | Creates a redirect `Response` to throw or return. |
+| `memoryPubSub` | A `PubSub` within one process: every subscriber of this object gets every message, in a later microtask (as from a broker, never during `publish`). |
+| `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers: they end when it restarts. |
+| `notFound` | Creates a 404 `HttpError` to throw or return: renders the nearest `+404` page. |
+| `redirect` | Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. |
 | `resolveLocale` | The request's locale and the path its routes are matched against. |
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
 | `revalidateTag` | Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so the next request renders it fresh. |
-| `runtime` | One function, two implementations. |
+| `runtime` | One function, two implementations: `ts` runs on the TS runtime (it may use npm packages), `rust` names a `#[fyrqo::export]` function the Rust build calls instead. |
 | `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
-| `sign` | Signs a webhook delivery (Standard Webhooks). |
+| `sign` | Signs a webhook delivery (Standard Webhooks): the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers to send with `payload`, the exact body. |
 | `sleep` | Resolves with `value` after `ms` milliseconds. |
 | `verifyWebhook` | Verifies a webhook delivery (Standard Webhooks) and gives its payload. |
 
@@ -2225,18 +2225,18 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 
 | Type | What it is |
 | --- | --- |
-| `After` | An `after` hook. |
+| `After` | An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another. |
 | `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
-| `AppDatabase` | `ctx.db`. |
-| `AuditSink` | `audit` in `src/hooks.ts`. |
-| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
-| `BeforeResult` | What a `before` hook returns. |
-| `CacheDirectives` | `export const cache` as an object. |
+| `AppDatabase` | `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of `drivers.db` (its own methods included). |
+| `AuditSink` | `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). |
+| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel): runs after routing and the guards up to its own file's, before the handler. |
+| `BeforeResult` | What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add. |
+| `CacheDirectives` | `export const cache` as an object: the directives of `Cache-Control`. |
 | `CacheEntry` | A cached response. |
-| `CacheHeader` | `export const cache`. |
+| `CacheHeader` | `export const cache`: the `Cache-Control` value, the directives as an object, or `false` (`no-store`). |
 | `CacheStore` | Where cached responses live. |
-| `CdnPurge` | `cdn` in src/hooks.ts. |
-| `Codec` | A body type. |
+| `CdnPurge` | `cdn` in src/hooks.ts: the app's own purge by tag, for any CDN (TypeScript runtime only). |
+| `Codec` | A body type: `type` is its media type (`application/msgpack`), matched without parameters and case aside. |
 | `Database` | SQL with `?` placeholders; rows come back as objects, columns in the order of the query. |
 | `DeploymentCheckpoint` | Metadata exchanged by authenticated peers. |
 | `DeploymentEvent` | An authenticated, retryable notification. |
@@ -2244,61 +2244,61 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `DeploymentStage` | A private staging transaction. |
 | `DeploymentState` | Application-provided storage. |
 | `DriverInput` | What a driver function in `drivers` is given. |
-| `Drivers` | `drivers` in `src/hooks.ts`. |
-| `DriverSource` | A driver, or a function that makes it. |
-| `EndpointHandler` | An endpoint function. |
+| `Drivers` | `drivers` in `src/hooks.ts`: the app's own drivers, any object implementing the interface. |
+| `DriverSource` | A driver, or a function that makes it: called once, on first use, when the host's bindings are known (on Workers they arrive with the first request). |
+| `EndpointHandler` | An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `FetchPublicInit` | The options of a `fetchPublic` call. |
-| `FileStore` | Files by key (`avatars/ann.png`). |
+| `FileStore` | Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers. |
 | `Handle` |  |
-| `HandleError` | `handleError` in `src/hooks.ts`. |
-| `HookContext` | What `handle` in `src/hooks.ts` receives. |
-| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
-| `HookRequestContext` | What hooks get. |
-| `Init` | `init` in `src/hooks.ts`. |
+| `HandleError` | `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints, rendering, streaming, regeneration, error pages, channels), to report it (Sentry, your own system). |
+| `HookContext` | What `handle` in `src/hooks.ts` receives: the request before its route runs, so without `params` and `search`. |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. |
+| `HookRequestContext` | What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path (`'/_fyrqo/ch/chat'`) when the request opens a channel connection. |
+| `Init` | `init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). |
 | `KvStore` | JSON values, with an optional time to live in seconds. |
 | `LocaleManifest` | The build's portable language policy, free of message text and server config. |
 | `LocaleRequest` | The request, as resolution reads it. |
 | `LocaleResolution` |  |
 | `Platform` | What the host passes with each request. |
-| `Plugin` | A plugin. |
+| `Plugin` | A plugin: what `definePlugin()` returns, and what `plugins` lists. |
 | `PluginBuild` | A plugin's build steps (`fyrqo build`, and `fyrqo dev`'s builds). |
 | `PluginBuildInfo` | What a plugin's build step is told. |
-| `PluginContext` | What a plugin's hooks get (`definePlugin`). |
-| `PluginRoute` | A plugin's route. |
-| `PluginRules` | The rule keys of a list of plugins. |
-| `PluginRust` | A plugin's Rust half, for the Rust runtime. |
+| `PluginContext` | What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a plugin's types never depend on the app's list. |
+| `PluginRoute` | A plugin's route: one handler (`GET` and `HEAD`), or handlers by method. |
+| `PluginRules` | The rule keys of a list of plugins: each plugin's name, with the type of its `rules` schema. |
+| `PluginRust` | A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate the build links, and the options it is made with (JSON). |
 | `PluginSpec` | What `definePlugin()` takes. |
-| `PluginValues` | What a list of plugins adds to `ctx` together. |
-| `Prerender` | `export const prerender`. |
-| `PubSub` | A topic-based broker. |
-| `Ready` | `ready` in `src/hooks.ts`. |
+| `PluginValues` | What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant \| typeof sessions>`. |
+| `Prerender` | `export const prerender`: `true`, or `{ entries }` naming a dynamic route's params. |
+| `PubSub` | A topic-based broker: each message published to a topic reaches every subscriber of it, on every instance. |
+| `Ready` | `ready` in `src/hooks.ts`: asked by the server's readiness check (`server.health`), once the app has started. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `ResolveOptions` | What resolution needs from the `i18n` options. |
-| `Revalidate` | `export const revalidate`. |
+| `Revalidate` | `export const revalidate`: seconds (the same as `{ after }`), or the object. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
 | `RouteDocs` | `export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below it, and describes its group). |
-| `RouteId` | Every route id. |
-| `RouteInfo` | `ctx.route`. |
-| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
+| `RouteId` | Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`… |
+| `RouteInfo` | `ctx.route`: the route the request matched. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals` declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then the route's own (its page's and its endpoint's). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
-| `Rules` | The rules of a path, a layout, a route or a method. |
-| `RuleSchema` | A Standard Schema (`s.object(…)`, Zod, Valibot…). |
-| `RunningApp` | The app as `onStart` and `onStop` see it. |
+| `Rules` | The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031 §1, typed by `fyrqo sync`). |
+| `RuleSchema` | A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. |
+| `RunningApp` | The app as `onStart` and `onStop` see it: the host's environment and the app's stores. |
 | `RunResult` | What `run` and each statement of `batch` report. |
-| `SearchParams` | `ctx.search` / `props.search` of a route. |
-| `SecurityReport` | A change report. |
-| `SecurityReporter` | `securityReport` in `src/hooks.ts`. |
-| `ServiceOptions` | A service's start file (`defineService({ … })`). |
-| `SessionSettings` | `app.session` as a handler made in code takes it. |
-| `SessionStore` | Where sessions' data lives when it is not in the cookie. |
+| `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
+| `SecurityReport` | A change report: what one response had that the inventory does not list. |
+| `SecurityReporter` | `securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket). |
+| `ServiceOptions` | A service's start file (`defineService({ … })`): its routes folder, hooks and plugins, and any other option a single app has. |
+| `SessionSettings` | `app.session` as a handler made in code takes it: `store` may be the app's own `SessionStore` (TS runtime). |
+| `SessionStore` | Where sessions' data lives when it is not in the cookie: `app.session.store` takes any object with these methods (RFC 0018; Fyrqo ships the interface and `kvSessionStore`, not drivers for other products). |
 | `SignOptions` | `sign()`'s options. |
-| `SqlStatement` | One statement of a `batch`. |
-| `StoredFile` | A stored file. |
-| `TlsInfo` | `ctx.tls`. |
+| `SqlStatement` | One statement of a `batch`: SQL with `?` placeholders, and its values. |
+| `StoredFile` | A stored file: its bytes as a stream, and what is known about it. |
+| `TlsInfo` | `ctx.tls`: what the connection's TLS says of the client. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 | `VerifyWebhookOptions` | `verifyWebhook()`'s options. |
-| `WebhookEvent` | A delivery that passed. |
+| `WebhookEvent` | A delivery that passed: its id (the key to process a message once), timestamp, body and parsed payload. |
 | `WebhookHeaders` | The headers of a signed delivery, to send with its body (a type, so it is a `HeadersInit` as is). |
 
 #### `After`
@@ -3144,19 +3144,19 @@ until listed in `plugins`. See [Plugins](/docs/plugins#built-in-plugins).
 | Export | What it does |
 | --- | --- |
 | `apiDocs` | Serve the API reference page. |
-| `cache` | The response cache's store and bounds (`app.cache` before) and CDN purge by tag (`app.cdn` before). |
-| `compression` | Compression of text answers by the production server (`server.compression` before). |
-| `cors` | Cross-origin access for browsers on other origins (`backend.cors` before). |
-| `etag` | A weak `ETag` on pages and `json()` answers, and 304s (`app.etag. |
+| `cache` | The response cache's store and bounds (`app.cache` before) and CDN purge by tag (`app.cdn` before): `cache({ store: { driver: 'cloudflare-kv', binding: 'KV' }, cdn: { host: 'cloudflare' } })`. |
+| `compression` | Compression of text answers by the production server (`server.compression` before): `compression()`, or `compression({ encodings: ['br', 'gzip'], minBytes: 1024 })`. |
+| `cors` | Cross-origin access for browsers on other origins (`backend.cors` before): `cors({ origins: ['https://app.example.com'] })`. |
+| `etag` | A weak `ETag` on pages and `json()` answers, and 304s (`app.etag: true` before): `etag()`. |
 | `health` | Enable liveness and readiness probes. |
 | `idempotency` | Include idempotency support and set the default retention in seconds for routes that export `idempotent`. |
 | `logs` | Write access logs, with built-in and optional additional query redaction. |
 | `metrics` | Serve request metrics in Prometheus format. |
 | `openapi` | Generate the OpenAPI document and serve it unless `serve` is off. |
 | `profile` | Enable memory readings, authenticated profiling and optional slow request logs. |
-| `rateLimit` | Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`. |
+| `rateLimit` | Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`: `rateLimit({ '/api/*': { limit: 100, window: 60 } })`. |
 | `requestId` | Give each request an id, trusting an incoming id only behind a trusted proxy. |
-| `securityHeaders` | Security headers (`security` before). |
+| `securityHeaders` | Security headers (`security` before): the CSP with the hashes of Fyrqo's inline scripts, nonces, SRI, Trusted Types, HSTS, framing, COOP, CORP, `Permissions-Policy` and change reports. |
 | `sessions` | Enable encrypted cookie or KV-backed sessions. |
 | `telemetry` | Export traces and metrics to an OTLP collector. |
 
@@ -3304,8 +3304,8 @@ function telemetry(options?: Settings<'telemetry'>): BuiltinPlugin<'telemetry', 
 
 | Type | What it is |
 | --- | --- |
-| `BuiltinPlugin` | A built-in plugin. |
-| `CachePluginOptions` | What `cache()` takes. |
+| `BuiltinPlugin` | A built-in plugin: its name and its options (JSON). |
+| `CachePluginOptions` | What `cache()` takes: `app.cache` (the response cache of routes with `revalidate`) and `app.cdn`. |
 
 #### `BuiltinPlugin`
 
@@ -3340,7 +3340,7 @@ What `cache()` takes: `app.cache` (the response cache of routes with `revalidate
 
 | Export | What it does |
 | --- | --- |
-| `start` | Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process. |
+| `start` | Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with its `serveOptions`, or its server in Rust or Duoryn. |
 
 #### `start`
 
@@ -3397,12 +3397,12 @@ Where `start()` finds the service, and how it is deployed.
 | `defineConfig` | Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. |
 | `fileTranslationStore` | Open a local translation queue on first use. |
 | `loadConfig` | Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. |
-| `resolveAssetsPrefix` | `assetsPrefix`, checked. |
-| `resolveBackend` | Runtime. |
-| `resolveI18n` | `i18n`. |
-| `resolveImages` | `images`. |
-| `routeLists` | `backend.routes` as the runtimes read it. |
-| `underAssets` | A default URL inside the default assets folder (`/_fyrqo/img/`), inside the app's instead (`/assets/img/`). |
+| `resolveAssetsPrefix` | `assetsPrefix`, checked: a URL path of plain folder names with a slash at both ends. |
+| `resolveBackend` | Runtime: CLI flag, then environment variable, then config, then default. |
+| `resolveI18n` | `i18n`: every option resolved and checked, defaults from `defaults.ts`. |
+| `resolveImages` | `images`: every option resolved, defaults from `defaults.ts`. |
+| `routeLists` | `backend.routes` as the runtimes read it: each path an object, `exact` spelled out. |
+| `underAssets` | A default URL inside the default assets folder (`/_fyrqo/img/`), inside the app's instead (`/assets/img/`): the folders of the build keep their names under whatever `assetsPrefix` is. |
 
 #### `checkAdapter`
 
@@ -3513,12 +3513,12 @@ function underAssets(assetsPrefix: string, url: string): string
 | `ApiConfig` |  |
 | `BackendOptions` |  |
 | `Budgets` |  |
-| `ClientConfig` | One client of `clients`. |
+| `ClientConfig` | One client of `clients`: where its OpenAPI document is. |
 | `ConfigOverrides` | Overrides from the command line; they win over the environment and the config file. |
 | `CssOptions` | How the stylesheets are written. |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `DuorynOptions` | The functions in an app's own `.duo` files (RFC 0046). |
-| `FormConfig` | One form of an app. |
+| `FormConfig` | One form of an app: any option of a named app but the source, which all its forms share. |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
 | `Isolation` | What the isolation check does when a service imports another service's runtime code. |
@@ -3531,7 +3531,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `ServerOnlyConfig` |  |
 | `ServerOptions` | The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). |
 | `ServiceConfig` | A named app. |
-| `ServiceOptions` | A service's start file (`defineService({ … })`). |
+| `ServiceOptions` | A service's start file (`defineService({ … })`): its routes folder, hooks and plugins, and any other option a single app has. |
 | `System` |  |
 
 #### `Adapter`
@@ -3694,7 +3694,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 | --- | --- | --- |
 | `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
 | `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 65536. A request that waits, such as for the JavaScript beside it, holds none of them, and others stand in for those that compute for long. Without it: one for each processor of the machine that it runs on, at least 8. |
-| `waiting?` | `number` | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 772000. Further ones get a 503 at once. Each takes about 135 KB of memory. Without it: as many as fit into a quarter of the memory that the server may use, at least 256. |
+| `waiting?` | `number` | Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it, 1 to 772000. Further ones get a 503 at once. One takes up to 135 KB of memory. Without it: as many as fit into a quarter of the memory that the server may use, at least 256. |
 | `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
 | `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 
@@ -4190,13 +4190,13 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 
 | Export | What it does |
 | --- | --- |
-| `ApiError` | A call's answer that is not 2xx. |
-| `backoff` | Exponential backoff with full jitter, for `createClient({ retry. |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
+| `backoff` | Exponential backoff with full jitter, for `createClient({ retry: backoff() })` or one call's `retry`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
 | `createDataClient` | Create the opt-in data client. |
-| `credentials` | Credentials for the typed client (`createClient({ auth. |
-| `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler). |
+| `credentials` | Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). |
+| `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`. |
 
 #### `ApiError`
 
@@ -4283,41 +4283,41 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | --- | --- |
 | `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
-| `ApiResult` | What a call with `throw. |
+| `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
-| `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name. |
-| `AppPaths` | Every path of the app's own API. |
+| `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name: `verifyWebhook<ApiWebhooks['order.paid']>`. |
+| `AppPaths` | Every path of the app's own API: a route id, or a path as its OpenAPI document spells it. |
 | `AuthHook` | The credential for `scheme` (a token, a key), or nothing to send none. |
-| `AuthScheme` | A scheme an operation asked for (a 401's `WWW-Authenticate`). |
+| `AuthScheme` | A scheme an operation asked for (a 401's `WWW-Authenticate`): an `http` one (`bearer`, `basic`…, lower case), or an API key in a header, the query or a cookie. |
 | `BackoffOptions` |  |
 | `Body` | The validated body of an operation, `undefined` without one. |
-| `CallOptions` | What one call may add, whatever the endpoint. |
+| `CallOptions` | What one call may add, whatever the endpoint: these override the client's own. |
 | `Client` |  |
-| `ClientAuth` | Credentials for the operations that declare `security` (`credentials()` makes one). |
+| `ClientAuth` | Credentials for the operations that declare `security` (`credentials()` makes one): `add` runs before each try, `challenge` on a 401, and says whether the call should go again once (nothing of the app ran), now with a credential. |
 | `ClientOptions` |  |
-| `ClientRequest` | One try of a call, as the hooks see it. |
-| `Clients` | Other services' APIs, by the name `clients` gives each in the config. |
-| `ClientSchemas` | The named schemas of each client's document. |
+| `ClientRequest` | One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`). |
+| `Clients` | Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`. |
+| `ClientSchemas` | The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. |
 | `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
-| `ErrorHook` | Runs once when a call fails, after its retries. |
-| `ErrorOf` | The error answers an operation declares. |
-| `ErrorStatus` | Every status a call can fail with, 300 to 599. |
-| `Failure` | How a call to operation `O` can fail. |
+| `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. |
+| `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
+| `ErrorStatus` | Every status a call can fail with, 300 to 599: a finite union, so `status === 404` narrows. |
+| `Failure` | How a call to operation `O` can fail: `{ status, problem }` for each error status it declares, with that status' body, and for every other status the problem any server may send (`null` when the body isn't JSON). |
 | `HttpMethod` | The methods an endpoint answers. |
 | `Operation` |  |
 | `Params` | A route's params (the same for every method), or a contract's. |
-| `ProblemBody` | An RFC 9457 problem as any server may send it. |
+| `ProblemBody` | An RFC 9457 problem as any server may send it: what `problem` holds for a status the endpoint doesn't declare. |
 | `Query` | The validated query of an operation. |
 | `RequestHook` | Runs before each try (auth tokens, tracing headers). |
-| `RequestOf` | Everything a call sends. |
+| `RequestOf` | Everything a call sends: a field with a default may be left out, and a transform is still to come. |
 | `ResponseHook` | Runs on each answer before it is read; returning a `Response` replaces it. |
-| `ResponseOf` | The body of a response. |
-| `Result` | What a call with `throw. |
+| `ResponseOf` | The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`, `ResponseOf<'/api/users', 'POST', 201>`). |
+| `Result` | What a call with `throw: false` resolves to: `{ ok: true, data }`, or `{ ok: false, status, problem }`. |
 | `RetryContext` | What a retry policy is told about a try that failed. |
 | `RetryPolicy` | Milliseconds to wait before the next try, or `undefined` to stop and fail with what the last try got. |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
-| `ServiceApi` | One service's endpoints (RFC 0031 §3), by route id. |
-| `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there. |
+| `ServiceApi` | One service's endpoints (RFC 0031 §3), by route id: `fyrqo sync` writes each service's routes (`params` and the `endpoint` module) into `Services`, and this types them as the app's own endpoints are typed, from the same `route()` schemas the service validates with. |
+| `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config: `createClient<Services['billing']>({ baseUrl })`. |
 | `SuccessStatus` | Every 2xx status. |
 
 #### `ApiErrorOf`
@@ -4706,48 +4706,48 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 
 | Export | What it does |
 | --- | --- |
-| `apiDts` | `.fyrqo/types/api.d.ts`. |
-| `ApiError` | A call's answer that is not 2xx. |
+| `apiDts` | `.fyrqo/types/api.d.ts`: fills `ApiPaths` for `createClient()`. |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `ArraySchema` | Array items checked by a single schema, created by `s.array(item)`. |
 | `BooleanSchema` | A boolean value from `s.boolean()`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `checkResponse` | Checks `response` against the schema the endpoint `handler` declares for its status. |
 | `contract` | Declares an endpoint's contract. |
-| `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
+| `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]: the contract says POST /api/user/{id}"`), and page actions whose contract is not a `POST` to their page (`"ACTION /signup: …"`): a build error. |
 | `createClient` | Creates the typed client. |
 | `EnumSchema` | A selection of literal strings or numbers, created by `s.enum(values)`. |
-| `file` | Return a download from an endpoint, with `X-Content-Type-Options. |
-| `implement` | The server side of a contract. |
+| `file` | Return a download from an endpoint, with `X-Content-Type-Options: nosniff`. |
+| `implement` | The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body (a `json()` of another type is a type error). |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `LiteralSchema` | A single allowed primitive value, created by `s.literal(value)`. |
 | `NullSchema` | The null value, created by `s.null()`. |
 | `NumberSchema` | A number schema with optional integer and range checks. |
-| `ObjectSchema` | The schema `s.object()` returns. |
+| `ObjectSchema` | The schema `s.object()` returns: an object with a schema for each key. |
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
 | `openapiDocument` | The OpenAPI 3.2 document for `routes`. |
 | `openapiPath` | `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. |
 | `operationSchemas` | Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the spec (`security`, `deprecated`, `sunset`). |
 | `paginate` | Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients. |
 | `parseSearch` | Parses a query string with a route module's `search` schema, into `ctx.search`. |
-| `Problem` | The RFC 9457 body, for `responses. |
+| `Problem` | The RFC 9457 body, for `responses: { 400: Problem }`. |
 | `problem` | An RFC 9457 problem response. |
 | `RawSchema` | Wraps a JSON Schema written by hand (or from another tool). |
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
 | `RecordSchema` | An object with string keys and a schema for every value, from `s.record(value)`. |
 | `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
-| `route` | An endpoint with typed, validated input. |
+| `route` | An endpoint with typed, validated input: `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))` `(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`. |
 | `routeSchemas` | The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source without. |
-| `s` | The schema builders. |
-| `Schema` | A value's shape. |
-| `SchemaError` | What `parse` throws. |
-| `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
+| `s` | The schema builders: `s.string()`, `s.number()`, `s.object({ … })`, `s.array(…)` and the rest. |
+| `Schema` | A value's shape: it validates (`parse`, `safeParse`), gives the type (`Infer`), and becomes JSON Schema for the OpenAPI document. |
+| `SchemaError` | What `parse` throws: every issue found, each with the path of the value it is about. |
+| `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`): a library's validation-only rule or `type<T>()`. |
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
 | `stream` | Stream JSON events with backpressure. |
 | `StringSchema` | A string schema with length, format and pattern checks. |
-| `type` | A type for `route()`, `search` and the rest, with no validation. |
+| `type` | A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`. |
 | `unaryRpc` | Derives a unary gRPC and Connect endpoint, typed Connect caller, .proto and portable Rust descriptor from one POST contract. |
-| `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
+| `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me: oauth"`): a build error, as no request could pass them. |
 | `UnionSchema` | One of several alternative schemas, created by `s.union(options)`. |
 | `UnknownSchema` | Any value without type narrowing, created by `s.unknown()`. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
@@ -5370,48 +5370,48 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | Type | What it is |
 | --- | --- |
 | `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
-| `ApiResult` | What a call with `throw. |
-| `ApiSecuritySchemes` | The security schemes of `api.security`, by name. |
+| `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
+| `ApiSecuritySchemes` | The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so `route({ security })` takes only their names. |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
-| `Contract` | An endpoint's contract. |
-| `ContractAction` | A page `action` that implements a contract. |
-| `ErrorOf` | The error answers an operation declares. |
-| `FieldErrors` | The first message of each invalid field. |
-| `FormInvalid` | `form` after a post whose input was invalid. |
-| `FormSubmitted` | `form` after a post the action took. |
-| `FormValues` | The text a form sent, by field. |
+| `Contract` | An endpoint's contract: `contract({ method, path, …schemas })`. |
+| `ContractAction` | A page `action` that implements a contract: `form` is the fields' state, or what the handler returned. |
+| `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
+| `FieldErrors` | The first message of each invalid field: `form.errors.email`. |
+| `FormInvalid` | `form` after a post whose input was invalid: the page renders again, with a 400. |
+| `FormSubmitted` | `form` after a post the action took: what it returned. |
+| `FormValues` | The text a form sent, by field: what goes back in its inputs. |
 | `FromSchema` | The TS type a JSON Schema describes. |
 | `HttpMethod` | The methods an endpoint answers. |
 | `Infer` |  |
-| `InferInput` | The type a source accepts before parsing (a form's fields). |
-| `InferSource` | The type a source accepts after parsing. |
+| `InferInput` | The type a source accepts before parsing (a form's fields): `s.*`'s, a Standard Schema's input, a JSON Schema's. |
+| `InferSource` | The type a source accepts after parsing: `s.*` with its defaults, a Standard Schema's output, a JSON Schema's. |
 | `Issue` |  |
 | `JsonSchema` |  |
 | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't. |
-| `JsonSchemaSource` | A JSON Schema object. |
-| `ObjectOutput` | What an object parses to. |
+| `JsonSchemaSource` | A JSON Schema object: TypeBox's, a generated file's, or written by hand (`as const` for its type). |
+| `ObjectOutput` | What an object parses to: like `ObjectType`, with keys that have a default always set. |
 | `OpenApiOptions` |  |
-| `OperationEntry` | What `operations.json` holds of one `route()`. |
+| `OperationEntry` | What `operations.json` holds of one `route()`: its schemas, `security`, and its `Deprecation` and `Sunset`. |
 | `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
 | `Query` | The validated query of an operation. |
-| `RequestOf` | Everything a call sends. |
+| `RequestOf` | Everything a call sends: a field with a default may be left out, and a transform is still to come. |
 | `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`). |
-| `ResponseOf` | The body of a response. |
-| `ResponseTypes` | Each declared response's body, by status (`{ 200. |
+| `ResponseOf` | The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`, `ResponseOf<'/api/users', 'POST', 201>`). |
+| `ResponseTypes` | Each declared response's body, by status (`{ 200: User; 404: Problem }`). |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
 | `RouteInput` |  |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there. |
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
 | `SchemaSource` | What a schema can be given as, wherever one goes. |
-| `SecurityName` | A name `route({ security })` takes. |
+| `SecurityName` | A name `route({ security })` takes: a scheme of `api.security`, any string before `fyrqo sync` has named them. |
 | `SecurityScheme` |  |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
-| `TypeOnly` | `type<T>()`. |
-| `WebhookSpec` | An outgoing webhook event (`api.webhooks`). |
+| `TypeOnly` | `type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types). |
+| `WebhookSpec` | An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks). |
 
 #### `ApiErrorOf`
 
@@ -5853,11 +5853,11 @@ Channels over WebSocket and SSE, and WebRTC signalling. See [Realtime](/docs/rea
 | `acceptWebTransport` | Serve an accepted WebTransport stream through the normal HTTPS channel handler and its authorization hooks. |
 | `asyncapiDocument` | Build AsyncAPI 3 from channel contracts. |
 | `channel` | Declares a channel's messages. |
-| `ChannelError` | A failed RPC or a refused message. |
-| `connect` | Connects to a channel. |
+| `ChannelError` | A failed RPC or a refused message: `problem` is the RFC 9457 body. |
+| `connect` | Connects to a channel: `connect('chat')` (typed from the app's `src/channels/chat.ts`; an unknown name is a type error), or `connect<typeof contract>(name, { baseUrl })` for a channel on another server. |
 | `peer` | Signal an existing browser or host-native WebRTC engine, preserving its concrete type. |
 | `setIpcTransport` | Routes every `connect()` over `transport` (`null` restores WebSocket/SSE). |
-| `webTransport` | Opt in to one reliable, ordered WebTransport stream per channel via connect(name, { transport. |
+| `webTransport` | Opt in to one reliable, ordered WebTransport stream per channel via connect(name, { transport: webTransport() }). |
 
 #### `acceptWebTransport`
 
@@ -5948,14 +5948,14 @@ function webTransport(options?: Options): {
 | --- | --- |
 | `AsyncApiDocument` | An AsyncAPI 3 description of the application messages on selected channels, from the server's perspective. |
 | `ChannelContract` |  |
-| `ChannelFunctions` | What the channel module `M` exports for its `contract`. |
+| `ChannelFunctions` | What the channel module `M` exports for its `contract`: a function for each event of `client` and each call of `rpc`, which takes their data and gives the call's `output`. |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
-| `ChannelSender` | Sends to a channel from outside of its connections. |
-| `Conn` | What a channel handler receives. |
+| `ChannelSender` | Sends to a channel from outside of its connections: to a room, or to all of them. |
+| `Conn` | What a channel handler receives: this connection, its rooms, and the request it came from. |
 | `Connection` |  |
 | `ConnectOptions` |  |
-| `IpcTransport` | An in-process transport (Tauri IPC in an app that embeds the Rust runtime). |
+| `IpcTransport` | An in-process transport (Tauri IPC in an app that embeds the Rust runtime): opens a channel session, delivers server frames to `onFrame`, calls `onClose` when the session ends. |
 | `PeerOptions` | Where `peer` connects to, and how. |
 | `Problem` | An RFC 9457 problem body (`application/problem+json`). |
 | `ServerChannels` | The app's channels, each with the events of its contract. |
@@ -6126,10 +6126,10 @@ Background jobs and schedules. See [Jobs and schedules](/docs/jobs).
 | Export | What it does |
 | --- | --- |
 | `databaseQueue` | Jobs in `db` (tables `fyrqo_jobs` and `fyrqo_job_locks`, made on first use). |
-| `job` | Declares a job. |
-| `JobPayloadError` | A payload its job's schema refuses. |
-| `memoryQueue` | Jobs in this process's memory. |
-| `s` | The schema builders. |
+| `job` | Declares a job: `export default job({ payload: s.object({…}), async run(ctx, payload) {…} })`. |
+| `JobPayloadError` | A payload its job's schema refuses: `issues` say where and why. |
+| `memoryQueue` | Jobs in this process's memory: for development and tests, lost on restart. |
+| `s` | The schema builders: `s.string()`, `s.number()`, `s.object({ … })`, `s.array(…)` and the rest. |
 
 #### `databaseQueue`
 
@@ -6220,17 +6220,17 @@ const s: {
 | Type | What it is |
 | --- | --- |
 | `Duration` | Milliseconds, or `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'`. |
-| `FailedJob` | A dead letter. |
+| `FailedJob` | A dead letter: a job that failed its last attempt. |
 | `Job` | A job, as `job()` returns it. |
 | `JobContext` | What a job's `run` receives. |
 | `JobInfo` | The run a job's code is in. |
-| `JobName` | A job's name. |
+| `JobName` | A job's name: one of `src/jobs`, once `fyrqo sync` has written them. |
 | `JobOptions` | A job's options. |
 | `JobPayload` | What a job's `run` takes as its payload. |
 | `JobQueue` | Where jobs wait. |
-| `JobRecord` | A queued job, as every driver keeps it and as a Cloudflare Queues message carries it. |
+| `JobRecord` | A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes. |
 | `JobRegistry` | The jobs of the app, by name (`src/jobs/<name>.ts`); written by `fyrqo sync`, so `send()` is typed. |
-| `Jobs` | `ctx.jobs`. |
+| `Jobs` | `ctx.jobs`: queue work that must happen, see the dead letters, retry one. |
 | `MemoryQueueOptions` | Options of the memory driver. |
 | `QueueCounts` | The jobs of one name in a queue. |
 | `RetryOptions` | How a failing job is retried. |
@@ -6445,19 +6445,19 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | --- | --- |
 | `clearLocale` | Clear the locale cookie so the next neutral request uses automatic detection. |
 | `formatLocale` | Locale to pass to Intl formatters with the current language's optional override. |
-| `l` | A link in the current locale, or in `target` (`<a hreflang>`). |
-| `locale` | The current locale. |
+| `l` | A link in the current locale, or in `target` (`<a hreflang>`): compiled for `href` and `action`. |
+| `locale` | The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. |
 | `localeRoute` | The locale-neutral pathname (id) and the same path with search and fragment for a link. |
 | `locales` | Every locale with its own name, in config order. |
 | `localesFor` | Languages published for this path, in configuration order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
-| `message` | Declare a text for `resolveMessage`. |
+| `message` | Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. |
 | `navigateLocale` | Navigate without persisting a choice. |
-| `plural` | The form for `n`, with `#` replaced by it. |
+| `plural` | The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. |
 | `rememberLocale` | Remember an explicit choice, including the current locale, without navigating. |
 | `resolveMessage` | Resolve in the current request's language, or independently against one exported catalog. |
-| `select` | A choice by value (`select(gender, { female. |
-| `setLocale` | Switches to `code` without a reload. |
+| `select` | A choice by value (`select(gender, { female: 'She replied', other: 'They replied' })`); each text is a message. |
+| `setLocale` | Switches to `code` without a reload: keeps the choice (cookie), fetches this page in the new locale, then swaps it in, islands' text included, in one frame. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
 | `translate` | Explicitly translate one dynamic string on a trusted server. |
 | `translationStore` | A staging store for one app and catalog revision. |
@@ -6641,17 +6641,17 @@ function translationStore(options: {
 | Type | What it is |
 | --- | --- |
 | `DeferredMessage` | Plain static data. |
-| `Entry` | A translation. |
-| `I18nConfig` | What the build defines in server and client bundles. |
+| `Entry` | A translation: a message, or a plural's forms. |
+| `I18nConfig` | What the build defines in server and client bundles: the `i18n` options the runtime needs. |
 | `I18nState` | The request's locale, in the render scope (set by the server for each request). |
 | `LocaleInfo` | A locale and its own name (`Español`), for language pickers. |
 | `MessageCatalog` | A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. |
-| `SwapHooks` | What is called around a page swap. |
-| `Tag` | A message's tag. |
+| `SwapHooks` | What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. |
+| `Tag` | A message's tag: renders its content (`<0>…</0>`), or itself (`<0/>`). |
 | `TranslationBatch` | A batch for one locale, translated from `from` (the source, or the locale's `from`). |
 | `TranslationProvider` | Function provider for a translation job. |
 | `TranslationRequest` | One message to translate, with the context a model is given. |
-| `TranslationResult` | What a provider returns. |
+| `TranslationResult` | What a provider returns: one translation per message, plural forms by CLDR category order. |
 | `TranslationStore` | A staging store for `fyrqo i18n pull`. |
 
 #### `DeferredMessage`
@@ -6811,20 +6811,20 @@ in-process, time and fetch. See [Testing](/docs/testing).
 | Export | What it does |
 | --- | --- |
 | `cleanup` | Unmounts everything `render` mounted (for an `afterEach`). |
-| `clock` | The time code under test sees (`Date.now()`, `new Date()`). |
-| `createContext` | A request context to call a `loader`, `action`, endpoint or hook directly. |
+| `clock` | The time code under test sees (`Date.now()`, `new Date()`): move it to test expiry, `maxAge`, `staleTime` and windows without waiting. |
+| `createContext` | A request context to call a `loader`, `action`, endpoint or hook directly: `await loader(createContext({ route: '/blog/[slug]', params: { slug: 'hello' } }))`. |
 | `duration` | Milliseconds in `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'` or a number of milliseconds. |
 | `html` | The HTML the server renders for the export `name` of `file` with `props`, the module compiled as the server build compiles it. |
-| `hydrate` | Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser build of the same module, as a page does. |
-| `loadApp` | Builds the app at `root` (default. |
+| `hydrate` | Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser build of the same module, as a page does: a mismatch between the two shows here. |
+| `loadApp` | Builds the app at `root` (default: the working directory) into a temporary folder and returns its handler, for `testClient(await loadApp())`. |
 | `memoryFiles` | Files kept in memory, for tests (`ctx.files`). |
-| `memorySession` | A session in memory, for tests. |
-| `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
-| `pluginConformance` | The checks a plugin passes. |
-| `render` | Renders a component in the test's DOM (`fyrqo/test/dom`). |
-| `runJobs` | Runs the jobs that are due now, as a server's runner would have by now. |
+| `memorySession` | A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. |
+| `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services: `mockFetch({ 'GET /api/users/{id}': (r, { params }) => ({ id: params.id }), 'https://api.example.com/*': … })`. |
+| `pluginConformance` | The checks a plugin passes: order, derive, rules, lifecycle. |
+| `render` | Renders a component in the test's DOM (`fyrqo/test/dom`): `render(<Counter start={2} />)`. |
+| `runJobs` | Runs the jobs that are due now, as a server's runner would have by now: a delayed job once `clock` has passed its delay, a retry once its backoff has passed, and each schedule whose tick came since the last call (its latest tick, once). |
 | `testClient` | Calls the app in-process, through real routing, hooks, validation and rules, with no port. |
-| `testStore` | A fresh instance of a store, as the browser creates it. |
+| `testStore` | A fresh instance of a store, as the browser creates it: nothing is shared with other tests or other calls. |
 | `user` | What a person does, each step settled (effects run) before it returns. |
 | `within` | Queries over the elements inside `root`. |
 
@@ -7008,27 +7008,27 @@ function within(root: Element): Queries
 
 | Type | What it is |
 | --- | --- |
-| `App` | Anything that answers a request. |
-| `ContextJobs` | `ctx.jobs` of `createContext`. |
+| `App` | Anything that answers a request: an app's `handler`, a service, `{ fetch }`, or what `loadApp` built. |
+| `ContextJobs` | `ctx.jobs` of `createContext`: the jobs the test gave, a `Jobs` of its own, or none. |
 | `ContextOptions` |  |
-| `HasJobs` | What a test passes to `runJobs`. |
-| `JobRun` | One run `runJobs()` made, and how it went. |
+| `HasJobs` | What a test passes to `runJobs`: a context from `createContext`, or an app from `loadApp`. |
+| `JobRun` | One run `runJobs()` made, and how it went: `done`, `retry` (queued again after its backoff) or `failed`. |
 | `LoadAppOptions` |  |
-| `LoadedApp` | The app `loadApp` built. |
-| `MockAnswer` | An answer. |
+| `LoadedApp` | The app `loadApp` built: its handler, the runtime that answers, and how to stop it. |
+| `MockAnswer` | An answer: a `Response`, JSON (any other value), or a function of the request that gives either. |
 | `MockedFetch` |  |
-| `MockMatch` | What a matched key gives a function answer. |
+| `MockMatch` | What a matched key gives a function answer: the request, and the path's parameters (`{id}`, `[id]`). |
 | `MockRoutes` | The table `mockFetch` answers from. |
 | `PluginConformanceOptions` | What the checks run the plugin with. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
-| `RouteContextOptions` | The options of a context for the route they name. |
+| `RouteContextOptions` | The options of a context for the route they name: `params`, `search` and `locals` are the route's. |
 | `SentJob` | A job the code under test sent. |
-| `SentJobs` | What a test reads of the jobs sent. |
+| `SentJobs` | What a test reads of the jobs sent: `ctx.jobs` of `createContext`, `app.jobs` of `loadApp`. |
 | `TestClient` | The in-process client, plus the raw `fetch`, the cookie jar and `as()`. |
 | `TestClientOptions` |  |
 | `TestContext` | A request context for a test, with what the code under test set on the response. |
-| `TestSession` | How a test signs a visitor in (`testClient(app).as(values)`). |
+| `TestSession` | How a test signs a visitor in (`testClient(app).as(values)`): the app's session cookie and its key. |
 | `TestStoreOptions` |  |
 
 #### `App`
@@ -7298,10 +7298,10 @@ The conformance checks a data driver passes to behave as the built-in ones do, f
 | Export | What it does |
 | --- | --- |
 | `codecConformance` | The checks a body codec passes. |
-| `databaseConformance` | The checks a `Database` passes. |
-| `fileStoreConformance` | The checks a `FileStore` passes. |
-| `kvConformance` | The checks a `KvStore` passes. |
-| `pubsubConformance` | The checks a `PubSub` passes. |
+| `databaseConformance` | The checks a `Database` passes: rows as objects in column order, values, `run` results, errors, and the optional `transaction`, `batch` and `dialect` when the driver has them. |
+| `fileStoreConformance` | The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete, list, and whole files while others write them. |
+| `kvConformance` | The checks a `KvStore` passes: JSON values, copies, overwrite, delete, expiry, refused values. |
+| `pubsubConformance` | The checks a `PubSub` passes: delivery to every subscriber (on another client too), topics kept apart, order per publisher, text as sent, unsubscribe. |
 
 #### `codecConformance`
 
@@ -7353,9 +7353,9 @@ function pubsubConformance(make: Make<PubSub>, options?: PubSubConformanceOption
 | Type | What it is |
 | --- | --- |
 | `CodecConformanceOptions` |  |
-| `ConformanceCheck` | One check. |
+| `ConformanceCheck` | One check: give it to your test runner (`for (const c of kvConformance(make)) test(c.name, c.run)`). |
 | `KvConformanceOptions` |  |
-| `Make` | Makes the store a check runs on. |
+| `Make` | Makes the store a check runs on: a new one each time, or the same. |
 | `PubSubConformanceOptions` |  |
 
 #### `CodecConformanceOptions`
@@ -7409,8 +7409,8 @@ Formatting of numbers, dates and lists. See [Internationalization](/docs/i18n).
 | --- | --- |
 | `bytes` | `1536` → `1.5 KB` (1024-based, one decimal under 10). |
 | `date` | Formats a date in UTC. |
-| `number` | `1234567.891` → `1,234,567.891`; with `{ decimals. |
-| `plural` | `plural(1, 'post')` → `1 post`; `plural(3, 'post')` → `3 posts`; irregular. |
+| `number` | `1234567.891` → `1,234,567.891`; with `{ decimals: 2 }` → `1,234,567.89`. |
+| `plural` | `plural(1, 'post')` → `1 post`; `plural(3, 'post')` → `3 posts`; irregular: `plural(2, 'child', 'children')`. |
 | `toTime` | Milliseconds since the epoch from a number or an ISO date (`2026-12-08`, `2026-12-08T10:00:00Z`). |
 
 #### `bytes`
@@ -7461,7 +7461,7 @@ function toTime(value: number | string): number
 
 | Type | What it is |
 | --- | --- |
-| `NumberOptions` | Formatting helpers that give the same output on the TS and Rust runtimes (no `Intl`, no local time zone). |
+| `NumberOptions` | Formatting helpers that give the same output on the TS and Rust runtimes (no `Intl`, no local time zone): numbers, plurals, dates and sizes. |
 
 #### `NumberOptions`
 
@@ -7487,14 +7487,14 @@ Responsive images. See [Images](/docs/images).
 | Export | What it does |
 | --- | --- |
 | `DEFAULT_IMAGE_OPTIONS` | The `images` options when the build has not provided them (tests, other bundlers). |
-| `Image` | A responsive image. |
+| `Image` | A responsive image: `<picture>` with AVIF/WebP sources, `srcset`, `sizes`, `width`/`height`, lazy loading, and `fetchpriority="high"` on the document's LCP image. |
 | `imageHtml` | The whole `<Image>` as HTML. |
 | `imageMarkup` | The markup of one `<Image>`. |
 | `imageOptions` | The app's `images` options, as the build resolved them. |
 | `imgTag` | The `<img>` tag of a markup. |
 | `loaderUrl` | The URL a runtime loader serves `src` at, `w` pixels wide. |
-| `pictureInner` | The inside of the `<picture>`. |
-| `renderImage` | Renders `<Image>` to HTML. |
+| `pictureInner` | The inside of the `<picture>`: its sources, then the `<img>`. |
+| `renderImage` | Renders `<Image>` to HTML: what both runtimes write. |
 
 #### `DEFAULT_IMAGE_OPTIONS`
 
@@ -7575,10 +7575,10 @@ function renderImage(props: ImageProps, options?: ImageOptions, state?: Priority
 | Type | What it is |
 | --- | --- |
 | `ImageLoader` | `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. |
-| `ImageMarkup` | What `<Image>` renders. |
+| `ImageMarkup` | What `<Image>` renders: `<picture>` with `sources` when there are any, else the bare `<img>`. |
 | `ImageProps` |  |
 | `ImageSourceTag` | A `<source>` of a `<picture>`. |
-| `PriorityState` | The automatic priority choice of one document. |
+| `PriorityState` | The automatic priority choice of one document: `auto` until an image takes it or turns it off. |
 
 #### `ImageLoader`
 
@@ -7648,7 +7648,7 @@ function platformContext<E extends object, C = undefined>(env: E, ctx?: C): Plat
 
 | Type | What it is |
 | --- | --- |
-| `PlatformContext` | What `platformContext` returns. |
+| `PlatformContext` | What `platformContext` returns: the stores loaders get, and the platform they came from. |
 
 #### `PlatformContext`
 
@@ -7674,28 +7674,28 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 
 | Export | What it does |
 | --- | --- |
-| `background` | Runs a hook after the response has been sent, never delaying it. |
-| `buildPath` | Fills a pattern with params. |
+| `background` | Runs a hook after the response has been sent, never delaying it: `after = [background(audit)]`. |
+| `buildPath` | Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`; `/docs/[...path]` + `{ path: 'a/b' }` → `/docs/a/b`. |
 | `cacheControlOf` | The `Cache-Control` value of `export const cache`, or `undefined` when it is not set. |
-| `cacheHeaderOf` | `export const cache` read from a literal (the Rust build). |
-| `compilePattern` | Converts a route pattern into a regex. |
+| `cacheHeaderOf` | `export const cache` read from a literal (the Rust build): the value if it has that shape, else `undefined`. |
+| `compilePattern` | Converts a route pattern into a regex: `/blog/[slug]`, `/docs/[...rest]`, or an optional segment, `/[[lang]]/about` (matches `/about` and `/fr/about`). |
 | `contextStores` | The app's stores for a context (a driver made on first use is made now). |
 | `createMatcher` | Builds a matcher that prefers static segments over params over rest params. |
 | `createPrefixMatcher` | Builds a test for "this pathname is inside the folder with this pattern". |
 | `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
-| `fileFor` | The file a prerendered URL is written to. |
+| `fileFor` | The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`. |
 | `hostPlatform` | What the host passed (`env`, `ctx`, …), typed as the app's `Platform`. |
-| `href` | A link to a route, checked by the compiler. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
 | `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
-| `requestLocals` | A request's `locals`. |
+| `requestLocals` | A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`: what the hooks return). |
 | `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
 | `revalidateRule` | Resolves `export const revalidate` with the app's default `stale` (`app.revalidate.stale`). |
-| `routed` | `ctx` as hooks get it. |
-| `runAfter` | Runs `after` hooks, last first. |
-| `runBefore` | Runs `before` hooks in order. |
+| `routed` | `ctx` as hooks get it: past routing, with `ctx.route.id`. |
+| `runAfter` | Runs `after` hooks, last first: each may return a replacement for the response (a returned `error()` is thrown). |
+| `runBefore` | Runs `before` hooks in order: the first `Response` is the answer, a returned `error()` is thrown, and `{ locals }` is added to `ctx.locals`. |
 | `searchString` | `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set. |
 | `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
-| `withPluginValues` | A request's context typed with what the plugins' `derive` adds (`PluginValues`), the way `requestLocals` types `locals`. |
+| `withPluginValues` | A request's context typed with what the plugins' `derive` adds (`PluginValues`), the way `requestLocals` types `locals`: the one place the framework states it. |
 
 #### `background`
 
@@ -7898,48 +7898,48 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | Type | What it is |
 | --- | --- |
 | `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return. |
-| `After` | An `after` hook. |
+| `After` | An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another. |
 | `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
-| `AppDatabase` | `ctx.db`. |
-| `AppDbs` | `ctx.dbs`. |
-| `AppFiles` | `ctx.files`. |
-| `AppKv` | `ctx.kv`. |
-| `AppKvs` | `ctx.kvs`. |
-| `AppPlatform` | What an app gets as `ctx.platform`. |
+| `AppDatabase` | `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of `drivers.db` (its own methods included). |
+| `AppDbs` | `ctx.dbs`: the named databases (`data.dbs`, `drivers.dbs`). |
+| `AppFiles` | `ctx.files`: the `FileStore` of `data.files`, or the type of `drivers.files`. |
+| `AppKv` | `ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`. |
+| `AppKvs` | `ctx.kvs`: the named KV stores (`data.kvs`, `drivers.kvs`). |
+| `AppPlatform` | What an app gets as `ctx.platform`: the host's part, whose `env` has the app's own `bindings` too. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
-| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
-| `BeforeResult` | What a `before` hook returns. |
+| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel): runs after routing and the guards up to its own file's, before the handler. |
+| `BeforeResult` | What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add. |
 | `BindingRegistry` | What `bindings` in the config puts into `ctx.platform.env`, by name. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `BuiltinRules` | The built-in rule keys. |
-| `CacheDirectives` | `export const cache` as an object. |
-| `CacheHeader` | `export const cache`. |
+| `CacheDirectives` | `export const cache` as an object: the directives of `Cache-Control`. |
+| `CacheHeader` | `export const cache`: the `Cache-Control` value, the directives as an object, or `false` (`no-store`). |
 | `ConfigRules` | The rules of a path in the config. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
-| `DataLayoutProps` | Props of a layout typed by hand. |
-| `DataPageProps` | Props of a page typed by hand. |
+| `DataLayoutProps` | Props of a layout typed by hand: `LayoutProps<Data>`. |
+| `DataPageProps` | Props of a page typed by hand: `PageProps<Data, Params>` (shared components, older code). |
 | `DataRegistry` | The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. |
-| `EndpointHandler` | An endpoint function. |
+| `EndpointHandler` | An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `EndpointModule` |  |
 | `ErrorModule` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
-| `Fallback` | A folder's error pages, its own or the nearest above it. |
-| `Guard` | `export const guard` in a page, layout or endpoint. |
+| `Fallback` | A folder's error pages, its own or the nearest above it: for the URLs in it that no route matches (deepest first). |
+| `Guard` | `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's covers every route below it, outermost first). |
 | `HeadData` |  |
-| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
-| `HookRequestContext` | What hooks get. |
-| `HooksFile` | `src/hooks.ts`, as `fyrqo sync` writes it down (`.fyrqo/types/routes.d.ts`). |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. |
+| `HookRequestContext` | What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path (`'/_fyrqo/ch/chat'`) when the request opens a channel connection. |
+| `HooksFile` | `src/hooks.ts`, as `fyrqo sync` writes it down (`.fyrqo/types/routes.d.ts`): the locals its `before` hooks return type `ctx.locals` everywhere. |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutModule` |  |
-| `LayoutProps` | Props of a layout. |
-| `Layouts` | Layouts by folder id. |
-| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
-| `LoadingModule` | `+loading.tsx`. |
+| `LayoutProps` | Props of a layout: `LayoutProps<'/blog'>` (the folder, route groups kept: `'/(app)'`) infers `data` from the layout's `loader`. |
+| `Layouts` | Layouts by folder id: the URL pattern with route groups kept (`'/'`, `'/(app)'`, `'/blog'`). |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to, minus the answers it may return (a `Response`, `error()`). |
+| `LoadingModule` | `+loading.tsx`: shown while a page in its folder loads (client navigation, streaming). |
 | `Locale` | A locale of the app (`'en' \| 'es'`), or any string before `fyrqo sync` (or without `i18n`). |
-| `Locales` | The app's locales (`i18n.locales`). |
+| `Locales` | The app's locales (`i18n.locales`): `fyrqo sync` fills it in. |
 | `Locals` | `ctx.locals`. |
 | `Match` |  |
 | `PageId` | Ids of routes with a `+page`. |
@@ -7947,34 +7947,34 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `PageProps` | Props of a page. |
 | `Params` |  |
 | `Platform` | What the host passes with each request. |
-| `PluginContext` | What a plugin's hooks get (`definePlugin`). |
-| `PluginRegistry` | The app's plugins, as `fyrqo sync` writes them down. |
-| `PluginRules` | The rule keys of a list of plugins. |
-| `PluginTypes` | What a plugin carries for the types alone. |
-| `PluginValues` | What a list of plugins adds to `ctx` together. |
-| `Prerender` | `export const prerender`. |
+| `PluginContext` | What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a plugin's types never depend on the app's list. |
+| `PluginRegistry` | The app's plugins, as `fyrqo sync` writes them down: `{ plugins: typeof config.plugins }`. |
+| `PluginRules` | The rule keys of a list of plugins: each plugin's name, with the type of its `rules` schema. |
+| `PluginTypes` | What a plugin carries for the types alone: its name, what its `derive` adds to `ctx`, and its rule's type. |
+| `PluginValues` | What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant \| typeof sessions>`. |
+| `Prerender` | `export const prerender`: `true`, or `{ entries }` naming a dynamic route's params. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
-| `Revalidate` | `export const revalidate`. |
+| `Revalidate` | `export const revalidate`: seconds (the same as `{ after }`), or the object. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
-| `RevalidateRule` | A route's `revalidate`, resolved. |
+| `RevalidateRule` | A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its timer and its tags. |
 | `RouteDef` | A route as compiled into the server bundle. |
 | `RouteDocs` | `export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below it, and describes its group). |
-| `RouteId` | Every route id. |
-| `RouteInfo` | `ctx.route`. |
-| `RouteLayoutProps` | Props of the layout `R`. |
-| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
+| `RouteId` | Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`… |
+| `RouteInfo` | `ctx.route`: the route the request matched. |
+| `RouteLayoutProps` | Props of the layout `R`: its own loader's data and its folder's params. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals` declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then the route's own (its page's and its endpoint's). |
 | `RoutePageProps` | Props of the page of route `R`, inferred from its module. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
-| `Routes` | The routes of the app, by id (the URL pattern. |
-| `Rules` | The rules of a path, a layout, a route or a method. |
+| `Routes` | The routes of the app, by id (the URL pattern: `'/blog/[slug]'`). |
+| `Rules` | The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031 §1, typed by `fyrqo sync`). |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
-| `SearchParams` | `ctx.search` / `props.search` of a route. |
+| `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
 | `SearchValue` | A value `href` can put in a query string. |
-| `Session` | `ctx.session` (the `sessions()` plugin). |
-| `SessionData` | What sessions hold, by key. |
-| `SessionValues` | A session's values. |
-| `TlsInfo` | `ctx.tls`. |
-| `UnknownRoute` | A literal that names no route or layout. |
+| `Session` | `ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie. |
+| `SessionData` | What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`: `declare module 'fyrqo/router' { interface SessionData { userId: string } }`. |
+| `SessionValues` | A session's values: the typed keys of `SessionData`, and any other key as `unknown`. |
+| `TlsInfo` | `ctx.tls`: what the connection's TLS says of the client. |
+| `UnknownRoute` | A literal that names no route or layout: a typo, a deleted folder, or types not written yet. |
 
 #### `ActionData`
 
@@ -8794,7 +8794,7 @@ The browser extension target. See [Browser extensions](/docs/extension).
 
 | Export | What it does |
 | --- | --- |
-| `extension` | The browser extension target. |
+| `extension` | The browser extension target: the app's pages, a background script and content scripts. |
 
 #### `extension`
 
@@ -8938,7 +8938,7 @@ The Tauri target. See [Apps](/docs/apps).
 
 | Export | What it does |
 | --- | --- |
-| `tauri` | The Tauri target. |
+| `tauri` | The Tauri target: the app's pages and its Rust runtime in a desktop or mobile window. |
 
 #### `tauri`
 
@@ -8979,7 +8979,7 @@ What a page calls inside a Tauri window. See [Apps](/docs/apps).
 
 | Export | What it does |
 | --- | --- |
-| `handleBackButton` | Android back button. |
+| `handleBackButton` | Android back button: goes back in history (closing dialogs and other `historyLayer`s first, since they are history entries); at the first page, exits or calls `atRoot`. |
 | `installTauri` | Sets up both; does nothing outside Tauri, so the same code runs on the web. |
 | `isEmbedded` | Whether the page is the app's embedded Rust server (not the dev server or a remote site). |
 | `tauriTransport` | Channels through the `fyrqo_open` / `fyrqo_send` / `fyrqo_close` commands (src-tauri). |
@@ -9178,7 +9178,7 @@ See [Deployment](/docs/deployment).
 
 | Export | What it does |
 | --- | --- |
-| `notWritten` | What a static build leaves out, by route, and why. |
+| `notWritten` | What a static build leaves out, by route, and why: a static host serves files, so a dynamic route without `prerender = { entries }`, an endpoint's other methods and a page's `action` answer 404 there. |
 | `staticAdapter` | Prerenders every page (and static GET endpoints) to files that any static host can serve. |
 
 #### `notWritten`
@@ -9328,7 +9328,7 @@ See [Deployment](/docs/deployment).
 
 | Export | What it does |
 | --- | --- |
-| `vercelAdapter` | Writes `.vercel/output` (Build Output API v3). |
+| `vercelAdapter` | Writes `.vercel/output` (Build Output API v3): static files on the CDN, the app as an edge function. |
 
 #### `vercelAdapter`
 
@@ -9396,7 +9396,7 @@ See [Deployment](/docs/deployment).
 
 | Export | What it does |
 | --- | --- |
-| `awsLambdaAdapter` | Builds `dist/lambda/index.mjs` (handler. |
+| `awsLambdaAdapter` | Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its answers) and `dist/lambda/client` for S3/CloudFront. |
 
 #### `awsLambdaAdapter`
 
@@ -9425,8 +9425,8 @@ See [Rust backend](/docs/rust-backend).
 
 | Export | What it does |
 | --- | --- |
-| `dockerfile` | The Dockerfile for `dist/`. |
-| `rustAdapter` | Deploys the Rust runtime. |
+| `dockerfile` | The Dockerfile for `dist/`: the binary, the build's JSON files and the static client, run as `user`. |
+| `rustAdapter` | Deploys the Rust runtime: \`fyrqo build --runtime rust\` compiles the app into one native binary (\`dist/server/app\`); this adapter checks it and writes a Dockerfile. |
 
 #### `dockerfile`
 
@@ -9492,13 +9492,13 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 | --- | --- |
 | `bundle` | Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform. |
 | `checkOutputFiles` | Fails when two inputs would write the same file (`/` and `/index` both write `index.html`), or one would overwrite a file already in `dir` (from `public/`), naming every clash in one message before anything is written. |
-| `headerRoutes` | The same rules as Vercel routes (Build Output API). |
-| `headersFile` | The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read. |
-| `remotePattern` | A remote image pattern as Vercel reads it. |
-| `remoteRegex` | A remote image pattern as Netlify reads it. |
+| `headerRoutes` | The same rules as Vercel routes (Build Output API): `{ src, headers, continue }` for what each rule sets, in order, so a later rule wins. |
+| `headersFile` | The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files, then the build's rules. |
+| `remotePattern` | A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. |
+| `remoteRegex` | A remote image pattern as Netlify reads it: one anchored expression for the address, with any query. |
 | `renderNative` | Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). |
 | `staticPathRules` | Path rules for static files in `dir`, e.g. |
-| `writeHeaders` | Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its public dir). |
+| `writeHeaders` | Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its public dir): ours first, theirs after, so theirs can take back (`!`) and set what ours set. |
 
 #### `bundle`
 
@@ -9607,8 +9607,8 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | --- | --- |
 | `AdapterContext` |  |
 | `HeadersContext` | What the `_headers` file is made of. |
-| `NativeRenderJob` | A page or file for a native render. |
-| `OutputFile` | A file a build writes, and the input it comes from. |
+| `NativeRenderJob` | A page or file for a native render: the URL, and the file it is written to (under `out`). |
+| `OutputFile` | A file a build writes, and the input it comes from: a route, an extra path, the 404 page. |
 
 #### `AdapterContext`
 

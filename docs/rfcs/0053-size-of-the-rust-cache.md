@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-30
 - Author(s): axxra
-- Status: accepted (2026-12-30, the founder asked that no dead weight piles up)
+- Status: implemented (2026-12-30; accepted on 2026-12-30, the founder asked that no dead weight piles up)
 
 ## Summary
 

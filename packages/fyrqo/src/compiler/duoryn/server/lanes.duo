@@ -1,0 +1,367 @@
+// Requests to the JavaScript behind this program that no process waits for. A worker writes the request to a socket of the
+// JavaScript and is free for the next one. Processes beside the workers read the answers, many at once, and send each to
+// the visitor who waits for it. What is long or has a form of its own goes the other way (`pass.duo`).
+use http
+use server
+use pass
+
+/// Numbers that all processes share: how many requests came this way, and how many are out. Then what each lane is like.
+private const DUORYN_CALLS = 6018048
+private const HAVE_COME = DUORYN_CALLS
+private const OUT = DUORYN_CALLS + 1
+/// A lane is a process of the JavaScript. Past so many of them the others are asked the other way alone.
+private const DUORYN_LANES = 256
+/// The processes that read the answers. Each has a connection to every lane.
+private const DUORYN_LANE_READERS = 2
+/// Whether a reader has its connection to a lane, and how many requests are out on each lane.
+private const JOINED = DUORYN_CALLS + 512
+private const RUNS = DUORYN_CALLS + 256
+/// A request that is out has a place, with its number and its lane. Once its answer goes out in parts, that is
+/// `DUORYN_LANES` more.
+private const DUORYN_CALL_PLACES = 65536
+private const PLACES = DUORYN_CALLS + 1024
+/// The most bytes of a request or of a part of an answer that go in one piece.
+private const DUORYN_LANE_BYTES = 65536
+/// What a reader takes at once.
+private const DUORYN_LANE_READ = 262144
+/// Bytes of a visitor's answer that the JavaScript hears of at once when they are sent.
+private const DUORYN_LANE_TOLD = 65536
+/// More connections than workers.
+private const DUORYN_CONNECTIONS = 65536
+/// Milliseconds: for a connection, between two tries of one, and until a reader looks whether the server stops.
+private const DUORYN_LOOK = 1000
+private const DUORYN_LANE_AGAIN = 50
+private const DUORYN_LANE_WAIT = 200
+private const DUORYN_LANE_SWEEP = 10000
+
+/// What the first byte of a connection says of it.
+private const DUORYN_LANE_ASKS = 1
+private const DUORYN_LANE_ANSWERS = 2
+
+fn openLanes() uses workspace { shareWork(DUORYN_CALLS, 1024 + 2 * DUORYN_CALL_PLACES) }
+
+private fn socketOf(place: Text) -> Text { return place + ".calls" }
+
+private fn joinedAt(lane: Int, reader: Int) -> Int { return JOINED + lane * DUORYN_LANE_READERS + reader }
+
+private fn isOpen(lane: Int) -> Bool uses workspace {
+    for reader in 0..DUORYN_LANE_READERS { if workGet(joinedAt(lane, reader)) == 0 { return false } }
+    return true
+}
+
+private fn connected(place: Text, name: Text, first: Int) -> Result<Int> uses net, connect {
+    let id = openConnection(bytes(1, 1) + bytes(1) + place.asBytes() + bytes(1), false, name, DUORYN_LOOK)?
+    match sendData(id, bytes(1, first), DUORYN_LOOK) {
+        Ok(_done) { return Ok(id) }
+        Err(why) {
+            let _ = closeConnection(id)
+            return Err(why)
+        }
+    }
+}
+
+/// The requests that are out.
+fn runningCalls() -> Int uses workspace { return max(0, workGet(OUT)) }
+
+/// Whether `text` can stand in the address of a request that JavaScript makes, and stays the same there.
+private fn isPlainHost(host: Bytes) -> Bool {
+    for c in host {
+        let isName = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if !isName && c != 45 && c != 46 && c != 58 && c != 91 && c != 93 && c != 95 { return false }
+    }
+    return host.len > 0
+}
+
+private fn isAscii(text: Text) -> Bool {
+    for c in text.asBytes() { if c < 33 || c > 126 { return false } }
+    return true
+}
+
+/// Whether a request looks the same to the app on both ways.
+fn isPlainCall(request: Request) -> Bool uses net {
+    if request.body.len > DUORYN_LANE_BYTES || wantsSocket() { return false }
+    if !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(request.method) { return false }
+    let hosts = requestHeaders("host")
+    return hosts.len == 1 && isPlainHost(hosts[0]) && requestTarget().startsWith("/") && isAscii(requestTarget())
+}
+
+/// The lane with the fewest requests of all that are open, or -1. `first`: where to begin, so that equal ones take turns.
+private fn freest(count: Int, first: Int) -> Int uses workspace {
+    var best = -1
+    var fewest = 0
+    for i in 0..count {
+        let lane = (first + i) % count
+        if !isOpen(lane) { continue }
+        let runs = workGet(RUNS + lane)
+        if best < 0 || runs < fewest {
+            best = lane
+            fewest = runs
+        }
+        if runs <= 0 { break }
+    }
+    return best
+}
+
+/// A place for the request `number` on a lane, or -1.
+private fn placeOf(number: Int, lane: Int, first: Int) -> Int uses workspace {
+    for i in 0..8 {
+        let place = (first + i * 8191) % DUORYN_CALL_PLACES
+        // No number while the place gets its lane.
+        if !workSwap(PLACES + 2 * place, 0, -1) { continue }
+        workSet(PLACES + 2 * place + 1, lane)
+        workAdd(RUNS + lane, 1)
+        workAdd(OUT, 1)
+        let _ = workSwap(PLACES + 2 * place, -1, number)
+        return place
+    }
+    return -1
+}
+
+/// Takes the request from its place. False: it has its answer, or somebody else gives it one.
+private fn taken(place: Int, number: Int) -> Bool uses workspace {
+    if place < 0 || place >= DUORYN_CALL_PLACES || number <= 0 { return false }
+    let lane = workGet(PLACES + 2 * place + 1) % DUORYN_LANES
+    if !workSwap(PLACES + 2 * place, number, 0) { return false }
+    workAdd(RUNS + lane, -1)
+    workAdd(OUT, -1)
+    return true
+}
+
+/// Gives the request to the JavaScript on the sockets `places`, whose answer a reader sends within `seconds`. None: no lane
+/// takes it, and nobody has begun with it. The JavaScript begins in `wait` milliseconds.
+fn handedOn(message: Bytes, places: List<Text>, seconds: Int, wait: Int) -> Option<Response> uses net, connect, workspace {
+    let number = requestNumber()
+    let turn = workAdd(HAVE_COME, 1)
+    let lane = freest(min(places.len, DUORYN_LANES), turn)
+    if lane < 0 { return None<Response>() }
+    let name = socketOf(places[lane])
+    let kept = keptConnection(name, DUORYN_CONNECTIONS, 0).getOr(0)
+    let id = if kept > 0 { kept } else { connected(name, name, DUORYN_LANE_ASKS).getOr(0) }
+    if id == 0 { return None<Response>() }
+    let place = placeOf(number, lane, turn)
+    var isSent = false
+    // Whoever takes a lane away does that before looking for what is out on it: so one of the two sees the other.
+    if place >= 0 && isOpen(lane) {
+        var frame = bytes(20)
+        frame.putNumber(0, 4, 16 + message.len)
+        frame.putInt(4, number)
+        frame.putNumber(12, 4, place)
+        frame.putNumber(16, 4, wait)
+        isSent = sendData(id, frame + message, DUORYN_LOOK).isOk()
+    }
+    let _ = if isSent || place < 0 { keepConnection(id) } else { closeConnection(id) }
+    if isSent { return Some(answerLater(seconds)) }
+    // A part of a request is none to the JavaScript. It has its answer only when the lane has ended meanwhile.
+    return if place < 0 || taken(place, number) { None<Response>() } else { Some(answerLater(seconds)) }
+}
+
+/// An answer that goes out in parts.
+private record Sending { number: Int, place: Int, lane: Int, given: Int = 0, told: Int = 0, left: Int = 0 }
+
+/// What a frame of the JavaScript is.
+private const DUORYN_FRAME_WHOLE = 1
+private const DUORYN_FRAME_BEGINS = 2
+private const DUORYN_FRAME_PART = 3
+private const DUORYN_FRAME_ENDS = 4
+private const DUORYN_FRAME_BREAKS = 5
+private const DUORYN_FRAME_WAITS = 6
+/// What a reader says to it: how many bytes of an answer are sent, or that its visitor has left.
+private const DUORYN_FRAME_SENT = 1
+private const DUORYN_FRAME_LEFT = 2
+
+private fn tells(id: Int, place: Int, number: Int, what: Int, value: Int) uses net, connect {
+    var frame = bytes(21)
+    frame.putNumber(0, 4, place)
+    frame.putInt(4, number)
+    frame.putNumber(12, 1, what)
+    frame.putInt(13, value)
+    // On a connection that has ended the next look finds that.
+    let _ = sendData(id, frame, DUORYN_LOOK)
+}
+
+private record Head { status: Int, kind: Text, lines: List<Bytes>, length: Int, end: Int }
+
+/// The status, the type and the headers of an answer.
+private fn headIn(all: Bytes, at: Int) -> Head {
+    let kind = all.numberAt(at + 2, 2)
+    let size = all.numberAt(at + 4, 4)
+    var from = at + 16 + kind
+    let end = from + size
+    var lines = emptyList<Bytes>()
+    while from < end {
+        let next = all.indexOf(10, from)
+        lines.push(all.slice(from, next))
+        from = next + 1
+    }
+    return Head { status: all.numberAt(at, 2), kind: lossyText(all.slice(at + 16, at + 16 + kind)), lines: lines, length: all.intAt(at + 8), end: end }
+}
+
+/// Another connection of this reader to a lane has ended: nobody asks the lane before all readers have one again. Whoever
+/// waits for it gets `refusal`.
+private fn endsLane(lane: Int, reader: Int, refusal: Response) uses net, console, workspace {
+    let _ = workSwap(joinedAt(lane, reader), 1, 0)
+    var lost = 0
+    for place in 0..DUORYN_CALL_PLACES {
+        let number = workGet(PLACES + 2 * place)
+        if number <= 0 || workGet(PLACES + 2 * place + 1) % DUORYN_LANES != lane || !taken(place, number) { continue }
+        lost += 1
+        let _ = answerRequest(number, refusal, ["cache-control: no-store"])
+    }
+    if lost > 0 { eprint("[fyrqo] a process with the JavaScript ended before " + intText(lost) + " of its answers") }
+}
+
+/// Frees the places of requests that nobody waits for since the look before, `seen`: a worker that dies leaves its behind.
+/// Gives back those that nobody waits for now.
+private fn swept(seen: List<Int>) -> List<Int> uses net, workspace {
+    var lost = emptyList<Int>()
+    for place in 0..DUORYN_CALL_PLACES {
+        let number = workGet(PLACES + 2 * place)
+        if number <= 0 || workGet(PLACES + 2 * place + 1) >= DUORYN_LANES || requestWaits(number) { continue }
+        if seen.contains(number) { let _ = taken(place, number) } else { lost.push(number) }
+    }
+    return lost
+}
+
+/// Reads the answers of all lanes and sends them, until the server stops and none is out. `refusal`: for a request whose
+/// JavaScript has ended.
+fn readAnswers(places: List<Text>, reader: Int, refusal: Response) uses net, connect, clock, console, workspace {
+    let count = min(places.len, DUORYN_LANES)
+    var ids = emptyList<Int>()
+    var rests = emptyList<Bytes>()
+    var open = emptyMap<Int, Sending>()
+    for lane in 0..count {
+        // It was joined: the process that read here before has died, and nobody knows which answers it had.
+        if workGet(joinedAt(lane, reader)) == 1 { endsLane(lane, reader, refusal) }
+        ids.push(0)
+        rests.push(bytes(0))
+    }
+    var tried = 0
+    var lost = emptyList<Int>()
+    var sweptAt = monotonicNanos()
+    while !stopping() || runningCalls() > 0 {
+        if ids.contains(0) && monotonicNanos() - tried >= DUORYN_LANE_AGAIN * 1000000 {
+            for lane in 0..count {
+                if ids[lane] > 0 { continue }
+                match connected(socketOf(places[lane]), "answers", DUORYN_LANE_ANSWERS) {
+                    Ok(id) {
+                        ids[lane] = id
+                        rests[lane] = bytes(0)
+                        let _ = workSwap(joinedAt(lane, reader), 0, 1)
+                    }
+                    Err(_why) { }
+                }
+            }
+            tried = monotonicNanos()
+        }
+        if reader == 0 && monotonicNanos() - sweptAt >= DUORYN_LANE_SWEEP * 1000000 {
+            lost = swept(lost)
+            sweptAt = monotonicNanos()
+        }
+        let heard = ids.filter(id => id > 0)
+        if heard.len == 0 {
+            sleepMillis(DUORYN_LANE_AGAIN)
+            continue
+        }
+        let slow = if open.len == 0 { emptyList<Int>() } else { open.values().filter(one => one.left > 0).map(one => one.number) }
+        for ready in waitConnections(heard, slow, if heard.len < count { DUORYN_LANE_AGAIN } else { DUORYN_LANE_WAIT }) {
+            let lane = ids.indexOf(ready)
+            var all = bytes(0)
+            if lane >= ids.len {
+                // A visitor takes more: the same as a part without a byte.
+                match open.get(ready) { Some(one) { all = frameOf(one, DUORYN_FRAME_PART) } None { continue } }
+            } else {
+                let more = receiveData(ready, DUORYN_LANE_READ, DUORYN_LOOK).getOr(bytes(0))
+                if more.len == 0 {
+                    let _ = closeConnection(ready)
+                    ids[lane] = 0
+                    for one in open.values() {
+                        if one.lane != lane { continue }
+                        let _ = finishAnswer(one.number, false)
+                        open.remove(one.number)
+                    }
+                    endsLane(lane, reader, refusal)
+                    continue
+                }
+                all = if rests[lane].len == 0 { more } else { rests[lane] + more }
+            }
+            var at = 0
+            while all.len - at >= 4 {
+                let size = all.numberAt(at, 4)
+                if all.len - at - 4 < size { break }
+                let end = at + 4 + size
+                let number = all.intAt(at + 4)
+                let place = all.numberAt(at + 12, 4)
+                let from = at + 17
+                match all[at + 16] {
+                    DUORYN_FRAME_WHOLE {
+                        let head = headIn(all, from)
+                        if taken(place, number) { let _ = answerNumber(number, head.status, head.kind, all.slice(head.end, end), head.lines) }
+                    }
+                    DUORYN_FRAME_BEGINS {
+                        let head = headIn(all, from)
+                        if workGet(PLACES + 2 * max(0, min(place, DUORYN_CALL_PLACES - 1))) == number {
+                            if beginAnswer(number, head.status, head.kind, head.lines, head.length) {
+                                workSet(PLACES + 2 * place + 1, lane + DUORYN_LANES)
+                                open.put(number, Sending { number: number, place: place, lane: lane })
+                            } else {
+                                let _ = taken(place, number)
+                                tells(ready, place, number, DUORYN_FRAME_LEFT, 0)
+                            }
+                        }
+                    }
+                    DUORYN_FRAME_PART {
+                        match open.get(number) {
+                            Some(one) {
+                                var now = one
+                                now.given += end - from
+                                match sendAnswer(number, all.slice(from, end)) {
+                                    Ok(left) {
+                                        now.left = left
+                                        if now.given - left - now.told >= DUORYN_LANE_TOLD {
+                                            now.told = now.given - left
+                                            tells(ids[one.lane], place, number, DUORYN_FRAME_SENT, now.told)
+                                        }
+                                        open.put(number, now)
+                                    }
+                                    Err(_gone) {
+                                        open.remove(number)
+                                        let _ = taken(place, number)
+                                        tells(ids[one.lane], place, number, DUORYN_FRAME_LEFT, 0)
+                                    }
+                                }
+                            }
+                            None { }
+                        }
+                    }
+                    DUORYN_FRAME_WAITS {
+                        let isHere = if open.has(number) { sendAnswer(number, bytes(0)).isOk() } else { requestWaits(number) }
+                        if !isHere {
+                            open.remove(number)
+                            let _ = taken(place, number)
+                            tells(ready, place, number, DUORYN_FRAME_LEFT, 0)
+                        }
+                    }
+                    else {
+                        if open.has(number) {
+                            let _ = finishAnswer(number, all[at + 16] == DUORYN_FRAME_ENDS)
+                            open.remove(number)
+                        }
+                        let _ = taken(place, number)
+                    }
+                }
+                at = end
+            }
+            if lane < ids.len { rests[lane] = all.slice(at) }
+        }
+    }
+}
+
+/// A frame of the JavaScript without anything in it, for an answer that goes on by itself.
+private fn frameOf(one: Sending, what: Int) -> Bytes {
+    var frame = bytes(17)
+    frame.putNumber(0, 4, 13)
+    frame.putInt(4, one.number)
+    frame.putNumber(12, 4, one.place)
+    frame.putNumber(16, 1, what)
+    return frame
+}

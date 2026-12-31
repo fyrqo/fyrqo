@@ -9,7 +9,8 @@ import { type AnyNode, asNode, claimOf, unwrapTs } from '../ast.ts'
 import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
 import type { Contexts } from '../targets/checker.ts'
-import { DATE_SETS, isDateMethod, isDateSetter } from '../targets/dates.ts'
+import type { Comparisons } from '../targets/comparisons.ts'
+import { DATE_SETS, isDateMethod, isDateSetter, setsLocal } from '../targets/dates.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
   type Call,
@@ -44,16 +45,18 @@ import type { Refusal } from '../targets/rule.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/language.ts'
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
 import type { Key, View } from '../targets/view.ts'
-import { otherWay, respelled } from '../targets/ways.ts'
+import { otherWay } from '../targets/ways.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { assigned, besideIn } from './assigned.ts'
 import { envBinding } from './bindings.ts'
 import { bytesCall, digestedText } from './bytes.ts'
 import {
   collectionCall,
+  collectionGroup,
   collectionMember,
   collectionValue,
   declared,
+  isCollection,
   madeBy,
 } from './collections.ts'
 import { connMember } from './connections.ts'
@@ -116,6 +119,8 @@ import {
   memberName,
   refusal,
   type Shape,
+  sameAddress,
+  sameShape,
   shapeAt,
   shapeIn,
   thrownWith,
@@ -148,6 +153,18 @@ import { calling, taggedCall } from './passed-on.ts'
 import { block, failure, NotInRust, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import {
+  giveQueries,
+  isAddressIn,
+  isQuery,
+  queryBound,
+  queryCall,
+  queryDeclared,
+  queryLoop,
+  queryMember,
+  queryValue,
+  showsQuery,
+} from './queries.ts'
+import {
   answerOf,
   behindContext,
   bindBehind,
@@ -163,6 +180,7 @@ import {
   responseValue,
   standardJson,
 } from './request.ts'
+import { placed, respelled } from './respelled.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COLLECTIONS } from './rules/collections.ts'
@@ -251,6 +269,8 @@ export type Binding =
       response?: boolean
       /** The members it has on the Rust runtime, when Fyrqo gave it (a URL, a hook's argument). */
       shape?: Shape
+      /** It is a URL, as its type says: `(url: URL) => …`. */
+      address?: boolean
       /** What it always is, for a name that never gets another value. */
       known?: Known
       /** What it has of stores, for a target with types: `const order = useOrder()`. */
@@ -322,7 +342,7 @@ export type Binding =
   | { kind: 'class'; make: OwnFn; of?: Instance }
   | { kind: 'enum' }
   /** A date, of which the variable has the time. */
-  | { kind: 'date'; variable: string }
+  | { kind: 'date'; variable: string; grows: boolean }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
   | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal; member?: MembersOf }
   | { kind: 'state'; rust: string; init: string }
@@ -337,7 +357,9 @@ export type Binding =
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
   /** A `Map` or a `Set` of this function (`collections.ts`), or the one of a module with the name `shared`. */
-  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string }
+  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string; alone?: boolean }
+  /** A `URLSearchParams` (`queries.ts`). `fixed`: that of an address, which code only reads. */
+  | { kind: 'query'; variable: string; fixed: boolean }
   /** A `const` with a regular expression (`matching.ts`), which is written out where it is used. */
   | { kind: 'pattern'; written: Written }
   /** `const money = new Intl.NumberFormat('en', { … })` */
@@ -462,6 +484,8 @@ type Stay = (
 export interface EmitContext {
   file: string
   source: string
+  /** The comparisons that stand somewhere in the file, for a target whose files are read as they are. */
+  comparisons?: (at: Node) => Comparisons | undefined
   /** Notes Rust paths this module depends on (other modules, `rust:` crates). */
   uses: Set<string>
   /** Each read of a module's `let` in the code that was emitted, by its Rust: see `reads`. */
@@ -572,6 +596,8 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   iterated = new Set<AnyNode>()
+  /** The `URLSearchParams` whose text is wanted: `${params}`. */
+  shown = new Set<AnyNode>()
   /** The names of objects with functions of which only a value is read: `limits` in `limits.max`. */
   private readonly readIn = new Set<Node>()
   /** The calls that a function ends with. */
@@ -595,7 +621,7 @@ export class Emitter {
   /** What is worked out together with an assignment or a call in an expression: see `assigned.ts`. */
   readonly beside = new Map<AnyNode, readonly AnyNode[]>()
   /** The declarators whose list nobody else has while it grows. */
-  private readonly alone = new Map<AnyNode, Alone>()
+  readonly alone = new Map<AnyNode, Alone>()
   /** What gives a name to a part of such a list that changes: declarators and loops. */
   private readonly views = new Set<AnyNode>()
   /** The calls that order such a list, of which nothing but what they give is seen after. */
@@ -926,6 +952,7 @@ export class Emitter {
         return this.literalExpr(e)
       case 'TemplateLiteral': {
         const texts = e.quasis.map((q: Node) => q.value.cooked ?? '')
+        if (!this.ctx.typed) for (const x of e.expressions) showsQuery(this, x, scope)
         return {
           op: 'template',
           texts,
@@ -980,7 +1007,11 @@ export class Emitter {
       case 'NewExpression': {
         const error = this.failureOf(e, scope)
         if (error) return { op: 'error', error, at: e.start }
-        const all = this.ctx.typed ? undefined : collectionValue(this, e, scope)
+        const same = this.ctx.typed ? undefined : sameAddress(e, scope)
+        if (same) return this.value(same, scope)
+        const all = this.ctx.typed
+          ? undefined
+          : (collectionValue(this, e, scope) ?? queryValue(this, e, scope))
         if (all !== undefined) return leaf(all)
         const response = this.ctx.typed && responseValue(this, e, scope)
         if (response) return response
@@ -1077,6 +1108,8 @@ export class Emitter {
         return this.fail(e, b.shared ?? BESIDE.constant(name))
       case 'collection':
         return leaf(collectionValue(this, e, scope) ?? '')
+      case 'query':
+        return leaf(queryValue(this, e, scope) ?? '')
       case 'pattern':
         return this.fail(e, this.ctx.typed ? NO_PATTERNS() : PATTERNS.leaves())
       case 'format':
@@ -1131,7 +1164,11 @@ export class Emitter {
 
   /** The members of what `node` gives, when Fyrqo gives it and the Rust runtime has fewer of them. */
   private shapeOf(node: Node, scope: Scope): Shape | undefined {
-    return shapeAt(node, scope, (e) => this.shapeOfAwaited(e, scope))
+    return shapeAt(
+      node,
+      scope,
+      (e) => (this.ctx.typed ? undefined : sameShape(e, scope)) ?? this.shapeOfAwaited(e, scope),
+    )
   }
 
   /** A D1 result, or what R2 knows of an object: `await platform.env.DB.prepare(sql).bind(…).run()`. */
@@ -1203,7 +1240,9 @@ export class Emitter {
       storeMember(this, e, scope) ??
       (this.ctx.typed
         ? undefined
-        : (collectionMember(this, e, scope) ?? foundMember(this, e, scope)))
+        : (collectionMember(this, e, scope) ??
+          queryMember(this, e, scope) ??
+          foundMember(this, e, scope)))
     if (stored !== undefined) return leaf(stored)
     notAsObject(this, e.object, scope)
     this.checkMember(e, scope)
@@ -1282,6 +1321,8 @@ export class Emitter {
     }
     const given = context?.size ? all.filter((_, i) => !context.has(i)) : all
     this.giveInstances(given, fn, scope)
+    const params = fn.source?.fn.params.slice(fn.before ?? 0) ?? []
+    if (!this.ctx.typed) giveQueries(this, given, params, scope)
     const args = this.args({ ...e, arguments: given }, scope)
     for (const [i, arg] of given.entries()) {
       const shape = fn.source && this.shapeOf(arg, scope)
@@ -1374,27 +1415,13 @@ export class Emitter {
     if (match) return match
     const stored =
       storeCall(this, e, scope) ??
-      (this.ctx.typed ? undefined : (collectionCall(this, e, scope) ?? patternCall(this, e, scope)))
+      (this.ctx.typed
+        ? undefined
+        : (collectionCall(this, e, scope) ??
+          queryCall(this, e, scope) ??
+          patternCall(this, e, scope)))
     if (stored !== undefined) return leaf(stored)
-    // Plain function calls.
-    if (callee.type === 'Identifier') {
-      const name = callee.name as string
-      const b = scope.get(name)
-      if (b?.kind === 'fn') return this.ownCall(e, b, scope)
-      if (b?.kind === 'rust') {
-        return leaf(rustCall(this, e, b, scope))
-      }
-      if (b?.kind === 'program') return leaf(programCall(this, e, b, scope))
-      if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
-      if (b?.kind === 'accessor' && e.arguments.length === 0) return signalValue(b.variable, e)
-      if (b?.kind === 'component') this.fail(e, COMPONENTS.call())
-      if (b?.kind === 'resolve') this.fail(e, CONTEXT.resolveAwait())
-      if (b?.kind === 'npm') this.fail(e, foreign(name, b))
-      if (b?.kind === 'stays' && b.why) throw b.why
-      if (b) this.fail(e, LANGUAGE.calledHere(name))
-      if (name === 'Error') return this.answer(e, name, scope)
-      return this.globalCall(name, e, scope)
-    }
+    if (callee.type === 'Identifier') return this.namedCall(callee.name, e, scope)
     if (callee.type === 'MemberExpression' && !callee.computed) {
       const given = givenCall(this, e, callee, scope)
       if (given) return leaf(given)
@@ -1462,7 +1489,29 @@ export class Emitter {
       }
       return this.fail(callee.property, notPortableMethod(method))
     }
+    // `ways[by](order)`
+    if (this.ctx.ran && callee.type === 'MemberExpression')
+      return this.apply(e, this.value(e.callee, scope), LANGUAGE.unnamedCall(), scope)
     return this.fail(e, LANGUAGE.unnamedCall())
+  }
+
+  /** `f(a, b)`: a function of the app, or one that is there everywhere. */
+  private namedCall(name: string, e: Node, scope: Scope): Value {
+    const b = scope.get(name)
+    if (b?.kind === 'fn') return this.ownCall(e, b, scope)
+    if (b?.kind === 'rust') {
+      return leaf(rustCall(this, e, b, scope))
+    }
+    if (b?.kind === 'program') return leaf(programCall(this, e, b, scope))
+    if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
+    if (b?.kind === 'accessor' && e.arguments.length === 0) return signalValue(b.variable, e)
+    if (b?.kind === 'component') this.fail(e, COMPONENTS.call())
+    if (b?.kind === 'resolve') this.fail(e, CONTEXT.resolveAwait())
+    if (b?.kind === 'npm') this.fail(e, foreign(name, b))
+    if (b?.kind === 'stays' && b.why) throw b.why
+    if (b) this.fail(e, LANGUAGE.calledHere(name))
+    if (name === 'Error') return this.answer(e, name, scope)
+    return this.globalCall(name, e, scope)
   }
 
   /**
@@ -1542,7 +1591,10 @@ export class Emitter {
     if (isBuiltin(global)) {
       this.arity(e, BUILTINS[global], `${global}()`)
       const [from]: Node[] = e.arguments
-      if (from && this.ctx.typed && global === 'Object.fromEntries') this.checkIterable(from, scope)
+      const isOver =
+        global === 'Object.fromEntries' &&
+        (this.ctx.typed || isCollection(from, scope) || isQuery(from, scope))
+      if (from && isOver) this.checkIterable(from, scope)
       const args = this.args(e, scope)
       const first: Node | undefined = obj === 'Object' ? e.arguments[0] : undefined
       notAsObject(this, first, scope)
@@ -1629,6 +1681,8 @@ export class Emitter {
       return { op: 'clone', value: this.value(e.arguments[0], scope) }
     const read = textFunction(this, name, e, scope)
     if (read) return read
+    if (name === 'String' && !this.ctx.typed && e.arguments[0])
+      showsQuery(this, e.arguments[0], scope)
     let args = this.args(e, scope)
     if (name === 'fetch') this.fail(e, FETCH.waited())
     if (name === 'BigInt' && this.ctx.typed && args[0] && args.length === 1)
@@ -1707,7 +1761,7 @@ export class Emitter {
       // Its value is taken here, and JavaScript takes it when somebody reads it.
       for (const read of namesIn(f)) {
         const b = scope.get(read)
-        const all = b?.kind === 'collection' && !b.shared
+        const all = (b?.kind === 'collection' && !b.shared) || (b?.kind === 'query' && !b.fixed)
         if (!all && !(b?.kind === 'value' && b.mutable)) continue
         if (changesLater(read, f, this.body ?? [], browserOnly))
           this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))
@@ -1769,6 +1823,8 @@ export class Emitter {
     // `found === null` asks whether it is there.
     if (isMissing(e.left) || isMissing(e.right))
       for (const side of [e.left, e.right]) look(this, side)
+    if (e.operator === '+' && !this.ctx.typed)
+      for (const side of [e.left, e.right]) showsQuery(this, side, scope)
     const side = (node: Node): Value =>
       (this.ctx.typed ? undefined : timeIn(this, e.operator, node, scope)) ??
       this.value(node, scope)
@@ -2006,17 +2062,24 @@ export class Emitter {
     return { op: 'each', way, on, helpers, takes, gives, start, at: e.start }
   }
 
+  /** A body or a constant that is one expression, as a target writes it whose files are read as they are. */
+  placed(e: Node): Node {
+    const isBlock = e.type === 'BlockStatement' || e.type === 'FunctionBody'
+    return this.ctx.typed || isBlock ? e : placed(e, this.ctx.comparisons)
+  }
+
   /** The value of a function's body: an expression, or a block whose `return` gives it. */
   fnBodyValue(fn: Node, scope: Scope): Value {
     const shown = this.waited.has(fn)
-    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-      if (shown) this.shows(fn.body)
-      return this.value(fn.body, scope)
+    const body = this.placed(fn.body)
+    if (body.type !== 'BlockStatement' && body.type !== 'FunctionBody') {
+      if (shown) this.shows(body)
+      return this.value(body, scope)
     }
     const label = this.uid('__cb')
     this.fn.ret.push({ kind: 'label', label, shown })
     try {
-      return { op: 'body', label, steps: this.steps(fn.body.body, scope.child()) }
+      return { op: 'body', label, steps: this.steps(body.body, scope.child()) }
     } finally {
       this.fn.ret.pop()
     }
@@ -2067,6 +2130,8 @@ export class Emitter {
     const type = asNode(pat.typeAnnotation?.typeAnnotation)
     const named = this.ctx.typed ? undefined : typeNamed(pat.typeAnnotation)
     const instance = about.instance ?? (named && this.ctx.classNamed?.(named))
+    const isOwn = named !== undefined && (scope.get(named) || this.ctx.types?.has(named))
+    if (named === 'URLSearchParams' && !isOwn) return queryBound(this, pat.name, value, scope)
     const form = about.form || isFormType(type)
     const forms = mutable ? undefined : formFields(type, this.ctx.types ?? new Map())
     scope.set(pat.name, {
@@ -2077,6 +2142,7 @@ export class Emitter {
       ...(form ? { form } : {}),
       ...(instance && !mutable ? { instance } : {}),
       ...(forms?.size ? { forms } : {}),
+      ...(named === 'URL' && !isOwn && !mutable ? { address: true } : {}),
     })
     return { op: 'let', place, changes: mutable, value, at: pat.start }
   }
@@ -2103,6 +2169,12 @@ export class Emitter {
       if (prop.computed) this.fail(prop, LANGUAGE.computedPattern())
       const key = prop.key.type === 'Identifier' ? prop.key.name : String(prop.key.value)
       names.push(key)
+      const isAsked = key === 'searchParams' && !this.ctx.typed && isAddressIn(pat, shape)
+      if (isAsked && prop.value.type === 'Identifier') {
+        const name = prop.value.name
+        out.push(queryBound(this, name, `fyrqo::js::Pairs::of(&${t})?`, scope))
+        continue
+      }
       const why = refusal(shape, key, this.ctx) ?? inherited(key)
       if (why !== undefined) this.fail(prop, why)
       const name = fieldIn(shape, key)
@@ -2187,7 +2259,7 @@ export class Emitter {
   /** What the statements of a block do. */
   steps(given: Node[], scope: Scope): Step[] {
     // A target with types has read the whole file that way.
-    const stmts: Node[] = this.ctx.typed ? given : respelled(given)
+    const stmts: Node[] = this.ctx.typed ? given : respelled(given, this.ctx.comparisons)
     this.body ??= stmts
     this.leaving ??= leavingNames(stmts)
     // A target with types of its own needs no help to tell a number.
@@ -2399,8 +2471,13 @@ export class Emitter {
     }
     const used =
       this.storeDecl(d.id, init, scope) ??
-      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d.id, init, scope))
+      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d, init, scope))
     if (used !== undefined) return [{ op: 'rust', code: used }]
+    const query = this.ctx.typed || kind === 'var' ? undefined : queryDeclared(this, d, init, scope)
+    if (query) {
+      const { step, rest } = query
+      return [step, ...(rest ? this.declare(rest, init, scope, kind === 'let') : [])]
+    }
     const name: string | undefined = d.id.type === 'Identifier' ? d.id.name : undefined
     const hasPatterns = !this.ctx.typed || this.ctx.ran !== undefined
     if (kind === 'const' && hasPatterns && patternConst(d.id, init, scope)) return []
@@ -2425,8 +2502,9 @@ export class Emitter {
     const time = kind === 'const' && !this.ctx.typed && name && timeOf(this, init, scope)
     if (time && name) {
       const place = variable(this.uid(`${ident(name)}_time`))
-      scope.set(name, { kind: 'date', variable: place.name })
-      return [{ op: 'let', place, changes: false, value: time, at: d.id.start }]
+      const grows = this.alone.has(d)
+      scope.set(name, { kind: 'date', variable: place.name, grows })
+      return [{ op: 'let', place, changes: grows, value: time, at: d.id.start }]
     }
     const made = name === undefined ? undefined : callee(init)
     if (name !== undefined && made?.kind === 'builtin' && REACTIVE.has(made.name)) {
@@ -2848,9 +2926,11 @@ export class Emitter {
     const key = to?.keys.at(-1)
     if (!to || key === undefined) return undefined
     const through = to.keys.slice(0, -1)
+    const last = unwrapTs(node)
+    const keyAt = last.computed === true ? { keyAt: last.property.start } : {}
     return {
       steady: to.steady,
-      part: { place: to.place, key, ...(through.length ? { through } : {}) },
+      part: { place: to.place, key, ...keyAt, ...(through.length ? { through } : {}) },
     }
   }
 
@@ -2917,6 +2997,7 @@ export class Emitter {
       return undefined
     const on = calledMethod(got) === 'get' ? unwrapTs(unwrapTs(got.callee).object) : undefined
     const b = on?.type === 'Identifier' ? scope.get(on.name) : undefined
+    if (b?.kind === 'collection') return collectionGroup(this, e, got, b, scope)
     if (b?.kind !== 'value' || !b.keyed || !b.grows) return undefined
     const [item, more]: Node[] = e.arguments
     if (!item || more || item.type === 'SpreadElement') return this.fail(e, LANGUAGE.changeObject())
@@ -2955,12 +3036,14 @@ export class Emitter {
     const isOne = [GROWS, ORDERS, TAKES, DATE_SETS].some((ways) => ways.has(method))
     const list = isOne ? unwrapTs(callee.object) : undefined
     const b = list?.type === 'Identifier' ? scope.get(list.name) : undefined
-    if (!list || b?.kind !== 'value') return undefined
+    if (!list || (b?.kind !== 'value' && b?.kind !== 'date')) return undefined
+    if (b.kind === 'date' && !isDateSetter(method)) return undefined
+    const place = b.kind === 'date' ? variable(b.variable) : b.at
     if (b.grows && ORDERS.has(method)) {
       this.ordered.add(e)
       return {
         op: 'set',
-        place: b.at,
+        place,
         operator: undefined,
         value: this.value(e, scope),
         at: e.start,
@@ -2969,19 +3052,20 @@ export class Emitter {
     if (ORDERS.has(method)) return undefined
     if (!b.grows) this.fail(callee.property, GROWING(list.name, method))
     if (isDateSetter(method)) {
+      if (!this.ctx.typed && setsLocal(method)) this.fail(e, VALUES.dateLocal(method))
       const args = this.args(e, scope)
       const value = {
         op: 'dateSet',
-        of: this.value(list, scope),
+        of: b.kind === 'date' ? held(b.variable) : this.value(list, scope),
         name: method,
         args,
         at: e.start,
       } as const
-      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+      return { op: 'set', place, operator: undefined, value, at: e.start }
     }
     if (TAKES.has(method)) {
       const value = this.without(e, method, list, scope)
-      return { op: 'set', place: b.at, operator: undefined, value, at: e.start }
+      return { op: 'set', place, operator: undefined, value, at: e.start }
     }
     const now: Item = { spread: true, value: this.value(list, scope) }
     const more = e.arguments.map((el: Node) => this.item(el, scope))
@@ -2989,7 +3073,7 @@ export class Emitter {
     const [only, second] = more
     const adds = method === 'push' && only && !only.spread && !second ? only.value : undefined
     const value: Value = { op: 'list', items, at: e.start }
-    return { op: 'set', place: b.at, operator: undefined, value, adds, at: e.start }
+    return { op: 'set', place, operator: undefined, value, adds, at: e.start }
   }
 
   /** What is in `list` after `pop()`, `shift()` and `splice(…)`. */
@@ -3062,7 +3146,7 @@ export class Emitter {
         return { op: 'do', value: this.value(e, scope) }
       case 'CallExpression':
         return calledMethod(e) === 'forEach' && !(this.ctx.typed ? undefined : madeOf(e, scope))
-          ? this.forEach(e, scope)
+          ? this.forEach(this.ctx.typed ? e : queryLoop(this, e, scope), scope)
           : (this.enter(e, scope) ??
               this.grow(e, scope) ??
               this.growPart(e, scope) ??
@@ -3070,8 +3154,7 @@ export class Emitter {
               this.callStmt(e, scope))
       // `byKind.get(kind)?.push(row)`
       case 'ChainExpression':
-        if (!this.ctx.typed) break
-        return this.growGroup(e.expression, scope) ?? { op: 'do', value: this.value(e, scope) }
+        return this.growGroup(e.expression, scope) ?? this.ofChain(e, scope)
       case 'UnaryExpression':
         if (e.operator === 'delete') {
           const drops = this.partOf(e.argument, scope)
@@ -3088,6 +3171,11 @@ export class Emitter {
         if (this.ctx.ran && isRead(e, scope)) return NOTHING
     }
     return this.fail(e, LANGUAGE.uselessStatement())
+  }
+
+  private ofChain(e: Node, scope: Scope): Step {
+    if (!this.ctx.typed) this.fail(e, LANGUAGE.uselessStatement())
+    return { op: 'do', value: this.value(e, scope) }
   }
 
   /** `x++` and `x--`. */

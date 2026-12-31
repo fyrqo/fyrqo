@@ -56,6 +56,7 @@ import { acted } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { LANGUAGE } from './speech.ts'
 import { asTable } from './tables.ts'
+import { isUntyped } from './untyped.ts'
 import { condition, type Of, written } from './values.ts'
 import { changedInside, notCounting, wholeNumber } from './whole.ts'
 
@@ -436,8 +437,8 @@ export class Printer {
       const code = this.loose === before ? found : { ...found, made: false }
       // A number or a text that was made of such an object is none.
       if (made(code)) this.loose = before
-      // JSON without a type is no value that Duoryn could look at: not even whether it is `null`.
-      return code.type.is === 'json' && !showing ? this.refuse(DUORYN.jsonType()) : code
+      // JSON without a type is no value that Duoryn could look at (`untyped.ts`).
+      return !showing && isUntyped(code.type) ? this.refuse(DUORYN.jsonType()) : code
     } finally {
       this.showing = showing
     }

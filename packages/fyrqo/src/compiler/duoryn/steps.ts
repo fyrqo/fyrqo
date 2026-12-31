@@ -233,46 +233,56 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const counts = !pairs && index !== undefined && p.read.has(helpers.index ?? '')
   // The turn is counted at its begin, as a `return` may end it anywhere.
   const all = counts ? [`${index} += 1`, ...lines] : lines
-  return [
-    ...(counts ? [`var ${index} = (-1)`] : []),
-    over(p, item, list.code, leaves, braces(all)),
-    ...passed(loop),
-  ]
+  const code = over(p, item, list.code, leaves, braces(all))
+  return looped(p, loop, counts ? [`var ${index} = (-1)`, code] : [code])
 }
 
 function repeat(p: Printer, step: Extract<Step, { op: 'while' }>): string[] {
   const update = (): string[] => p.scoped(() => statements(p, step.update))
   const loop: Loop = { label: step.label, update }
-  return p.within(loop, () => {
+  const code = p.within(loop, () => {
     const before = p.leaves
     const test = p.test(step.test)
     const leaves = p.leaves > before
     const turn = p.scoped(() => statements(p, step.steps))
     const lines = ends(step.steps, p.over) ? turn : [...turn, ...update()]
     // What leaves the test has to stand in the loop.
-    const code = leaves
+    return leaves
       ? `while true ${braces([`if !${test} { break }`, ...lines])}`
       : `while ${test} ${braces(lines)}`
-    return [code, ...passed(loop)]
   })
+  return looped(p, loop, [code])
 }
 
 /** What follows a loop that an error may have ended: the loop or the `try` around it ends as well. */
 export const passed = ({ passes }: Loop): string[] =>
   passes ? [`if ${passes.error}.isSome() { break }`] : []
 
-/** `break` or `continue`, which may stand in a `try` inside of its loop. */
+/** The `lines` of a loop, and behind them what goes on where the code in it wants to go. */
+export function looped(p: Printer, loop: Loop, lines: readonly string[]): string[] {
+  const { exit, outs } = loop.ways ?? { exit: '', outs: [] }
+  return [
+    ...(outs.length ? [`var ${exit} = 0`] : []),
+    ...lines,
+    ...passed(loop),
+    ...goingTo(p, exit, outs),
+  ]
+}
+
+const goingTo = (p: Printer, exit: string, outs: readonly Out[]): string[] =>
+  outs.map((out, i) => `if ${exit} == ${i + 1} ${braces(leave(p, out))}`)
+
+/** `break` or `continue`, which may stand in a `try` or in another loop inside of its loop. */
 function leave(p: Printer, out: Out): string[] {
   const inner = p.loops.at(-1)
-  const tried = inner?.tried
-  if (tried) {
-    let at = tried.outs.findIndex(({ op, label }) => op === out.op && label === out.label)
-    if (at < 0) at = tried.outs.push(out) - 1
-    return [`${tried.exit} = ${at + 1}`, 'break']
-  }
-  if (inner?.label !== out.label) {
-    const { callback } = p.loops.find(({ label }) => label === out.label) ?? {}
-    return p.refuse(callback ? DUORYN.callbackReturn() : DUORYN.outerLoop())
+  if (!inner || !p.loops.some(({ label }) => label === out.label))
+    return p.refuse(DUORYN.callbackReturn())
+  if (inner.tried || inner.label !== out.label) {
+    if (!inner.tried) inner.ways ??= { exit: p.fresh('exit'), outs: [] }
+    const { exit, outs } = inner.tried ?? inner.ways ?? { exit: '', outs: [] }
+    let at = outs.findIndex(({ op, label }) => op === out.op && label === out.label)
+    if (at < 0) at = outs.push(out) - 1
+    return [`${exit} = ${at + 1}`, 'break']
   }
   return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
@@ -347,7 +357,7 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
     ...(tried.thrown ? [`var ${tried.error} = None<Text>()`] : []),
     ...(tried.outs.length ? [`var ${tried.exit} = 0`] : []),
     `while true ${braces([...lines, ...(always ? [] : ['break'])])}`,
-    ...tried.outs.map((out, i) => `if ${tried.exit} == ${i + 1} ${braces(leave(p, out))}`),
+    ...goingTo(p, tried.exit, tried.outs),
     ...after,
   ]
 }

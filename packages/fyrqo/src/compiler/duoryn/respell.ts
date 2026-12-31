@@ -6,11 +6,15 @@
 
 import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { LOOPS } from '../rust/nodes.ts'
+import { decidedInPlace } from '../targets/decided.ts'
 import { sortedInPlace } from '../targets/directions.ts'
+import { entered } from '../targets/entering.ts'
+import { gathered } from '../targets/gathered.ts'
 import { called, made, member, methodCall, named } from '../targets/made.ts'
+import { regrouped } from '../targets/regroup.ts'
 import { EXPRESSIONS, keysOver, swapped, takenOut } from '../targets/ways.ts'
 import { hashed } from './held-hash.ts'
-import { regrouped } from './regroup.ts'
+import { withoutMarks } from './plain-letters.ts'
 
 /** `rows.toSorted(compare)` */
 function sortedCopy(node: AnyNode): AnyNode | undefined {
@@ -102,18 +106,27 @@ function goingOn(node: AnyNode): void {
   }
 }
 
-const WAYS = [...EXPRESSIONS, sortedCopy, swapped, sortedInPlace, closing]
+const WAYS = [...EXPRESSIONS, withoutMarks, sortedCopy, swapped, sortedInPlace, closing]
 
 /** Changes the syntax `tree` of a file. */
 export function respell(tree: unknown): void {
+  decidedInPlace(tree)
+  entered(tree, 'duoryn')
+  rewrite(tree)
+}
+
+function rewrite(tree: unknown): void {
   if (Array.isArray(tree)) {
-    for (const one of tree) respell(one)
-    if (tree.some((one) => isNode(one) && one.type === 'VariableDeclaration') && tree.every(isNode))
-      tree.splice(0, tree.length, ...regrouped(hashed(tree.flatMap(takenOut))))
+    const isBlock =
+      tree.some((one) => isNode(one) && one.type === 'VariableDeclaration') && tree.every(isNode)
+    // Before a `reduce()` is another expression.
+    if (isBlock) tree.splice(0, tree.length, ...tree.flatMap((one) => gathered(one) ?? [one]))
+    for (const one of tree) rewrite(one)
+    if (isBlock) tree.splice(0, tree.length, ...regrouped(hashed(tree.flatMap(takenOut))))
     return
   }
   if (!isNode(tree)) return
-  for (const [key, part] of Object.entries(tree)) if (key !== 'parent') respell(part)
+  for (const [key, part] of Object.entries(tree)) if (key !== 'parent') rewrite(part)
   spreadWhen(tree)
   keysOver(tree)
   goingOn(tree)

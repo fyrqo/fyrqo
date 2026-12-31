@@ -124,7 +124,7 @@ const TWO_WAYS: Record<string, string> = {
 }
 
 /** `servers`: the one in Duoryn, and the same app without it. */
-export function rawTests(servers: () => { duo: Server; alone: Server }): void {
+export function rawTests(servers: () => { duo: Server; alone: Server }, lanes: boolean): void {
   test('addresses and bodies arrive as they were sent', async () => {
     const { duo, alone } = servers()
     const head = (method: string, path: string): string =>
@@ -247,7 +247,7 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     }
     expect(await ask(duo, 31_000)).toEqual(await ask(alone, 31_000))
     const [status, long, cookies] = await ask(duo, 33_000)
-    expect([status, long, cookies]).toEqual([502, undefined, []])
+    expect([status, long, cookies]).toEqual([lanes ? 500 : 502, undefined, []])
     expect(duo.said()).toContain('at most 32768 bytes')
     expect((await ask(duo, 10))[0]).toBe(200)
   })
@@ -257,7 +257,14 @@ export function rawTests(servers: () => { duo: Server; alone: Server }): void {
     const ask = async ({ url }: Server, method: string, search: string) => {
       const answer = await fetch(`${url}/api/long?size=${search}`, { method })
       const { status, headers } = answer
-      return [method, search, status, headers.get('content-length'), (await answer.bytes()).length]
+      const said = headers.get('content-length')
+      const { length } = await answer.bytes()
+      // Bun sees the blob behind this stream and names its size. A server that gets only the stream sends it in chunks.
+      if (method === 'GET' && search === '9000000&parts') {
+        expect([null, `${length}`]).toContain(said)
+        return [method, search, status, length]
+      }
+      return [method, search, status, said, length]
     }
     const whole = 4 * 1024 * 1024
     for (const size of [

@@ -74,4 +74,19 @@ export const PATTERN_HELPERS = {
 }`,
     uses,
   },
+  /** The function gets the match with all of its groups. */
+  js_changed_by: {
+    code: `private fn js_changed_by(_p: Pattern, _t: Text, _new: fn(List<Text>) -> Result<Text> uses ${ENDPOINT_NEEDS}, _all: Bool) -> Result<Text> uses ${ENDPOINT_NEEDS} {
+    var _out = ""
+    var _kept = 0
+    var _places = emptyList<PatternMatch>()
+    if _all { _places = allMatches(_p, _t) } else { match firstMatch(_p, _t) { Some(_m) { _places.push(_m) } None { return Ok(_t) } } }
+    for _m in _places {
+        _out = _out + _t.slice(_kept, _m.start) + _new(_m.groups)?
+        _kept = _m.end
+    }
+    return Ok(_out + _t.slice(_kept, _t.len))
+}`,
+    uses,
+  },
 } as const

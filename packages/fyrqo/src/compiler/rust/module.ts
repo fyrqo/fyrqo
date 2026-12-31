@@ -10,6 +10,7 @@ import type { RateLimit } from '#router/rules'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import { comparisonsOf, isListed } from '../targets/comparisons.ts'
 import { respellEnums } from '../targets/enum-objects.ts'
 import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
@@ -417,6 +418,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const ctx: EmitContext = {
     file: scan.file,
     source: scan.source,
+    comparisons: comparisonsOf(scan.program),
     types: objectTypes(scan.program),
     uses: new Set(),
     readStates: [],
@@ -642,6 +644,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         if (other && d.refused) orStays(scan, d, beside, () => raise(d.refused))
         continue
       }
+      // The functions of the list stand where the code calls them.
+      if (d.kind === 'const' && isListed(scan.program, d.name, ctx.comparisons)) continue
       if (d.kind === 'const' || d.kind === 'state') {
         if (d.init && instanceAt(d.init, scope)) handOn(d.init)
         out.push(

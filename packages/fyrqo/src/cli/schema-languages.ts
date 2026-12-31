@@ -50,7 +50,7 @@ export const duorynSpec: Spec = {
       type: 'number',
       integer: true,
       min: 1,
-      doc: `Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it. Further ones get a 503 at once. Each takes a process and about ${d.DUORYN_WAITING_BYTES / 1000} KB of memory. Default: as many as fit into a quarter of the memory that the server may use, and into half of the processes that the system allows, at least ${d.DUORYN_WAITING_LEAST}.`,
+      doc: `Requests that may wait at once in a server in Duoryn for the JavaScript or the Rust server behind it. Further ones get a 503 at once. One that waits for the Rust server, or sends a large body, takes a process and about ${d.DUORYN_WAITING_BYTES / 1000} KB of memory, the others a small part of that. Default: as many as fit into a quarter of the memory that the server may use, and into half of the processes that the system allows, at least ${d.DUORYN_WAITING_LEAST}.`,
     },
     processes: {
       type: 'number',

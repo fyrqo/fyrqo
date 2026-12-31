@@ -21,6 +21,8 @@ export interface Looks {
   readonly between?: boolean
   /** It looks for all that there are. */
   readonly all?: boolean
+  /** Where halves of an emoji count, it only gets texts without one. */
+  readonly checked?: boolean
 }
 
 /** A group. `lacks`: a match can be without it. `empty`: it can have found nothing, which is a text too. */
@@ -459,8 +461,9 @@ export function translate(source: string, flags: string, looks: Looks): Translat
   /** After it has found nothing at a place, the search goes on inside of an emoji. */
   const enters = looks.all === true && piece.empty && (piece.anywhere || piece.takes)
   const loose = piece.torn || piece.start.loose || piece.end.loose || (enters && piece.takes)
-  if ((looks.pieces && loose) || (looks.between && enters)) refuse(PATTERNS.half())
-  const halves = piece.halves || enters
+  const cuts = (looks.pieces === true && loose) || (looks.between === true && enters)
+  if (cuts && !looks.checked) refuse(PATTERNS.half())
+  const halves = piece.halves || enters || cuts
   const rust = halves ? piece.rust : read(false).rust
   return { rust, groups: names, parts, halves, empty: piece.empty }
 }

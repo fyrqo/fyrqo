@@ -326,6 +326,19 @@ export async function GET(ctx: RequestContext) {
   return json([text, await Promise.all([size(text), size(text)])])
 }
 `,
+  'src/routes/api/query/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+const page = (params: URLSearchParams): number => Number(params.get('page') ?? 1)
+export function GET(ctx: RequestContext<'/api/query'>) {
+  const { searchParams, pathname } = new URL(ctx.request.url)
+  const next = new URLSearchParams(searchParams)
+  next.set('page', String(page(ctx.url.searchParams) + 1))
+  next.delete('drop')
+  const named: string[] = []
+  searchParams.forEach((value, name) => { named.push(name + '=' + value) })
+  for (const [name] of ctx.url.searchParams) named.push(name)
+  return json({ pathname, next: \`?\${next}\`, named, all: Object.fromEntries(searchParams), tags: searchParams.getAll('tag'), size: searchParams.size, has: ctx.url.searchParams.has('tag') })
+}
+`,
   'src/routes/api/address/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 export const GET = (ctx: RequestContext) => json([ctx.url.href.slice(ctx.url.origin.length), ctx.url.search])
 `,
@@ -659,6 +672,30 @@ test.skipIf(!cargo)('`Response.json()` is as the standard has it', async () => {
   expect([status, text]).toEqual([201, '{"q":"made"}'])
   expect(headers).toContain('content-type: application/json')
   expect(headers).toContain('x-made: made')
+})
+
+test.skipIf(!cargo)('query parameters are the same, whatever a visitor writes', async () => {
+  const QUERIES = [
+    '',
+    '?',
+    '?tag',
+    '?a=1&tag=b&a=2&drop=x&page=3',
+    '?=1&&a=%zz&%C3%A9=x+y%26',
+    '?page=x&page=4&tag=%F0%9F%A5%B3&tag=&%E4=1',
+    '?a=b=c&a?b=1&2=x&1=y&__proto__=1&tag=~*()!%27',
+  ]
+  for (const query of QUERIES)
+    expect((await whole(`/api/query${query}`, 'application/json')).status, query).toBe(200)
+  const { text } = await whole('/api/query?a=1&tag=b&a=2&drop=x', 'application/json')
+  expect(JSON.parse(text)).toEqual({
+    pathname: '/api/query',
+    next: '?a=1&tag=b&a=2&page=2',
+    named: ['a=1', 'tag=b', 'a=2', 'drop=x', 'a', 'tag', 'a', 'drop'],
+    all: { a: '2', tag: 'b', drop: 'x' },
+    tags: ['b'],
+    size: 4,
+    has: true,
+  })
 })
 
 test.skipIf(!cargo)('each cookie goes out, also those a hook of the crate sets', async () => {

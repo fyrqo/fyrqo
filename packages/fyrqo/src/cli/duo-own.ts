@@ -191,5 +191,5 @@ private fn drawnFor(request: Request, counted: Text, reason: Text) -> Response u
     if !isOutcome(why) { return beside(request, counted) }
     var drawn = request
     drawn.body = why.slice(1).asBytes()
-    return passedBeside(drawn, counted, true)
+    return passedBeside(drawn, counted, true, 0)
 }`

@@ -20,6 +20,8 @@ import { methodCalls, Programs, random } from './parity-programs.ts'
 const ROOT = resolve(import.meta.dir, '..')
 /** The programs of one run end within this time, on each side. */
 const TIME_LIMIT = 30_000
+/** So many programs are one program of Rust: what rustc needs in memory and time grows faster than their number. */
+const IN_ONE = 300
 const SHOWN = 10
 
 const { values: flags } = parseArgs({
@@ -206,20 +208,27 @@ const given = Array.from({ length: Number(flags.values) }, () =>
 )
 /** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
 const waits = (body: string): boolean => /\bawait\b/.test(body)
-const source = [
-  FORMS_AROUND,
-  AROUND,
-  NAMES,
-  ...bodies.map((body, i) => `${waits(body) ? 'async ' : ''}function p${i}(d) {\n${body}\n}`),
-  `async function run(at, d) {\nswitch (at) {\n${bodies.map((body, i) => `case ${i}: return ${waits(body) ? 'await ' : ''}p${i}(d)`).join('\n')}\n}\n}`,
-].join('\n')
+/** The parts that are compiled each by itself: the numbers of their programs. */
+const parts = Array.from({ length: Math.ceil(bodies.length / IN_ONE) }, (_, part) =>
+  [...bodies.keys()].slice(part * IN_ONE, (part + 1) * IN_ONE),
+)
+const sourceOf = (part: readonly number[]): string => {
+  const own = part.map((i) => ({ i, body: bodies[i] ?? '' }))
+  return [
+    FORMS_AROUND,
+    AROUND,
+    NAMES,
+    ...own.map(({ i, body }) => `${waits(body) ? 'async ' : ''}function p${i}(d) {\n${body}\n}`),
+    `async function run(at, d) {\nswitch (at) {\n${own.map(({ i, body }) => `case ${i}: return ${waits(body) ? 'await ' : ''}p${i}(d)`).join('\n')}\n}\n}`,
+  ].join('\n')
+}
 
 /** What answer number `n` is the answer of: the program and the value it got. */
 const asked = (n: number): string =>
   `${bodies[Math.floor(n / given.length)]}\n  with d = ${JSON.stringify(given[n % given.length])}`
 
 /** The program that answers for the Rust side: what `answer` gives, a line of JSON each, written as soon as it is known. */
-const main = (code: string): string => `#![allow(warnings)]
+const main = (code: string, part: readonly number[]): string => `#![allow(warnings)]
 ${code}
 use fyrqo::Value;
 use std::future::Future;
@@ -227,7 +236,7 @@ use std::task::{Context, Poll, Waker};
 fn main() {
     let text = std::io::read_to_string(std::io::stdin()).unwrap();
     let given = fyrqo::js::parse(&text).unwrap();
-    for at in 0..${bodies.length} {
+    for at in ${part[0] ?? 0}..${(part.at(-1) ?? -1) + 1} {
         for d in given.items() {
             let mut answer = std::pin::pin!(m_values::f_answer(Value::from(at), d.clone()));
             let Poll::Ready(answer) = answer.as_mut().poll(&mut Context::from_waker(Waker::noop())) else { panic!() };
@@ -238,11 +247,13 @@ fn main() {
 `
 
 function rust(dir: string): string[] {
-  const code = emitModule(scanModule(join(dir, 'values.ts'), 'values.ts', source), {
-    resolve: () => undefined,
-  })
-  mkdirSync(join(dir, 'src'))
-  writeFileSync(join(dir, 'src/main.rs'), main(code))
+  mkdirSync(join(dir, 'src/bin'), { recursive: true })
+  for (const [n, part] of parts.entries()) {
+    const code = emitModule(scanModule(join(dir, 'values.ts'), 'values.ts', sourceOf(part)), {
+      resolve: () => undefined,
+    })
+    writeFileSync(join(dir, `src/bin/parity-values-${n}.rs`), main(code, part))
+  }
   writeFileSync(
     join(dir, 'Cargo.toml'),
     `[package]
@@ -266,31 +277,37 @@ debug = false
     stderr: 'inherit',
   })
   if (build.exitCode !== 0) throw new Error('cargo build failed')
-  const run = Bun.spawnSync([join(target, 'debug/fyrqo-parity-values')], {
-    stdin: Buffer.from(JSON.stringify(given)),
-    stderr: 'inherit',
-    timeout: TIME_LIMIT,
+  return parts.flatMap((part, n) => {
+    const run = Bun.spawnSync([join(target, `debug/parity-values-${n}`)], {
+      stdin: Buffer.from(JSON.stringify(given)),
+      stderr: 'inherit',
+      timeout: TIME_LIMIT,
+    })
+    const lines = run.stdout.toString().split('\n').slice(0, -1)
+    if (run.exitCode !== 0)
+      throw new Error(
+        `the Rust side ended with ${run.signalCode ?? run.exitCode} in\n${asked((part[0] ?? 0) * given.length + lines.length)}`,
+      )
+    return lines.map((line) => String(JSON.parse(line)))
   })
-  const lines = run.stdout.toString().split('\n').slice(0, -1)
-  if (run.exitCode !== 0)
-    throw new Error(
-      `the Rust side ended with ${run.signalCode ?? run.exitCode} in\n${asked(lines.length)}`,
-    )
-  return lines.map((line) => String(JSON.parse(line)))
 }
 
 async function typescript(dir: string): Promise<string[]> {
-  const file = join(dir, 'values.ts')
-  writeFileSync(file, source)
-  const { answer }: { answer: (at: number, given: unknown) => Promise<string> } = await import(file)
   const until = Date.now() + TIME_LIMIT
   const answers: string[] = []
-  for (const at of bodies.keys())
-    for (const d of given) {
-      if (Date.now() > until)
-        throw new Error(`the TypeScript side ran out of time in\n${asked(answers.length)}`)
-      answers.push(await answer(at, d))
-    }
+  for (const [n, part] of parts.entries()) {
+    const file = join(dir, `values-${n}.ts`)
+    writeFileSync(file, sourceOf(part))
+    const { answer }: { answer: (at: number, given: unknown) => Promise<string> } = await import(
+      file
+    )
+    for (const at of part)
+      for (const d of given) {
+        if (Date.now() > until)
+          throw new Error(`the TypeScript side ran out of time in\n${asked(answers.length)}`)
+        answers.push(await answer(at, d))
+      }
+  }
   return answers
 }
 
