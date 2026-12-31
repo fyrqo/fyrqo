@@ -166,12 +166,16 @@ test('cloudflare adapter: security and headers from the config, in _headers and 
   })
   const dir = join(outDir, 'cloudflare')
   const file = readFileSync(join(dir, 'assets', '_headers'), 'utf8')
-  expect(
-    file.startsWith('/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n'),
-  ).toBe(true)
+  // Cloudflare Pages reads only the last block of a path, so each is there once, and one for more addresses comes first.
+  const blocks = file.trimEnd().split(/\n(?=\/)/)
+  const paths = blocks.map((block) => block.split('\n')[0])
+  expect(new Set(paths).size).toBe(paths.length)
+  expect(paths.slice(0, 2)).toEqual(['/*', '/_fyrqo/*'])
+  expect(blocks[1]).toBe(
+    '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n  ! X-Robots-Tag',
+  )
   expect(file).toMatch(/Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-/)
   expect(file).toContain('  X-Frame-Options: DENY\n')
-  expect(file).toContain('/_fyrqo/*\n  ! X-Robots-Tag\n')
   const worker = (await import(`${join(dir, 'worker', 'index.js')}?headers`)) as {
     default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
   }
