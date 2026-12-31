@@ -51,3 +51,30 @@ export function checkPageBudgets(
   }
   if (errors.length) throw new Error(`Size budget exceeded:\n  ${errors.join('\n  ')}`)
 }
+
+/** How many pages and files a message names. */
+const NAMED = 3
+
+/** What `budgets.clientJs` counts, and which pages and files have the most of it. */
+export function heaviest({ sizes, routeSizes }: BuildResult, budgets: Budgets): string[] {
+  const list = (all: readonly (readonly [name: string, bytes: number])[]) =>
+    all
+      .filter(([, bytes]) => bytes > 0)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, NAMED)
+      .map(([name, bytes]) => `${name} ${(bytes / 1024).toFixed(2)} KB`)
+      .join(', ')
+  const pages = list(
+    Object.entries(routeSizes ?? {}).flatMap(([pattern, { brotli }]) =>
+      pattern === '*' ? [] : [[pattern, brotli] as const],
+    ),
+  )
+  return [
+    ...(pages ? [`  pages with the most: ${pages}`] : []),
+    `  largest files: ${list(sizes.map(({ file, brotli }) => [file, brotli]))}`,
+    '  `budgets.clientJs` counts the scripts of all pages together.' +
+      (budgets.pageJs === undefined
+        ? ' `budgets.pageJs` limits what one page can load, and `budgets.routes` single pages.'
+        : ''),
+  ]
+}

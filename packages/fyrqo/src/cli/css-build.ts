@@ -255,8 +255,8 @@ export function swapStyles(
 
 /** The build warning for files that reach a page in another order than one stylesheet had them (`css.split`). */
 function warnConflicts(plan: CssPlan, root: string): void {
-  const known = new Map<string, Set<string>>()
-  const of = (file: string): Set<string> => {
+  const known = new Map<string, ReturnType<typeof selectors>>()
+  const of = (file: string): ReturnType<typeof selectors> => {
     let found = known.get(file)
     if (!found) {
       found = selectors(bundleCss([file], true).css)
@@ -269,7 +269,7 @@ function warnConflicts(plan: CssPlan, root: string): void {
     const first = name(c.files[0])
     const second = name(c.files[1])
     console.warn(
-      `  [fyrqo] css.split: ${first} and ${second} both style \`${c.selector}\`. One stylesheet had ${second} after ${first}; on ${c.routes.join(', ')} it comes first, so ${first} wins there. Import both from one shared component, or \`@scope\` them (\`css.warnConflicts: false\` silences this).`,
+      `  [fyrqo] css.split: ${first} and ${second} both set \`${c.property}\` of \`${c.selector}\`. One stylesheet had ${second} after ${first}; on ${c.routes.join(', ')} it comes first, so ${first} wins there. Import both from one shared component, or \`@scope\` them (\`css.warnConflicts: false\` silences this).`,
     )
   }
 }

@@ -1,7 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeRouteTypes } from '../../src/cli/app-types.ts'
+import { loadConfig } from '../../src/cli/config.ts'
 import { doctor, info } from '../../src/cli/doctor.ts'
+import { routeTypeSources } from '../../src/cli/route-type-sources.ts'
 import { linkFyrqo, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -20,10 +23,9 @@ test('a healthy project: nothing to fix', async () => {
       "compilerOptions": { "strict": true, "exactOptionalPropertyTypes": true, "jsxImportSource": "fyrqo" },
     }`,
     '.gitignore': '/dist\n.fyrqo/\n',
-    '.fyrqo/types/routes.d.ts': '',
   })
-  // The types were written after the routes.
-  utimesSync(join(root, 'src/routes/+page.tsx'), 1, 1)
+  const config = await loadConfig(root, 'production')
+  await writeRouteTypes(config.workDir, config.routesDir, routeTypeSources(config, []))
   expect(await doctor(root, '1.0.0', { bun: '1.4.5' })).toEqual([])
 })
 
@@ -155,4 +157,18 @@ test('init names what the files of another tool still need, and doctor finds not
   writeFileSync(join(root, '.gitignore'), 'node_modules\n.fyrqo\n')
   expect(await own()).toEqual([])
   expect(init()).toBeUndefined()
+})
+
+test('route types are stale when sync would write others, not when a page was edited after them', async () => {
+  const root = create({ 'fyrqo.config.ts': 'export default {}', 'src/routes/+page.tsx': PAGE })
+  const stale = async () =>
+    (await doctor(root, '1.0.0', { bun: '1.4.5' })).some((f) => f.message.includes('route types'))
+  const config = await loadConfig(root, 'production')
+  await writeRouteTypes(config.workDir, config.routesDir, routeTypeSources(config, []))
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(join(root, 'src/routes/+page.tsx'), later, later)
+  expect(await stale()).toBe(false)
+  mkdirSync(join(root, 'src/routes/about'))
+  writeFileSync(join(root, 'src/routes/about/+page.tsx'), PAGE)
+  expect(await stale()).toBe(true)
 })

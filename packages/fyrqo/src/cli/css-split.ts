@@ -244,31 +244,71 @@ const marks = (characters: string): RegExp =>
 const BLOCKS = marks('{};')
 const LIST = marks(String.raw`()[\],`)
 
-/** The selectors of a sheet's style rules (nested ones aside), each as written, minified. */
-export function selectors(css: string): Set<string> {
-  const out = new Set<string>()
+/**
+ * What a sheet sets: the properties of each style rule by its selector as written, minified. Those of a rule nested in
+ * another one count for the outer one.
+ */
+export function selectors(css: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
   // A selector belongs to every enclosing @scope. Conditional groups keep that
-  // context. Inside style rules and opaque blocks (such as @keyframes), skip it.
-  const open: (string | null)[] = []
+  // context. Inside style rules and opaque blocks (such as @keyframes), there is none.
+  const open: { prefix: string | null; sets: Set<string>[] }[] = []
   let start = 0
   for (const { 0: mark, index } of css.matchAll(BLOCKS)) {
+    const around = open.at(-1)
     if (mark === '{') {
       const prelude = withoutComments(css.slice(start, index)).trim()
-      const scope = open.at(-1)
-      const prefix = scope ?? ''
-      if (scope === null || OPAQUE.test(prelude)) open.push(null)
+      const prefix = around ? around.prefix : ''
+      const sets = around?.sets ?? []
+      if (prefix === null || OPAQUE.test(prelude)) open.push({ prefix: null, sets })
       else if (/^@scope(?=\s|\(|$)/i.test(prelude))
-        open.push(`${prefix}@scope ${prelude.slice(6).trim()} `)
-      else if (prelude.startsWith('@')) open.push(prefix)
+        open.push({ prefix: `${prefix}@scope ${prelude.slice(6).trim()} `, sets })
+      else if (prelude.startsWith('@')) open.push({ prefix, sets })
       else {
-        for (const s of topLevel(prelude)) out.add(prefix + s.replace(/\s+/g, ' ').trim())
-        open.push(null)
+        const own = topLevel(prelude).map((part) => {
+          const selector = prefix + part.replace(/\s+/g, ' ').trim()
+          const set = out.get(selector) ?? new Set<string>()
+          out.set(selector, set)
+          return set
+        })
+        open.push({ prefix: null, sets: own })
       }
-    } else if (mark === '}') open.pop()
-    else if (mark !== ';') continue
+    } else if (mark === '}' || mark === ';') {
+      const name = /^\s*([\w-]+)\s*:/.exec(withoutComments(css.slice(start, index)))?.[1]
+      if (name) for (const set of around?.sets ?? []) set.add(name)
+      if (mark === '}') open.pop()
+    } else continue
     start = index + 1
   }
   return out
+}
+
+/** Properties that one shorthand or one size sets together, though their names begin differently. */
+const TOGETHER: readonly [RegExp, string][] = [
+  [/^(?:top|right|bottom|left)$/, 'inset'],
+  [/^(?:(?:min|max)-)?(?:width|height|inline-size|block-size)$/, 'size'],
+  [/^(?:align|justify|place)-/, 'place'],
+  [/^(?:row|column|grid|grid-row|grid-column)-gap$/, 'gap'],
+  [/^columns?(?:-|$)/, 'column'],
+  [/^line-height$/, 'font'],
+  [/^white-space(?:-|$)|^text-wrap/, 'wrap'],
+]
+
+/** The properties that one belongs to: `border` for `border-top-color`. */
+function familyOf(property: string): string {
+  const name = property.toLowerCase().replace(/^-(?:webkit|moz|ms|o)-/, '')
+  return TOGETHER.find(([names]) => names.test(name))?.[1] ?? name.replace(/-.*/, '')
+}
+
+/** A property of `b` that can take the place of one in `a`, or the other way round. */
+function sharedProperty(a: ReadonlySet<string>, b: ReadonlySet<string>): string | undefined {
+  // `all` sets every property but the custom ones.
+  const plain = new Set([...a].filter((name) => !name.startsWith('--')).map(familyOf))
+  return [...b].find((name) =>
+    name.startsWith('--')
+      ? a.has(name)
+      : plain.has(familyOf(name)) || plain.has('all') || (name === 'all' && plain.size > 0),
+  )
 }
 
 /** A selector list's parts, split at its top-level commas (not those in `:is(a, b)`). */
@@ -288,23 +328,25 @@ function topLevel(list: string): string[] {
   return parts.filter((p) => p.trim())
 }
 
-/** Two files that style the same selector and reach some pages in another order than one stylesheet had them. */
+/** Two files that set the same property of a selector and reach some pages in another order than one stylesheet had them. */
 export interface CssConflict {
   /** The file that came first in the one stylesheet, and the one after it. */
   files: [string, string]
   selector: string
+  /** A property that both set. */
+  property: string
   routes: string[]
 }
 
 /**
  * Where splitting changes the cascade: on each route the shared files then its own, against `plan.order` (the one
- * stylesheet's). Two files whose relative order flipped matter only when they style a selector in common.
+ * stylesheet's). Two files whose relative order flipped matter only when they set a property of one selector.
  */
 export function cssConflicts(
   plan: CssPlan,
-  selectorsOf: (file: string) => Set<string>,
+  selectorsOf: (file: string) => ReadonlyMap<string, ReadonlySet<string>>,
 ): CssConflict[] {
-  /** By pair of files: the conflict, or `null` when they style nothing in common. */
+  /** By pair of files: the conflict, or `null` when they set nothing in common. */
   const found = new Map<string, CssConflict | null>()
   const order = new Map(plan.order.map((file, index) => [file, index]))
   for (const [pattern, own] of plan.routes) {
@@ -319,8 +361,13 @@ export function cssConflicts(
         let known = found.get(key)
         if (known === undefined) {
           const theirs = selectorsOf(a)
-          const selector = [...selectorsOf(b)].find((s) => theirs.has(s))
-          known = selector ? { files: [b, a], selector, routes: [] } : null
+          known = null
+          for (const [selector, properties] of selectorsOf(b)) {
+            const property = sharedProperty(theirs.get(selector) ?? new Set(), properties)
+            if (property === undefined) continue
+            known = { files: [b, a], selector, property, routes: [] }
+            break
+          }
           found.set(key, known)
         }
         known?.routes.push(pattern)

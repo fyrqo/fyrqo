@@ -118,6 +118,19 @@ describe('og', () => {
     expect(html).toContain('<meta property="og:title" content="Routing">')
     expect(html).toContain('<meta property="og:url" content="https://www.fyrqo.com/docs/routing">')
     expect(readFileSync(join(client, 'own.html'), 'utf8')).not.toContain('/og/')
+    // With `trailingSlash: 'always'` the address without the slash only redirects.
+    writeFileSync(join(client, 'about.html'), page('<title>About</title>'))
+    await generatePreviews({
+      root,
+      clientDir: client,
+      paths: ['/about'],
+      options: { site: 'https://acme.dev' },
+      trailingSlash: 'always',
+      log: () => {},
+    })
+    expect(readFileSync(join(client, 'about.html'), 'utf8')).toContain(
+      '<meta property="og:url" content="https://acme.dev/about/">',
+    )
     // Second build: nothing redrawn.
     writeFileSync(
       join(client, 'index.html'),

@@ -124,6 +124,7 @@ import { checkFiles } from './named-files.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
+import { heaviest } from './page-budgets.ts'
 import { pathCheckWarning, versionCheckWarning } from './path-checks.ts'
 import {
   hasLifecycle,
@@ -1631,7 +1632,10 @@ export function checkBudgets(
   log(`css (brotli): ${kb(result.cssBytes)}`)
   const errors: string[] = []
   if (totalBrotli > config.budgets.clientJs * 1024)
-    errors.push(`client JS ${kb(totalBrotli)} > budget ${config.budgets.clientJs} KB`)
+    errors.push(
+      `client JS ${kb(totalBrotli)} > budget ${config.budgets.clientJs} KB`,
+      ...heaviest(result, config.budgets),
+    )
   if (result.cssBytes > config.budgets.css * 1024)
     errors.push(`CSS ${kb(result.cssBytes)} > budget ${config.budgets.css} KB`)
   if (errors.length > 0) throw new Error(`Size budget exceeded:\n  ${errors.join('\n  ')}`)

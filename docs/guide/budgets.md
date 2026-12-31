@@ -27,7 +27,8 @@ locale selection, inline scripts, fonts and images all affect the transfer.
 
 ## Enforce the budgets
 
-Set budgets in the config. Going over **fails the build**, so CI stops regressions before users notice them:
+Set budgets in the config. Going over **fails the build**, so CI stops regressions before users notice them. The message
+names the pages and files with the most JavaScript:
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({

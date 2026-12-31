@@ -28,7 +28,7 @@ import {
 } from '#config/defaults-media'
 import { realPath, within } from '#config/fs'
 import { missingPackages } from '#config/packages'
-import { fileAddress, fileFor } from '#config/paths'
+import { fileAddress, fileFor, slashHref, type TrailingSlash } from '#config/paths'
 import { escapeHtml, firstOf } from '#config/text'
 import { loadResvg, renderPng } from './icons.ts'
 import { type Probe, probe } from './images/probe.ts'
@@ -436,6 +436,8 @@ interface PreviewOptions {
   clientDir: string
   paths: string[]
   options: OgOptions
+  /** `app.trailingSlash`: `og:url` is the address that answers without a redirect. */
+  trailingSlash?: TrailingSlash | undefined
   log: (message: string) => void
 }
 
@@ -598,7 +600,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
       if (picture.missing) letters.set(path, picture.missing)
     }
     pages++
-    const url = origin ? new URL(path, origin).href : undefined
+    const url = origin ? new URL(slashHref(path, opts.trailingSlash), origin).href : undefined
     const tags = previewTags(head, card, image, url, draw ? 'png' : (info?.format ?? null))
     if (tags)
       writeFileSync(

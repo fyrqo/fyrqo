@@ -45,7 +45,7 @@ test('a Tailwind sheet: quotes, commas and parentheses in class names hide no as
   // The class names are as Tailwind wrote them.
   expect(css).toContain(String.raw`.before\:content-\[\'\'\]::before{--tw-content:''`)
   expect(css).toContain(String.raw`.\32 xl\:w-1\/2{`)
-  const names = selectors(css)
+  const names = [...selectors(css).keys()]
   expect(names).toContain(String.raw`.grid-cols-\[1fr\,2fr\]`)
   expect(names).toContain(String.raw`.after\:content-\[\"It\\\'s_\(new\)\"\]::after`)
   expect(names).toContain('.hero')

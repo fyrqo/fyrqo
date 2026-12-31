@@ -509,7 +509,12 @@ describe('the plan', () => {
     }
     const found = cssConflicts(plan, (f) => selectors(rules[f] ?? ''))
     expect(found).toEqual([
-      { files: ['/c/button.css', '/r/b/b.css'], selector: '.btn', routes: ['/b'] },
+      {
+        files: ['/c/button.css', '/r/b/b.css'],
+        selector: '.btn',
+        property: 'color',
+        routes: ['/b'],
+      },
     ])
   })
 
@@ -533,11 +538,34 @@ describe('the plan', () => {
     expect([...selectors('@scope (.a){@scope (.b){.x{}}.x{}}.x{}')]).toHaveLength(3)
   })
 
+  test('files that set other properties of a selector do not conflict', () => {
+    const plan: CssPlan = {
+      shared: ['/b.css'],
+      routes: new Map([['/', ['/a.css']]]),
+      order: ['/a.css', '/b.css'],
+    }
+    const between = (a: string, b: string) =>
+      cssConflicts(plan, (file) => selectors(`.x{${file === '/a.css' ? a : b}}`))[0]?.property
+    // Private properties of two components on `:root`, one with a `;` in its text.
+    expect(between('--_cross:url("data:a;b{c}")', '--_check:1;--_dash:2')).toBeUndefined()
+    expect(between('color:red', 'padding:1px')).toBeUndefined()
+    expect(between('--_a:1', 'all:unset')).toBeUndefined()
+    expect(between('color:red', 'all:unset')).toBe('color')
+    expect(between('--_a:1;color:red', '--_a:2')).toBe('--_a')
+    // A shorthand, a side, another way to say it, and what a nested rule sets.
+    expect(between('border:0', 'border-top-color:red')).toBe('border')
+    expect(between('inset:0', 'left:1px')).toBe('inset')
+    expect(between('width:1px', 'inline-size:2px')).toBe('width')
+    expect(between('font:inherit', 'line-height:1')).toBe('font')
+    expect(between('-webkit-mask:none', 'mask-size:1px')).toBe('-webkit-mask')
+    expect(between('&:hover{color:red}', '@media (w){color:blue}')).toBe('color')
+  })
+
   test('selectors: style rules, in conditional at-rules, not nested rules or keyframe steps', () => {
     expect([
       ...selectors(
         '.a,.b:is(.c,.d){x:1;&:hover{y:2}}@media (w){.e{z:3}}@keyframes k{from{o:0}to{o:1}}@font-face{f:1}a[x="{"]{q:1}',
-      ),
+      ).keys(),
     ]).toEqual(['.a', '.b:is(.c,.d)', '.e', 'a[x="{"]'])
   })
 })

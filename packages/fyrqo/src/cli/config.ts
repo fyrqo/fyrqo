@@ -275,7 +275,7 @@ export interface CssOptions {
    * `1` for `'layout'`. Set `0` to share every file.
    */
   shared?: number
-  /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
+  /** With `split`: warn when two files that set the same property of a selector reach a page in another order. Default `true`. */
   warnConflicts?: boolean
   /**
    * A prerendered page that uses a class whose rules only other routes load, with `split` or in another service. `'warn'`

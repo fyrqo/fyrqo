@@ -101,6 +101,21 @@ describe('a build takes the place of the last one when all of it has succeeded',
     expect(readFileSync(join(root, 'host/app.js'), 'utf8')).toBe('old')
   }, 60_000)
 
+  test('one over the budget of the app says which pages and files have the most', async () => {
+    const root = create({
+      'fyrqo.config.ts': 'export default { budgets: { clientJs: 0.1 } }',
+      'src/routes/+page.tsx': page('one'),
+      'src/routes/edit/+page.tsx':
+        'export default function Edit() {\n  return <button onClick={() => {}}>Add</button>\n}\n',
+    })
+    const { error } = await build(root)
+    expect(error).toMatch(
+      /client JS [\d.]+ KB > budget 0\.1 KB\n {4}pages with the most: \/edit [\d.]+ KB\n/,
+    )
+    expect(error).toMatch(/largest files: \S+\.js [\d.]+ KB/)
+    expect(error).toContain('`budgets.pageJs` limits what one page can load')
+  }, 60_000)
+
   test('one names what it could not remove of the last one', async () => {
     const root = create({ 'src/routes/+page.tsx': page('one'), 'dist/client/photos/a.txt': 'old' })
     // Nobody can take a file out of this folder, as when a container made it.
