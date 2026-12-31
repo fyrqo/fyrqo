@@ -11,3 +11,5 @@ Changes (Build): the `404.html` of a static site is made for the address `/404`.
 Tests with `fyrqo/test/dom` keep the timers of the runtime. A server started in the same process, such as Miniflare's, stopped with `.unref is not a function`.
 
 `fyrqo <command> --help` tells of that command and the options it reads. It printed the help of all of them.
+
+The build warns when a font of `og.fonts` is a variable one. Preview pictures show it in one weight, whatever the card asks for.
