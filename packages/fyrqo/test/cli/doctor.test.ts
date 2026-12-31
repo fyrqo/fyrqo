@@ -5,6 +5,7 @@ import { writeRouteTypes } from '../../src/cli/app-types.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { doctor, info } from '../../src/cli/doctor.ts'
 import { routeTypeSources } from '../../src/cli/route-type-sources.ts'
+import { loadServices, writeServicesTypes } from '../../src/cli/service-run.ts'
 import { linkFyrqo, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -170,5 +171,25 @@ test('route types are stale when sync would write others, not when a page was ed
   expect(await stale()).toBe(false)
   mkdirSync(join(root, 'src/routes/about'))
   writeFileSync(join(root, 'src/routes/about/+page.tsx'), PAGE)
+  expect(await stale()).toBe(true)
+})
+
+test('the route types of a project with named apps are those of all of them', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default { services: {
+      web: { routes: { exclude: ['/api'] } }, api: { routes: { include: ['/api'] } },
+      admin: { srcDir: 'services/admin' },
+    } }`,
+    'src/routes/+page.tsx': PAGE,
+    'src/routes/api/+server.ts': 'export const GET = () => new Response()',
+    'services/admin/routes/admin/+page.tsx': PAGE,
+  })
+  const stale = async () =>
+    (await doctor(root, '1.0.0', { bun: '1.4.5' })).some((f) => f.message.includes('route types'))
+  const { app, services } = await loadServices(root, 'dev')
+  await writeServicesTypes(app, services)
+  expect(await stale()).toBe(false)
+  mkdirSync(join(root, 'services/admin/routes/admin/team'))
+  writeFileSync(join(root, 'services/admin/routes/admin/team/+page.tsx'), PAGE)
   expect(await stale()).toBe(true)
 })

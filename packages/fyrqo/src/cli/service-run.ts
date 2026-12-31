@@ -126,6 +126,29 @@ export async function writeServicesTypes(
   return { routes: scans.reduce((n, s) => n + s.routes.length, 0), notes }
 }
 
+/** What each service adds to `routes.d.ts` in the folder `outDir`. */
+const routeParts = (services: readonly ResolvedConfig[], scans: ScanResult[], outDir: string) =>
+  services.map((s, i) => {
+    const hooksFile = hooksModule(s.hooksFile)
+    return {
+      scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
+      options: {
+        routesDir: s.routesDir,
+        outDir,
+        channels: servedChannels(s),
+        jobs: jobFiles(s),
+        ...(hooksFile ? { hooks: hooksFile } : {}),
+      },
+    }
+  })
+
+/** What `routes.d.ts` of a project with services has to say: the routes of all of them. */
+export async function servicesRouteTypes(root: string): Promise<string> {
+  const { app, services } = await loadServices(root, 'dev')
+  const scans = await Promise.all(services.map(scanOf))
+  return mergedRouteTypes(routeParts(services, scans, join(app.workDir, 'types')))
+}
+
 function writeRegistry(
   app: ResolvedConfig,
   services: readonly ResolvedConfig[],
@@ -171,19 +194,7 @@ function writeRegistry(
     formNames(app),
   )
   if (app.routes.types) {
-    const parts = services.map((s, i) => {
-      const hooksFile = hooksModule(s.hooksFile)
-      return {
-        scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
-        options: {
-          routesDir: s.routesDir,
-          outDir,
-          channels: servedChannels(s),
-          jobs: jobFiles(s),
-          ...(hooksFile ? { hooks: hooksFile } : {}),
-        },
-      }
-    })
+    const parts = routeParts(services, scans, outDir)
     writeIfChanged(join(outDir, 'routes.d.ts'), mergedRouteTypes(parts))
     writeChannelChecks(
       outDir,
