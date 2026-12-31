@@ -7,7 +7,7 @@
  *   bun run e2e:runtimes            # all
  *   bun run e2e:runtimes deno node  # some
  */
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { Subprocess } from 'bun'
 import { build } from '../../packages/fyrqo/src/cli/build.ts'
@@ -40,6 +40,12 @@ const workersOptions = <T extends { app: object }>(config: T, name: string): T =
   name === 'cloudflare' ? { ...config, app: { ...config.app, ...WORKERS_OPTIONS } } : config
 /** The Rust Worker's own crate and wrangler.jsonc: what `checkVisitors` calls. */
 const workerCrate = join(here, 'worker')
+
+/** The Worker of `app` is built with the crates of this repository's lock file, so with the wasm-bindgen CI installs. */
+function lockWorker(app: string): void {
+  mkdirSync(join(app, '.fyrqo/rust-worker'), { recursive: true })
+  cpSync(join(root, 'Cargo.lock'), join(app, '.fyrqo/rust-worker/Cargo.lock'))
+}
 
 /** A copy of that crate, as deep in the repository, whose workspace has the example's crate too: the app's crates. */
 function workerCrates(): string {
@@ -87,6 +93,7 @@ async function buildWith(name: string): Promise<string> {
 /** examples/basic built with `--runtime rust`: the native binary, plus the adapter's output. */
 async function buildRustWith(name: string): Promise<string> {
   const { buildRust, buildWorker } = await import('../../packages/fyrqo/src/cli/rust.ts')
+  if (name === 'cloudflare') lockWorker(example)
   const mod = await import(`../../packages/fyrqo/src/adapters/${name}/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
@@ -178,6 +185,7 @@ async function buildFixture(runtime: 'ts' | 'rust'): Promise<string> {
     return outDir
   }
   const { buildRust, buildWorker } = await import('../../packages/fyrqo/src/cli/rust.ts')
+  lockWorker(fixture)
   const native = await buildRust(config, log)
   await config.adapter?.build({
     ...base,
