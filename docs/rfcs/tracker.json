@@ -1591,19 +1591,25 @@
       "rfc": "0054",
       "id": "site-canonical",
       "feature": "Each page has a canonical link at `app.site`, on every server, unless its `head` has one",
-      "status": "todo"
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
     },
     {
       "rfc": "0054",
       "id": "site-sitemap",
       "feature": "The build writes a `sitemap.xml` of the prerendered pages of a site in one language, without those with `noindex`",
-      "status": "todo"
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
     },
     {
       "rfc": "0054",
       "id": "site-defaults",
       "feature": "`i18n.site`, `og.site` and the `url` of a prerendered page take `app.site` as their default",
-      "status": "todo"
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
     },
     {
       "rfc": "0055",
