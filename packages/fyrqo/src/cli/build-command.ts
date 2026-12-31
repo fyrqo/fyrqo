@@ -22,6 +22,7 @@ import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { extensionIcons, type ResolvedIcon, tauriIcons } from './icons.ts'
 import { islandLines } from './island-report.ts'
 import { saidSchedules } from './job-apps.ts'
+import { appsInto, joinApps } from './join-apps.ts'
 import { foreignPages, isStatic as isStaticHost } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
@@ -366,6 +367,7 @@ export async function buildServices(
   options: BuildCommandOptions,
 ): Promise<void> {
   const { app, services } = await loadServices(root, 'production', overrides, names)
+  appsInto(app.services)
   for (const { message, fix } of sharedInConfig(app, services))
     console.warn(`  [fyrqo] ${message}, so ${fix}`)
   // Each build writes local types. A partial build must never replace a complete client registry.
@@ -383,6 +385,7 @@ export async function buildServices(
       )
       await buildApp(config, options, taken)
     }
+  await joinApps(root, app.services, services)
   removeSingleBuild(app)
 }
 

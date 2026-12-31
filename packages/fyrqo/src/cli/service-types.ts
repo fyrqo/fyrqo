@@ -73,6 +73,11 @@ export interface ServiceConfig
   routes?: RouteLists
   /** `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. */
   hosts?: string[]
+  /**
+   * Another app of `services` whose address this one shares. Both are static, and this one has its pages in a folder of
+   * its own (`/admin`): `fyrqo build` puts its files, header rules and 404 page into the build of the other.
+   */
+  into?: string
   /** This service's isolation check, over the config's `isolation`. */
   isolation?: Isolation
   /**
@@ -83,7 +88,7 @@ export interface ServiceConfig
 }
 
 /** One form of an app: any option of a named app but the source, which all its forms share. */
-export type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+export type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 
 /** The config keys a start file can't set: they are the repository's, or the config entry's. */
 export type AppOnly =

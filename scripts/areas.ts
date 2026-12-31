@@ -189,7 +189,8 @@ export const AREAS = {
   'adapters/netlify': {},
   'adapters/node': {},
   'adapters/rust': {},
-  'adapters/static': {},
+  // An app that is put into the build of another, for `fyrqo build`.
+  'adapters/static': { join: 'join.ts' },
   'adapters/utils': {
     names: 'names.ts',
     background: 'background.ts',

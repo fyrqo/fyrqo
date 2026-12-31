@@ -1598,6 +1598,8 @@ import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
 import { seed } from './seed.js'
 export { routes, manifest }
+/** The folders with an error page: a static export makes its 404 page of one. */
+export const fallbacks = app.fallbacks
 ${validators ?? ''}/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them), and whether what they send is checked. */
 export const channels = app.channels
 export const checksChannels = app.checksChannels

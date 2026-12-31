@@ -3706,7 +3706,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 One form of an app: any option of a named app but the source, which all its forms share.
 
 ```ts
-type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 ```
 
 #### `FyrqoConfig`
@@ -4018,6 +4018,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
+| `into?` | `string` | Another app of `services` whose address this one shares. Both are static, and this one has its pages in a folder of its own (`/admin`): `fyrqo build` puts its files, header rules and 404 page into the build of the other. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 | `forms?` | `Record<string, FormConfig>` | The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its own over them, and is built, started and deployed as `<app>-<form>`. |
 

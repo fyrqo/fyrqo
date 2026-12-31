@@ -715,6 +715,9 @@ export const configSpec: Spec = {
             of: { type: 'string' },
             doc: '`fyrqo dev` on one port: a request whose `Host` is one of these goes to this service, whatever its path.',
           },
+          into: str(
+            "Another app of `services` whose address this one shares, both with `staticAdapter()`. This one's pages have a folder of their own (`/admin`), and `fyrqo build` puts them into the other's build, with their header rules and 404 page.",
+          ),
           isolation: {
             type: 'enum',
             values: ['error', 'warn', 'off'],
@@ -780,7 +783,7 @@ if (configSpec.type === 'object') {
     }
     // A form takes what a named app takes, but the source: that is what the forms of an app share.
     const form: Record<string, Spec> = { ...named }
-    for (const key of ['entry', 'srcDir']) delete form[key]
+    for (const key of ['entry', 'srcDir', 'into']) delete form[key]
     const forms = (doc: string): Spec => ({
       type: 'record',
       doc,

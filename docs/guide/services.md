@@ -384,6 +384,34 @@ Vercel and Netlify want the project or site to exist: create it once. If yours h
 
 When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
 
+### Two static apps under one address
+
+A static host serves one folder. An app of its own at `/admin` says whose address it shares:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { staticAdapter } from 'fyrqo/adapters/static'
+
+export default defineConfig({
+  adapter: staticAdapter(),
+  services: {
+    web: { routes: { exclude: ['/admin'] } },
+    admin: { into: 'web', routes: { include: ['/admin'] } },
+  },
+})
+```
+
+`fyrqo build` puts the finished `admin` into `dist/web/static/`, which is the folder to deploy:
+
+- Its pages, scripts and other files go beside those of `web`. When both have a file of the same name with other content, the build stops and names it.
+- Its header rules count for `/admin` alone, and those of `web` no longer do there. Each app keeps its own `security`. The rules in `public/_headers` and `public/_redirects` come along.
+- Its 404 page becomes `/admin/404.html`. Cloudflare Pages takes the 404 page of the nearest folder, and so does `fyrqo preview web`. Netlify and GitHub Pages know only the one at the root.
+- Its sitemap goes into the one of `web`. The `robots.txt` is that of `web`.
+
+`fyrqo build admin` alone renews its part of `dist/web`, and `fyrqo build web` alone takes the last build of `admin`. All pages of `admin` need a folder of their own, here `/admin`. A link from one app to the other loads the page anew, as they share no client router.
+
+A worker script gets the policy of the address it is at. If `admin` starts one, set its `assetsPrefix` to `/admin/_fyrqo/`.
+
 **Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
 
 ## Calls between services
@@ -496,6 +524,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
+| `into?` | `string` | Another app of `services` whose address this one shares. Both are static, and this one has its pages in a folder of its own (`/admin`): `fyrqo build` puts its files, header rules and 404 page into the build of the other. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 | `forms?` | `Record<string, FormConfig>` | The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its own over them, and is built, started and deployed as `<app>-<form>`. |
 
@@ -504,7 +533,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 One form of an app: any option of a named app but the source, which all its forms share.
 
 ```ts
-type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 ```
 
 ### `Isolation`
