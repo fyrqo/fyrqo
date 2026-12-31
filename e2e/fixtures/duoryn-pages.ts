@@ -409,6 +409,8 @@ export default ({ url }: { url: URL }) => (
   <main>
     {url.searchParams.has('island') && <Raw html={url.searchParams.get('html') ?? ''} client:load />}
     <div innerHTML={url.searchParams.get('html') ?? '<b>1</b>'} />
+    <p innerHTML="<b>1 &amp; 2</b>" />
+    <p textContent="a < b" />
   </main>
 )\n`,
   'src/components/Other.tsx': `import { signal } from 'fyrqo'

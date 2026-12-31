@@ -37,7 +37,7 @@ import { packageNotes, servesBundle } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps, serviceContext } from './services.ts'
 import { type SharedSchedules, schedulesNote } from './shared-schedules.ts'
-import { refusedPolicies } from './trusted-types.ts'
+import { refusals } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
@@ -236,7 +236,7 @@ async function buildInto(
   checkRenderOptions(routes, host, warn, config.app.rules)
   if (!isStatic) for (const m of await buildNotes(config, routes, serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
-  for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
+  for (const note of [storeObjectNote(config.app.cache), ...refusals(root, result)])
     if (note) warn(note)
   const styleCheck =
     config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)

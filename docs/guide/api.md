@@ -31,7 +31,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `ErrorBoundary` | Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense` region that streams later, or while rendering or updating in the browser. |
 | `For` | Renders `children` for each item of `each`. |
 | `getOwner` | Returns the active owner, for libraries that need to re-enter it later. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `isSignal` | True for objects with a reactive `.value` (signals and computeds). |
 | `isThenable` | True for promises and other thenables. |
 | `JSX` |  |
@@ -137,7 +137,8 @@ function getOwner(): Owner | null
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -1731,7 +1732,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | `beforeNavigate` | Runs before every client navigation. |
 | `closeLayers` | What Back and Forward do to overlays, told the state of the entry arrived at. |
 | `historyLayer` | Gives an open overlay (dialog, menu, sheet) its own history entry, so the back button (Android back, iOS swipe, browser back) closes it instead of leaving the page. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `navigate` | Goes to `href`: a client navigation when the router runs, otherwise a normal page load. |
 | `navigation` | Reactive navigation state. |
 | `refresh` | Reloads the current page's data and HTML, keeping scroll and island state. |
@@ -1777,7 +1778,8 @@ function historyLayer(onBack: () => void): () => void
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -1890,7 +1892,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. |
 | `error` | Creates an `HttpError` to throw or return. |
 | `fetchPublic` | `fetch` for an address that a visitor typed: a link to preview, a webhook to call. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses. |
@@ -2022,7 +2024,8 @@ const fetchPublic: (url: string | URL, init?: FetchPublicInit) => Promise<Respon
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -7685,7 +7688,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
 | `fileFor` | The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`. |
 | `hostPlatform` | What the host passed (`env`, `ctx`, …), typed as the app's `Platform`. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
 | `requestLocals` | A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`: what the hooks return). |
 | `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
@@ -7800,7 +7803,8 @@ const hostPlatform: (platform: unknown) => Platform
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string

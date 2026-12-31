@@ -1,5 +1,8 @@
 /** HTML facts the compiler needs: void elements, SVG tags, delegated events, entities. */
 
+import type { JSXAttributeItem } from 'oxc-parser'
+import { anyNode, jsxAttrName, literalValue } from './ast.ts'
+
 export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
   'area',
   'base',
@@ -179,6 +182,10 @@ const DOM_PROPERTIES: ReadonlySet<string> = new Set([
   'innerText',
 ])
 
+/** The props that say what is in an element. */
+export const isContent = (name: string): boolean =>
+  /^(?:innerHTML|textContent|innerText)$/.test(name)
+
 /**
  * Whether a prop of an element is one of its properties. The `value` of these is what an attribute says: as a property
  * it refuses what is no number, or makes 0 of nothing.
@@ -240,4 +247,14 @@ export function cleanJsxText(raw: string): string {
     }
   }
   return out
+}
+
+/** What `innerHTML="<b>…</b>"` or `textContent={'…'}` puts into an element, when the author wrote it out. */
+export function fixedContent(attr: JSXAttributeItem): string | undefined {
+  if (attr.type !== 'JSXAttribute' || !isContent(jsxAttrName(attr))) return undefined
+  const { value } = attr
+  if (value?.type === 'Literal') return decodeEntities(String(value.value))
+  if (value?.type !== 'JSXExpressionContainer') return undefined
+  const text = literalValue(anyNode(value.expression))?.value
+  return typeof text === 'string' ? text : undefined
 }

@@ -12,6 +12,7 @@ import {
   decodeEntities,
   escapeAttr,
   escapeText,
+  isContent,
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
@@ -220,6 +221,10 @@ function startTag(
     }
     if (v.type === 'Literal') {
       const text = decodeEntities(String(v.value))
+      if (isContent(name)) {
+        read.raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: { op: 'text', value: text } }
+        continue
+      }
       if (isValue) read.value = { op: 'text', value: text }
       if (asked) add({ is: 'attribute', name, value: { op: 'text', value: text }, own: false })
       else if (!holds || !isValue) push(` ${name}="${escapeAttr(text)}"`)
@@ -227,7 +232,7 @@ function startTag(
     }
     const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
     if (expr.type === 'JSXEmptyExpression') continue
-    if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
+    if (isContent(name)) {
       read.raw = { is: name === 'innerHTML' ? 'raw' : 'text', value: em.visible(expr, scope) }
       continue
     }

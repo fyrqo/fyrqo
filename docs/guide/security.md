@@ -237,11 +237,14 @@ export default defineConfig({
   An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
   one that runs a sanitizer. That is the point: raw HTML is a decision made in one place. A library can make a policy
   too, as [elements built with Lit](/docs/elements#trusted-types-policies-of-a-library) do: `fyrqo build` warns about
-  one that your list does not allow.
+  one that your list does not allow. It also names the lines of your browser code that write HTML from a plain string.
+  HTML that is written out in the JSX, `innerHTML="<b>1</b>"`, is part of the page's template and needs no policy.
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
   (`Content-Security-Policy-Report-Only`) without blocking it.
-- **In dev** the policy is not sent, since the dev server adds scripts of its own. Ask for it there with
-  `csp: { dev: true, preview: true, production: true }` (the dev client's script is hashed too).
+- **In dev** the policy is tried: `fyrqo dev` sends it as `Content-Security-Policy-Report-Only`, so nothing is blocked,
+  and the console names what the build would refuse. HTML from a string, `eval` and inline scripts open the error overlay
+  too, with the line of your source. `csp: { dev: true, preview: true, production: true }` enforces the policy in dev (the
+  dev client's script is hashed too), and `csp: { preview: true, production: true }` sends none there.
 - **Inline scripts of your own** in a page (`<script>` with code in JSX) are not hashed: move the code to a file, or add
   its hash to `script-src`. Fyrqo pages have no `on*` attributes (events are compiled to listeners), so no
   `'unsafe-inline'` is needed for them.

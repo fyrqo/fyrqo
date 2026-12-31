@@ -23,8 +23,10 @@ import {
   escapeAttr,
   escapeText,
   type Foreign,
+  fixedContent,
   foreignIn,
   foreignOf,
+  isContent,
   isProperty,
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
@@ -357,6 +359,7 @@ class Transformer {
       if (/^(?:input|textarea|select)$/.test(tag)) this.helper('fields')
       const inside = foreignIn(tag, around)
       let html = `<${tag}`
+      let inner: string | undefined
       // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
       const own: string[] = tag === 'select' ? [] : ops
       const attrs = el.openingElement.attributes
@@ -367,7 +370,12 @@ class Transformer {
           `${this.helper('spread')}(${ref(path)}, ${props}${kids.length || VOID_ELEMENTS.has(tag) ? ', true' : ''})`,
         )
       } else {
-        for (const attr of attrs) html += this.domAttr(attr, () => ref(path), own, tag)
+        for (const attr of attrs) {
+          const fixed = fixedContent(attr)
+          // Written out by the author, so part of the template: a policy for Trusted Types has nothing to refuse.
+          if (fixed === undefined) html += this.domAttr(attr, () => ref(path), own, tag)
+          else inner = jsxAttrName(attr) === 'innerHTML' ? fixed : escapeText(fixed)
+        }
       }
       const selfClosing = el.openingElement.selfClosing || el.children.length === 0
       if (VOID_ELEMENTS.has(tag)) return `${html}>`
@@ -375,6 +383,7 @@ class Transformer {
       const names = attrs.map((a) => (a.type === 'JSXSpreadAttribute' ? '...' : jsxAttrName(a)))
       if (canBeFilled(tag, kids.length ? [] : names)) filled = true
       else if (!kids.length && !around && !inside) empty = true
+      if (inner !== undefined) return `${html}${inner}</${tag}>`
       // `noscript` is for browsers that never run this.
       if (!selfClosing && tag !== 'noscript') {
         if (RAW_TEXT_ELEMENTS.has(tag) && kids.some((k) => k.kind !== 'text')) {
@@ -562,17 +571,19 @@ class Transformer {
           push(booleanText(name) ? ` ${name}="true"` : ` ${name}`)
           continue
         }
-        if (v.type === 'Literal') {
+        if (v.type === 'Literal' && !isContent(name)) {
           push(` ${name}="${escapeAttr(decodeEntities(String(v.value)))}"`)
           continue
         }
         const expr = v.type === 'JSXExpressionContainer' ? (v.expression as AnyNode) : v
         if (expr.type === 'JSXEmptyExpression') continue
-        if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
+        if (isContent(name)) {
+          const text = fixedContent(attr)
+          const code = text === undefined ? this.code(expr) : jsLiteral(text)
           raw =
             name === 'innerHTML'
-              ? `${this.helper('raw')}(${this.code(expr)})`
-              : `${this.helper('esc')}(${this.code(expr)}, false)`
+              ? `${this.helper('raw')}(${code})`
+              : `${this.helper('esc')}(${code}, false)`
           continue
         }
         const lit = name === 'style' ? undefined : literalValue(expr)

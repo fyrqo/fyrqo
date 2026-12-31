@@ -237,7 +237,7 @@ export const configSpec: Spec = {
               },
             ],
           },
-          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks.",
+          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default. In dev it only reports what it would refuse, unless `{ dev: … }` asks for it there.",
         },
         cspReportOnly: bool(
           'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',

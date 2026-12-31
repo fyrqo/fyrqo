@@ -98,8 +98,14 @@ describe('security', () => {
     expect(set['Content-Security-Policy']).toContain("img-src 'self' data: blob:;")
   })
 
-  test('the CSP is left out in dev unless asked for there; report-only on request', () => {
-    expect(securityRule({ csp: true }, 'dev', []).set['Content-Security-Policy']).toBeUndefined()
+  test('the CSP only reports in dev unless asked for there; report-only on request', () => {
+    const tried = securityRule({ preset: 'strict' }, 'dev', []).set
+    expect(tried['Content-Security-Policy']).toBeUndefined()
+    expect(tried['Content-Security-Policy-Report-Only']).toBe(
+      securityRule({ preset: 'strict' }, 'production', []).set['Content-Security-Policy'],
+    )
+    const later = securityRule({ csp: { production: true } }, 'dev', []).set
+    expect(Object.keys(later)).toEqual([])
     expect(
       securityRule({ csp: { dev: true } }, 'dev', []).set['Content-Security-Policy'],
     ).toBeDefined()
