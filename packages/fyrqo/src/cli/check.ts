@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { compile, routeFileId, routeIdIssues } from '#compiler'
-import { scanRoutes } from '#router/scan'
+import { type ScanResult, scanRoutes } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
 import { syntaxError } from './module-exports.ts'
@@ -11,6 +11,7 @@ import { appModules, type HooksFound, hookIssues, reactiveModules } from './reac
 import { checkPortable } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServices } from './service-run.ts'
+import { untypedApps } from './untyped-apps.ts'
 
 async function targets(root: string) {
   const { app, services } = await loadServices(root, 'dev')
@@ -57,7 +58,12 @@ export async function projectCheck(root: string, version: string, files: string[
     return result
   }
   try {
-    for (const config of apps) await checkTarget(root, config, issues, islands, asked)
+    const scanned: { target: ResolvedConfig; scan: ScanResult }[] = []
+    for (const target of apps) {
+      const scan = await checkTarget(root, target, issues, islands, asked)
+      if (scan) scanned.push({ target, scan })
+    }
+    if (!asked) issues.push(...untypedApps(scanned))
   } catch {
     issues.push(NO_CONFIG)
   }
@@ -83,11 +89,12 @@ async function checkTarget(
   issues: Finding[],
   islands: IslandFile[],
   asked: Asked | undefined,
-) {
+): Promise<ScanResult | undefined> {
+  let scan: ScanResult
   const warn = (message: string) =>
     issues.push({ level: 'warning', message, fix: 'Check the route tree' })
   try {
-    const scan = await scanRoutes(config.routesDir, {
+    scan = await scanRoutes(config.routesDir, {
       apiBase: config.api.base,
       routes: config.backend.routes,
       endpoints: rustApiFiles(config, undefined, warn),
@@ -101,7 +108,7 @@ async function checkTarget(
       message: e instanceof Error ? e.message : 'Invalid routes',
       fix: 'Check the route tree',
     })
-    return
+    return undefined
   }
   const hooks: HooksFound = { uses: [], islands: [], passing: [], files: appModules(), root }
   const reactive = reactiveModules(hooks.files)
@@ -163,6 +170,7 @@ async function checkTarget(
       message: 'Server code is not portable to Rust',
       fix: 'Run fyrqo build for compiler diagnostics',
     })
+  return scan
 }
 
 /** List the app's routes without evaluating the route modules. */

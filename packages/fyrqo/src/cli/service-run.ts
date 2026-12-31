@@ -19,7 +19,6 @@ import { writeEnvTypes } from './env.ts'
 import { formNames, pluginPaths } from './forms.ts'
 import { localeTypes } from './i18n/index.ts'
 import { jobFiles } from './jobs-build.ts'
-import { mayExport } from './module-exports.ts'
 import { servedChannels } from './modules.ts'
 import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
@@ -33,6 +32,7 @@ import {
   type ServiceOwnership,
   within,
 } from './services.ts'
+import { answersUnseen, UNSEEN, untypedApps } from './untyped-apps.ts'
 
 // Full builds already know all custom folders. Keep these boundaries for the lifetime of that resolution.
 const boundaries = new WeakMap<ResolvedService, ServiceOwnership[]>()
@@ -67,9 +67,6 @@ const scanOf = (c: ResolvedConfig): Promise<ScanResult> =>
     endpoints: rustApiFiles(c),
   })
 
-/** Where a service that answers without routes is told about: what Fyrqo can't see, and how its callers get types. */
-const UNSEEN = 'https://www.fyrqo.com/docs/existing-api#types-for-its-callers'
-
 /**
  * The text of `types/services.d.ts`: each service's endpoints, for `createClient<Services['billing']>()`. `unseen`:
  * its hooks answer for an API that Fyrqo can't see, so its entry is empty.
@@ -91,13 +88,6 @@ ${entries.join('\n')}
   }
 }
 `
-}
-
-/** Whether requests are answered in the hooks of a service alone: an API that no route shows. */
-function answersUnseen(target: ResolvedConfig, scan: ScanResult | undefined): boolean {
-  const hooks = hooksModule(target.hooksFile)
-  if (!hooks || !scan || scan.routes.length > 0) return false
-  return mayExport(hooks, ['handle']).length > 0
 }
 
 /** What `writeServicesTypes` wrote, and what `fyrqo sync` has to say about it. */
@@ -127,17 +117,11 @@ export async function writeServicesTypes(
       writeIfChanged(join(target.workDir, 'types', 'i18n.d.ts'), localeTypes(target.i18n))
   }
   if (workspace) writeRegistry(app, services, scans)
-  const notes = services.flatMap((target, i) =>
-    answersUnseen(target, scans[i])
-      ? [
-          `${nameOf(target)}: its hooks answer and it has no routes, so Services['${nameOf(target)}'] is empty and its client knows no paths: ${UNSEEN}`,
-        ]
-      : [],
-  )
   const parts = services.flatMap((target, i) => {
     const scan = scans[i]
     return scan ? [{ target, scan }] : []
   })
+  const notes = untypedApps(parts).map(({ message }) => `${message}: ${UNSEEN}`)
   notes.push(...(await writeProjects(app, parts, ownership(app, services), retry)))
   return { routes: scans.reduce((n, s) => n + s.routes.length, 0), notes }
 }
@@ -211,11 +195,10 @@ function writeRegistry(
       join(outDir, 'services.d.ts'),
       servicesDts(
         outDir,
-        services.map((s, i) => ({
-          name: nameOf(s),
-          scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
-          unseen: answersUnseen(s, scans[i]),
-        })),
+        services.map((s, i) => {
+          const scan = scans[i] ?? { routes: [], fallbacks: [], loading: [] }
+          return { name: nameOf(s), scan, unseen: answersUnseen(s, scan) }
+        }),
       ),
     )
 }

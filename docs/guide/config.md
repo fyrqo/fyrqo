@@ -829,6 +829,8 @@ These can't be changed, and this is why.
 | `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
 | `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
+| `CLIENT_TSCONFIG` | `"tsconfig.client.json"` | A file of `.fyrqo` that `fyrqo sync` writes: `tsconfig.json` refers to it by this name. |
+| `DECLARATIONS_DIR` | `"declarations"` | A folder of `.fyrqo` that `fyrqo sync` writes, and the generated types point into. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |
 | `ENV_ROUTES_INCLUDE` | `"FYRQO_ROUTES_INCLUDE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

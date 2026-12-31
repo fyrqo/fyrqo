@@ -34,6 +34,15 @@ is an error that lists the routes with that method, and a wrong method one that 
 **`init`.** What it holds goes to `fetch` with each call: `credentials`, `cache`, `mode`. The method, the headers, the body
 and the signal are the client's, and not part of its type. A hook can change it for one call.
 
+**Which failure it was.** `isNetworkError(error)` says that no answer came. Chrome, Firefox and Safari throw a `TypeError`
+with other words each, and a mistake in a hook is a `TypeError` too. So the client decides by the place: what `fetch`
+rejects with, while no signal has ended the call, is noted in a `WeakSet`, and the function looks there. A timeout, a call
+that the page ended, an answer and an error of a hook are not in it. An answer that CORS refuses is: a page cannot see the
+difference. After `error instanceof ApiError`, `problem` is `unknown` and no longer `any`.
+
+**A 401 that waits for a person.** `auth.challenge` may open a sign-in dialog. The answer is read before it is asked, so the
+`timeout` of the first try cannot end it: closing the dialog later leaves the 401, not a `TimeoutError`.
+
 **Declarations.** `fyrqo sync`, `fyrqo dev` and a full `fyrqo build` have the project's TypeScript write the declarations of
 each app's endpoints, with that app's options and types, and a project beside them (`tsconfig.client.json`). The
 generated project of every other app names it in `references`. TypeScript then reads the declarations where `tsc -p` runs,
@@ -48,6 +57,7 @@ stays out of the project, so they read its source as today, and `fyrqo sync` say
   `extends`.
 - `tsc -b` does not work with these projects.
 - In an editor, a type that is inferred from the API's own `Env` is `any` for a caller. `tsc` knows it.
+- Noting the network's failures costs every client 35 B, also one that never asks. The function itself is left out.
 - `fyrqo sync` takes longer: 0.5 s for two small apps with TypeScript 7, 4 s with TypeScript 5 or 6. It is skipped while no
   file of the API's program has changed.
 
@@ -56,5 +66,7 @@ stays out of the project, so they read its source as today, and `fyrqo sync` say
 - **The API's global types in the caller's program.** Two apps with an `Env` each would have one with the bindings of both,
   and the caller would still check the API's files with its own options.
 - **Finished types in `services.d.ts`, as for a document in `clients`.** A change would show only after a command.
+- **`isNetworkError` by the error's text.** It would cost a client that does not use it nothing, and break with the next
+  browser version.
 - **`credentials: 'include'` as an option of its own.** Shorter, but beside `credentials()` it says two things with one
   word, and the next option of `fetch` would need another.

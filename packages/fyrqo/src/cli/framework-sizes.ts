@@ -294,23 +294,28 @@ export const BUDGETS = {
   // Validate path segments, handle non-JSON bodies and release stream deadlines after headers.
   // 1.63 KB until a call that changed something let go of the pages client navigation fetched ahead: +46 B,
   // 1,662 → 1,708 B.
-  client: 1.67 * 1024,
+  // 1.67 KB until `isNetworkError()` and the 401 that outlives a sign-in dialog (RFC 0055): +35 B for noting the
+  // failures of the network, and +23 B for reading that 401 in time, 1,766 B. The function itself is a module of its own.
+  client: 1.73 * 1024,
   // Opt-in file uploads, cursor pagination and incremental JSON events (RFC 0019).
   // The same response and cancellation rules apply to data methods.
   // 2.31 KB until a call that changed something let go of the pages fetched ahead (see `client`): +47 B, 2,412 B.
-  'client-data': 2.36 * 1024,
+  // 2.36 KB until the same change as in `client`: 2,461 B.
+  'client-data': 2.41 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
   // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
   // code compresses 5 B worse with main's changes around it (1,773 B). 1.74 KB until the API reference page (RFC
   // 0031): the same code, byte for byte the same length, but the minifier names three helpers the other way round
   // and brotli finds 20 B less to share (1,793 B).
   // Includes the base client and its response handling. 2 KB until the change of `client`: +48 B, 2,093 B.
-  'client-retry': 2.05 * 1024,
+  // 2.05 KB until the same change as in `client`: 2,152 B.
+  'client-retry': 2.11 * 1024,
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
   // Includes the base client and its response handling. 2.14 KB until the change of `client`: +48 B, 2,230 B.
   // 2.18 KB until the `init` option (RFC 0055): +4 B here, 2,233 B, and +9 B in `client`, inside its budget.
-  'client-auth': 2.19 * 1024,
+  // 2.19 KB until the same change as in `client`: 2,269 B.
+  'client-auth': 2.22 * 1024,
 }
 
 export interface Size {

@@ -36,6 +36,7 @@ export const GET = route(
 
 - **Schemas:** `s.string()` (`.min`, `.max`, `.email()`, `.uuid()`, `.url()`, `.pattern()`), `s.number()`, `s.integer()`, `s.boolean()`, `s.enum([...])`, `s.array()`, `s.object()` (`.strict()`), `s.union()`, `s.unknown()`, plus `.optional()`, `.nullable()`, `.default()`, `.describe()`, `.named()`. They emit **JSON Schema 2020-12** and implement **Standard Schema**.
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
+- **`ctx.locals`:** the method's own `before` types it. So do the hooks of `src/hooks.ts`. For what a layout or the file itself adds, name the route: `async (ctx: RequestContext<'/api/users/[id]'>, { params }) => …`. See [Typed `locals`](/docs/middleware#typed-locals).
 - **Responses:** `responses` maps each status (or `default`) to its body's schema. It documents the endpoint, types the client's errors by status ([Typed errors](#typed-errors)), and checks your handler's answers in development ([Response validation](#response-validation)).
 
 ## Response validation
@@ -53,7 +54,7 @@ In `fyrqo dev` and in tests (`loadApp`), each endpoint's answer is checked again
 ```
 
 - **What is checked:** `application/json` and `+json` bodies (`problem()`'s `application/problem+json` included) whose status has a schema. Other answers, statuses the route doesn't declare, and `HEAD` requests go out as they are.
-- **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default).
+- **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default). For tests against a build, [turn it on in a build of its own](/docs/testing#answers-of-a-build).
 - **Both runtimes:** the Rust runtime checks the same answers against the JSON Schemas the build writes into `operations.json`, and answers with the same bytes. A library schema without JSON Schema is checked by its library on the TS runtime only.
 
 ## Contract first
@@ -489,6 +490,19 @@ query definition wins for a shared field. Local schema references point into
 uses `x-fyrqo-catch-all` and yields to the single-segment route when their OpenAPI paths
 would be indistinguishable.
 
+**In development only.** Give both plugins `enabled: { dev: true }`. A build then has neither of them, on every server:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { apiDocs, openapi } from 'fyrqo/plugins'
+
+export default defineConfig({
+  plugins: [openapi({ enabled: { dev: true } }), apiDocs({ enabled: { dev: true } })],
+})
+```
+
+To write the document in a build and not serve it, use `openapi({ serve: { dev: true }, output: 'openapi.json' })`.
+
 ### The reference page
 
 The page is Fyrqo's own, rendered on the server from the document at build time, so the Rust runtime serves the same bytes. It reads any OpenAPI 3.x document, not only Fyrqo's.
@@ -610,6 +624,9 @@ export default defineConfig({
 
 ## Typed client
 
+The client has **end-to-end types**: what an endpoint takes and answers is what its callers see, so a change in one is a
+type error in the other. It is as type-safe as tRPC, over plain HTTP that any other program can call too.
+
 `fyrqo build` writes `.fyrqo/types/api.d.ts`. Then, in an island or a separate frontend:
 
 ```ts
@@ -685,6 +702,9 @@ try {
 }
 ```
 
+After `e instanceof ApiError`, `status` is a number and `problem` is `unknown`: the class does not say which endpoint
+answered.
+
 `throw: false` resolves to a result instead, for every status, that you narrow with `ok` and `status`:
 
 ```ts
@@ -697,6 +717,23 @@ else console.error(r.status, r.problem)            // any other status: a plain 
 - **Undeclared statuses** (a `502` from a proxy, a `429` from a rate limit) get `ProblemBody | null`, the RFC 9457 fields any server may send. Statuses are a finite union (`ErrorStatus`, 300 to 599), so a check for a declared one narrows to its type alone.
 - **Types:** `ApiResult<E, M>` is what `throw: false` resolves to and `ApiErrorOf<E, M>` the error a call throws, for a route id, an OpenAPI path, a contract or a `route()` handler.
 - **Network failures and timeouts** still reject, also with `throw: false`: there is no answer to describe.
+
+A page often has to say which of them it was. `isNetworkError(error)` is `true` when no answer came. Each browser has other
+words for that, so the client notes it where it waits for the answer:
+
+```ts
+import { isApiError, isNetworkError } from 'fyrqo/client'
+
+export function messageFor(error: unknown): string {
+  if (isNetworkError(error)) return 'No connection. Please try again.'
+  if (error instanceof Error && error.name === 'TimeoutError') return 'This takes too long.'
+  if (isApiError(error)) return error.message // the problem's `detail` or `title`
+  throw error
+}
+```
+
+- **It is `false`** for a timeout, for a call that its `signal` ended, for an error of a hook, and for an answer, also one that breaks off.
+- **An answer that CORS refuses** counts as none. A browser does not tell the page the difference: look at its console.
 
 ### Timeouts, retries and hooks
 
@@ -728,7 +765,8 @@ await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 - **Hooks** take one function or a list:
   - `onRequest(req)` runs before each try, so a token is fresh on a retry. `req` is `{ url, init, attempt }`, and a hook may change `url` and `init` (`init.headers` is a `Headers`).
   - `onResponse(res, req)` runs on each answer before it is read, and may return another `Response` (after refreshing a token, say).
-  - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error.
+  - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error. The call waits for it. If it throws, the call fails with that error in place of the first one, also with `throw: false`, and the hooks after it do not run.
+  - What `onRequest` or `auth` throws is what the call fails with. There is no retry, and `onError` does not hear of it.
 
 The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` and {{size:client-auth}} with `credentials()` ([budgets](/docs/budgets)).
 
