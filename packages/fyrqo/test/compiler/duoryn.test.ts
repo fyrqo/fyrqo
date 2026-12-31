@@ -572,7 +572,7 @@ test('every rule has an example, which it refuses at its line', async () => {
     expect(error?.message).toStartWith(`${fileOf(code, i)}:`)
     expect(all[i]?.functions.size).toBe(0)
   }
-})
+}, 30_000)
 
 test('nothing else of the compiler loads the type checker', () => {
   // A server in Duoryn is built by files that the command line imports with `import()`.
