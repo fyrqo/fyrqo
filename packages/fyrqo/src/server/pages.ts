@@ -295,7 +295,8 @@ function renderDocument(
     // Client navigation shows `+loading` here while the next page loads.
     if (outlet) node = [new SSRNode('<fyrqo-outlet>'), node, new SSRNode('</fyrqo-outlet>')]
     for (let i = layouts.length - 1; i >= 0; i--) {
-      const layout = layouts[i] as LayoutModule
+      const layout = layouts[i]
+      if (!layout) continue
       shown[i] = node
       // An `async` layout is called once, and the page in it drawn in each pass.
       const children = (isAsync(layout.default) ? new Late(() => shown[i]) : node) as JSX.Element

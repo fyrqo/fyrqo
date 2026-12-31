@@ -1,4 +1,6 @@
 export type {
+  BatchResult,
+  BatchResults,
   Database,
   DriverInput,
   DriverSource,

@@ -394,15 +394,18 @@ async fn batch_in_order(db: &dyn Database, t: &str) -> Outcome {
         statement(insert.clone(), &[Value::Number(1.0), Value::from("a")]),
         statement(insert, &[Value::Number(2.0), Value::from("b")]),
         statement(format!("UPDATE {t} SET name = ? WHERE id = ?"), &[Value::from("c"), Value::Number(1.0)]),
+        statement(format!("SELECT id, name FROM {t} WHERE id = ?"), &[Value::Number(1.0)]),
     ];
     let Some(run) = db.batch(&statements) else { return Ok(()) };
     let results = ok("batch", run.await)?;
-    if results.len() != 3 {
-        return Err(format!("results: expected 3, got {}", results.len()));
+    if results.len() != 4 {
+        return Err(format!("results: expected 4, got {}", results.len()));
     }
-    for (i, r) in results.iter().enumerate() {
+    for (i, r) in results.iter().take(3).enumerate() {
         changes(&format!("statement {}", i + 1), r, 1.0)?;
     }
+    let given = Value::array(results.iter().map(|r| r.get("rows")).collect());
+    same("the rows of each statement", &given, r#"[[],[],[],[{"id":1,"name":"c"}]]"#)?;
     same("the rows", &names(db, t).await?, r#"["c","b"]"#)?;
     match db.batch(&[]) {
         Some(empty) => same("an empty batch", &Value::array(ok("batch", empty.await)?), "[]"),

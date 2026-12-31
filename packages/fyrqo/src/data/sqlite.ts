@@ -14,7 +14,7 @@ import { makeFolder } from './fs-files.ts'
 import { keptInMemory, sqliteInMemory } from './in-memory.ts'
 import { oneStatement } from './one-statement.ts'
 import { enter, inLoop, isBusy, leave, patiently, pause } from './turns.ts'
-import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
+import type { BatchResults, Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
 
 interface Prepared {
@@ -128,8 +128,33 @@ function savepoint<T>(c: Connection, name: string, body: () => T): T {
   }
 }
 
-const batchOn = (c: Connection, statements: readonly SqlStatement[]): RunResult[] =>
-  savepoint(c, 'fyrqo_batch', () => statements.map((s) => exec(c, s.sql, s.params ?? [])))
+/**
+ * A batch's statements in one savepoint: all or none. A statement runs once, for its rows. What it changed is asked of
+ * SQLite after it: `changes()` keeps the number of an earlier write when a statement writes nothing.
+ */
+function batchOn<Rows extends readonly unknown[]>(
+  c: Connection,
+  statements: readonly SqlStatement[],
+): BatchResults<Rows> {
+  const counts = c.prepare(
+    'SELECT total_changes() AS total, changes() AS last, last_insert_rowid() AS id',
+  )
+  const count = () => {
+    const [found] = counts.all()
+    const { total, last, id } = { total: 0, last: 0, id: 0, ...(found as object) }
+    return { total: Number(total), last: Number(last), id: Number(id) }
+  }
+  let before = count().total
+  const run = ({ sql, params = [] }: SqlStatement) => {
+    const found = rows(c, sql, params)
+    const { total, last, id } = count()
+    const changes = total === before ? 0 : last
+    before = total
+    return { changes, lastInsertRowid: id, rows: found }
+  }
+  // One result for each statement, in their order: the types of the rows are the caller's word, as in `query<T>`.
+  return savepoint(c, 'fyrqo_batch', () => statements.map(run)) as BatchResults<Rows>
+}
 
 /**
  * A transaction's handle: its statements run on the held connection, and a nested `transaction` is a savepoint.

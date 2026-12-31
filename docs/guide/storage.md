@@ -88,6 +88,24 @@ export async function POST(ctx: RequestContext) {
 }
 ```
 
+Each statement reports `{ changes, lastInsertRowid, rows }`. `rows` are those of a `SELECT` or a `RETURNING`, so several
+lists are one trip to the database, all from the same moment. Name their types in order:
+
+```ts title="src/routes/api/dashboard/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
+type Order = { id: number; total: number }
+type Count = { n: number }
+
+export async function GET(ctx: RequestContext) {
+  const [orders, open] = await ctx.db.batch<[Order, Count]>([
+    { sql: 'SELECT id, total FROM orders ORDER BY id DESC LIMIT 10' },
+    { sql: 'SELECT count(*) AS n FROM orders WHERE paid = ?', params: [0] },
+  ])
+  return json({ orders: orders.rows, open: open.rows[0]?.n ?? 0 })
+}
+```
+
 `transaction(fn)` is for writes that depend on reads: it commits when `fn` resolves and rolls back when it throws
 (the error goes on). Run the statements on `tx`, not `ctx.db`: the SQLite driver holds its connection for the
 transaction, so a statement on `ctx.db` waits until it ends, and one made inside `fn` would wait forever. A
@@ -276,7 +294,7 @@ for (const c of kvConformance(kv, { ttl: 1 })) test(c.name, c.run)
   and a value that isn't JSON rejects.
 - `databaseConformance(make)`: rows are objects in column order, values and `NULL` round-trip, `run` counts changes,
   bad SQL rejects, and, when the driver has them, a transaction commits, rolls back, and keeps other statements
-  out, a batch reports each statement and changes nothing when one fails, and `dialect` is a name.
+  out, a batch reports each statement, gives its rows, and changes nothing when one fails, and `dialect` is a name.
 - `fileStoreConformance(make)`: string, byte, buffer and stream bodies, size, type, etag, `text()`, `json()`, a `put`
   that replaces, `null` for a file that isn't there, `delete`, `list` by prefix, sorted, and files that are whole
   while others write them.

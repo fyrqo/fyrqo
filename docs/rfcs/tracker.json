@@ -143,6 +143,9 @@
     },
     "0057": {
       "adds": "`cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels"
+    },
+    "0058": {
+      "adds": "`rows` in each result of `ctx.db.batch()`, with a type for each statement"
     }
   },
   "features": [
@@ -1636,6 +1639,12 @@
       "rfc": "0057",
       "id": "origins-env",
       "feature": "`originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers",
+      "status": "todo"
+    },
+    {
+      "rfc": "0058",
+      "id": "batch-rows",
+      "feature": "`ctx.db.batch<[Order, Count]>()` gives the rows of each statement on SQLite and D1, on the JavaScript and Rust servers",
       "status": "todo"
     }
   ]

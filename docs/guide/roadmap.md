@@ -111,6 +111,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0055 Types and calls between the apps of a project](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0055-types-between-apps.md) | `ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, `isNetworkError`, declarations of each app for its callers | 0 of 4 |
 | [0056 Static apps under one address](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0056-static-apps-under-one-address.md) | `services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page | 0 of 1 |
 | [0057 Origins from the host](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0057-origins-from-the-host.md) | `cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels | 0 of 1 |
+| [0058 Rows of a batch](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0058-rows-of-a-batch.md) | `rows` in each result of `ctx.db.batch()`, with a type for each statement | 0 of 1 |
 
 ### Every feature
 
@@ -440,6 +441,10 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0057: Origins from the host
 
 - `originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers
+
+#### RFC 0058: Rows of a batch
+
+- `ctx.db.batch<[Order, Count]>()` gives the rows of each statement on SQLite and D1, on the JavaScript and Rust servers
 
 <!-- tracker:end -->
 

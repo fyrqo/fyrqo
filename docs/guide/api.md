@@ -2232,6 +2232,8 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
 | `AppDatabase` | `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of `drivers.db` (its own methods included). |
 | `AuditSink` | `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). |
+| `BatchResult` | What each statement of a `batch` reports: `rows` are those of a `SELECT` or a `RETURNING`, else none. |
+| `BatchResults` | The results of a `batch`, one for each statement: `BatchResults<[User, Post]>` for two with rows of their own. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel): runs after routing and the guards up to its own file's, before the handler. |
 | `BeforeResult` | What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add. |
 | `CacheDirectives` | `export const cache` as an object: the directives of `Cache-Control`. |
@@ -2288,7 +2290,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `Rules` | The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031 §1, typed by `fyrqo sync`). |
 | `RuleSchema` | A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. |
 | `RunningApp` | The app as `onStart` and `onStop` see it: the host's environment and the app's stores. |
-| `RunResult` | What `run` and each statement of `batch` report. |
+| `RunResult` | What `run` reports. |
 | `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
 | `SecurityReport` | A change report: what one response had that the inventory does not list. |
 | `SecurityReporter` | `securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket). |
@@ -2342,6 +2344,24 @@ waits for what it promises; an event it fails on is one JSON line on standard er
 
 ```ts
 type AuditSink = (event: AuditEvent) => unknown
+```
+
+#### `BatchResult`
+
+What each statement of a `batch` reports: `rows` are those of a `SELECT` or a `RETURNING`, else none.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `rows` | `Row[]` |  |
+
+#### `BatchResults`
+
+The results of a `batch`, one for each statement: `BatchResults<[User, Post]>` for two with rows of their own.
+
+```ts
+type BatchResults<Rows extends readonly unknown[] = Record<string, unknown>[]> = {
+    -readonly [I in keyof Rows]: BatchResult<Rows[I]>;
+}
 ```
 
 #### `Before`
@@ -2443,7 +2463,7 @@ and `dialect` are optional: check before use (`if (ctx.db.transaction)`), as a q
 | `run` | `(sql: string, params?: readonly unknown[]): Promise<RunResult>` | Runs a statement: how many rows it changed, and the last inserted row id. |
 | `dialect?` | `string` | The SQL it speaks (`sqlite`, `postgres`, `mysql`…), so a query builder or an ORM on top can adapt. |
 | `transaction?` | `<T>(fn: (tx: Database) => Promise<T>): Promise<T>` | Runs `fn` in a transaction: committed when it resolves, rolled back when it throws (and the error goes on). Statements inside go through `tx`, not `ctx.db`: on the built-in SQLite driver, `ctx.db` waits until the transaction ends. Not on D1, which has `batch`. |
-| `batch?` | `(statements: readonly SqlStatement[]): Promise<RunResult[]>` | Runs statements in order, atomically: all of them, or none when one fails. |
+| `batch?` | `<Rows extends readonly unknown[] = Record<string, unknown>[]>(statements: readonly SqlStatement[]): Promise<BatchResults<Rows>>` | Runs statements in order, atomically: all of them, or none when one fails. Each says what it changed and gives its rows, so several lists are one trip: `const [users, posts] = await db.batch<[User, Post]>([…])`. |
 
 #### `DeploymentCheckpoint`
 
@@ -2980,7 +3000,7 @@ The app as `onStart` and `onStop` see it: the host's environment and the app's s
 
 #### `RunResult`
 
-What `run` and each statement of `batch` report.
+What `run` reports.
 
 | Member | Type | What it is |
 | --- | --- | --- |
