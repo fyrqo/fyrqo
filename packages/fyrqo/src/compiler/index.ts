@@ -3,6 +3,7 @@ export type { CodeFile } from './code-files.ts'
 export { CodeFiles, hasState } from './code-files.ts'
 export { DEV_SIGNALS } from './dev-signals.ts'
 export { DevTransforms } from './dev-transforms.ts'
+export { jsLiteral } from './edits.ts'
 export { Effects, EVERYWHERE, STOP } from './effects.ts'
 export type { EnvOptions, EnvRead } from './env.ts'
 export {

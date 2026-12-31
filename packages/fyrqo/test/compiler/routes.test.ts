@@ -19,6 +19,12 @@ export const about = href('/about')`
     }
   })
 
+  test('a link stands in the code as every other text does: nothing in it ends a script', () => {
+    const src = `import { href } from 'fyrqo'\nexport const a = href('/a</script>')`
+    for (const out of [ssr(src).code, dom(src).code])
+      expect(out).toContain(String.raw`export const a = "/a\u003c/script>"`)
+  })
+
   test('href from fyrqo/router, the path `fyrqo migrate one-package` writes for @fyrqo/router', () => {
     for (const from of ['fyrqo/router', '@fyrqo/router']) {
       const src = `import { href } from '${from}'\nexport const about = href('/about')`

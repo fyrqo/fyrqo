@@ -9,6 +9,16 @@
  * overwrite drops what is attached to the chunks it replaces, its own edges included; a remove keeps the edges.
  */
 
+/**
+ * A text as a literal in generated code: every one passes through here. It keeps the HTML script parser out of data, and
+ * line separators are characters in the value, never new lines in the code.
+ */
+export function jsLiteral(value: string | readonly string[]): string {
+  return JSON.stringify(value).replace(/<(?=\/?script|!--)|[\u2028\u2029]/gi, (c) =>
+    c === '<' ? '\\u003c' : c === '\u2028' ? '\\u2028' : '\\u2029',
+  )
+}
+
 /** A piece of the original text, with what was inserted before and after it. */
 class Chunk {
   intro = ''

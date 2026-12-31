@@ -2,6 +2,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parseSync } from 'oxc-parser'
+import { jsLiteral } from '#compiler'
 import { isRecord } from '#config/guards'
 import { display } from './boundary.ts'
 
@@ -208,7 +209,7 @@ export function browserElements(root: string): BrowserElements {
         left.set(element, [...(left.get(element) ?? []), file])
         // The lines after it keep their numbers.
         const lines = source.slice(item.start, item.end).replace(/[^\n]/g, '')
-        out += `${source.slice(done, item.start)}${styles.map((css) => `import ${JSON.stringify(css)};`).join('')}${lines}`
+        out += `${source.slice(done, item.start)}${styles.map((css) => `import ${jsLiteral(css)};`).join('')}${lines}`
         done = item.end
       }
       return out + source.slice(done)

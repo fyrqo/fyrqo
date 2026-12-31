@@ -15,7 +15,7 @@ import {
 import { type ChildPart, isComponentName, meaningfulChildren } from './children.ts'
 import type { CodeFiles } from './code-files.ts'
 import { devSignals } from './dev-signals.ts'
-import { SourceEdits } from './edits.ts'
+import { jsLiteral, SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
   canBeFilled,
@@ -130,14 +130,6 @@ function isDynamic(node: Spanned): boolean {
     return undefined
   })
   return dynamic
-}
-
-/** Only generated literals pass through here. Keep the HTML script parser out of data and
- * preserve line separators as characters in the value, never new lines in the emitted source. */
-function jsLiteral(value: string | readonly string[]): string {
-  return JSON.stringify(value).replace(/<(?=\/?script|!--)|[\u2028\u2029]/gi, (c) =>
-    c === '<' ? '\\u003c' : c === '\u2028' ? '\\u2028' : '\\u2029',
-  )
 }
 
 /** One text of `parts`, with the code of a value between each two, as a template literal: quicker to run than a list. */

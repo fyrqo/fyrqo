@@ -7,6 +7,7 @@ import { type Program, parseSync } from 'oxc-parser'
 import type { TrailingSlash } from '#config/paths'
 import { href } from '#router'
 import { type AnyNode, anyNode, asNode, asNodes, isNode } from './ast.ts'
+import { jsLiteral } from './edits.ts'
 
 /** Visits the nodes below `node`. Return `false` from `fn` to skip a subtree. */
 export function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void {
@@ -155,7 +156,7 @@ function inlined(n: AnyNode): string | undefined {
   if (typeof route !== 'string') return undefined
   try {
     const call = href as (r: string, p?: unknown, o?: unknown, s?: unknown) => string
-    return JSON.stringify(call(route, params, options, slashes))
+    return jsLiteral(call(route, params, options, slashes))
   } catch {
     // A missing param: leave the call, which throws the same error at run time.
     return undefined
