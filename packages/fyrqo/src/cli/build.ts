@@ -106,11 +106,13 @@ import { ImagePipeline } from './images/index.ts'
 import {
   clientImports,
   elementsId,
+  routeIslands,
   scriptInventory,
   sharedImports,
   writeInventory,
   writeSizes,
 } from './inventory.ts'
+import { islandReport } from './island-report.ts'
 import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { openLanguages } from './languages/build.ts'
@@ -900,6 +902,7 @@ export async function build(
   let routerUrl: string | undefined
   /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
   let clientGraph = clientImports(undefined)
+  let clientOutputs: BuildMetafile['outputs'] = {}
   /** Text files of the browser build: searched for the values of server variables. */
   const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
@@ -1078,6 +1081,7 @@ export async function build(
       }
     elements?.analyze(client.metafile, manifestIslands, options.loading)
     if (!dev) clientGraph = clientImports(client.metafile)
+    clientOutputs = client.metafile.outputs
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
       sizes = await compressed.scripts(client.outputs, clientDir, options.progress)
@@ -1383,7 +1387,22 @@ export async function build(
         declared: security.scripts,
       })
     : undefined
-  options.loading?.scripts(clientGraph, sizes)
+  const { loading } = options
+  loading?.scripts(clientGraph, sizes)
+  if (loading?.publicAssets)
+    loading.islands = islandReport({
+      root: config.root,
+      islands,
+      manifest,
+      direct: clientGraph.direct,
+      outputs: clientOutputs,
+      brotli: (url) => loading.chunks.get(url)?.brotli ?? 0,
+      routesOf: (id) =>
+        routeScan.routes
+          .filter((r) => r.page && routeIslands(r, cssGraph, islands).includes(id))
+          .map((r) => r.pattern),
+      reactive,
+    })
   if (compressed && options.loading) await options.loading.measureCatalogs(compressed.size)
   let routeSizes: BuildResult['routeSizes']
   if (inventory) {

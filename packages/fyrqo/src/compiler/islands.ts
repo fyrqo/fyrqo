@@ -14,9 +14,16 @@ import {
 } from './reactive-imports.ts'
 import { isRouteModule, nameOf, visit } from './routes.ts'
 
-export type IslandSite =
-  | { kind: 'declaration'; name: string; end: number }
-  | { kind: 'initializer'; name: string; initStart: number; initEnd: number }
+/** What makes a component an island, as its source says it (`onClick`, `signal()`), and where that stands. */
+export interface Cause {
+  by: string
+  at: number
+}
+
+export type IslandSite = { name: string; cause: Cause } & (
+  | { kind: 'declaration'; end: number }
+  | { kind: 'initializer'; initStart: number; initEnd: number }
+)
 
 /** A component that calls an imported hook, where only that call says whether it needs the browser. */
 export interface HookCall {
@@ -186,6 +193,31 @@ function hookOf(
     : undefined
 }
 
+/** The imported hooks that a component calls, as they are written, with the place of the call. */
+type CalledHooks = Map<string, ImportedName & { at: number }>
+
+/** Where code binds an event or a ref, or calls a reactive function. Notes the imported hooks that it calls. */
+function actionIn(
+  code: AnyNode,
+  imported: ReturnType<typeof reactiveNames>,
+  called?: CalledHooks,
+): Cause | undefined {
+  const found: Cause[] = []
+  some(code, (n) => {
+    if (n.type === 'JSXAttribute') {
+      const by = jsxName(n.name)
+      return (by === 'ref' || /^on[A-Z:]/.test(by)) && found.push({ by, at: n.start }) > 0
+    }
+    const callee = n.type === 'CallExpression' ? asNode(n.callee) : undefined
+    const hook = callee && hookOf(callee, imported.hooks)
+    if (hook) called?.set(hook[0], { ...hook[1], at: n.start })
+    const name = nameOf(callee)
+    if (name === undefined || !imported.direct.has(name)) return false
+    return found.push({ by: `${name}()`, at: n.start }) > 0
+  })
+  return found[0]
+}
+
 /**
  * Finds top-level components that need client JavaScript: those that bind DOM events or refs, call one of fyrqo's
  * reactive functions (`signal`, `computed`, `effect`, `useStore`…) or an imported hook that does, or opt in with a
@@ -205,35 +237,28 @@ export function findIslands(
 
   /** Constants with interactive JSX, such as the cells of a table's columns: what shows them needs the browser. */
   const interactive = new Set<string>()
-  const shows = (code: AnyNode): boolean =>
-    interactive.size > 0 && [...usedNames(code)].some((name) => interactive.has(name))
-  /** Whether code binds an event or a ref, or calls a reactive function. Notes the imported hooks that it calls. */
-  const acts = (code: AnyNode, called?: Map<string, ImportedName>): boolean =>
-    some(code, (n) => {
-      if (n.type === 'JSXAttribute') {
-        const attr = jsxName(n.name)
-        return attr === 'ref' || /^on[A-Z:]/.test(attr)
-      }
-      const callee = n.type === 'CallExpression' ? asNode(n.callee) : undefined
-      const hook = callee && hookOf(callee, imported.hooks)
-      if (hook) called?.set(...hook)
-      const name = nameOf(callee)
-      return name !== undefined && imported.direct.has(name)
-    })
-  const needsClient = (component: string, fn: AnyNode): boolean => {
-    if (fileWide || hasDirective(asNode(fn.body), 'use island')) return true
-    const called = new Map<string, ImportedName>()
-    if (acts(fn, called) || shows(fn)) return true
+  const shows = (code: AnyNode): Cause | undefined => {
+    const by = interactive.size > 0 && [...usedNames(code)].find((name) => interactive.has(name))
+    return by ? { by, at: code.start } : undefined
+  }
+  const acts = (code: AnyNode, called?: CalledHooks) => actionIn(code, imported, called)
+  const needsClient = (component: string, fn: AnyNode): Cause | undefined => {
+    const own = hasDirective(asNode(fn.body), 'use island')
+    if (fileWide || own) return { by: "'use island'", at: own ? fn.start : 0 }
+    const called: CalledHooks = new Map()
+    const cause = acts(fn, called) ?? shows(fn)
+    if (cause) return cause
     const calls = [...called].map(([hook, from]) => ({
       hook,
+      at: from.at,
       reactive: reactive(file, from.source, from.name),
     }))
     const call = calls.find((c) => c.reactive) ?? calls.find((c) => c.reactive === undefined)
-    if (!call) return false
+    if (!call) return undefined
     const uses = call.reactive === true
     const island = uses && !route
     hooks.push({ component: ownName(component), hook: call.hook, reactive: uses, island })
-    return island
+    return island ? { by: `${call.hook}()`, at: call.at } : undefined
   }
 
   const isTag = tagsOf(program)
@@ -266,13 +291,15 @@ export function findIslands(
   const consider = (stmt: AnyNode): void => {
     if (stmt.type === 'FunctionDeclaration') {
       const name = nameOf(stmt.id)
-      if (name && isComponentIdent(name) && needsClient(name, stmt))
-        sites.push({ kind: 'declaration', name, end: stmt.end })
+      const cause = name && isComponentIdent(name) ? needsClient(name, stmt) : undefined
+      if (name && cause) sites.push({ kind: 'declaration', name, cause, end: stmt.end })
       return
     }
-    for (const [name, init] of constants(stmt))
-      if (isComponentIdent(name) && isFunction(init) && needsClient(name, init))
-        sites.push({ kind: 'initializer', name, initStart: init.start, initEnd: init.end })
+    for (const [name, init] of constants(stmt)) {
+      const cause = isComponentIdent(name) && isFunction(init) ? needsClient(name, init) : undefined
+      if (cause)
+        sites.push({ kind: 'initializer', name, cause, initStart: init.start, initEnd: init.end })
+    }
   }
 
   for (const stmt of asNodes(program.body))
@@ -288,7 +315,8 @@ export function findIslands(
           throw new Error(
             'A page with `export const ssr = false` needs a named default export: `export default function Page() {...}`',
           )
-        sites.push({ kind: 'declaration', name, end: decl.end })
+        const cause = { by: 'ssr = false', at: decl.start }
+        sites.push({ kind: 'declaration', name, cause, end: decl.end })
         continue
       }
       if (stmt.type === 'ExportDefaultDeclaration' && decl?.type === 'CallExpression')

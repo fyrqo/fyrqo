@@ -103,7 +103,7 @@ function serverGraph(meta: BuildMetafile, cwd: string): Map<string, string[]> {
 export const elementsId = (pattern: string): string => `:elements:${pattern}`
 
 /** The island ids a route can render: those its page, layouts and boundaries import, however deep. */
-function routeIslands(
+export function routeIslands(
   route: RouteFile,
   graph: Map<string, string[]> | undefined,
   islands: ReadonlyMap<string, string>,
