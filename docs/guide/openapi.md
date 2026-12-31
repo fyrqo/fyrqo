@@ -610,6 +610,9 @@ export default defineConfig({
 
 ## Typed client
 
+The client has **end-to-end types**: what an endpoint takes and answers is what its callers see, so a change in one is a
+type error in the other. It is as type-safe as tRPC, over plain HTTP that any other program can call too.
+
 `fyrqo build` writes `.fyrqo/types/api.d.ts`. Then, in an island or a separate frontend:
 
 ```ts

@@ -69,7 +69,8 @@ export { all as GET, all as POST, all as PUT, all as PATCH, all as DELETE, all a
 
 Fyrqo types a client from the routes it can see. An API behind `[...rest]` is one route with an answer of any kind, and an API
 that `handle` in `src/hooks.ts` answers is none. For a [named app](/docs/services) of that kind, `Services['api']` is
-empty, and `fyrqo sync` says so. To give its callers types:
+empty. When every endpoint returns a plain `Response`, it has the addresses and not the answers. `fyrqo sync` and
+`fyrqo check` say so. To give its callers types:
 
 - **It has an OpenAPI document** (Hono, Express and others have packages that write one): name the document in [`clients`](/docs/openapi#other-services-apis), and call the API with `createClient<Clients['api']>()`.
 - **It has none**: write the addresses that others call as routes, as below. Each is in `Services['api']` from then on.

@@ -19,7 +19,8 @@ import { routeTypeSources } from './route-type-sources.ts'
 /** Something `doctor` found: how bad, what, and how to fix it. */
 export interface Finding {
   service?: string
-  level: 'error' | 'warning'
+  /** `note`: nothing is wrong. */
+  level: 'error' | 'warning' | 'note'
   message: string
   fix: string
 }
