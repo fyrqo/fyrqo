@@ -48,6 +48,7 @@ import {
   settle,
   shared,
 } from './navigation.ts'
+import './press.ts'
 import { parsePage, trustedHTML } from './trusted.ts'
 
 interface Config {

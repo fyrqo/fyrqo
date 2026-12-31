@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | What changes | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 9 KB, loaded once |
+| JavaScript | 0 KB | about 10 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -23,6 +23,8 @@ Both work without JavaScript: links and forms are real links and forms.
 ## Document mode
 
 A supporting browser can use Speculation Rules to prerender a page when someone hovers over or touches a link. The browser decides when to start and may skip speculation on a constrained device. Cross-document View Transitions animate the change where supported.
+
+**A press during the animation counts.** While a View Transition runs, browsers give a press to the page as a whole, not to the link or button that you see. On a page with an island or the client router, a press ends the animation and goes to what is under the pointer. A page without any script has no code for this: there, `viewTransitions: false` turns the animation off.
 
 ```ts
 export default defineConfig({
@@ -54,7 +56,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 9 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 10 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
