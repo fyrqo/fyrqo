@@ -61,6 +61,31 @@ describe('WebAssembly as Rust', () => {
     )
   })
 
+  /** With a memory of its own, as Duoryn writes it since 0.21: two pages, of 4,096 at most. */
+  const own = (mask: readonly number[]): Uint8Array =>
+    new Uint8Array([
+      ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
+      ...section(1, 1, 0x60, 2, 0x7e, 0x7e, 1, 0x7e),
+      ...section(3, 2, 0, 0),
+      ...section(5, 1, 1, 2, 0x80, 0x20),
+      // i32.const 65536, and the mask.
+      ...section(6, 2, 0x7f, 0, 0x41, 0x80, 0x80, 4, 0x0b, 0x7f, 0, 0x41, ...mask, 0x0b),
+      ...section(
+        7,
+        ...[5, ...text('memory'), 2, 0, ...text('top'), 3, 0, ...text('mask'), 3, 1],
+        ...[...text('main'), 0, 0, ...text('again'), 0, 1],
+      ),
+      ...section(10, 2, 4, 0, 0x42, 0, 0x0b, 4, 0, 0x42, 0, 0x0b),
+    ])
+
+  test('with a memory of its own: how large it is, where its stack ends, and what a second call goes on with', () => {
+    expect(wasmToRust(own([0xff, 0xff, 0xff, 0xff, 0]))).toContain(
+      'wasm::Code::own(&[], |m, top| f0(m, top, 0).map(drop), |m, top| f1(m, top, 0).map(drop), 65536, 131072);',
+    )
+    // Addresses that mean other places than the host's memory has.
+    expect(() => wasmToRust(own([0xff, 0xff, 0]))).toThrow(NotTranslated)
+  })
+
   for (const [what, code, more] of [
     ['an instruction that nobody writes', [0x20, 0, 0xfd, 0xff, 1], []],
     ['a function without an end', [0x42], []],

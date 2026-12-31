@@ -74,6 +74,7 @@ const FROM: Record<'i32' | 'i64' | 'f32' | 'f64', readonly (readonly [Type, read
       ['f32', [0xa9]],
       ['i64', [0x50]],
       ['v128', vector(0x64)],
+      ...range(0, 3).map((lane) => ['v128', vector(0x1b, lane)] as const),
     ],
     i64: [
       ['i32', [0xac]],
@@ -272,6 +273,7 @@ class Maker {
   private vector(depth: number): number[] {
     const one = (of: Type): number[] => this.value(of, depth - 1)
     const kind = this.next()
+    if (kind < 0.05) return [...one('i32'), ...vector(0x11)]
     if (kind < 0.1) return [...one('i64'), ...vector(0x12)]
     if (kind < 0.2) return [...this.known('f64', one('f64')), ...vector(0x14)]
     if (kind < 0.3) return [...one('v128'), ...one('i64'), ...vector(0x1e, this.below(2))]
