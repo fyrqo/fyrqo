@@ -120,6 +120,9 @@ build lists such addresses. Choose other params for them, or use a server adapte
 
 Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
 
+A second app of the project can share the address: `services: { admin: { into: 'web' } }` puts its build into that of
+`web`, with its own security headers and 404 page. See [two static apps under one address](/docs/services#two-static-apps-under-one-address).
+
 To change the publish folder, use `staticAdapter({ dir: 'site/export' })`. Both `fyrqo build` and
 `fyrqo preview` use `site/export` inside `outDir`. Keep it separate from `server`, `client`, `security`
 and `sourcemaps`. The preview reports a missing static build if that folder is absent. It serves
