@@ -27,6 +27,7 @@ import { buildRules, routeTargets } from '#router/rules'
 import type { I18nOptions, RateLimitRule, RulesByPath } from '#spec'
 import { finishFiles, folderPages } from './folders.ts'
 import { writeLocaleWorker } from './locale-worker.ts'
+import { sayRedirects } from './redirects.ts'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
@@ -346,6 +347,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       noteEndpoints(dirname(ctx.serverEntry), endpoints)
       sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
       const count = finishFiles(out, folders)
+      const addresses = all.filter((job) => job.path.startsWith('/') && !job.anyStatus)
+      sayRedirects(out, [...new Set(addresses.map((job) => job.path.split('?')[0] ?? ''))], ctx.log)
       ctx.log(`static: ${count} deployable files in ${out}${ctx.rust ? ' (Rust)' : ''}`)
       const jobNames = Object.keys(await builtJobs(ctx.serverEntry))
       if (jobNames.length > 0)

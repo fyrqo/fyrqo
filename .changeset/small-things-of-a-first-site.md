@@ -13,3 +13,5 @@ Tests with `fyrqo/test/dom` keep the timers of the runtime. A server started in 
 `fyrqo <command> --help` tells of that command and the options it reads. It printed the help of all of them.
 
 The build warns when a font of `og.fonts` is a variable one. Preview pictures show it in one weight, whatever the card asks for.
+
+The static build reads `public/_redirects`. It warns about a rule that leads to an address without a file, and about one for the address of a page: Cloudflare Pages never shows that page, and Netlify never follows that rule.

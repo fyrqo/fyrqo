@@ -128,6 +128,10 @@ The `_headers` file holds long-lived caching for the hashed build files, then th
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
 
+A `_redirects` file in `public/` is copied as it is, for Netlify and Cloudflare Pages. The build warns about a rule whose
+target it has no file for, and about one for the address of a page: Cloudflare Pages follows that rule and never shows
+the page, Netlify shows the page and never follows the rule.
+
 ### What a static host has to do
 
 A host needs three things for an export to work as the app does. Netlify and Cloudflare Pages have them all.
