@@ -5,7 +5,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { background } from '#adapters/utils/background'
 import { CACHE_PAGE, CACHE_REVALIDATE, CACHE_STATE_HEADER } from '#config/defaults'
-import { namedQuery, notShared } from '#server/cache'
+import { notShared } from '#config/http'
+import { namedQuery } from '#server/cache'
 
 /** Why an answer is not stored for everybody, or `undefined`. */
 function refusal(page: Response): string | undefined {

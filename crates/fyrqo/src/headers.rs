@@ -44,6 +44,20 @@ pub(crate) fn own_answer(method: &http::Method, response: &mut crate::Response, 
     response.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static(value));
 }
 
+/// `response` with the `cache` of its route's rules, which keeps it out of shared caches: that holds for an error as well,
+/// whoever threw it. What the app itself says stays, and a `headers` rule may still replace it (`keptByRule` in TS).
+pub(crate) fn kept_by_rule(response: &mut crate::Response, cache: &str) {
+    let ours = response.extensions().get::<Defaulted>().is_some_and(|d| d.0.contains(&"cache-control"));
+    let open = match response.headers().get(http::header::CACHE_CONTROL) {
+        Some(said) => ours && said == "private",
+        None => response.status() != http::StatusCode::SWITCHING_PROTOCOLS,
+    };
+    if let Some(value) = header_value(cache).filter(|_| open) {
+        response.headers_mut().insert(http::header::CACHE_CONTROL, value);
+        response.extensions_mut().get_or_insert_default::<Defaulted>().0.push("cache-control");
+    }
+}
+
 /// True if a rule's path covers `path`: the path and what is under it (`crate::paths`).
 pub fn path_matches(pattern: &str, path: &str) -> bool {
     crate::paths::path_matches(pattern, path, false)

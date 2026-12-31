@@ -65,6 +65,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.processes` | `"auto" \| number` | `"auto"` | Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when `duoryn.processes` limits a program that both call). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
+| `backend.cors.originsEnv` | `string` | — | Name of a variable of the host, e.g. `APP_ORIGINS`: when it is set, its origins (separated by commas or spaces) take the place of `origins`. |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
 | `backend.cors.methods` | `string[]` | `["GET","HEAD","POST","PUT","PATCH","DELETE"]` | Allowed methods. |
 | `backend.cors.headers` | `string[]` | — | Allowed request headers. Default: whatever the preflight asks for. |

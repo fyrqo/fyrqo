@@ -24,6 +24,12 @@ const CorsOptions = s
       .describe(
         "Allowed origins, e.g. `['https://app.example.com']`; `['*']` allows any (not with `credentials`).",
       ),
+    originsEnv: s
+      .string()
+      .optional()
+      .describe(
+        "Name of a variable of the host, e.g. `'APP_ORIGINS'`: when it is set, its origins (separated by commas or spaces) take the place of `origins`.",
+      ),
     credentials: s
       .boolean()
       .default(false)

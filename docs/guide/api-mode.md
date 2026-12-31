@@ -85,4 +85,19 @@ The static file server follows the lists too: a prerendered page or endpoint the
 
 CORS is off unless the [`cors()` plugin](/docs/plugins#built-in-plugins) is listed (`backend.cors` before). Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
 
+One build can serve two places, such as a trial at an address of its own. Name a variable of the host with `originsEnv`:
+
+```ts
+import { defineConfig } from 'fyrqo/config'
+import { cors } from 'fyrqo/plugins'
+
+export default defineConfig({
+  plugins: [cors({ origins: ['https://www.example.com'], originsEnv: 'APP_ORIGINS', credentials: true })],
+})
+```
+
+Where `APP_ORIGINS` is set (`https://trial.example.com`, several separated by commas or spaces), its origins take the place
+of `origins`, for forms and channels too. Where it isn't, `origins` holds. A server doesn't start with a value that is no
+origin. `rules.cors` takes `originsEnv` as well.
+
 `backend.mode` (`app` / `api`) is gone: `include: ['/api']` is what `mode: 'api'` was, for an API under `/api`.

@@ -64,6 +64,23 @@ pub(crate) fn check_cors(c: &crate::spec::CorsOptions) -> Result<(), String> {
     c.check()
 }
 
+/// The origins that `cors` lets in on this host.
+#[cfg(feature = "cors")]
+pub(crate) fn origins_on<'a>(
+    c: &'a crate::spec::CorsOptions,
+    platform: &dyn crate::Platform,
+) -> std::borrow::Cow<'a, [String]> {
+    c.origins_on(Some(platform))
+}
+/// Without `cors`: those of the build, as nothing reads the host's.
+#[cfg(not(feature = "cors"))]
+pub(crate) fn origins_on<'a>(
+    c: &'a crate::spec::CorsOptions,
+    _: &dyn crate::Platform,
+) -> std::borrow::Cow<'a, [String]> {
+    c.origins.as_slice().into()
+}
+
 /// Without `cors`: no request is a preflight of the app's.
 #[cfg(not(feature = "cors"))]
 pub(crate) fn is_preflight(_: &http::Method, _: &http::HeaderMap) -> bool {
@@ -72,7 +89,11 @@ pub(crate) fn is_preflight(_: &http::Method, _: &http::HeaderMap) -> bool {
 
 /// Without `cors`: never reached (no request is a preflight); refused if it were.
 #[cfg(not(feature = "cors"))]
-pub(crate) fn preflight(_: &http::HeaderMap, _: &crate::spec::CorsOptions) -> crate::Response {
+pub(crate) fn preflight(
+    _: &http::HeaderMap,
+    _: &crate::spec::CorsOptions,
+    _: Option<&dyn crate::Platform>,
+) -> crate::Response {
     let mut r = http::Response::new(crate::Body::Empty);
     *r.status_mut() = http::StatusCode::FORBIDDEN;
     r
@@ -80,7 +101,12 @@ pub(crate) fn preflight(_: &http::HeaderMap, _: &crate::spec::CorsOptions) -> cr
 
 /// Without `cors`: no CORS headers, so browsers keep other origins out.
 #[cfg(not(feature = "cors"))]
-pub(crate) fn with_cors(_: &http::HeaderMap, r: crate::Response, _: &crate::spec::CorsOptions) -> crate::Response {
+pub(crate) fn with_cors(
+    _: &http::HeaderMap,
+    r: crate::Response,
+    _: &crate::spec::CorsOptions,
+    _: Option<&dyn crate::Platform>,
+) -> crate::Response {
     r
 }
 

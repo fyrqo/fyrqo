@@ -92,6 +92,14 @@ export const POST = route({
 }, (_ctx, { body }) => json({ name: body.name }))
 export const DELETE = route({ rules: { cors: false, bodyLimit: null } }, () => json({ done: true }))\n`,
   'src/routes/api/plain/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ plain: true })\n`,
+  // No cache keeps any answer of it, and the host names the sites that may read them.
+  'src/routes/closed/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
+export const rules = { cache: false, cors: { origins: ['https://a.example'], originsEnv: 'TRIAL_ORIGINS' } }
+export const GET: EndpointHandler = (ctx) => {
+  const status = Number(ctx.url.searchParams.get('status') ?? '0')
+  if (status !== 0) throw error(status, 'no')
+  return json({ who: ctx.cookies.get('who') ?? null })
+}\n`,
   'src/routes/shown/+page.tsx': `export const rules = { headers: { 'x-page': 'shown' } }
 export default () => <p>shown</p>\n`,
   'src/routes/counted/+server.ts': `${SERVER}export const rateLimit = { limit: 1000, window: 60 }
@@ -103,6 +111,9 @@ rules: {
   '/api/**': { headers: { 'x-all': 'config', 'x-path': 'api' } },
   '/api/plain': { cors: { origins: ['https://c.example'], exposeHeaders: ['x-path'] }, cache: 'public, max-age=9' },
 }`
+
+/** What the host says in the variable of `originsEnv`. */
+export const TRIAL = { TRIAL_ORIGINS: 'https://c.example, https://d.example' }
 
 export const ORIGINS = ['https://a.example', 'https://c.example', 'null', '']
 
@@ -124,6 +135,11 @@ export const RULE_ASKS: readonly (readonly [string, RequestInit?])[] = [
   ].map((query) => [`/api/things${query}`] as const),
   ['/api/things?how=cookie', { headers: { cookie: 'who=me' } }],
   ['/api/things', { method: 'HEAD' }],
+  ...['', '?status=401', '?status=404', '?status=429', '?status=500'].map(
+    (query) => [`/closed${query}`] as const,
+  ),
+  ['/closed?status=404', { headers: { cookie: 'who=me' } }],
+  ['/closed', { headers: { cookie: 'who=me' } }],
   ['/kept'],
   ['/kept?own=1'],
   ['/kept?mark=1'],

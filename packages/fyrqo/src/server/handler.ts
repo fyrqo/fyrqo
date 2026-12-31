@@ -1,6 +1,7 @@
 import { answersAtOnce } from '#config/at-once'
 import { BACKGROUND_MAX_TASKS, CACHE_BUILTIN, CSRF, ETAG, TRAILING_SLASH } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
+import { notShared } from '#config/http'
 import { BROKEN_ANSWER, logError } from '#config/log'
 import { type Maybe, unlessFailed, whenHere } from '#config/maybe'
 import { canonicalPath } from '#config/paths'
@@ -46,6 +47,7 @@ import {
   finish,
   inPlaceOf,
   json,
+  keptByRule,
   navigationRedirect,
   notFound,
   plainError,
@@ -201,18 +203,22 @@ export function createAppHandler(app: App): Handler {
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
   const csrf = app.options?.csrf ?? CSRF
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
-  const trusted = [
+  const trustedWith = (allowed: readonly string[] = []): string[] => [
     ...(app.options?.trustedOrigins ?? []),
-    ...(cors?.origins.filter((o) => o !== '*') ?? []),
+    ...allowed.filter((o) => o !== '*'),
   ]
+  const always = trustedWith(cors?.origins)
+  /** The same, where the host may name the origins (`cors.originsEnv`). */
+  const trusted = (platform: unknown): string[] =>
+    cors?.originsEnv ? trustedWith(code.cors?.origins(cors, platform)) : always
   /** A channel's address answers the pages of every origin whose connections it takes, whatever its path's CORS says. */
-  const channelRules: Spec.RouteRules = {
-    cors: trusted.length > 0 && { origins: trusted, credentials: true },
+  const channelOf = (origins: string[]): AnsweredBy => {
+    const rules: Spec.RouteRules = { cors: origins.length > 0 && { origins, credentials: true } }
+    return { rules, headers: routeHeaderRules(headerRules, rules) }
   }
-  const byChannel: AnsweredBy = {
-    rules: channelRules,
-    headers: routeHeaderRules(headerRules, channelRules),
-  }
+  const channelAlways = channelOf(always)
+  const byChannel = (platform: unknown): AnsweredBy =>
+    cors?.originsEnv ? channelOf(trusted(platform)) : channelAlways
   const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
   // Only page responses participate. Apply preferences after hooks, the cache, conditional requests and header rules.
   const localePages =
@@ -408,7 +414,7 @@ export function createAppHandler(app: App): Handler {
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     const channel = routes.channel(pathname, platform)
     if (channel) {
-      if (request === visit.request) visit.answeredBy = byChannel
+      if (request === visit.request) visit.answeredBy = byChannel(platform)
       remember(visit)
       return channelResponse(pages, base, headers.all, pubsub, channel.name, channel.mod)
     }
@@ -556,7 +562,7 @@ export function createAppHandler(app: App): Handler {
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
-    if (routes.channel(url.pathname, platform)) return channelRules.cors || undefined
+    if (routes.channel(url.pathname, platform)) return byChannel(platform).rules.cors || undefined
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
     let found: Found | null
     try {
@@ -582,7 +588,7 @@ export function createAppHandler(app: App): Handler {
   const respondTo = (request: Request, platform: unknown): Maybe<Response> => {
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
     const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined
-    if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked)
+    if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked, platform)
     const record = observe(request, platform, dev)
     if (record) return whenHere(answer(request, platform), withObserved, record)
     return answer(request, platform)
@@ -607,6 +613,7 @@ export function createAppHandler(app: App): Handler {
     let response = finish(request, answered, tag)
     response = navigationRedirect(request, withAddress(response), visit.otherSession)
     const own = answeredBy?.rules
+    if (own?.cache !== undefined && notShared(own.cache)) response = keptByRule(response, own.cache)
     const tags = own?.revalidate?.tags
     if (
       cdnTag &&
@@ -644,7 +651,7 @@ export function createAppHandler(app: App): Handler {
       ? own.cors
       : rulesFor(null, 'page', resolved ?? canonicalPath(new URL(request.url).pathname, slashes))
           .cors
-    return allowed ? code.cors.withCors(request, response, allowed) : response
+    return allowed ? code.cors.withCors(request, response, allowed, platform) : response
   }
 
   /** The answer to a request that failed where not even an error page could be made. */

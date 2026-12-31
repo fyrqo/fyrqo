@@ -434,6 +434,73 @@ fn route_lists_from_options_or_env() {
     assert_eq!(status(&both, "chat"), 200);
 }
 
+/// `cors.originsEnv`: the variable of the host takes the place of the build's list, for answers, preflights and forms.
+#[test]
+fn the_host_may_name_the_origins_of_cors() {
+    let parsed = |cors: &str| AppOptions { cors: Some(serde_json::from_str(cors).unwrap()), ..AppOptions::default() };
+    let a = app(parsed(r#"{"origins":["https://live.test"],"originsEnv":"TRIAL_ORIGINS"}"#));
+    let trial = || platform(&[("TRIAL_ORIGINS", "https://trial.test, https://b.test\nhttps://c.test")]);
+    let allowed = |r, p| {
+        let (status, h, _) = send_on(&a, r, p);
+        (status, h.get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_owned()))
+    };
+    let get = |origin| req("GET", "/api/hello", &[("origin", origin)], "");
+    for origin in ["https://trial.test", "https://b.test", "https://c.test"] {
+        assert_eq!(allowed(get(origin), trial()).1.as_deref(), Some(origin));
+    }
+    assert_eq!(allowed(get("https://live.test"), trial()).1, None);
+    for unset in [platform(&[]), platform(&[("TRIAL_ORIGINS", " ")])] {
+        assert_eq!(allowed(get("https://live.test"), unset).1.as_deref(), Some("https://live.test"));
+    }
+    let asked =
+        |origin| req("OPTIONS", "/api/echo", &[("origin", origin), ("access-control-request-method", "POST")], "");
+    assert_eq!(allowed(asked("https://trial.test"), trial()), (204, Some("https://trial.test".to_owned())));
+    assert_eq!(allowed(asked("https://live.test"), trial()).0, 403);
+    let form = |origin| {
+        let kind = ("content-type", "application/x-www-form-urlencoded");
+        req("POST", "/api/echo", &[("origin", origin), kind], "a=1")
+    };
+    assert_ne!(allowed(form("https://trial.test"), trial()).0, 403);
+    assert_eq!(allowed(form("https://live.test"), trial()).0, 403);
+    // On a Worker, which has no start that could refuse it, a wrong value lets nobody in.
+    let wrong = platform(&[("TRIAL_ORIGINS", "https://trial.test/path")]);
+    assert_eq!(allowed(get("https://live.test"), wrong).1, None);
+    assert!(App::builder().options(parsed(r#"{"origins":[]}"#)).build().is_err());
+}
+
+/// `cache: false` in the rules of a path holds for what is thrown there as well, whoever threw it.
+#[test]
+fn a_rule_that_keeps_answers_out_of_caches_holds_for_errors() {
+    let cached = |cache: &str| {
+        let rules = serde_json::json!([{ "path": "/", "rules": { "cache": cache, "from": { "cache": "/**" } } }]);
+        let mut b = App::builder()
+            .options(AppOptions { rules: Some(serde_json::from_value(rules).unwrap()), ..AppOptions::default() });
+        for status in [200u16, 401, 404, 429, 500] {
+            let mut route = Route::new(&format!("/s{status}"));
+            let mut endpoint = fyrqo::app::EndpointModule::default();
+            endpoint.handlers.insert(
+                "GET".into(),
+                Arc::new(move |_ctx| {
+                    Box::pin(async move { if status == 200 { Ok(json(&1)) } else { Err(fyrqo::error(status, "no")) } })
+                }),
+            );
+            route.endpoint = Some(endpoint);
+            b = b.route(route);
+        }
+        b.build().unwrap()
+    };
+    let said = |app: &App, status: u16| {
+        let (got, h, _) = send(app, req("GET", &format!("/s{status}"), &[], ""));
+        assert_eq!(got, status);
+        h.get("cache-control").map(|v| v.to_str().unwrap().to_owned())
+    };
+    let (never, shared) = (cached("no-store"), cached("public, max-age=60"));
+    for status in [200, 401, 404, 429, 500] {
+        assert_eq!(said(&never, status).as_deref(), Some("no-store"), "{status}");
+        assert_eq!(said(&shared, status).as_deref(), (status == 200).then_some("public, max-age=60"), "{status}");
+    }
+}
+
 #[test]
 fn cors_preflight_and_headers() {
     let cors = serde_json::from_str(r#"{"origins":["https://app.test"],"credentials":true,"exposeHeaders":["x-id"]}"#)

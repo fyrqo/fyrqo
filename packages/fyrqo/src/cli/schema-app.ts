@@ -25,6 +25,9 @@ export const cors: Spec = {
       of: { type: 'string' },
       doc: 'Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials).',
     },
+    originsEnv: str(
+      'Name of a variable of the host, e.g. `APP_ORIGINS`: when it is set, its origins (separated by commas or spaces) take the place of `origins`.',
+    ),
     credentials: bool('Allow cookies and auth headers.', false),
     methods: {
       type: 'array',

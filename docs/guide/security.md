@@ -111,6 +111,10 @@ Every key you don't set takes its strictest value:
 - `sri: true`;
 - `report: true`: pages whose scripts or security headers change are reported ([below](#script-inventory-and-change-reports)).
 
+The policies go with every answer, JSON as well. A browser opens JSON as a document too, and scanners look for them there.
+Over HTTP/2 and HTTP/3 a header that repeats costs a byte or two after the first answer of a connection. An app that answers
+nothing but JSON can leave the long one out: `securityHeaders({ preset: 'strict', csp: false })`.
+
 A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
 adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
 

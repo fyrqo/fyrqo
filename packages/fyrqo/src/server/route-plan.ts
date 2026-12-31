@@ -10,6 +10,7 @@ import type * as Spec from '#spec'
 import { type Access, ask, checksOf } from './access.ts'
 import type { HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
+import { platformOf } from './context-parts.ts'
 import { type Operation, operationOf, unauthorized } from './contract.ts'
 import type { answerElsewhere } from './elsewhere.ts'
 import { type PageContext, renderPage } from './pages.ts'
@@ -249,7 +250,7 @@ function refusingSteps(
   // is refused before its body is read and before any guard or hook of the app runs.
   if (csrf && endpoint && !isRead(method))
     steps.push(({ visit, base, ctx }) => {
-      if (!isForm(base.request) || !crossSite(ctx, trusted)) return undefined
+      if (!isForm(base.request) || !crossSite(ctx, trusted(platformOf(ctx)))) return undefined
       ctx.audit('csrf.refused', { path: ctx.url.pathname })
       throw refusal(visit.headers, 403, 'Cross-site form submission')
     })

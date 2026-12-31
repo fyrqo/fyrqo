@@ -1029,10 +1029,7 @@ impl AppBuilder {
         // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
         crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         let manifest = Arc::new(self.manifest);
-        let mut trusted = self.options.trusted_origins.clone();
-        if let Some(c) = self.options.cors_options() {
-            trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
-        }
+        let trusted = trusted_with(&self.options, self.options.cors_options().map(|c| &*c.origins));
         let channel_rules = Arc::new(channel_rules(&trusted));
         let realtime = self.options.realtime.clone();
         let max = max_entries(&self.options);
@@ -1171,6 +1168,12 @@ fn opened(
     (!channels.is_empty()).then(|| Arc::new(channels.into_iter().map(open).collect()))
 }
 
+/// The origins of other sites that may post forms and open channels: `trustedOrigins` and those that CORS lets in.
+fn trusted_with(options: &AppOptions, allowed: Option<&[String]>) -> Vec<String> {
+    let allowed = allowed.unwrap_or_default().iter().filter(|o| *o != "*");
+    options.trusted_origins.iter().chain(allowed).cloned().collect()
+}
+
 /// Channels answer the pages of the origins the app trusts, whatever its own `cors` says.
 fn channel_rules(trusted: &[String]) -> crate::spec::RouteRules {
     let shared = (!trusted.is_empty()).then(|| crate::spec::CorsOptions {
@@ -1209,11 +1212,6 @@ fn is_form(method: &Method, h: &HeaderMap) -> bool {
     }
     let t = header_str(h, "content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     t.is_empty() || t == "application/x-www-form-urlencoded" || t == "multipart/form-data" || t == "text/plain"
-}
-
-/// A form post `app.csrf` refuses: from another site, unless it is turned off (`false`) or the origin is trusted.
-fn refused_post(options: &AppOptions, ctx: &Ctx, trusted: &[String]) -> bool {
-    options.csrf.unwrap_or(d::CSRF) && cross_site(ctx, trusted)
 }
 
 /// `app.trailingSlash` on the request's URL: the 308 to answer, or (`always`, `ignore`) the path routes see in place of
@@ -1670,9 +1668,9 @@ impl Inner {
         channel: &Arc<crate::realtime::Channel>,
     ) -> Response {
         // The pages of the origins it trusts read its answers, whatever its path's CORS says.
-        let _ = ctx.shared.answered_by.set(ruled::AnsweredBy::with(self.channel_rules.clone()));
+        let _ = ctx.shared.answered_by.set(ruled::AnsweredBy::with(self.channel_rules_on(&*ctx.platform)));
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-        if cross_site(ctx, &self.trusted) {
+        if cross_site(ctx, &self.trusted_on(&*ctx.platform)) {
             return text("Cross-site channel connection", 403);
         }
         // Opening a connection runs the hooks a route would: the global `before`, then the channel's own. An
@@ -1777,7 +1775,7 @@ impl Inner {
             let Some(action) = &page.action else {
                 return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", "GET, HEAD")]));
             };
-            if refused_post(&self.options, ctx, &self.trusted) {
+            if self.refused_post(ctx) {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Err(ctx.refusal(403, "Cross-site form submission", &[]));
             }

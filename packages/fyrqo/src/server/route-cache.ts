@@ -2,6 +2,7 @@
 
 import { readEnv } from '#config'
 import { CACHE_GUARDED, CACHE_MAX_ENTRIES, CACHE_PAGE, REVALIDATE_STALE } from '#config/defaults'
+import { notShared } from '#config/http'
 import { readLate } from '#config/read-late'
 import {
   derivedCacheControl,
@@ -19,7 +20,7 @@ import { queryLists } from '#router/rules'
 import type * as Spec from '#spec'
 import type { AppOptions } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
-import { cacheStore, isCacheStore, namedQuery, notShared } from './cache.ts'
+import { cacheStore, isCacheStore, namedQuery } from './cache.ts'
 import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { platformOf } from './context-parts.ts'

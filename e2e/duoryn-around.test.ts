@@ -36,6 +36,7 @@ import {
   STORE_FILES,
   TAG_FILES,
   TAG_PATHS,
+  TRIAL,
   USUAL_ENV,
   USUAL_FILES,
   VERSION_FILES,
@@ -125,7 +126,7 @@ describe.skipIf(!hasDuoryn)(
     let both: Both
     beforeAll(async () => {
       app = bothServers('duoryn-rules', RULE_FILES)
-      both = await app.serve('rules', RULES)
+      both = await app.serve('rules', RULES, TRIAL)
     }, 600_000)
     afterAll(() => app?.end())
 
@@ -149,6 +150,21 @@ describe.skipIf(!hasDuoryn)(
           )
           expect({ ...duo, headers: same }).toEqual(await got(both.alone, path, asked))
         })
+
+    test('the host names the sites, and no cache keeps an error', () =>
+      both.withoutJavaScript(async () => {
+        for (const [origin, allowed] of [
+          ['https://a.example', undefined],
+          ['https://c.example', 'https://c.example'],
+        ] as const)
+          for (const query of ['', '?status=404']) {
+            const init = { headers: { origin }, signal: AbortSignal.timeout(2000) }
+            const { headers } = await got(both.duo, `/closed${query}`, init)
+            const said = Object.fromEntries(headers)
+            expect(said['access-control-allow-origin']).toBe(allowed)
+            expect(said['cache-control']).toBe('no-store')
+          }
+      }))
 
     test('the program follows them itself', () =>
       both.withoutJavaScript(async () => {

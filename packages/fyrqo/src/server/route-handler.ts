@@ -311,7 +311,8 @@ export async function channelResponse(
   const ctx: HookRequestContext = withPluginValues(
     Object.assign(base, { params: {}, search: {}, route: channelInfo(name) }),
   )
-  if (crossSite(ctx, trusted)) return new Response('Cross-site channel connection', { status: 403 })
+  if (crossSite(ctx, trusted(platformOf(ctx))))
+    return new Response('Cross-site channel connection', { status: 403 })
   // Opening a connection runs the hooks a route would: `src/hooks.ts`'s `before`, then the channel's own. An
   // SSE session's frames (POST) belong to a connection they let through.
   const refused =

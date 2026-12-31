@@ -156,7 +156,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 
 | Key | What | Default |
 | --- | --- | --- |
-| `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
+| `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store`. One that keeps answers out of caches holds for errors too | pages `no-cache` |
 | `rateLimit` | `{ limit, window, key }`: past `limit` requests per `window` seconds, a 429 before anything of the route runs | none |
 | `headers` | Response headers by name; `null` removes one | none |
 | `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
