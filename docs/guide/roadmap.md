@@ -110,6 +110,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0054 The address of the site, written once](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0054-address-of-the-site.md) | `app.site`: the address of the site, for canonical links, a sitemap, `i18n.site` and `og.site` | 0 of 3 |
 | [0055 Types and calls between the apps of a project](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0055-types-between-apps.md) | `ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, declarations of each app for its callers | 0 of 3 |
 | [0056 Static apps under one address](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0056-static-apps-under-one-address.md) | `services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page | 0 of 1 |
+| [0057 Origins from the host](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0057-origins-from-the-host.md) | `cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels | 0 of 1 |
 
 ### Every feature
 
@@ -434,6 +435,10 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0056: Static apps under one address
 
 - The files, header rules, redirects, 404 page and sitemap of a static app go into the build of the app that has the address
+
+#### RFC 0057: Origins from the host
+
+- `originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers
 
 <!-- tracker:end -->
 

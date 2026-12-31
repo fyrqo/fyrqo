@@ -140,6 +140,9 @@
     },
     "0056": {
       "adds": "`services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page"
+    },
+    "0057": {
+      "adds": "`cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels"
     }
   },
   "features": [
@@ -1621,6 +1624,12 @@
       "rfc": "0056",
       "id": "apps-into-one-address",
       "feature": "The files, header rules, redirects, 404 page and sitemap of a static app go into the build of the app that has the address",
+      "status": "todo"
+    },
+    {
+      "rfc": "0057",
+      "id": "origins-env",
+      "feature": "`originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers",
       "status": "todo"
     }
   ]
