@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { staticAdapter } from '#adapters/static'
 import { builtEndpoints } from '#adapters/utils/endpoints'
 import { createClient } from '#openapi/client'
 import { createServer } from '#serve'
@@ -247,6 +248,74 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
   })
 })
 
+describe('the sitemap of a site in one language (RFC 0054)', () => {
+  /** Builds with either way to write pages. `more`: routes beside two pages, one of them with `noindex`. */
+  async function built(
+    statically: boolean,
+    slashes: 'never' | 'always',
+    { more = '', own = false, i18n = '' } = {},
+  ) {
+    const dir = mkdtempSync(join(root, 'sitemap-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    if (own) writeFileSync(join(client, 'sitemap.xml'), 'mine')
+    const file = join(dir, 'entry.ts')
+    writeFileSync(
+      file,
+      `import { createHandler } from '${join(import.meta.dir, '../../src/server/index.ts')}'
+const page = (pattern, head, entries) => ({ id: pattern, pattern, layouts: [], page: { prerender: entries ? { entries } : true, head, default: () => 'page' } })
+const none = { meta: [{ name: 'robots', content: 'noindex, follow' }] }
+export const routes = [page('/'), page('/about'), page('/secret', none), page('/tags/[tag]', undefined, () => [{ tag: 'a&b' }, { tag: 'ü' }]),
+  { id: '/feed.json', pattern: '/feed.json', layouts: [], endpoint: { prerender: true, GET: () => Response.json([]) } }, ${more}]
+export const options = { site: 'https://acme.dev', trailingSlash: '${slashes}'${i18n} }
+export const handler = createHandler({ routes, manifest: { islands: {}, loader: '' }, options })
+`,
+    )
+    if (statically) {
+      const ctx = { outDir: dir, clientDir: client, serverEntry: file, trailingSlash: slashes }
+      await staticAdapter().build({ ...ctx, log: () => {} })
+    } else await prerenderPages(file, client, () => {})
+    const written = join(statically ? join(dir, 'static') : client, 'sitemap.xml')
+    return existsSync(written) ? readFileSync(written, 'utf8') : undefined
+  }
+
+  for (const statically of [false, true])
+    describe(statically ? 'a static site' : 'a server', () => {
+      test('has the pages at their addresses, without those with `noindex`', async () => {
+        for (const [slashes, end] of [
+          ['never', ''],
+          ['always', '/'],
+        ] as const) {
+          const text = (await built(statically, slashes)) ?? ''
+          const of = [...text.matchAll(/<loc>([^<]*)<\/loc>/g)].map(([, address]) => address)
+          expect(of).toEqual([
+            'https://acme.dev/',
+            `https://acme.dev/about${end}`,
+            `https://acme.dev/tags/%C3%BC${end}`,
+            `https://acme.dev/tags/a%26b${end}`,
+          ])
+          expect(text).toStartWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset ')
+        }
+      })
+
+      test('has each page once where all languages have the same addresses', async () => {
+        const i18n = `, i18n: { source: 'en', locales: [{ code: 'en', name: 'English', dir: 'ltr' }, { code: 'de', name: 'Deutsch', dir: 'ltr' }],
+          routing: 'none', queryParam: 'lang', detect: ['cookie'], cookie: { name: 'lang', maxAge: 60 }, catalogs: {}, site: 'https://acme.dev' }`
+        expect(await built(statically, 'never', { i18n })).toBe(await built(statically, 'never'))
+      })
+
+      test('is the app’s own where it has one', async () => {
+        expect(await built(statically, 'never', { own: true })).toBe('mine')
+        const route = (prerender: boolean) =>
+          `{ id: '/sitemap.xml', pattern: '/sitemap.xml', layouts: [], endpoint: { ${prerender ? 'prerender: true, ' : ''}GET: () => new Response('routed') } }`
+        expect(await built(statically, 'never', { more: route(true) })).toBe('routed')
+        // A server answers for it: no file may stand in its way.
+        if (!statically)
+          expect(await built(statically, 'never', { more: route(false) })).toBeUndefined()
+      })
+    })
+})
+
 describe('the address a prerendered page reads as its `url`', () => {
   const at = (path: string) =>
     `{ id: '${path}', pattern: '${path}', layouts: [], page: { prerender: true } }`
@@ -283,6 +352,8 @@ export async function handler(req) {
       site: 'https://acme.example' } }`
     for (const [options, og, href] of [
       ['{}', 'https://acme.dev/', 'https://acme.dev/share'],
+      ["{ site: 'https://acme.dev' }", undefined, 'https://acme.dev/share'],
+      ["{ site: 'https://acme.dev' }", 'https://img.example', 'https://acme.dev/share'],
       [i18n, undefined, 'https://acme.example/share'],
       [i18n, 'https://acme.dev', 'https://acme.example/share'],
     ] as const)
@@ -300,7 +371,7 @@ export async function handler(req) {
     const { href, warned } = await built('{}')
     expect(href).toBe('http://localhost/share')
     expect(warned).toHaveLength(1)
-    expect(warned[0]).toContain('Set `og.site`')
+    expect(warned[0]).toContain('Set `app.site`')
     expect(warned[0]).toEndWith(': /share')
   })
 
@@ -453,7 +524,7 @@ describe('for a server that can not be started here', () => {
   test('what no server makes of the pages stops the build', async () => {
     const site = "{ i18n: { locales: ['en'], routing: 'prefix', site: 'https://x.dev' } }"
     await expect(ask(ROUTES, site, true)).rejects.toThrow(
-      "The server is for linux-arm64 and can't be started here, so its pages with `prerender` can't be made now, and the preview images of `og` and the sitemap of `i18n.site` would be missing. Build on linux-arm64",
+      "The server is for linux-arm64 and can't be started here, so its pages with `prerender` can't be made now, and the preview images of `og` and the sitemap would be missing. Build on linux-arm64",
     )
     // The app has its own.
     const dir = mkdtempSync(join(root, 'foreign-'))

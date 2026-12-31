@@ -688,6 +688,7 @@ async function readDuoServer(
         compared: parts.compared && new Set(parts.compared),
         told: parts.told,
         audits: parts.audits === true && !parts.notes?.traces,
+        slashed: parts.slashes === 'always',
         gives: parts.gives,
         // Rust draws the pages of its app itself.
         actions: parts.gives,

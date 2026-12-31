@@ -207,6 +207,8 @@ export default defineConfig({
 
 A `.duo` function that keeps numbers with `workspace` may use all of them but the last 512, from 8,387,584 on: there the server has its own. In an app with rate limits it has those from 6,290,432 on, with request ids, logs, metrics, traces or slow lines those from 6,158,336 on, and where a route writes to the console those from 6,150,144 on. Each process of the server has its own numbers, so a counter for all visitors belongs in a file or a database.
 
+**Without JavaScript.** `backend: { javascript: 'refuse' }` stops the build when a route or a part of one would be left to the JavaScript, and names each with its reason. Without it the build lists them and goes on. Bun still starts the program, and makes the copies of routes with `revalidate`.
+
 **With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
 
 The build says what goes where, and why. For a route that calls code without a form through others, it names the first reason and where that is:
@@ -418,6 +420,8 @@ fn call(path: Text, given: Text) -> Result<Text> uses files {
 ```
 
 - `Ok` has the result as JSON, and an empty text for `undefined`. `Err` has the message of the error that your code catches.
+- `call` is entered again while an earlier call of the same process waits for its answer. So a connection in a variable of the file belongs to one call at a time: keep a list of them, take one out for a call and put it back after the answer. With one for all, a request can read the answer of another.
+- Every function of the file that is not `private` needs parameters and a result that JSON can hold. Otherwise the package stays JavaScript, with a line in the build. In a check of your package, build an app with [`backend: { javascript: 'refuse' }`](#a-server-in-duoryn), which fails then.
 - An empty `Err` leaves the request to the JavaScript for a method in `asks`. After any other method it is an error, since the change may be made already.
 - The types of the package decide the shape of the result, and the program checks it. `json(user)` sends all that came.
 - The calls of one `Promise.all()` run one after the other, and all of them run, also when one fails.

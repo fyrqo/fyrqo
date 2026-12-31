@@ -172,7 +172,7 @@ function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   const { api, ...rest } = app.options ?? {}
   const options = others(
     rest,
-    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session', 'trailingSlash']),
+    new Set([...QUIET, 'etag', 'headers', 'i18n', 'rateLimit', 'session', 'site', 'trailingSlash']),
   )
   if (rest.session && !readable(rest.session)) options.push('session.store')
   return [...files, ...own, ...options.map(code)]

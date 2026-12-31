@@ -163,7 +163,7 @@ const isThenable: (value: unknown) => value is PromiseLike<unknown>
 
 ```ts
 namespace JSX {
-    type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[];
+    type Element = Node | string | number | boolean | null | undefined | ReadonlySignal<Element> | (() => Element) | Element[];
     interface ElementChildrenAttribute {
         children: unknown;
     }
@@ -3670,7 +3670,7 @@ How the stylesheets are written. The dev server gives a page the same ones, unmi
 | `fontFallbacks?` | `false \| Record<string, { local: string; sizeAdjust?: number; ascentOverride?: number; descentOverride?: number; lineGapOverride?: number; }>` | Local font aliases with measured percentages. Refer to the aliases from your font stack. |
 | `split?` | `boolean \| 'layout'` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033). |
 | `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and `1` for `'layout'`. Set `0` to share every file. |
-| `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
+| `warnConflicts?` | `boolean` | With `split`: warn when two files that set the same property of a selector reach a page in another order. Default `true`. |
 | `missing?` | `'warn' \| 'error' \| false` | A prerendered page that uses a class whose rules only other routes load, with `split` or in another service. `'warn'` (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `transpile?` | `boolean` | Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. |
 | `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
@@ -9217,7 +9217,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
-| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. |
+| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `app.site`, else `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 | `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
@@ -9649,7 +9649,7 @@ A page or file for a native render: the URL, and the file it is written to (unde
 | `path` | `string` | Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). |
 | `file` | `string` |  |
 | `page` | `boolean` |  |
-| `anyStatus?` | `boolean` | Any status is fine (the 404 page). |
+| `anyStatus?` | `boolean` | The 404 page: any status is fine, and no route answers. |
 | `headers?` | `Record<string, string>` | Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). |
 
 #### `OutputFile`

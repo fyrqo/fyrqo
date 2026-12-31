@@ -68,7 +68,7 @@ pub fn text_into(out: &mut String, v: &Value) {
 }
 
 fn write(out: &mut String, v: &Value, marks: bool) {
-    match v {
+    match v.behind() {
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Function => {}
         // Settled promises render their value; pending ones render nothing (like `esc`).
         Value::Promise(p) => {
@@ -103,6 +103,7 @@ pub fn string_into(out: &mut String, v: &Value) {
 
 /// A raw value (for `innerHTML`).
 pub fn raw(v: &Value) -> String {
+    let v = v.behind();
     if v.is_nullish() { String::new() } else { v.to_js_string() }
 }
 
@@ -136,6 +137,7 @@ pub fn attr_into(out: &mut String, name: &str, value: &Value) {
 
 /// `data`: an array or an object is written as JSON, for a custom element that gets its data from the HTML.
 pub(crate) fn attribute(out: &mut String, name: &str, value: &Value, data: bool) {
+    let value = value.behind();
     if let Value::Children(c) = value {
         return attribute(out, name, &c.value, data);
     }

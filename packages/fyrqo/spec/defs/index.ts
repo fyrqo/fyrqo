@@ -1017,6 +1017,10 @@ const AppOptions = s
         '`ctx.defer` tasks running at once per instance; past it, a response waits for its own deferred work (back-pressure, nothing dropped). `0`: every response waits for its own. Default 1024.',
       ),
     trailingSlash: TrailingSlash.optional().describe('Default `never`.'),
+    site: s
+      .string()
+      .optional()
+      .describe('Origin of the site (`https://acme.dev`), for the canonical link of each page.'),
     csrf: s
       .boolean()
       .optional()

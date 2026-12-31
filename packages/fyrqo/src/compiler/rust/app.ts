@@ -20,6 +20,7 @@ import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { Beside, type Staying } from './beside.ts'
+import { BrowserHelpers } from './browser-helpers.ts'
 import { limitCalls } from './channel-limits.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { crateHookPath } from './crate-hooks.ts'
@@ -275,11 +276,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const browser = browserModules(modules.values(), resolveModule)
   const descriptors = schemaConstants(modules.values(), resolveModule)
   const rustCodecs = (options.crates ?? []).flatMap((c) => c.codecs ?? [])
+  const helpers = new BrowserHelpers(beside !== undefined)
   const emit = (m: ModuleScan): string =>
     emitModule(m, {
       ...(beside ? { beside } : {}),
       resolve: resolveModule,
       browser,
+      helpers,
       schemaConstants: descriptors,
       clientOnlyIslands,
       tsOnly,
@@ -296,6 +299,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   let compiled: string[]
   do {
     beside?.round()
+    helpers.clear()
     clientOnlyIslands.length = 0
     tsOnly.length = 0
     const held = new Held(beside !== undefined)
@@ -311,6 +315,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     if (!beside?.changed) held.release()
     if (!beside?.changed) beside?.settle([...modules.values()], compiled.join('\n'))
   } while (beside?.changed)
+  helpers.check(compiled)
   parts.push(...compiled)
   const staying = beside?.result([...modules.values()], compiled.join('\n'))
   const called = programs?.used(compiled.join('\n')) ?? []

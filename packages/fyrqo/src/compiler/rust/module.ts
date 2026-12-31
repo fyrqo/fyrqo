@@ -13,9 +13,11 @@ import { nameOf } from '../routes.ts'
 import { comparisonsOf, isListed } from '../targets/comparisons.ts'
 import { respellEnums } from '../targets/enum-objects.ts'
 import { Held, PortableError } from '../targets/errors.ts'
+import { readInPlace } from '../targets/read-in-place.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
 import { type Beside, bindingBeside, orStays, stayingFn } from './beside.ts'
+import type { BrowserHelpers } from './browser-helpers.ts'
 import { builtinName } from './builtin-names.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { fileConstant, TopLevel } from './constants.ts'
@@ -172,6 +174,7 @@ export function scanModule(
     if (named !== source) return scanModule(file, id, named, kind, reactive, beside)
   }
   respellEnums(program)
+  readInPlace(program)
   const scan: ModuleScan = {
     file,
     id,
@@ -398,6 +401,8 @@ export interface EmitOptions {
   isStyle?: (scan: ModuleScan, source: string) => boolean
   /** A check next to a dev bundle, where `import.meta.env.DEV` is `true`. In the app that is built it is not. */
   dev?: boolean
+  /** The functions that may be there for the browser alone. Filled in. */
+  helpers?: BrowserHelpers
   /** The app's modules whose top-level code only browsers need (`browserModules`). */
   browser?: ReadonlySet<ModuleScan>
 }
@@ -764,7 +769,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       } else {
         const runs = given(scan.kind, exported)
         const emit = () => plainFn(ctx, scope, fn, made, !!d.async, runs, boxed(scan, d))
-        out.push(...(runs ? emit() : orStays(scan, ofClass ?? d, beside, emit)))
+        const own = { mod: scan.rust, name: made, waits: !!d.async, params: d.params ?? 0 }
+        const isHelper = !d.of && (!exported || scan.kind === 'module')
+        const code =
+          isHelper && options.helpers ? () => options.helpers?.code(own, emit) ?? [] : emit
+        out.push(...(runs ? emit() : orStays(scan, ofClass ?? d, beside, code)))
       }
     } catch (error) {
       held.hold(error)

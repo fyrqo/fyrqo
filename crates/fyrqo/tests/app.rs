@@ -257,6 +257,16 @@ fn trailing_slash_never_always_ignore() {
         assert_eq!(status, 200);
         assert!(body.contains("<link rel=\"canonical\" href=\"http://site.test/blog/hi?a=1\">"), "{body}");
     }
+    // `app.site`: each page names its address there, in every mode (RFC 0054).
+    for (mode, end) in [(TrailingSlash::Never, ""), (TrailingSlash::Always, "/"), (TrailingSlash::Ignore, "")] {
+        let site = Some("https://acme.dev".to_string());
+        let a = app(AppOptions { trailing_slash: Some(mode), site, ..AppOptions::default() });
+        let (_, _, body) = send(&a, req("GET", &format!("/blog/hi{end}?a=1"), &[HTML], ""));
+        let link = format!("<link rel=\"canonical\" href=\"https://acme.dev/blog/hi{end}?a=1\">");
+        assert!(body.contains(&link), "{body}");
+        let (status, _, body) = send(&a, req("GET", &format!("/blog/missing{end}"), &[HTML], ""));
+        assert!(status == 404 && !body.contains("canonical"), "{body}");
+    }
 }
 
 #[test]
@@ -2376,6 +2386,31 @@ fn what_is_sent_stays_at_its_address_and_in_its_language() {
         o.persist_country = Some(true);
     });
     assert_eq!(post(&a, "/", &[], Arc::new(LanguageHost { country: "ES", allow: true })), answered("en"));
+}
+
+/// `trailingSlash: 'always'`: the `url` of a `head` has its slash, and nothing else that the page is given, as
+/// `packages/fyrqo/test/server/http.test.ts` checks on the TS runtime.
+#[test]
+fn a_head_is_given_the_address_of_the_page_and_not_of_a_redirect_to_it() {
+    use fyrqo::spec::TrailingSlash;
+    let title = |path: &str, slash: TrailingSlash| {
+        let mut route = Route::new("/about");
+        let mut about = page(|v| esc(&v.get("url").get("pathname")));
+        about.head = Some(fyrqo::app::head_fn(|v| {
+            let said = format!("{} {}", esc(&v.get("url").get("href")), esc(&v.get("path")));
+            Ok(Value::object([("title", Value::str(&said))]))
+        }));
+        route.page = Some(about);
+        let options = AppOptions { trailing_slash: Some(slash), ..AppOptions::default() };
+        let a = App::builder().options(options).route(route).build().unwrap();
+        let (_, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        assert!(body.contains("/about</body>") || body.contains("/about<"), "{body}");
+        let (_, rest) = body.split_once("<title>").unwrap();
+        rest.split_once("</title>").unwrap().0.to_string()
+    };
+    assert_eq!(title("/about/?a=1", TrailingSlash::Always), "http://site.test/about/?a=1 /about");
+    assert_eq!(title("/about", TrailingSlash::Never), "http://site.test/about /about");
+    assert_eq!(title("/about/", TrailingSlash::Ignore), "http://site.test/about /about");
 }
 
 /// A prerendered page whose languages share its address says which page it is, to the script that opens the file in

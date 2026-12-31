@@ -102,7 +102,7 @@ export function pageStyleCheck(styles: PageStyles, clientDir: string) {
   const text = once((file) => bundleCss([file], true).css)
   /** Per rule of a file, the classes that must all be on a page before it can matter there. */
   const rules = once((file) =>
-    [...selectors(text(file))]
+    [...selectors(text(file)).keys()]
       .map((selector) => [...new Set(classNames(selector.replace(NOT, '')))])
       .filter((classes) => classes.length > 0),
   )

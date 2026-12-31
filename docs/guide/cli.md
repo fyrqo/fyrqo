@@ -12,8 +12,8 @@ fyrqo <command> [options]
 ```
 
 Use `fyrqo --help` or append `-h` or `--help` to a command, including nested commands such as
-`fyrqo i18n extract --help`. Help prints the command list and flags without running the command or
-loading project configuration. Arguments after `--` do not request help.
+`fyrqo i18n extract --help`. The help of a command has its own lines and the options that it reads. Help never runs the
+command or loads the project's configuration. Arguments after `--` do not request help.
 
 | Command | What it does |
 | --- | --- |
@@ -131,6 +131,14 @@ The build total counts shared chunks once.
 Image references include candidates from `picture`, `img[srcset]` and image preloads with `imagesrcset`. A browser selects among the alternatives according to media queries, supported formats, display density and the rendered size. Counting the paths does not imply all images transfer.
 
 For an analysis of the HTML actually emitted, run `fyrqo build --report files`. The extra lines show estimated Brotli KiB. Each service writes `loading.json` in its work directory beside `sizes.json`. The default routes report and summary skip that extra output.
+
+- `islands` says why each island is one, and the terminal prints it. `components` names what makes it an island with its line: an event (`onClick`), a `ref`, `signal()`, an imported hook such as `useCart()`, or `'use island'`. `brotli` counts its module with everything it imports statically, `own` the part that no other island and not the router needs: what a page saves without it. `parts` lists the files and packages in that own part by their minified bytes, largest first, and `routes` the patterns that can render it:
+
+  ```text
+  islands · why each is one, and the JavaScript it adds
+    src/Chart.tsx · adds 8.10 KiB of 11.40 KiB · most from charts
+      Chart · onClick, line 4
+  ```
 
 - `publicAssets` lists the files under `publicDir` with their `path`, original `bytes` and `included` flag after [per-app filtering](/docs/services#public-assets). It includes excluded filenames, so keep the report local.
 - Match a path in `documents` to its `profile` index in `profiles`. Variants sharing a route can emit different islands. The document also lists responsive image alternatives and local script references without measured sizes.

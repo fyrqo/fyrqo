@@ -317,7 +317,11 @@ export default defineConfig({
 
 A service whose own adapter picks an environment or a file (`cloudflareAdapter({ config: 'web/wrangler.jsonc' })`) is called as that says: `shop-web` here, or the `name` the environment has. With a `wrangler.jsonc` in a folder of its own, a plain `wrangler deploy` in that folder is enough.
 
-**Workers Builds.** One Worker there builds one service: set the build command to `fyrqo build web`, and leave the deploy command as it is.
+### Workers Builds
+
+Cloudflare can build from your repository. Its image starts with Bun 1.4.4, and Fyrqo needs 1.4.5 or newer: set the build variable `BUN_VERSION` to `1.5.0`, or name it in `package.json` with `"packageManager": "bun@1.5.0"`. Cloudflare Pages has the same Bun and reads `BUN_VERSION` alone.
+
+One Worker there builds one service: set the build command to `fyrqo build web`, and leave the deploy command as it is.
 
 ## Options
 

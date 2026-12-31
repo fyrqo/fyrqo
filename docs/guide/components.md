@@ -54,7 +54,7 @@ insert(el, () => count.value) // only this text node updates
 - The server renders `<textarea value={bio} />` as escaped text. A select's `value` selects the matching options, including an array for `multiple`. Give each option an explicit `value` when its label differs from the stored value. When options arrive later, the browser selects the `value` that you pass, or what the visitor has chosen since. The visitor's choice holds until you pass another `value`, a handler sets the field itself, or the form is reset.
 - Boolean ARIA and enumerated attributes such as `draggable` and `spellcheck` keep the words `true` and `false`. A presence-only attribute such as `disabled` is omitted when false.
 
-Expressions that read reactive state (calls, member access) are wrapped automatically. Writing `{count.value}` keeps the text in sync, and you can also pass a signal directly: `{count}`.
+Expressions that read reactive state (calls, member access) are wrapped automatically. Writing `{count.value}` keeps the text in sync, and you can also pass a signal directly: `{count}`. A function in the same place is read as well: `<p title={() => name.value}>{() => name.value}</p>`. Each server runtime writes both forms into the first HTML.
 
 ### Drawings and formulas
 

@@ -139,6 +139,8 @@ export interface Around {
   readonly compared: ReadonlySet<string> | undefined
   /** An event of `ctx.audit()` is a line in the log. */
   readonly audits: boolean
+  /** Addresses end with a slash (`trailingSlash: 'always'`). */
+  readonly slashed: boolean
   /** Where the browser finds the code of the islands of a file. */
   urlOf(file: string): string | undefined
   /** It is known to do that, so an error in it can be `HALF`. */

@@ -7,7 +7,7 @@ order: 9
 
 # Middleware
 
-Export `handle` from `src/hooks.ts` and it runs **for every request**: pages, endpoints, form posts and error pages. It gets the request before routing and decides what to do with it:
+Export `handle` from `src/hooks.ts` and it runs **for every request**: pages, endpoints, form posts and error pages. Only the redirect of [`app.trailingSlash`](/docs/routing#trailing-slashes) comes before it: an address in the other form gets its 308 at once. It gets the request before routing and decides what to do with it:
 
 ```ts title="src/hooks.ts"
 import type { Handle } from 'fyrqo/server'

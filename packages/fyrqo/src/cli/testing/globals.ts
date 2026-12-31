@@ -2,10 +2,11 @@
  * The globals of a test process with a DOM. The classes that a request and its answer are made of stay the runtime's:
  * server code runs in the same process, and a `Request` of Bun has no use for the form or the file of another library.
  * So does `WebSocket`: the DOM's names its page as the origin, and a server that the test has started refuses that.
+ * And the timers: a server's code asks theirs not to hold the process (`unref()`), which those of a page do not know.
  */
 
 /** What stays the runtime's. */
-const NETWORK = [
+const RUNTIMES = [
   'Request',
   'Response',
   'Headers',
@@ -20,6 +21,13 @@ const NETWORK = [
   'WebSocket',
   'Blob',
   'File',
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+  'setImmediate',
+  'clearImmediate',
+  'queueMicrotask',
 ] as const
 
 const READS = ['readAsArrayBuffer', 'readAsBinaryString', 'readAsDataURL', 'readAsText'] as const
@@ -29,7 +37,7 @@ const OWN = Function.prototype[Symbol.hasInstance]
 
 /** Runs `register`, which puts a DOM into the globals, and connects its forms and files with those of the runtime. */
 export function withDom(register: () => void): void {
-  const native = NETWORK.map((name) => [name, Reflect.get(globalThis, name)] as const)
+  const native = RUNTIMES.map((name) => [name, Reflect.get(globalThis, name)] as const)
   const { Blob, File, FormData: OwnForm } = globalThis
   register()
   const { Blob: DomBlob, File: DomFile, FormData: DomForm } = globalThis

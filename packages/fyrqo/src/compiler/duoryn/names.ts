@@ -2,6 +2,9 @@
 
 import type { Step } from '../targets/form.ts'
 
+/** The parameter of a compiled endpoint with its request. */
+export const REQUEST = '_ctx'
+
 /**
  * `name` with the letters that a name in Duoryn has. Each kind of name begins with a mark of its own (`prefix`), so none
  * is a word of the language, an operation or one of the runtime. Of a variable that begins with `_`, Duoryn does not

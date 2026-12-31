@@ -64,6 +64,13 @@ impl Host {
 }
 
 impl ServerPlatform {
+    /// The same for an app that does not serve the route at `path`.
+    pub(crate) fn without(&self, path: &str) -> ServerPlatform {
+        let mut env = HashMap::clone(&self.host.env);
+        env.insert(fyrqo::defaults::ENV_ROUTES_EXCLUDE.to_string(), path.to_string());
+        ServerPlatform::of(Arc::new(Host { env: Arc::new(env), routes: Arc::default(), ..Host::clone(&self.host) }))
+    }
+
     /// A platform for work outside a request (`init`, prerendering): the server's `env`, no client address or ids.
     pub fn background(
         env: Arc<HashMap<String, String>>,

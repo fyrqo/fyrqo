@@ -113,6 +113,9 @@ pub struct AppOptions {
     /// Default `never`.
     #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
     pub trailing_slash: Option<TrailingSlash>,
+    /// Origin of the site (`https://acme.dev`), for the canonical link of each page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csrf: Option<bool>,

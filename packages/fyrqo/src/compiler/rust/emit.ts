@@ -470,6 +470,9 @@ const signalValue = (name: string, e: Node): Value => ({
   at: e.type === 'MemberExpression' ? e.property.start : e.start,
 })
 
+/** A signal as code has it that does not read it: its value is behind `value`. */
+const signalOf = (value: Value): Value => leaf(`fyrqo::Value::signal(${rust(value)})`)
+
 const U = 'fyrqo::Value::Undefined'
 
 /** The call of an expression that stays JavaScript. `unused`: nobody takes its value. */
@@ -1094,8 +1097,10 @@ export class Emitter {
         const value = this.named(e, b, scope)
         return isPartial(b.shape) ? this.fail(e, VALUES.notCopied(name)) : value
       }
-      case 'signal':
-        return signalValue(b.variable, e)
+      case 'signal': {
+        const value = signalValue(b.variable, e)
+        return this.ctx.typed ? value : signalOf(value)
+      }
       case 'ctx':
         return this.fail(e, CONTEXT.copied())
       case 'state':
@@ -1474,6 +1479,8 @@ export class Emitter {
         const { value } = this.link(callee.object, callee.optional, scope, e)
         return { op: 'entry', way: method, of: value, key: this.value(key, scope), at: e.start }
       }
+      if (method === 'peek' && !this.ctx.typed && !key)
+        return leaf(`fyrqo::js::peek(&${this.expr(obj, scope)})?`)
       if (method === 'get') return leaf(formGet(this, e, callee, scope))
       const instead = PROMISE_METHODS.get(method)
       if (instead) this.waits(obj)
@@ -1751,22 +1758,35 @@ export class Emitter {
     return error ? { op: 'error', error, at: e.start } : this.fail(e, LANGUAGE.builtinHere(name))
   }
 
+  /** The value of the signal or the computed that `e` makes. */
+  private reactive(name: string, e: Node, scope: Scope): Value {
+    if (!this.fn.island) this.fail(e, COMPONENTS.islandOnly(name))
+    if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
+    const f = unwrapTs(e.arguments[0])
+    if (!isFn(f)) this.fail(e, COMPONENTS.computedFunction())
+    // Its value is taken here, and JavaScript takes it when somebody reads it.
+    for (const read of namesIn(f)) {
+      const b = scope.get(read)
+      const all = (b?.kind === 'collection' && !b.shared) || (b?.kind === 'query' && !b.fixed)
+      if (!all && !(b?.kind === 'value' && b.mutable)) continue
+      if (changesLater(read, f, this.body ?? [], browserOnly))
+        this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))
+    }
+    return this.fnBodyValue(f, scope)
+  }
+
+  /** A value that the page shows at once. Of a signal it is what the signal holds. */
+  visible(node: Node, scope: Scope): Value {
+    const e = unwrapTs(node)
+    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+    return b?.kind === 'signal' ? signalValue(b.variable, e) : this.value(node, scope)
+  }
+
   private builtinCall(name: string, e: Node, scope: Scope): Value {
     if (name === CARRIES) return carried(this, e, scope)
     if (REACTIVE.has(name)) {
-      if (!this.fn.island) this.fail(e, COMPONENTS.islandOnly(name))
-      if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
-      const f = unwrapTs(e.arguments[0])
-      if (!isFn(f)) this.fail(e, COMPONENTS.computedFunction())
-      // Its value is taken here, and JavaScript takes it when somebody reads it.
-      for (const read of namesIn(f)) {
-        const b = scope.get(read)
-        const all = (b?.kind === 'collection' && !b.shared) || (b?.kind === 'query' && !b.fixed)
-        if (!all && !(b?.kind === 'value' && b.mutable)) continue
-        if (changesLater(read, f, this.body ?? [], browserOnly))
-          this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))
-      }
-      return this.fnBodyValue(f, scope)
+      const value = this.reactive(name, e, scope)
+      return this.ctx.typed ? value : signalOf(value)
     }
     if (IGNORED_CALLS.has(name))
       return this.fn.store || name === 'batch' || name === 'untrack'
@@ -2509,7 +2529,7 @@ export class Emitter {
     const made = name === undefined ? undefined : callee(init)
     if (name !== undefined && made?.kind === 'builtin' && REACTIVE.has(made.name)) {
       const place = variable(ident(name))
-      const value = this.value(init, scope)
+      const value = this.reactive(made.name, init, scope)
       scope.set(name, { kind: 'signal', variable: place.name })
       return [{ op: 'let', place, changes: false, value, at: d.id.start }]
     }

@@ -181,7 +181,7 @@ export const configSpec: Spec = {
         javascript: {
           type: 'enum',
           values: ['beside', 'refuse'],
-          doc: "Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there.",
+          doc: "Rust and Duoryn runtimes: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there.",
           default: d.BACKEND_JAVASCRIPT,
         },
         processes: {

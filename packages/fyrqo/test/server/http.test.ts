@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import type { RouteDef } from '#router'
+import type { HeadData, RouteDef } from '#router'
 import { etag } from '../../src/server/handler.ts'
 import type { Handle } from '../../src/server/index.ts'
-import { createHandler, error, json, redirect } from '../../src/server/index.ts'
+import { createHandler, error, json, notFound, redirect } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
@@ -176,6 +176,42 @@ describe('app.trailingSlash', () => {
     expect((await get(h, '/feed.xml')).status).toBe(200)
   })
 
+  test('always: `head` is given the address of the page, not of a redirect to it', async () => {
+    const seen: string[] = []
+    const link = ({ url, path }: { url: URL; path: string }) => {
+      seen.push(`${url.href} ${path}`)
+      return { links: [{ rel: 'canonical', href: `https://acme.dev${url.pathname}` }] }
+    }
+    const page = {
+      head: link,
+      default: ({ url }: { url: URL }) => new SSRNode(`<p>${url.pathname}</p>`) as never,
+    }
+    const of = (trailingSlash: 'never' | 'always' | 'ignore') =>
+      createHandler({
+        routes: ['/', '/about'].map((pattern) => ({
+          id: pattern,
+          pattern,
+          layouts: [],
+          page: page as never,
+        })),
+        manifest,
+        options: { trailingSlash },
+      })
+    for (const path of ['/about/?a=1', '/']) await get(of('always'), path)
+    const html = await (await get(of('always'), '/about/')).text()
+    expect(canonical.exec(html)?.[1]).toBe('https://acme.dev/about/')
+    // The page itself sees the path that routes are matched by.
+    expect(html).toContain('<p>/about</p>')
+    for (const mode of ['never', 'ignore'] as const) await get(of(mode), '/about')
+    expect(seen).toEqual([
+      'http://x/about/?a=1 /about',
+      'http://x/ /',
+      'http://x/about/ /about',
+      'http://x/about /about',
+      'http://x/about /about',
+    ])
+  })
+
   test('ignore: both URLs serve the page, whose canonical link has no slash', async () => {
     const h = slashed('ignore')
     for (const path of ['/about', '/about/']) {
@@ -185,6 +221,41 @@ describe('app.trailingSlash', () => {
     }
     // The other modes name no canonical link of their own.
     expect(canonical.test(await (await get(slashed('always'), '/about/')).text())).toBe(false)
+  })
+
+  test('`app.site`: each page names its address there, unless it names one itself (RFC 0054)', async () => {
+    const own = { links: [{ rel: 'canonical', href: 'https://other.dev/' }] }
+    const page = (head: HeadData = {}) => ({
+      head,
+      default: () => new SSRNode('<p>x</p>') as never,
+    })
+    const failing = { default: () => notFound() }
+    const of = (trailingSlash: 'never' | 'always' | 'ignore') =>
+      createHandler({
+        routes: [
+          { id: '/', pattern: '/', layouts: [], page: page() },
+          { id: '/about', pattern: '/about', layouts: [], page: page() },
+          { id: '/own', pattern: '/own', layouts: [], page: page(own) },
+          { id: '/gone', pattern: '/gone', layouts: [], page: failing as never },
+        ],
+        manifest,
+        options: { trailingSlash, site: 'https://acme.dev' },
+      })
+    for (const [mode, end] of [
+      ['never', ''],
+      ['always', '/'],
+      ['ignore', ''],
+    ] as const) {
+      const named = async (path: string, platform?: object): Promise<string | undefined> => {
+        const request = new Request(`http://x${path}`, { headers: html })
+        return canonical.exec(await (await of(mode)(request, platform)).text())?.[1]
+      }
+      expect(await named('/')).toBe('https://acme.dev/')
+      expect(await named(`/about${end}?a=1&b=2`)).toBe(`https://acme.dev/about${end}?a=1&amp;b=2`)
+      expect(await named(`/about${end}`, { prerender: true })).toBe(`https://acme.dev/about${end}`)
+      expect(await named(`/own${end}`)).toBe('https://other.dev/')
+      for (const missing of ['/gone', '/none']) expect(await named(missing + end)).toBeUndefined()
+    }
   })
 })
 

@@ -34,7 +34,7 @@ describe('static output', () => {
   test('warns on a source URL in localized metadata without printing query values', () => {
     const warnings: string[] = []
     const { report } = indexingReport(
-      options('prefix-except-source', 'https://example.org'),
+      { i18n: options('prefix-except-source', 'https://example.org') },
       undefined,
       (m) => warnings.push(m),
     )
@@ -59,14 +59,16 @@ describe('static output', () => {
     const home = '<link rel="canonical" href="https://example.org/"></head>'
     const negotiated = options('prefix-except-source', 'https://example.org')
     const { report } = indexingReport(
-      { ...negotiated, detect: ['url', 'header'] },
+      { i18n: { ...negotiated, detect: ['url', 'header'] } },
       undefined,
       (m) => warnings.push(m),
     )
     for (const address of staticPages({ ...negotiated, detect: ['url', 'header'] }, '/'))
       if (address.url !== '/es') report?.rendered(address.url, true, home)
-    const domains = indexingReport(options('domain', 'https://acme.dev'), undefined, (m) =>
-      warnings.push(m),
+    const domains = indexingReport(
+      { i18n: options('domain', 'https://acme.dev') },
+      undefined,
+      (m) => warnings.push(m),
     )
     domains.report?.rendered(
       'http://acme.es/page',
@@ -162,7 +164,7 @@ test('a sitemap omits noindex variants, honours page rules and retains explicit 
       { path: '/guide', alternates: false, locales: ['es'] },
     ],
   }
-  const { report, excluded } = indexingReport(o)
+  const { report, excluded } = indexingReport({ i18n: o })
   report?.rendered('/es/news/', true, '<head><meta content="follow, NOINDEX" name="robots"></head>')
   report?.rendered('/en/news', true, '<head><script>const ignored="noindex"</script></head>')
   const map = sitemap(o, ['/admin/home', '/guide', '/news'], excluded)

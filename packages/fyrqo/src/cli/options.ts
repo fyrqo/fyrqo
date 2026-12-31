@@ -90,6 +90,13 @@ const OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['i18n export', ['--service', '--locale']],
 ])
 const EVERY = new Set([...OPTIONS.values()].flat())
+
+/** The options that a command reads, `i18n` those of all its subcommands. */
+export function optionsOf(command: string): string[] {
+  const own = [...OPTIONS].filter(([name]) => name.split(' ', 1)[0] === command)
+  return [...new Set([...own.flatMap(([, names]) => names), '--root'])]
+}
+
 /** The commands that run the app: what follows `--` is its own. Of the others some package managers write a `--`. */
 const RUNS_APP = ['dev', 'preview', 'start']
 

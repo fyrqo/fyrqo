@@ -417,7 +417,12 @@ function seen(app: string, before: Results, after: Results): Difference[] {
     const now = after.ran[request]
     if (!now || now.ok) return []
     const known = new Set(old.ok ? [] : old.output.split('\n').map(withoutSize))
-    const lines = now.output.split('\n').filter((line) => !known.has(withoutSize(line)))
+    // What says more about a line stands further in below it, and is no news either where that one is none.
+    let isKnown = false
+    const lines = now.output.split('\n').filter((line) => {
+      if (!isKnown || !/^ {4}\S/.test(line)) isKnown = known.has(withoutSize(line))
+      return !isKnown
+    })
     const text = lines.join('\n')
     const was = old.ok ? 'works' : old.output
     return text ? [{ app, request, address: '', part: 'result', old: was, new: text }] : []

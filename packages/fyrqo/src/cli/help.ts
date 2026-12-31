@@ -10,9 +10,6 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter); build <service>…: those services, into dist/<service>
   preview   Serve the production build locally
-            dev, preview and build accept <name>, --service <name> or --all.
-            Without a name: defaultService, a terminal picker, or all apps in CI.
-            --parallel[=N] starts all or the named apps concurrently, ${SERVICE_PARALLEL} at a time by default.
   deploy    Plan, apply or roll back named app releases (--release <revision>, --all, --json)
             deploy proxy <service> runs the built-in TCP proxy for one named app.
   config    Show effective settings (config show [names]) or compare two apps (config diff <a> <b>)
@@ -50,6 +47,11 @@ Commands:
   tauri init  Scaffold src-tauri for desktop and mobile [--service name] [--identifier com.example.app]
 
 Options:
+  --service <name>     The app of that name, in a project with several; dev, preview and build take names as words too.
+                       Without one: \`defaultService\`, a picker in a terminal, or all apps in CI
+  --all                Every app of the project
+  --parallel[=N]       Every app or the named ones at once, ${SERVICE_PARALLEL} at a time by default
+  --json               The answer as JSON, for tools
   --usage <target>     CPU admission target (inherit, full or a percentage)
   --cpu <allocation>   Cores or a percentage of available CPU time
   --memory <size>      Limit the command's process tree, e.g. 2GiB
@@ -71,3 +73,26 @@ Options:
   -v, --version
   -h, --help
 `
+
+/** The entries of a part of the help: a line with two spaces before it, and those below it with more. */
+const entries = (part: string): string[] => part.match(/^ {2}\S.*\n(?: {3,}.*\n)*/gm) ?? []
+
+/** `fyrqo <command> --help`: what the help says of it and of the options that it reads, `known`. All of it if it is none. */
+export function helpOf(command: string, known: readonly string[]): string {
+  const [commands = '', options = ''] = HELP.split('Commands:\n').at(-1)?.split('Options:\n') ?? []
+  const own = entries(commands).filter((entry) => entry.trim().split(/\s/, 1)[0] === command)
+  if (!own.length) return HELP
+  const read = entries(options).filter((entry) =>
+    known.includes(entry.match(/--[a-z][a-z-]*/)?.[0] ?? ''),
+  )
+  // The others are in the lines of the command itself.
+  const said = [...own, ...read].join('')
+  const more = known.filter((name) => !said.includes(name))
+  return [
+    `Usage: fyrqo ${command} [options]\n`,
+    own.join(''),
+    `Options:\n${read.join('')}`,
+    ...(more.length ? [`Also: ${more.join(', ')}\n`] : []),
+    '`fyrqo --help` lists all commands.',
+  ].join('\n')
+}

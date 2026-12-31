@@ -61,7 +61,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
-| `backend.javascript` | `"beside" \| "refuse"` | `"beside"` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there. |
+| `backend.javascript` | `"beside" \| "refuse"` | `"beside"` | Rust and Duoryn runtimes: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there. |
 | `backend.processes` | `"auto" \| number` | `"auto"` | Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when `duoryn.processes` limits a program that both call). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
@@ -71,6 +71,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.cors.exposeHeaders` | `string[]` | — | Response headers scripts may read. |
 | `backend.cors.maxAge` | `number` | `600` | Seconds browsers may cache a preflight. |
 | `app` | `object` | — | Document and request handling options. |
+| `app.site` | `string` | — | Where the site runs (`https://acme.dev`). Each page gets its canonical link from it, unless its `head` has one, and the build writes a `sitemap.xml` of the prerendered pages. Also the default of `i18n.site` and `og.site`. |
 | `app.lang` | `string` | `"en"` | `<html lang>`. |
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
@@ -525,7 +526,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
 | `i18n.translatePaths` | `boolean` | `false` | Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
-| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: the request's; prerendered pages without it get root-relative links. |
+| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: `app.site`, else the request's; prerendered pages without either get root-relative links. |
 | `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
 | `i18n.redirectStatus` | `number` | `302` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale: `301`, `302`, `303`, `307` or `308`. |
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
@@ -560,7 +561,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `css.fontFallbacks` | `false \| object of object` | `false` | Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages. |
 | `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
 | `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
-| `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
+| `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that set the same property of a selector reach a page in another order than one stylesheet had them. |
 | `css.missing` | `"warn" \| "error" \| false` | `"warn"` | A prerendered page uses a class whose rules only other routes load, with `split` or in another service. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `css.transpile` | `boolean` | `false` | `false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks. |
 | `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
@@ -707,7 +708,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `BUN_FETCHES` | `65336` | the environment variable `BUN_CONFIG_MAX_HTTP_REQUESTS` |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
-| `PRERENDER_ORIGIN` | `"http://localhost"` | `i18n.site`, `og.site`, `staticAdapter({ origin })` |
+| `PRERENDER_ORIGIN` | `"http://localhost"` | `app.site`, `staticAdapter({ origin })` |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |

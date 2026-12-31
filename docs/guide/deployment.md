@@ -60,7 +60,9 @@ The names are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x
 - **Duoryn functions** become WebAssembly where Duoryn has no program for the system.
 - **npm packages with a native part** are those of the machine that builds. Build on the system of the server when you have some.
 - `fyrqo preview` can't start such a build.
-- **Pages with `prerender`** are made by the server, and a Rust server for another system can't run here. The build names them, and the server makes each one when it is asked for. A sitemap (`i18n.site`) and preview images (`og`) are made of finished pages: an app that has them stops the build. With the TypeScript runtime the pages are made as always, except those that call a Rust function, which stop the build.
+- **Pages with `prerender`** are made by the server, and a Rust server for another system can't run here. The build names them, and the server makes each one when it is asked for. A sitemap (`app.site`) and preview images (`og`) are made of finished pages: an app that has them stops the build. With the TypeScript runtime the pages are made as always, except those that call a Rust function, which stop the build.
+
+**Bun on the host.** The build needs Bun 1.4.5 or newer. A host that builds from your repository brings a version of its own, which may be older: [Cloudflare's](/docs/cloudflare#workers-builds) is. The first line of the build says so then.
 
 Cloudflare, Vercel and static hosting have no system to choose. Netlify runs `linux-x64`.
 
@@ -106,6 +108,8 @@ What a static host can't serve, the build lists at the end, with why: a dynamic 
 They answer 404 there; a server adapter serves them.
 
 `/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
+The one `404.html` answers for every address, so a `head` function sees `/404` as its `url` there. Leave out a canonical
+link on such a page.
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
@@ -123,6 +127,10 @@ compressed files by default and tries the next available port unless you pass `-
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
+
+A `_redirects` file in `public/` is copied as it is, for Netlify and Cloudflare Pages. The build warns about a rule whose
+target it has no file for, and about one for the address of a page: Cloudflare Pages follows that rule and never shows
+the page, Netlify shows the page and never follows the rule.
 
 ### What a static host has to do
 

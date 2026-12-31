@@ -318,9 +318,16 @@ fn slashHref(link: Text) -> Text {
     return if path == "/" || hasItsSlash(path) { link } else { link.slice(0, to) + "/" + link.slice(to) }
 }
 
-/// The link of a page that says which of its two addresses counts. `own`: the page has one itself.
-fn canonicalLink(asked: Asked, own: Bool) -> Text uses net {
-    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(asked.site + asked.path + askedSearch()) + "\">" }
+/// The request as a `head` sees it with `trailingSlash: 'always'`: at the address of the page, not of a redirect to it.
+fn withItsSlash(asked: Asked) -> Asked {
+    var out = asked
+    out.path = slashHref(asked.path)
+    return out
+}
+
+/// The link of a page that says which of its addresses counts. `site`: its origin. `own`: the page has a link itself.
+fn canonicalLink(site: Text, path: Text, own: Bool) -> Text uses net {
+    return if own { "" } else { "<link rel=\"canonical\" href=\"" + escapeHtml(site + path + askedSearch()) + "\">" }
 }
 
 // Routes

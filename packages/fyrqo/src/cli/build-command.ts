@@ -20,6 +20,7 @@ import { findCrates, rustTarget } from './crates.ts'
 import { leavesRoutes, routesElsewhere } from './css-elsewhere.ts'
 import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { extensionIcons, type ResolvedIcon, tauriIcons } from './icons.ts'
+import { islandLines } from './island-report.ts'
 import { saidSchedules } from './job-apps.ts'
 import { foreignPages, isStatic as isStaticHost } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
@@ -182,14 +183,14 @@ const ownAdapter = async (rust: boolean): Promise<Adapter> =>
 /** Makes the link previews of the pages in a folder. */
 const previewsWith =
   (
-    { root, workDir }: ResolvedConfig,
+    { root, workDir, app: { trailingSlash } }: ResolvedConfig,
     options: NonNullable<ResolvedConfig['og']>,
     progress: (phase: string) => void,
     log: (m: string) => void,
   ) =>
   async (clientDir: string, paths: string[]): Promise<void> => {
     progress('generating link previews')
-    await generatePreviews({ root, workDir, clientDir, paths, options, log })
+    await generatePreviews({ root, workDir, clientDir, paths, options, trailingSlash, log })
   }
 
 /** The icons an adapter can have drawn from `icon`. */
@@ -392,6 +393,7 @@ function writeReport(
 ) {
   if (loading) {
     loading.write(config.workDir, config.sourcemap)
+    for (const line of islandLines(loading.islands ?? [])) log(line)
     log(`loading details · ${relative(config.root, join(config.workDir, 'loading.json'))}`)
   }
 }

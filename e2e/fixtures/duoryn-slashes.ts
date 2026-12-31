@@ -8,6 +8,9 @@ export const SLASH_APPS: Readonly<Record<string, string>> = {
   never: `app: { trailingSlash: 'never' }, ${PACKED}`,
   ignore: `app: { trailingSlash: 'ignore' }, ${PACKED}`,
   always: `app: { trailingSlash: 'always' }, ${PACKED}`,
+  'never, with a site': `app: { trailingSlash: 'never', site: 'https://shop.example' }, ${PACKED}`,
+  'ignore, with a site': `app: { trailingSlash: 'ignore', site: 'https://shop.example' }`,
+  'always, with a site': `app: { trailingSlash: 'always', site: 'https://shop.example' }`,
   'ignore, with languages': `app: { trailingSlash: 'ignore' }, ${LOCALES}`,
   'always, with languages': `app: { trailingSlash: 'always' }, ${LOCALES}`,
   'always, with languages and a site': `app: { trailingSlash: 'always' }, i18n: { source: 'en', locales: ['en', 'fr'], routing: 'prefix', site: 'https://shop.example' }`,
@@ -33,6 +36,16 @@ export const head = ({ url }: HeadContext) => ({
   links: url.searchParams.has('own') ? [{ rel: 'canonical', href: '/other' }] : [{ rel: 'next', href: '/some?p=2' }],
 })
 export default () => <p>some</p>
+`,
+  // A link made of the address, by the page and by a function that it calls.
+  'src/routes/linked/+page.tsx': `import type { HeadContext } from 'fyrqo'
+const shared = (url: URL): string => 'https://shop.example' + url.pathname + '?of=' + url.href
+export const head = ({ url }: HeadContext) => ({
+  title: 'At ' + url.pathname,
+  meta: [{ property: 'og:url', content: shared(url) }],
+  links: [{ rel: 'canonical', href: url.origin + url.pathname }],
+})
+export default ({ url }: { url: URL }) => <p>{url.pathname}</p>
 `,
   'src/routes/items/[id]/+page.tsx': `import type { PageProps } from 'fyrqo'
 export default ({ params }: PageProps<'/items/[id]'>) => <p>{params.id}</p>
@@ -63,6 +76,8 @@ const BARE = [
   '/own',
   '/some',
   '/some?own',
+  '/linked',
+  '/linked?p=2',
   '/items/a%2Fb',
   '/items/a.b',
   '/still',

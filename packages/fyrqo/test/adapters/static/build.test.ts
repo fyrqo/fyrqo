@@ -90,7 +90,7 @@ test('the static report counts the written body once per file, including the fal
       },
     },
   })
-  expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 14'])
+  expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 4'])
 })
 
 test('an endpoint keeps the headers of its answer: in _headers, and said where its name tells no type', async () => {
@@ -250,14 +250,12 @@ export const options = { i18n: ${JSON.stringify(options)} }
         for (const address of [beside, `${beside}.html`])
           expect([address, ask(out, address)]).toEqual([address, `${page} ar`])
       }
-      // With `none` no address says a language, so there is no sitemap.
+      // With `none` no address says a language: the sitemap has each page once.
       const map = join(out, 'sitemap.xml')
-      expect(existsSync(map)).toBe(routing === 'query')
-      if (routing === 'none') return
       const urls = [...readFileSync(map, 'utf8').matchAll(/<loc>(.*?)<\/loc>/g)].map(
         (m) => new URL(m[1] ?? ''),
       )
-      expect(urls).toHaveLength(pages.length * 2)
+      expect(urls).toHaveLength(pages.length * (routing === 'none' ? 1 : 2))
       for (const url of urls)
         expect([url.href, ask(out, url.href)]).toEqual([url.href, `${url.pathname} en`])
     })
@@ -430,7 +428,30 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   const read = (file: string) => readFileSync(join(ctx.outDir, 'static', file), 'utf8')
   expect(read('about/index.html')).toBe('/about/')
   expect(read('feed.xml')).toBe('/feed.xml')
-  expect(read('404.html')).toBe('/__fyrqo_404__/')
+  expect(read('404.html')).toBe('/404/')
+})
+
+describe('404.html is the page of an address without a route', () => {
+  const server = JSON.stringify(join(import.meta.dir, '../../../src/server/index.ts'))
+  for (const pattern of ['/about', '/[year]', '/[...rest]'])
+    for (const trailingSlash of ['never', 'always'] as const)
+      test(`in an app with ${pattern}, trailingSlash '${trailingSlash}'`, async () => {
+        const ctx = app('[]')
+        writeFileSync(
+          ctx.serverEntry,
+          `import { createHandler } from ${server}
+const page = { default: ({ params }) => 'page ' + JSON.stringify(params), prerender: { entries: () => [{ year: '1999', rest: 'a' }] } }
+const missing = { default: ({ url }) => 'nothing at ' + url.pathname }
+export const routes = [{ id: '${pattern}', pattern: '${pattern}', layouts: [], page }]
+export const options = { trailingSlash: '${trailingSlash}' }
+export const handler = createHandler({ routes, manifest: { islands: {}, loader: '' }, options, notFound: missing })
+`,
+        )
+        await staticAdapter().build({ ...ctx, trailingSlash, log: () => {} })
+        const text = readFileSync(join(ctx.outDir, 'static', '404.html'), 'utf8')
+        expect(text).toContain('nothing at /404')
+        expect(text).not.toContain('page {')
+      })
 })
 
 describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {

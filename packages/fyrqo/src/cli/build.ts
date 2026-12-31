@@ -106,11 +106,13 @@ import { ImagePipeline } from './images/index.ts'
 import {
   clientImports,
   elementsId,
+  routeIslands,
   scriptInventory,
   sharedImports,
   writeInventory,
   writeSizes,
 } from './inventory.ts'
+import { islandReport } from './island-report.ts'
 import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { openLanguages } from './languages/build.ts'
@@ -122,6 +124,7 @@ import { checkFiles } from './named-files.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
+import { heaviest } from './page-budgets.ts'
 import { pathCheckWarning, versionCheckWarning } from './path-checks.ts'
 import {
   hasLifecycle,
@@ -900,6 +903,7 @@ export async function build(
   let routerUrl: string | undefined
   /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
   let clientGraph = clientImports(undefined)
+  let clientOutputs: BuildMetafile['outputs'] = {}
   /** Text files of the browser build: searched for the values of server variables. */
   const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
@@ -1078,6 +1082,7 @@ export async function build(
       }
     elements?.analyze(client.metafile, manifestIslands, options.loading)
     if (!dev) clientGraph = clientImports(client.metafile)
+    clientOutputs = client.metafile.outputs
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
       sizes = await compressed.scripts(client.outputs, clientDir, options.progress)
@@ -1383,7 +1388,22 @@ export async function build(
         declared: security.scripts,
       })
     : undefined
-  options.loading?.scripts(clientGraph, sizes)
+  const { loading } = options
+  loading?.scripts(clientGraph, sizes)
+  if (loading?.publicAssets)
+    loading.islands = islandReport({
+      root: config.root,
+      islands,
+      manifest,
+      direct: clientGraph.direct,
+      outputs: clientOutputs,
+      brotli: (url) => loading.chunks.get(url)?.brotli ?? 0,
+      routesOf: (id) =>
+        routeScan.routes
+          .filter((r) => r.page && routeIslands(r, cssGraph, islands).includes(id))
+          .map((r) => r.pattern),
+      reactive,
+    })
   if (compressed && options.loading) await options.loading.measureCatalogs(compressed.size)
   let routeSizes: BuildResult['routeSizes']
   if (inventory) {
@@ -1612,7 +1632,10 @@ export function checkBudgets(
   log(`css (brotli): ${kb(result.cssBytes)}`)
   const errors: string[] = []
   if (totalBrotli > config.budgets.clientJs * 1024)
-    errors.push(`client JS ${kb(totalBrotli)} > budget ${config.budgets.clientJs} KB`)
+    errors.push(
+      `client JS ${kb(totalBrotli)} > budget ${config.budgets.clientJs} KB`,
+      ...heaviest(result, config.budgets),
+    )
   if (result.cssBytes > config.budgets.css * 1024)
     errors.push(`CSS ${kb(result.cssBytes)} > budget ${config.budgets.css} KB`)
   if (errors.length > 0) throw new Error(`Size budget exceeded:\n  ${errors.join('\n  ')}`)

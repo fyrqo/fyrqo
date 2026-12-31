@@ -105,3 +105,31 @@ for (const [name, config] of Object.entries(APPS))
         expect(duo).toEqual(alone)
       })
   })
+
+describe.skipIf(!hasDuoryn)("`backend.javascript: 'refuse'`", () => {
+  const REFUSE = "backend: { javascript: 'refuse' }"
+  const built = async (files: Readonly<Record<string, string>>): Promise<string> => {
+    const app = bothServers('duoryn-refuse', files)
+    try {
+      return (await app.serve('refuse', REFUSE)).log
+    } finally {
+      await app.end()
+    }
+  }
+
+  test('an app that Duoryn has a form for is built', async () => {
+    const { 'src/routes/items/[id]/+server.ts': endpoint } = FILES
+    expect(await built({ 'src/routes/items/[id]/+server.ts': endpoint })).toMatch(
+      /Duoryn answers .*\/items\/\[id\]/,
+    )
+  }, 120_000)
+  test('the build stops where JavaScript would answer, and names each place', async () => {
+    const settled = `import { type EndpointHandler, json } from 'fyrqo/server'
+export const GET: EndpointHandler = async () => json(await Promise.allSettled([Promise.resolve(1)]))
+`
+    const reason = built({ 'src/routes/settled/+server.ts': settled })
+    await expect(reason).rejects.toThrow(
+      /'refuse'` keeps all JavaScript out[\s\S]*\/settled: line 2: /,
+    )
+  }, 120_000)
+})

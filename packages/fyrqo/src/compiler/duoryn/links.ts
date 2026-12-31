@@ -17,6 +17,8 @@ export interface Source {
   readonly changes: Changes
   /** The files that its imports load. */
   readonly loads: Map<string, Source | Refusal>
+  /** The file that an import of this one finds. */
+  resolves(spec: string): string | undefined
 }
 
 /** A name at the top of a file. */
@@ -51,7 +53,7 @@ export interface Images {
 
 const CODE = /\.[cm]?[jt]sx?$/
 
-function sourceOf(file: string, text: string): Source {
+function sourceOf(file: string, text: string, resolves: Source['resolves']): Source {
   const read = scan(file, text)
   return {
     file,
@@ -59,6 +61,7 @@ function sourceOf(file: string, text: string): Source {
     scan: read,
     changes: new Changes(read.program, read),
     loads: new Map(),
+    resolves,
   }
 }
 
@@ -93,7 +96,11 @@ export class Files {
     // An import of another file may have led here.
     const before = this.known.get(file)
     if (before && 'scan' in before) return before
-    const source = sourceOf(file, this.library.has(file) ? text : this.localized(file, text))
+    const source = sourceOf(
+      file,
+      this.library.has(file) ? text : this.localized(file, text),
+      this.from(file),
+    )
     this.known.set(file, source)
     const { imports, passed, all } = source.scan
     const from = [...imports.values(), ...passed.values()].map((taken) => taken.source)
@@ -105,7 +112,7 @@ export class Files {
   look(file: string): Source | undefined {
     if (this.known.has(file) || !CODE.test(file) || file.endsWith('.d.ts')) return undefined
     const text = this.given.get(file) ?? readFileSync(file, 'utf8')
-    const source = sourceOf(file, this.localized(file, text))
+    const source = sourceOf(file, this.localized(file, text), this.from(file))
     for (const { name = '' } of source.changes.places) {
       const taken = source.scan.imports.get(name)
       if (taken) source.loads.set(taken.source, this.load(file, taken.source))
@@ -161,6 +168,10 @@ export class Files {
       if (error instanceof PortableError) return DUORYN.fromBroken(spec, error.reason)
       throw error
     }
+  }
+
+  private from(file: string): Source['resolves'] {
+    return (spec) => OWN.get(spec) ?? this.fileOf(file, spec)
   }
 
   /** The file that an import loads: the one that the bundler takes, or else one that is only given. */

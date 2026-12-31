@@ -114,6 +114,10 @@ Every key you don't set takes its strictest value:
 A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
 adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
 
+HSTS of the preset covers all subdomains. A browser that has been on `acme.dev` then opens `shop.acme.dev` over HTTPS only,
+and one that has no HTTPS can't be reached any more. When you don't know all of them, limit it to this host:
+`hsts: { includeSubDomains: false }`. `preload` is off then too.
+
 ## Cross-site form posts
 
 A form on another site can post to yours with your visitor's cookies (CSRF). Fyrqo refuses such posts with a `403`,

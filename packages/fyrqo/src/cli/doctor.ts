@@ -2,17 +2,19 @@
  * `fyrqo doctor` and `fyrqo info` (RFC 0022): what is wrong with a project's setup and how to fix it, and the
  * facts a bug report needs. Neither prints a secret or an environment value.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { arch, platform, release } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { resolveSecurity } from '#config/headers'
 import { describeLists } from '#config/paths'
 import { sharedInConfig } from './addresses.ts'
+import { routeTypesText } from './app-types.ts'
 import { oldKeyFix } from './builtins.ts'
 import { oldBun } from './bun-version.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { ignored, projectNeeds } from './project-needs.ts'
+import { routeTypeSources } from './route-type-sources.ts'
 
 /** Something `doctor` found: how bad, what, and how to fix it. */
 export interface Finding {
@@ -38,13 +40,11 @@ const record = (value: unknown, key: string): Record<string, unknown> => {
 /** `major.minor` of a version: what has to match between the package and the crate. */
 const line = (version: string): string => version.split('.').slice(0, 2).join('.')
 
-/** The newest modification time of the files under `dir` (0 when there are none). */
-function newest(dir: string): number {
-  if (!existsSync(dir)) return 0
-  let t = 0
-  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true }))
-    if (entry.isFile()) t = Math.max(t, statSync(join(entry.parentPath, entry.name)).mtimeMs)
-  return t
+/** Whether `fyrqo sync` would write other route types. By their dates they looked old after every edit of a page. */
+async function isStale(config: ResolvedConfig, types: string): Promise<boolean> {
+  const sources = routeTypeSources(config, findCrates(config.root, config.backend.crate))
+  const { text } = await routeTypesText(dirname(types), config.routesDir, sources)
+  return text !== readFileSync(types, 'utf8')
 }
 
 function enabledFeatures(config: ResolvedConfig) {
@@ -201,7 +201,7 @@ export async function doctor(
       fix: 'bunx fyrqo sync',
     })
 
-  // Generated types: missing, or older than the routes they describe.
+  // Generated types: missing, or of other routes than there are.
   const types = join(config.workDir, 'types', 'routes.d.ts')
   if (config.routes.types) {
     if (!existsSync(types))
@@ -210,10 +210,10 @@ export async function doctor(
         message: 'the route types have not been generated',
         fix: 'bunx fyrqo sync (fyrqo dev and fyrqo build also write them)',
       })
-    else if (newest(config.routesDir) > statSync(types).mtimeMs)
+    else if (await isStale(config, types))
       out.push({
         level: 'warning',
-        message: 'the route types are older than the routes',
+        message: 'the route types are not those of the routes',
         fix: 'bunx fyrqo sync',
       })
   }

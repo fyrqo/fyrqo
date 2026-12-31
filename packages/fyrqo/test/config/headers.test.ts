@@ -194,6 +194,9 @@ describe("security.preset: 'strict'", () => {
     })
     expect(set['X-Frame-Options']).toBe('SAMEORIGIN')
     expect(set['Strict-Transport-Security']).toBeUndefined()
+    // For this host alone (docs/guide/security.md): not on the preload list either, which takes whole domains.
+    const host = headers({ preset: 'strict', hsts: { includeSubDomains: false } })
+    expect(host['Strict-Transport-Security']).toBe('max-age=63072000')
     const csp = set['Content-Security-Policy'] ?? ''
     expect(csp).toContain('trusted-types fyrqo sanitize')
     expect(csp).toContain("img-src 'self' https:")

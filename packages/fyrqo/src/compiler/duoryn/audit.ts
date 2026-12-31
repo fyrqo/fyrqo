@@ -6,10 +6,10 @@ import type { Audit } from '../targets/web.ts'
 import { type Code, NOTHING } from './code.ts'
 import { perhaps } from './hooks.ts'
 import { json } from './json.ts'
-import { text } from './names.ts'
+import { REQUEST, text } from './names.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
-import { REQUEST, textOf } from './request.ts'
+import { textOf } from './request.ts'
 import { DUORYN } from './rules.ts'
 
 /** What only the JavaScript knows of an event: the app's own `audit`, or the trace that it belongs to. */

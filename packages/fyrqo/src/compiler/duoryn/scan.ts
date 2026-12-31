@@ -19,6 +19,7 @@ import { comparedInPlace, comparisonsOf } from '../targets/comparisons.ts'
 import { respellEnums } from '../targets/enum-objects.ts'
 import { PortableError } from '../targets/errors.ts'
 import { respellObjects } from '../targets/objects.ts'
+import { readInPlace } from '../targets/read-in-place.ts'
 import { respellInput } from './checked-input.ts'
 import { givesAnswers, respellLoader } from './early-answers.ts'
 import { respellNames } from './file-names.ts'
@@ -227,6 +228,7 @@ export function scan(file: string, source: string): Scan {
       if (known) comparedInPlace(one, known, true)
     }
     respellEnums(program)
+    readInPlace(program)
     respellWholeFiles(program)
     respellClasses(program)
     respellObjects(program)

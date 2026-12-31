@@ -29,22 +29,22 @@ import { syncDuo } from './duo-types.ts'
 import { writeElementTypes } from './element-types.ts'
 import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
 import { appNames } from './forms.ts'
-import { HELP } from './help.ts'
+import { HELP, helpOf } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
-import { jobFiles } from './jobs-build.ts'
 import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
-import { checkOptions, pathsOption, VALUE_FLAGS } from './options.ts'
+import { checkOptions, optionsOf, pathsOption, VALUE_FLAGS } from './options.ts'
 import { PACKAGES_FILE } from './out-dir.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
 import { findingText } from './project-needs.ts'
 import { configGates } from './render-options.ts'
 import { resourceArgs } from './resource-options.ts'
+import { routeTypeSources } from './route-type-sources.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -108,7 +108,8 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
     !command ||
     argv.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
   ) {
-    console.log(`fyrqo ${VERSION}\n\n${HELP}`)
+    const name = command === 'g' ? 'generate' : (command ?? '')
+    console.log(`fyrqo ${VERSION}\n\n${helpOf(name, optionsOf(name))}`)
     return
   }
   if (command === '-v' || command === '--version') {
@@ -343,14 +344,8 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
           `  ${shown('types', 'plugins.d.ts')}: ${config.plugins.length} plugin${config.plugins.length === 1 ? '' : 's'}`,
         )
       if (config.routes.types) {
-        const r = await writeRouteTypes(config.workDir, config.routesDir, {
-          channels: channelFiles(config.channelsDir),
-          rust: crates.length > 0,
-          endpoints: rustApiFiles(config, crates),
-          apiBase: config.api.base,
-          jobs: jobFiles(config),
-          hooksFile: config.hooksFile,
-        })
+        const sources = routeTypeSources(config, crates)
+        const r = await writeRouteTypes(config.workDir, config.routesDir, sources)
         console.log(
           `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
         )

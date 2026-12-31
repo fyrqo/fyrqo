@@ -1922,14 +1922,21 @@ impl Inner {
     {
         let cv = ctx.to_value();
         let mut head = HeadData::default();
+        // `trailingSlash: 'always'`: a canonical link made of the `url` names the page, not a redirect to it.
+        let slashed = (crate::paths::slash_mode(self.options.trailing_slash) == "always").then(|| {
+            let mut url = ctx.url.clone();
+            url.pathname = crate::paths::slash_href(url.pathname, "always");
+            with_field(&cv, "url", url.to_value())
+        });
+        let given = slashed.as_ref().unwrap_or(&cv);
         for (i, l) in layouts.iter().enumerate() {
             if let Some(h) = &l.head {
-                head.merge(h(&with_data(&cv, &results[i])))?;
+                head.merge(h(&with_field(given, "data", results[i].clone())))?;
             }
         }
         let leaf_data = results.last().cloned().unwrap_or_default();
         if let Some(h) = &leaf_head {
-            head.merge(h(&with_data(&cv, &leaf_data)))?;
+            head.merge(h(&with_field(given, "data", leaf_data.clone())))?;
         }
         let prerender = ctx.prerenders();
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
@@ -2029,15 +2036,22 @@ impl Inner {
         prerender: bool,
         status: u16,
     ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
-        // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
-        // `i18n`, its own canonical link does).
+        // `app.site` says where the page is. `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names
+        // `/about` as the one to index. With `i18n`, its own canonical link does both.
+        let slashes = crate::paths::slash_mode(self.options.trailing_slash);
+        let site = self.options.site.as_deref();
         if status < 400
             && self.i18n.is_none()
-            && crate::paths::slash_mode(self.options.trailing_slash) == "ignore"
+            && (site.is_some() || slashes == "ignore")
             && !head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"))
         {
-            let origin = if prerender { String::new() } else { ctx.url.origin() };
-            let href = format!("{origin}{}{}", ctx.url.pathname, ctx.url.search);
+            let origin = match site {
+                Some(site) => site.to_string(),
+                None if prerender => String::new(),
+                None => ctx.url.origin(),
+            };
+            let path = crate::paths::slash_href(ctx.url.pathname.clone(), slashes);
+            let href = format!("{origin}{path}{}", ctx.url.search);
             head.links.push(vec![("rel".into(), "canonical".into()), ("href".into(), href)]);
         }
         let prefs = self.options.preferences.as_ref().filter(|p| !p.declared.is_empty());
@@ -2392,10 +2406,10 @@ fn to_value<T: serde::Serialize + 'static>(t: &T) -> Value {
 }
 
 #[cfg(feature = "renderer")]
-fn with_data(ctx: &Value, data: &Value) -> Value {
+fn with_field(ctx: &Value, name: &'static str, value: Value) -> Value {
     let mut fields =
         if let Value::Object(own) = ctx { crate::js::Object::clone(own) } else { crate::js::Object::new() };
-    fields.set(crate::js::Key::fixed("data"), data.clone());
+    fields.set(crate::js::Key::fixed(name), value);
     Value::Object(Arc::new(fields))
 }
 

@@ -304,7 +304,7 @@ export const i18nOptions: Record<string, Spec> = {
         default: d.I18N_SWITCH,
       },
       site: str(
-        "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: the request's; prerendered pages without it get root-relative links.",
+        "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: `app.site`, else the request's; prerendered pages without either get root-relative links.",
       ),
       crawlers: {
         type: 'array',

@@ -64,17 +64,22 @@ export const __fr = mount('render')
   await import('../../src/dom/loader.ts')
 })
 
+/** Puts `timer` in the place of `setTimeout` until the function it gives back is called. */
+function useTimer(timer: (run: () => void, ms: number) => unknown): () => void {
+  const real = globalThis.setTimeout
+  globalThis.setTimeout = timer as unknown as typeof setTimeout
+  return () => {
+    globalThis.setTimeout = real
+  }
+}
+
 function captureTimers(action: () => void): { run: () => void; ms: number }[] {
   const timers: { run: () => void; ms: number }[] = []
-  const real = globalThis.setTimeout
-  globalThis.setTimeout = ((run: () => void, ms: number) => {
-    timers.push({ run, ms })
-    return 0
-  }) as unknown as typeof setTimeout
+  const restore = useTimer((run, ms) => timers.push({ run, ms }))
   try {
     action()
   } finally {
-    globalThis.setTimeout = real
+    restore()
   }
   return timers
 }
@@ -338,36 +343,57 @@ export const __fh = render
 export const __fr = render
 `,
   )
+  // A timer takes a millisecond at least, and this mounts tens of thousands: its turns take none.
+  const restore = useTimer((run) => setImmediate(run))
   try {
-    // What happy-dom keeps of an element put into the document and taken out (an object or so, with no Fyrqo code
-    // at all), with the same waits: not what is measured here.
+    // The loader waits for a module that is there already, then a turn: the second turn from here is after its own.
+    const turns = async (): Promise<void> => {
+      for (const _ of [1, 2]) await new Promise<void>((done) => setImmediate(done))
+    }
+    // happy-dom notes each `document.body` and `document.activeElement` that is read in lists of the nodes on the way.
+    const key = Object.getOwnPropertySymbols(document).find((s) => s.description === 'affectsCache')
+    if (!key) throw new Error('happy-dom has another name for its lists')
+    const forget = (): void => {
+      for (const node of [document, document.documentElement, document.body]) {
+        const notes: unknown = Reflect.get(node, key)
+        if (Array.isArray(notes)) notes.length = 0
+      }
+    }
+    // What happy-dom keeps of an element put into the document and taken out, with no Fyrqo code at all and the same
+    // waits: not what is measured here.
     const own = await growth(async () => {
       const plain = document.createElement('x-plain')
       plain.append(document.createElement('button'))
       document.body.append(plain)
-      await Bun.sleep(0)
+      await turns()
       plain.remove()
       await Promise.resolve()
+      forget()
     })
     let mounted = 0
+    let connected = 0
     const objects = await growth(async () => {
+      connected++
       const island = document.createElement('fyrqo-island')
       Object.assign(island.dataset, { c: leaky, e: 'Leak', p: '{}', s: 'load' })
       document.body.append(island)
-      // Its module is loaded once; each island mounts a turn after it is connected.
-      await Bun.sleep(0)
+      // Its module is loaded once; each island mounts a turn after that.
+      await turns()
       if (island.firstElementChild) mounted++
       island.remove()
       // Disposed a microtask after it left (it may only be moving).
       await Promise.resolve()
+      forget()
     })
-    expect(mounted).toBeGreaterThan(0)
+    // Every one but the first few, whose module is still loading.
+    expect(connected - mounted).toBeLessThan(connected / 100)
     expect(objects - own).toBeLessThan(MAX_GROWTH)
     // No island's effect is left: changing the signal runs none.
     ran = 0
     shared.value++
     expect(ran).toBe(0)
   } finally {
+    restore()
     delete g.__leak
   }
   // It mounts thousands of islands, which takes a busy machine longer than a test usually may.

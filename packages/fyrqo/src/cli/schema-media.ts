@@ -305,7 +305,7 @@ export const cssOptions: Spec = {
       d.CSS_SHARED,
     ),
     warnConflicts: bool(
-      'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
+      'With `split`: warn when two files that set the same property of a selector reach a page in another order than one stylesheet had them.',
       d.CSS_WARN_CONFLICTS,
     ),
     missing: {

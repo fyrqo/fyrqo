@@ -60,6 +60,8 @@ export interface Frame {
   /** Client navigation puts the page in an element of its own. */
   readonly outlet: boolean
   readonly slashes: TrailingSlash
+  /** `app.site`. */
+  readonly site: string | undefined
 }
 
 type Heads = readonly (HeadData | undefined)[]
@@ -112,9 +114,10 @@ export function frameOf(app: App, route: RouteDef, failure = false): Frame | und
     preferences,
     lang = LANG,
     trailingSlash: slashes = TRAILING_SLASH,
+    site,
   } = app.options ?? {}
-  // `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
-  const twice = !failure && slashes === 'ignore' && !i18n && canonical(heads) !== 'true'
+  // `app.site`, or `/about/` serves the page too (`server/pages.ts`). With languages, the links to all of them say it.
+  const named = !failure && (site || slashes === 'ignore') && !i18n && canonical(heads) !== 'true'
   const chosen = preferences?.declared?.length ? marked('preferences') : ''
   const languages = i18n ? i18n.locales.map(({ code }) => code) : [undefined]
   const said = languages.map((language) => heads.map((head) => translated(app, head, language)))
@@ -133,7 +136,7 @@ export function frameOf(app: App, route: RouteDef, failure = false): Frame | und
               ? { html: ` lang="${escapeHtml(lang)}"${chosen}`, scripts: '', seo: '' }
               : undefined
         const head = headOf(said[i] ?? [])
-        if (twice) head.links = [...(head.links ?? []), { [marked('canonical')]: '' }]
+        if (named) head.links = [...(head.links ?? []), { [marked('canonical')]: '' }]
         const html = document(
           app,
           head,
@@ -160,6 +163,7 @@ export function frameOf(app: App, route: RouteDef, failure = false): Frame | und
     elements: elements.some(Boolean) ? elements : [],
     outlet,
     slashes,
+    site,
   }
 }
 
@@ -399,7 +403,7 @@ export function pageCode(
       case 'languages':
         return `languageLinks(${LANGUAGES}, withoutLanguage(${LANGUAGES}, asked.path), asked.lang, askedSearch(), asked.site, askedProtocol(asked), ${canonical(frame.heads)}, ${frame.slashes === 'always'})`
       case 'canonical':
-        return `canonicalLink(asked, ${canonical(frame.heads)})`
+        return `canonicalLink(${frame.site ? text(frame.site) : 'asked.site'}, ${frame.slashes === 'always' ? 'slashHref(asked.path)' : 'asked.path'}, ${canonical(frame.heads)})`
       case 'preferences':
         return `preferenceAttributes(${PREFERENCES})`
       case 'title':

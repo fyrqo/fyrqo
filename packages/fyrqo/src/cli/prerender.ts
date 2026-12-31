@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles } from '#adapters/utils'
@@ -6,9 +6,10 @@ import { type EndpointHeaders, fileAnswer, noteEndpoints } from '#adapters/utils
 import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapters/utils/origin'
 import { renderPath } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
+import { hasSitemap, siteMap, writeSitemap } from '#adapters/utils/sitemap'
 import type { HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
-import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
+import { prefixRoot, type StaticPage, staticPages } from '#i18n/static'
 import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { CacheEntry } from '#server'
@@ -22,6 +23,7 @@ interface ServerEntry {
   routes: RouteDef[]
   options?: {
     trailingSlash?: TrailingSlash
+    site?: string
     i18n?: I18nOptions
     rules?: RulesByPath[]
     headers?: HeaderRule[]
@@ -128,8 +130,8 @@ export async function leaveOut(
   const { i18n } = options ?? {}
   const lost = [
     ...(og ? ['the preview images of `og`'] : []),
-    ...(i18n?.site && i18n.routing !== 'none' && !existsSync(join(clientDir, 'sitemap.xml'))
-      ? ['the sitemap of `i18n.site`']
+    ...((i18n ? i18n.site : options?.site) && !hasSitemap(clientDir, routes)
+      ? ['the sitemap']
       : []),
   ]
   if (lost.length && found.some(({ endpoint }) => !endpoint))
@@ -222,8 +224,8 @@ export async function prerenderPages(
 ): Promise<string[]> {
   const { handler, routes, options } = (await import(freshModule(serverEntry))) as ServerEntry
   const { i18n, trailingSlash: slashes } = options ?? {}
-  const site = siteOrigin(i18n?.site, ogSite)
-  const { report, excluded } = indexingReport(i18n, output)
+  const site = siteOrigin(i18n?.site, options?.site, ogSite)
+  const { report, excluded } = indexingReport(options ?? {}, output)
   const pages = await prerenderList(routes, log, options?.rules)
   const all = jobsOf(pages, i18n)
   const files = all.filter((j) => !j.seed)
@@ -292,7 +294,7 @@ export async function prerenderPages(
         ? (seed[seedKey(job) ?? '']?.body ?? '')
         : readFileSync(join(clientDir, job.file), 'utf8')
     const local = all.filter((job) => job.page && holdsLocalhost(html(job)))
-    const setting = i18n ? '`i18n.site`' : '`og.site`'
+    const setting = '`app.site`'
     sayLocalhost(
       local.map((job) => job.url),
       setting,
@@ -309,14 +311,15 @@ export async function prerenderPages(
   const s = Object.keys(seed).length
   if (s > 0)
     log(`prerendered ${s} cached cop${s === 1 ? 'y' : 'ies'} (\`revalidate\` refreshes them)`)
-  if (i18n) {
-    // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
-    if (root) report?.rendered('/', true, root.html)
-    if (writeLocaleFiles(clientDir, i18n, root, paths, excluded, slashes).sitemap)
-      log('sitemap.xml for published, indexable pages')
-    else if (!i18n.site && n > 0)
-      log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
+  if (root) {
+    report?.rendered('/', true, root.html)
+    writeFileSync(join(clientDir, root.file), root.html)
   }
+  // It lists route paths: domain pages have absolute URLs and host folders instead.
+  if (writeSitemap(clientDir, routes, siteMap(options ?? {}, paths, excluded, slashes)))
+    log('sitemap.xml for published, indexable pages')
+  else if (i18n && !i18n.site && n > 0)
+    log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
   return written
 }
 
@@ -336,24 +339,4 @@ export function writeSeed(serverDir: string, seed: Record<string, CacheEntry>): 
   const json = JSON.stringify(seed)
   writeFileSync(join(serverDir, 'seed.js'), `export const seed = ${json}\n`)
   writeFileSync(join(serverDir, 'seed.json'), json)
-}
-
-/**
- * The `prefix` root page and the sitemap of a translated site, next to its pages. `root`: the root page the
- * build planned, if any; `paths`: the route paths prerendered, before localizing.
- */
-export function writeLocaleFiles(
-  dir: string,
-  i18n: I18nOptions,
-  root: PrefixRoot | undefined,
-  paths: readonly string[],
-  excluded?: ReadonlySet<string>,
-  slashes?: TrailingSlash,
-): { sitemap: boolean } {
-  if (root) writeFileSync(join(dir, root.file), root.html)
-  // An app's own `public/sitemap.xml` wins.
-  const own = existsSync(join(dir, 'sitemap.xml'))
-  const map = own ? undefined : sitemap(i18n, paths, excluded, slashes)
-  if (map) writeFileSync(join(dir, 'sitemap.xml'), map)
-  return { sitemap: map !== undefined }
 }

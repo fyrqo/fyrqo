@@ -121,6 +121,10 @@
           "$ref": "#/$defs/TrailingSlash",
           "description": "Default `never`."
         },
+        "site": {
+          "type": "string",
+          "description": "Origin of the site (`https://acme.dev`), for the canonical link of each page."
+        },
         "csrf": {
           "type": "boolean",
           "description": "Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some)."

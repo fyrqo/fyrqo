@@ -111,6 +111,7 @@ function writeProject(app: ResolvedConfig, target: ResolvedConfig, scan: ScanRes
     include.push(`${rel(dir)}/**/*`)
   const hooks = hooksModule(target.hooksFile)
   if (hooks) include.push(rel(hooks))
+  if (target.srcDir) include.push(rel(join(target.srcDir, d.WORKER_ENTRY)))
   writeRegistry(target, [target], [scan])
   if (existsSync(base))
     writeIfChanged(

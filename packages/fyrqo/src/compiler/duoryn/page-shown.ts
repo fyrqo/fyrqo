@@ -2,10 +2,10 @@ import { JSON_TEXT, missing, PART, present, TEXT, typeText } from '../targets/ty
 import type { Code } from './code.ts'
 import { jsonOfFields } from './json.ts'
 import { child, closing, later, opening } from './markup.ts'
+import { REQUEST } from './names.ts'
 import { originOf } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName } from './record-types.ts'
-import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { headText } from './speech.ts'
 import { statements } from './steps.ts'
@@ -36,10 +36,11 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
     p.scoped(() => {
       // Nothing in the head is brought to life.
       p.marks = false
-      lines.push(...statements(p, head.takes))
+      const before = statements(p, head.takes)
       const code = p.value(head.gives)
       if (code.type.is !== 'record') return p.refuse(DUORYN.asText(typeText(code.type)))
-      lines.push(`let ${name} = ${code.code}`)
+      const said = [...before, `let ${name} = ${code.code}`]
+      lines.push(...(p.around.slashed ? ofSlashed(p, said) : said))
       for (const [i, key] of ['title', 'description', 'meta', 'links'].entries()) {
         const type = code.type.fields.get(key)
         if (type) {
@@ -67,6 +68,19 @@ export function part(p: Printer, { data, loader, head, shown, island, at }: Of<'
     made: true,
     own: true,
   }
+}
+
+/** A text in the code, or the request. */
+const TEXT_OR_REQUEST = new RegExp(String.raw`"(?:\\.|[^"\\])*"|\b${REQUEST}\b`, 'g')
+
+/** The `lines` of a `head` where addresses end with a slash. Duoryn has no second variable with the name of another. */
+function ofSlashed(p: Printer, lines: readonly string[]): string[] {
+  const name = p.fresh('slashed')
+  const own = lines.map((line) =>
+    line.replace(TEXT_OR_REQUEST, (found) => (found === REQUEST ? name : found)),
+  )
+  const asks = own.some((line, i) => line !== lines[i])
+  return asks ? [`let ${name} = withItsSlash(${REQUEST})`, ...own] : own
 }
 
 /** What a loader gave, unless it always ends another way. */

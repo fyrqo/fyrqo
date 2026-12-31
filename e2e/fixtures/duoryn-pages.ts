@@ -369,6 +369,39 @@ export function Raw(props: { html: string }) {
 import { Flow } from '../../../components/Flow.tsx'
 export const loader = ({ url }: RequestContext) => ({ names: (url.searchParams.get('names') ?? '').split(',').filter((name) => name !== ''), on: url.searchParams.has('on') })
 export default ({ data }: { data: { names: string[]; on: boolean } }) => <Flow names={data.names} on={data.on} client:load />\n`,
+  'src/lib/title.ts': `export function follow(text: () => string) { document.title = text() }
+export function mount() {
+  if (!document.body) return
+  follow(() => document.title)
+  return () => follow(() => '')
+}\n`,
+  // Functions on tags, signals in an object, and code that only a browser runs in a file of its own.
+  'src/components/Read.tsx': `import { onMount, type ReadonlySignal, signal } from 'fyrqo'
+import { follow, mount } from '../lib/title.ts'
+const PATHS = { up: 'M1 2', down: 'M2 1' }
+const Name = ({ name, open }: { name: ReadonlySignal<string>; open: ReadonlySignal<boolean> }) => (
+  <i hidden={open} title={name}>{name} {name.value} {name.peek().length}</i>
+)
+export function Read({ name, open }: { name: string; open: boolean }) {
+  const ui = { name: signal(name), open: signal(open), sheet: signal<{ title: string; body: () => string } | null>(null) }
+  onMount(mount)
+  onMount(() => { follow(() => ui.name.value) })
+  return (
+    <section data-name={() => ui.name.value} class={() => (ui.open.value ? 'open' : undefined)} hidden={() => !ui.name.value}>
+      a{() => ui.name.value}b{() => 'c'}
+      {() => {
+        const text = ui.name.value
+        if (text === 'none') return null
+        return ui.open.value ? <b title={() => text}>{() => text}</b> : <i>{text.length}</i>
+      }}
+      <path d={PATHS[open ? 'up' : 'down']} />
+      <Name name={ui.name} open={ui.open} />{ui.name}
+      <button type="button" onClick={() => { ui.name.value = 'new' }}>{() => (ui.sheet.value ? ui.sheet.value.body() : 'set')}</button>
+    </section>
+  )
+}\n`,
+  'src/routes/islands/read/+page.tsx': `import { Read } from '../../../components/Read.tsx'
+export default ({ url }: { url: URL }) => <main><Read name={url.searchParams.get('name') ?? ''} open={url.searchParams.has('open')} client:load /></main>\n`,
   'src/routes/islands/changes/+page.tsx': `import { Changes } from '../../../components/Changes.tsx'
 export default ({ url }: { url: URL }) => <main><Changes to={Number(url.searchParams.get('to'))} /></main>\n`,
   'src/routes/islands/raw/+page.tsx': `import { Raw } from '../../../components/Raw.tsx'
@@ -410,6 +443,7 @@ export const PAGES = [
   '/islands/later',
   '/islands/load',
   '/islands/raw',
+  '/islands/read',
   '/pages/both',
   '/pages/both (the endpoint)',
   '/pages/browser',
@@ -475,6 +509,10 @@ export const PAGE_CASES: [string, RequestInit?][] = [
     '/islands/changes',
     '/islands/changes?to=3',
     '/islands/changes?to=7',
+    '/islands/read',
+    '/islands/read?name=none&open',
+    '/islands/read?name=%3Ca%3E%22&open',
+    '/islands/read?name=a',
     '/islands/raw',
     '/islands/raw?island&html=%3Ci%3E%22',
     '/islands/raw?html=%3Cfyrqo-island+data-c=%22',

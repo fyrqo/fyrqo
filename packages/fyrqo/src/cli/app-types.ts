@@ -1,7 +1,14 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import { channelChecks, importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
+import {
+  channelChecks,
+  importPath,
+  routesRs,
+  routeTypes,
+  type ScanResult,
+  scanRoutes,
+} from '#router/scan'
 import type { DataConfig } from './native-data.ts'
 
 export { writeIfChanged }
@@ -135,6 +142,18 @@ export async function writeRouteTypes(
   sources: RouteTypeSources = {},
 ): Promise<{ routes: number; written: boolean }> {
   const outDir = join(workDir, 'types')
+  const { scan, text } = await routeTypesText(outDir, routesDir, sources)
+  if (sources.rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
+  writeChannelChecks(outDir, sources.channels ?? [])
+  return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
+}
+
+/** What `routes.d.ts` in the folder `outDir` has to say. */
+export async function routeTypesText(
+  outDir: string,
+  routesDir: string,
+  sources: RouteTypeSources,
+): Promise<{ scan: ScanResult; text: string }> {
   const scan = await scanRoutes(routesDir, {
     apiBase: sources.apiBase,
     endpoints: sources.endpoints,
@@ -147,7 +166,5 @@ export async function writeRouteTypes(
     jobs: sources.jobs ?? [],
     ...(hooks ? { hooks } : {}),
   })
-  if (sources.rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
-  writeChannelChecks(outDir, sources.channels ?? [])
-  return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
+  return { scan, text }
 }

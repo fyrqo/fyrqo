@@ -116,6 +116,16 @@ export default { app: { trailingSlash: 'always' }, adapter: staticAdapter({ dir:
       expect(await (await fetch(new URL('about/', origin))).text()).toBe('About')
       const bare = await fetch(new URL('about', origin), { redirect: 'manual' })
       expect([bare.status, bare.headers.get('location')]).toEqual([308, '/about/'])
+      // A build beside it: the next answer has the headers of that build, whose policy names the new scripts.
+      for (const name of ['first', 'second']) {
+        const rules = [{ path: '/*', set: { 'x-build': name } }]
+        writeFileSync(
+          join(root, 'dist/server/serve.json'),
+          JSON.stringify({ static: { headers: rules } }),
+        )
+        await Bun.sleep(20)
+        expect((await fetch(new URL('about/', origin))).headers.get('x-build')).toBe(name)
+      }
     } finally {
       clearTimeout(timer)
       proc.kill()

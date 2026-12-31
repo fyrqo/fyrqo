@@ -179,9 +179,12 @@ test('a constant that is a table or a tuple is told apart from other objects', a
   const app = `export const TERMS: Record<string, string[]> = { a: ['b'] }
 export const PAIR: [string, number] = ['a', 1]
 export const f = (id: string) => (TERMS[id]?.length ?? 0) + PAIR.length`
-  const stays = async (code: string) => [
-    ...(await moduleIn({ 'src/app.ts': app, 'src/other.ts': code }, ['src/other.ts'])).stays.keys(),
-  ]
+  // Both are given to something, so that what others change may be them.
+  const given = "import { PAIR, TERMS } from './app.ts'\nexport const all = () => [TERMS, PAIR]"
+  const stays = async (code: string) => {
+    const files = { 'src/other.ts': code, 'src/given.ts': given }
+    return [...(await moduleIn({ 'src/app.ts': app, ...files }, Object.keys(files))).stays.keys()]
+  }
   const others = `interface Runner { x: number; speed: number }
 export const f = (r: Runner, by: Record<string, number>, texts: string[][], flags: [boolean, number]) => { r.x += 1; by.a = 2; texts.pop(); flags[0] = true }`
   expect(await stays(others)).toEqual([])
@@ -215,6 +218,81 @@ export function f(plans: Plan[]) {
   expect(await reason(code)).toBeUndefined()
   expect(await reason(code.replace('sums.tags.push', 'plan.tags.push'))).toContain('line 11')
 }, 20_000)
+
+const ICONS = `export const PATHS = { up: 'M1', down: 'M2' }
+export const NAMES = ['up', 'down']
+export type Name = keyof typeof PATHS
+export const path = (name: Name): string => PATHS[name] + NAMES.length`
+
+/** Which constants stay JavaScript when the app has these files as well. */
+async function changed(files: Record<string, string>): Promise<string[]> {
+  const table =
+    'export const f = (store: Record<string, string>, key: string, row: string[]) => { store[key] = "b"; row.sort() }'
+  const all = { ...files, 'src/table.ts': table }
+  const { stays } = await moduleIn({ 'src/app.ts': ICONS, ...all }, Object.keys(all))
+  return ['PATHS', 'NAMES'].filter((name) => stays.has(name))
+}
+
+test('a constant that is only read is not what other code changes, whatever that looks like', async () => {
+  const reads = `import { PATHS as all, NAMES, type Name } from './app.ts'
+import { again } from './again.ts'
+export function f(name: Name) {
+  for (const one of NAMES) if (one in all) console.log(all[name], { all: 1 }.all)
+  const PATHS = { up: '' }
+  const own = [...NAMES, ...NAMES.map((n, i) => n + i), ...Object.keys(all), NAMES?.at(0)]
+  return [own, { ...all }, PATHS, again.up, NAMES.includes(name), (all as Record<string, string>).up]
+}`
+  const again =
+    "export { PATHS as again } from './app.ts'\nexport * from './app.ts'\nimport { NAMES } from './app.ts'\nexport { NAMES as names }"
+  expect(await changed({})).toEqual([])
+  expect(await changed({ 'src/page.ts': reads, 'src/again.ts': again })).toEqual([])
+}, 20_000)
+
+test('a constant that is given to something may be what other code changes', async () => {
+  const both = ['PATHS', 'NAMES']
+  const cases: [code: string, stays: string[], more?: Record<string, string>][] = [
+    ["import { PATHS } from './app.ts'\nexport const f = () => use(PATHS)", ['PATHS']],
+    ["import { PATHS } from './app.ts'\nexport const own = PATHS", ['PATHS']],
+    ["import { PATHS } from './app.ts'\nexport const own = { PATHS }", ['PATHS']],
+    ["import { NAMES } from './app.ts'\nexport const f = () => NAMES", ['NAMES']],
+    ["import { NAMES } from './app.ts'\nexport const f = () => NAMES.map(use)", ['NAMES']],
+    [
+      "import { NAMES } from './app.ts'\nexport const f = () => NAMES.map((n, i, all) => use(all))",
+      ['NAMES'],
+    ],
+    ["import { NAMES } from './app.ts'\nexport const f = () => NAMES.valueOf()", ['NAMES']],
+    [
+      "import { NAMES } from './app.ts'\nexport const f = (a?: string[]) => (a ?? NAMES)",
+      ['NAMES'],
+    ],
+    ["import * as all from './app.ts'\nexport const f = () => use(all)", both],
+    ["export const f = async () => use(await import('./app.ts'))", both],
+    ['export const f = async (name: string) => use(await import(name))', both],
+    [
+      "import { again } from './again.ts'\nexport const f = () => use(again)",
+      ['PATHS'],
+      { 'src/again.ts': "export { PATHS as again } from './app.ts'" },
+    ],
+    [
+      "import { NAMES } from './again.ts'\nexport const f = () => use(NAMES)",
+      ['NAMES'],
+      { 'src/again.ts': "export * from './app.ts'" },
+    ],
+    [
+      "import { again } from './again.ts'\nexport const f = () => use(again)",
+      ['PATHS'],
+      { 'src/again.ts': "import { PATHS } from './app.ts'\nexport { PATHS as again }" },
+    ],
+  ]
+  for (const [code, stays, more] of cases) {
+    const text = `${code}\ndeclare function use(it: unknown): void`
+    expect([code, await changed({ ...more, 'src/page.ts': text })]).toEqual([code, stays])
+  }
+  // What is in it is given away with each of its values.
+  const inner =
+    "import { PLANS } from './app.ts'\nexport const f = () => { const p = PLANS[0]!; p.price = 2 }"
+  expect(await reason(inner)).toContain('line 2')
+}, 60_000)
 
 test('changes that cannot reach the constant do not matter', async () => {
   const code = `import { signal } from 'fyrqo'

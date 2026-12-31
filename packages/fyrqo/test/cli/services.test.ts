@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { buildServices } from '../../src/cli/build-command.ts'
 import { appArguments, positionals, run } from '../../src/cli/cli.ts'
@@ -302,6 +302,21 @@ describe('the types of an app with services', () => {
       expect(source).not.toContain('/api/omit')
       expect(source).not.toContain('/internal')
     }
+  })
+
+  test('the project of a service has its Worker module, with the types of its own app', async () => {
+    const root = twoServices(CONFIG, { 'tsconfig.json': '{}' })
+    const all = await loadServices(root, 'dev')
+    await writeServicesTypes(all.app, all.services)
+    const included = all.services.map(({ workDir, service }) => {
+      const { include } = JSON.parse(readFileSync(join(workDir, 'tsconfig.json'), 'utf8'))
+      const own = include.find((path: string) => path.endsWith('worker.ts'))
+      return [service?.name, relative(root, join(workDir, own))]
+    })
+    expect(Object.fromEntries(included)).toEqual({
+      web: 'src/worker.ts',
+      billing: 'services/billing/worker.ts',
+    })
   })
 
   test('a shared route id has service-local types and no arbitrary workspace winner', async () => {

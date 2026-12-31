@@ -28,8 +28,9 @@ import {
 } from '#config/defaults-media'
 import { realPath, within } from '#config/fs'
 import { missingPackages } from '#config/packages'
-import { fileAddress, fileFor } from '#config/paths'
+import { fileAddress, fileFor, slashHref, type TrailingSlash } from '#config/paths'
 import { escapeHtml, firstOf } from '#config/text'
+import { hasAxes } from './font-axes.ts'
 import { loadResvg, renderPng } from './icons.ts'
 import { type Probe, probe } from './images/probe.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
@@ -168,10 +169,13 @@ interface Node {
 
 const VOID = new Set(['img', 'br', 'hr', 'source', 'meta', 'link', 'input'])
 
+/** A declaration: up to a `;` that is in no text and in no `url(…)`. */
+const DECLARATION = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"[^"]*"|'[^']*'|[^)"'])*\)|[^;])+/g
+
 /** `font-size: 12px; color: red` → `{ fontSize: '12px', color: 'red' }`. */
 function styleObject(css: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const decl of css.split(';')) {
+  for (const decl of css.match(DECLARATION) ?? []) {
     const i = decl.indexOf(':')
     if (i < 0) continue
     const key = decl.slice(0, i).trim()
@@ -371,7 +375,7 @@ export function checkOgPackages(root: string, fonts: readonly OgFont[]): void {
   ])
 }
 
-function loadFonts(root: string, fonts: OgFont[]) {
+function loadFonts(root: string, fonts: OgFont[], log: (m: string) => void) {
   const files = new Map<string, number>()
   return fonts.map((f) => {
     const local = resolve(root, f.path)
@@ -381,12 +385,17 @@ function loadFonts(root: string, fonts: OgFont[]) {
         `og.fonts: ${f.path} is neither a file in the project nor an installed package`,
       )
     const { name, weight = 400, style = 'normal' } = f
+    const data = readFileSync(file)
+    if (hasAxes(data))
+      log(
+        `warning: og: ${f.path} is a variable font, and the pictures show it in one weight whatever the card asks for. Name a file for each weight in \`og.fonts\``,
+      )
     // satori asks one file per name, weight and style, and those of other names for the letters it lacks. So a
     // family in several files (`latin`, `cyrillic`) has a name for each.
     const face = `${name.toLowerCase()} ${weight} ${style}`
     const nth = (files.get(face) ?? 0) + 1
     files.set(face, nth)
-    return { name: nth > 1 ? `${name} ${nth}` : name, data: readFileSync(file), weight, style }
+    return { name: nth > 1 ? `${name} ${nth}` : name, data, weight, style }
   })
 }
 
@@ -436,6 +445,8 @@ interface PreviewOptions {
   clientDir: string
   paths: string[]
   options: OgOptions
+  /** `app.trailingSlash`: `og:url` is the address that answers without a redirect. */
+  trailingSlash?: TrailingSlash | undefined
   log: (message: string) => void
 }
 
@@ -451,7 +462,7 @@ async function renderer(opts: PreviewOptions) {
   const render = custom?.render ?? builtInCard(o, logo)
   const named = o.fonts ?? defaultFonts(root)
   checkOgPackages(root, named)
-  const fonts = loadFonts(root, named)
+  const fonts = loadFonts(root, named, opts.log)
   const version = createHash('sha256')
     .update(custom?.source ?? builtInCard.toString())
     .update(JSON.stringify({ o, width, height, fonts: fonts.map((f) => f.name) }))
@@ -579,7 +590,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
     }
     if (!origin && !warned && image.startsWith('/')) {
       log(
-        'og: no `og.site` and no canonical link: image URLs are relative, and some apps will not show them',
+        'og: no `app.site` and no canonical link: image URLs are relative, and some apps will not show them',
       )
       warned = true
     }
@@ -598,7 +609,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
       if (picture.missing) letters.set(path, picture.missing)
     }
     pages++
-    const url = origin ? new URL(path, origin).href : undefined
+    const url = origin ? new URL(slashHref(path, opts.trailingSlash), origin).href : undefined
     const tags = previewTags(head, card, image, url, draw ? 'png' : (info?.format ?? null))
     if (tags)
       writeFileSync(

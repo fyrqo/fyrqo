@@ -207,4 +207,4 @@ export function Clock() {
 }
 ```
 
-`onMount` runs with its component's owner. Effects and cleanup callbacks created inside it are disposed when the component leaves, and errors reach the nearest boundary. It never runs during server rendering, so it's the place for browser APIs such as `IntersectionObserver`, timers and `localStorage`.
+`onMount` runs with its component's owner. Effects and cleanup callbacks created inside it are disposed when the component leaves, and errors reach the nearest boundary. It never runs during server rendering, so it's the place for browser APIs such as `IntersectionObserver`, timers and `localStorage`. Its code may be in a file of its own: `onMount(mountMap)`. A build for Rust stops only where code of the server calls such a function.

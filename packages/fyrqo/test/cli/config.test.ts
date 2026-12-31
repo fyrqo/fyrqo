@@ -435,4 +435,27 @@ export default {
       '[fyrqo] headers: `/%C3%BC` is there in two spellings.',
     )
   })
+
+  test('`app.site` is the address of the languages and the pictures too, unless they have one (RFC 0054)', async () => {
+    const config = (text: string) =>
+      loadConfig(create({ 'fyrqo.config.ts': `export default ${text}` }))
+    const i18n = `source: 'en', locales: ['en', 'de']`
+    const taken = await config(
+      `{ app: { site: 'https://acme.dev/' }, og: true, i18n: { ${i18n} } }`,
+    )
+    expect([taken.app.site, taken.og?.site, taken.i18n?.site]).toEqual(
+      Array(3).fill('https://acme.dev'),
+    )
+    const own = await config(
+      `{ app: { site: 'https://acme.dev' }, og: { site: 'https://img.dev' }, i18n: { ${i18n}, site: 'https://all.dev' } }`,
+    )
+    expect([own.app.site, own.og?.site, own.i18n?.site]).toEqual([
+      'https://acme.dev',
+      'https://img.dev',
+      'https://all.dev',
+    ])
+    const none = await config(`{ og: true, i18n: { ${i18n} } }`)
+    expect([none.app, none.og, none.i18n].filter((part) => part && 'site' in part)).toEqual([])
+    await expect(config(`{ app: { site: 'acme.dev' } }`)).rejects.toThrow('needs its protocol')
+  })
 })

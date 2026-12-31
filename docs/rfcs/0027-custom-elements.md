@@ -88,7 +88,7 @@ element.
 - Loader: the tag map and one `IntersectionObserver`, estimated +150 B brotli on pages that have elements, 0 on
   pages without. The interim island in the site is 0.64 KB.
 - Build: one more chunk per element; SSR notes tags it writes (a set per render).
-- `fyrqo sync`: reading manifests of the listed packages only.
+- `fyrqo sync`: reading the manifests of the packages in the app's `package.json`, and of those that `elements` names.
 
 ## Alternatives
 

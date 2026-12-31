@@ -28,7 +28,7 @@ import { SHOWN } from './errors.ts'
 import { headersGiven } from './headers.ts'
 import { localRead } from './hooks.ts'
 import { json, jsonBody } from './json.ts'
-import { text } from './names.ts'
+import { REQUEST, text } from './names.ts'
 import { own } from './origin.ts'
 import type { Printer } from './print.ts'
 import { fieldName, typeCode } from './record-types.ts'
@@ -37,9 +37,6 @@ import { isSession, ofSession } from './session.ts'
 import { braces } from './steps.ts'
 import { numeric, type Of } from './values.ts'
 import { wholeNumber } from './whole.ts'
-
-/** The parameter of a compiled endpoint with its request. */
-export const REQUEST = '_ctx'
 
 const FROM = {
   param: 'askedParam',

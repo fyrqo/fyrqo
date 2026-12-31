@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { CssSources, cssReach } from './css-split.ts'
 import { type clientImports, reach } from './inventory.ts'
+import type { IslandEntry } from './island-report.ts'
 import type { PublicAssetEntry } from './public-assets.ts'
 
 type Graph = ReturnType<typeof clientImports>
@@ -169,6 +170,7 @@ export function cssCoverage(
 export class LoadingReport {
   readonly publicAssets: PublicAssetEntry[] | undefined
   css?: ReturnType<typeof cssCoverage>
+  islands?: IslandEntry[]
   readonly elements = new Map<
     string,
     {
@@ -340,6 +342,7 @@ export class LoadingReport {
         totals,
         profiles: this.profiles,
         elements: Object.fromEntries(this.elements),
+        islands: this.islands,
         documents: this.documents,
         css: this.css,
       }),

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ownBun } from '#adapters/utils/own-bun'
 import { staticFolder } from '#adapters/utils/paths'
@@ -73,6 +73,27 @@ function previewOptions(config: ResolvedConfig, host: string) {
   return { base, files }
 }
 
+/**
+ * What `make` gives, made again once a build has written `file` anew. A build that runs beside the preview changes the
+ * files and the hashes of the policy that lets their scripts run: with the old headers the browser refuses the new ones.
+ */
+export function madeOfBuild<T>(file: string, make: () => T): () => T {
+  const time = () => statSync(file, { throwIfNoEntry: false })?.mtimeMs
+  let [of, made] = [time(), make()]
+  return () => {
+    const now = time()
+    // No file: the build is at it.
+    if (now === undefined || now === of) return made
+    try {
+      made = make()
+      of = now
+    } catch {
+      // Half written: the next request looks again.
+    }
+    return made
+  }
+}
+
 /** The file of a page in a static export: `about.html`, or its folder's index with `trailingSlash: 'always'`. */
 const exported = (path: string): string =>
   existsSync(path) ? path : path.replace(/\.html$/, '/index.html')
@@ -121,7 +142,6 @@ export async function preview(
   const wanted = preferred === undefined ? candidate(config.port, 1) : candidate(preferred, 0)
   const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'
   const policy = { strict, attempts: config.portAttempts }
-  const { base, files } = previewOptions(config, host)
   if (config.adapter && isStatic(config)) {
     const staticDir = staticFolder(config.outDir, config.adapter)
     if (!existsSync(staticDir))
@@ -136,27 +156,29 @@ export async function preview(
     // The rules name a page by its route path, so a translated one is asked by that, as the written `_headers` do.
     const i18n = (builtJson(config, 'options.json') as AppOptions | undefined)?.i18n
     if (i18n) missing.page = (_: Request, address: string) => ({ path: pageAt(i18n, address).path })
+    const site = madeOfBuild(join(config.outDir, 'server', 'serve.json'), () => {
+      const { base, files } = previewOptions(config, host)
+      return createServer(
+        missing,
+        {
+          ...base,
+          compression: hostCompression(base.compression),
+          static: { ...files, dir: staticDir },
+        },
+        { files: exportedFiles, host: 'bun' },
+      )
+    })
     const {
       server,
       port: got,
       moved,
     } = listen(
-      (p) => {
-        const s = createServer(
-          missing,
-          {
-            ...base,
-            compression: hostCompression(base.compression),
-            static: { ...files, dir: staticDir },
-          },
-          { files: exportedFiles, host: 'bun' },
-        )
-        return Bun.serve({
+      (p) =>
+        Bun.serve({
           port: p,
           hostname: host,
-          fetch: async (r) => withBunFile(await s.fetch(r)),
-        })
-      },
+          fetch: async (r) => withBunFile(await site().fetch(r)),
+        }),
       wanted,
       policy,
     )
@@ -170,6 +192,7 @@ export async function preview(
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   runCloudflareModules(config)
+  const { base, files } = previewOptions(config, host)
   const { handler } = (await import(entry)) as {
     handler: (r: Request, p?: unknown) => Promise<Response>
   }

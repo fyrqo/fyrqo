@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import './setup.ts'
+import { TIMERS } from './setup.ts'
 
 describe('test DOM globals', () => {
   test('a Request can carry FormData: server tests share this process', async () => {
@@ -14,6 +14,17 @@ describe('test DOM globals', () => {
     expect(file).toBeInstanceOf(File)
     expect(file instanceof File && (await file.text())).toBe('bytes')
     expect(await new Response(new Blob(['bytes'])).text()).toBe('bytes')
+  })
+
+  test('timers are those of the runtime: one of a page has no `unref`, and none runs once its window is closed', () => {
+    const names = [
+      'setTimeout',
+      'setInterval',
+      'setImmediate',
+      'clearTimeout',
+      'queueMicrotask',
+    ] as const
+    expect(names.filter((name) => globalThis[name] !== TIMERS[name])).toEqual([])
   })
 
   test('a WebSocket names no page as its origin: a server of the test would refuse it', async () => {
