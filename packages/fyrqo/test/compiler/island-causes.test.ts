@@ -24,12 +24,12 @@ export function Chosen() {
   'use island'
   return <p>Yes</p>
 }`),
-  ).toEqual(['Counter signal() 4', 'Menu on:pick 9', 'Field ref 13', "Chosen 'use island' 15"])
+  ).toEqual(['Counter signal() 4', 'Menu on:pick 9', 'Field ref 13', "Chosen 'use island' 16"])
 })
 
 test('a directive for the file, data with handlers, a page of the browser and an unnamed default', () => {
-  expect(says(`'use island'\nexport function A() { return <p>A</p> }`)).toEqual([
-    "A 'use island' 1",
+  expect(says(`// A licence.\n'use island'\nexport function A() { return <p>A</p> }`)).toEqual([
+    "A 'use island' 2",
   ])
   expect(
     says(`const columns = [{ cell: () => <a onClick={() => {}}>x</a> }]

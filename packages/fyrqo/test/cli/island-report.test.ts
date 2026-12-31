@@ -60,4 +60,7 @@ export default function Page() { return <Small /> }`,
     /^ {2}src\/Chart\.tsx · adds [\d.]+ KiB of [\d.]+ KiB · most from charts$/,
   )
   expect(lines[2]).toBe('    Chart · onClick, line 4')
+  // Most of the small one is its own file: nothing else is to blame.
+  expect(small?.parts[0]?.from).toBe('src/Small.tsx')
+  expect(lines[3]).toMatch(/^ {2}src\/Small\.tsx · adds [\d.]+ KiB of [\d.]+ KiB$/)
 })

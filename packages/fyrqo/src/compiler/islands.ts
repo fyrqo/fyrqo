@@ -58,17 +58,19 @@ const UNREAD: ReactiveLookup = () => undefined
 
 const isComponentIdent = (name: string): boolean => /^[A-Z]/.test(name)
 
-function hasDirective(body: AnyNode | undefined, directive: string): boolean {
+/** Where a directive stands at the top of a file or a function. */
+function directiveOf(body: AnyNode | undefined, directive: string): Cause | undefined {
   if (
     !body ||
     (body.type !== 'FunctionBody' && body.type !== 'BlockStatement' && body.type !== 'Program')
   )
-    return false
+    return undefined
   for (const stmt of (body.body as AnyNode[]) ?? []) {
-    if (stmt.type !== 'ExpressionStatement') return false
-    if ((stmt as { directive?: string }).directive === directive) return true
+    if (stmt.type !== 'ExpressionStatement') return undefined
+    if ((stmt as { directive?: string }).directive === directive)
+      return { by: `'${directive}'`, at: stmt.start }
   }
-  return false
+  return undefined
 }
 
 /** What `nameDefault` calls a component that has no name. */
@@ -231,7 +233,7 @@ export function findIslands(
 ): Islands {
   const { file = 'module', reactive = UNREAD } = options
   const route = isRouteModule(file)
-  const fileWide = hasDirective(asNode(program), 'use island')
+  const fileWide = directiveOf(asNode(program), 'use island')
   const imported = reactiveNames(program)
   const hooks: HookCall[] = []
 
@@ -243,8 +245,8 @@ export function findIslands(
   }
   const acts = (code: AnyNode, called?: CalledHooks) => actionIn(code, imported, called)
   const needsClient = (component: string, fn: AnyNode): Cause | undefined => {
-    const own = hasDirective(asNode(fn.body), 'use island')
-    if (fileWide || own) return { by: "'use island'", at: own ? fn.start : 0 }
+    const said = directiveOf(asNode(fn.body), 'use island') ?? fileWide
+    if (said) return said
     const called: CalledHooks = new Map()
     const cause = acts(fn, called) ?? shows(fn)
     if (cause) return cause

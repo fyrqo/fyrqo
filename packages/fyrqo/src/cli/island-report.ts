@@ -92,9 +92,10 @@ const SHOWN = 12
 export function islandLines(islands: readonly IslandEntry[]): string[] {
   const kib = (bytes: number) => `${(bytes / 1024).toFixed(2)} KiB`
   const lines = islands.slice(0, SHOWN).flatMap((island) => {
-    const [first] = island.parts.filter(({ from }) => from !== island.file)
+    const [first] = island.parts
+    const most = first && first.from !== island.file ? ` · most from ${first.from}` : ''
     return [
-      `  ${island.file} · adds ${kib(island.own)} of ${kib(island.brotli)}${first ? ` · most from ${first.from}` : ''}`,
+      `  ${island.file} · adds ${kib(island.own)} of ${kib(island.brotli)}${most}`,
       ...island.components.map((c) => `    ${c.component} · ${c.by}, line ${c.line}`),
     ]
   })
