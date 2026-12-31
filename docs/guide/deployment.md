@@ -108,6 +108,8 @@ What a static host can't serve, the build lists at the end, with why: a dynamic 
 They answer 404 there; a server adapter serves them.
 
 `/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
+The one `404.html` answers for every address, so a `head` function sees `/404` as its `url` there. Leave out a canonical
+link on such a page.
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in

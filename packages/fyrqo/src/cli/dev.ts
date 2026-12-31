@@ -53,6 +53,7 @@ import {
 import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
+import { isStatic } from './languages/hosts.ts'
 import { movedNote } from './listen.ts'
 import { servedChannels } from './modules.ts'
 import { publicFiles } from './public-assets.ts'
@@ -256,7 +257,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     const { runtime } = config.backend
     compiled.look(
       bundle,
-      config.dev.targets.filter((target) => target !== runtime),
+      // A static host runs no server: there is nothing to compile for one.
+      isStatic(config) ? [] : config.dev.targets.filter((target) => target !== runtime),
     )
     if (runtime === 'ts') {
       native.leave()

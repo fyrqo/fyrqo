@@ -90,7 +90,7 @@ test('the static report counts the written body once per file, including the fal
       },
     },
   })
-  expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 14'])
+  expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 4'])
 })
 
 test('an endpoint keeps the headers of its answer: in _headers, and said where its name tells no type', async () => {
@@ -430,7 +430,7 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   const read = (file: string) => readFileSync(join(ctx.outDir, 'static', file), 'utf8')
   expect(read('about/index.html')).toBe('/about/')
   expect(read('feed.xml')).toBe('/feed.xml')
-  expect(read('404.html')).toBe('/__fyrqo_404__/')
+  expect(read('404.html')).toBe('/404/')
 })
 
 describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {

@@ -250,7 +250,8 @@ function staticFiles(
       : [{ path, file: fileFor(path, isPage), page: isPage, owner, pattern }],
   )
   const notFound = { file: '404.html', page: true, anyStatus: true, owner: 'the 404 page' }
-  return [...files, { path: '/__fyrqo_404__', ...notFound }]
+  // The `url` its head and components see: a name of ours would stand in the links they make of it.
+  return [...files, { path: '/404', ...notFound }]
 }
 
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */

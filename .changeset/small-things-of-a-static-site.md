@@ -1,0 +1,9 @@
+---
+"fyrqo": patch
+---
+
+Changes (Build): the `404.html` of a static site is made for the address `/404`. A `head` function that writes its `url` into a link or `og:url` put `/__fyrqo_404__` there, a name of Fyrqo's own.
+
+`fyrqo preview` of a static site takes the headers of a build that ran beside it. It kept those it started with, and their Content-Security-Policy refused the scripts of the new pages until it was started again.
+
+`fyrqo dev` of a static site no longer says how much of the app stays JavaScript on the compiled servers: a static host runs none.
