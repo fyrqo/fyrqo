@@ -487,7 +487,6 @@ An app with a `tsconfig.json` of its own names the apps it calls in `references`
 `ResponseOf`, `Body`, `Query`, `Params`, `ErrorOf`, `RequestOf`, `ApiResult` and `ApiErrorOf` name [a part of a call](/docs/openapi#typed-client).
 For another app, write its API, the route, and the method when it is not the usual one (`POST` for `Body`, `GET` for the others):
 
-<!-- not checked: `billing` is another app, and its types come from its own endpoints -->
 ```ts title="src/lib/invoices.ts"
 import { type Body, isApiError, type ResponseOf, type Services } from 'fyrqo/client'
 
