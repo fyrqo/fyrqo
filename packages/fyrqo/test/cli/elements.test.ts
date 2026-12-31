@@ -3,12 +3,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
+import { writeElementTypes } from '../../src/cli/element-types.ts'
 import { elementDefinitions } from '../../src/cli/elements.ts'
 import { LoadingReport } from '../../src/cli/loading-report.ts'
-import { buildApp, projects } from './fixtures/app.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
+const repoTsc = join(import.meta.dir, '../../../../node_modules/typescript/bin/tsc')
 
 test('element modules are reachable only through matching pages and never evaluated by the server', async () => {
   const root = create({
@@ -107,12 +109,81 @@ test('generate manifest attributes and event detail without copying arbitrary ty
   })
   await buildApp(root)
   const types = readFileSync(join(root, '.fyrqo/types/elements.d.ts'), 'utf8')
-  expect(types).toContain(`"mode"?: 'quiet' | 'loud'`)
-  expect(types).toContain(
-    '"on:change-mode"?: (event: CustomEvent<{ "next": number; "source": unknown }>)',
-  )
+  expect(types).toContain(`"mode"?: Value<'quiet' | 'loud'>`)
+  expect(types).toContain('"on:change-mode"?: Handler<{ "next": number; "source": unknown }>')
   expect(types).not.toContain('injected')
 })
+
+test('types the elements of every package an app lists, and refuses what they do not take', async () => {
+  const manifest = {
+    modules: [
+      {
+        declarations: [
+          {
+            tagName: 'ui-badge',
+            attributes: [
+              { name: 'tone', type: { text: "'success' | 'danger'" } },
+              { name: 'size', type: { text: 'number' } },
+              { name: 'dot', type: { text: 'boolean' } },
+              { name: 'items', type: { text: 'Item[]' } },
+              { name: 'steps', type: { text: 'number[]' } },
+              { name: 'label', type: { text: 'string' } },
+              { name: 'nothing', type: { text: 'undefined' } },
+            ],
+            events: [{ name: 'ui-pick', type: { text: 'CustomEvent<{ item: Item }>' } }],
+          },
+        ],
+      },
+    ],
+  }
+  const page = (body: string) => `import 'ui/badge'
+    interface Item { name: string }
+    const items: Item[] = []
+    export default function Page() { return <>${body}</> }`
+  const root = linkFyrqo(
+    create({
+      'package.json': JSON.stringify({ dependencies: { ui: '1', broken: '1', absent: '1' } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          skipLibCheck: true,
+          jsx: 'react-jsx',
+          jsxImportSource: 'fyrqo',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          target: 'ES2022',
+          types: [],
+        },
+        include: ['src', '.fyrqo/types/elements.d.ts'],
+      }),
+      'node_modules/ui/package.json': JSON.stringify({
+        name: 'ui',
+        exports: { './badge': './badge.js' },
+        customElements: './custom-elements.json',
+      }),
+      'node_modules/ui/badge.js': '',
+      'node_modules/ui/badge.d.ts': 'export {}',
+      'node_modules/ui/custom-elements.json': JSON.stringify(manifest),
+      'node_modules/broken/package.json': JSON.stringify({ customElements: './elements.json' }),
+      'node_modules/broken/elements.json': '{',
+      'src/routes/+page.tsx': page(`<ui-badge tone="success" size={2} dot items={items}>A</ui-badge>
+        <ui-badge tone={() => 'danger'} size="2" dot={undefined} title="t">B</ui-badge>
+        <ui-badge steps={[1, 2]} label={3}>D</ui-badge><ui-badge steps="[1, 2]" label="three">E</ui-badge>
+        <ui-badge on:ui-pick={(event: CustomEvent<{ item: Item }>) => { event.detail.item.name }}>C</ui-badge>`),
+      'src/routes/wrong/+page.tsx': page(`<ui-badge tone="succes">A</ui-badge>
+        <ui-badge size={[2]}>B</ui-badge>`),
+    }),
+  )
+  writeElementTypes(await loadConfig(root, 'production'))
+  const tsc = Bun.spawn([process.execPath, repoTsc, '--noEmit'], { cwd: root, stdout: 'pipe' })
+  const said = await new Response(tsc.stdout).text()
+  const found = said.matchAll(/^(\S+?)\(.*?error TS\d+: Type '(.+?)' is not/gm)
+  expect(
+    [...found].map((m) => `${m[1]} ${m[2]}`),
+    said,
+  ).toEqual(['src/routes/wrong/+page.tsx "succes"', 'src/routes/wrong/+page.tsx number[]'])
+}, 30_000)
 
 test('route registrations exclude comments and unrelated boundaries, and identify eager owners', async () => {
   const root = create({

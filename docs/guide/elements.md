@@ -189,11 +189,21 @@ An element in the page itself starts again when its markup changes.
 
 ## Types and events
 
-Run `fyrqo sync`. When the package declares a local `customElements` manifest, Fyrqo writes
-`.fyrqo/types/elements.d.ts` for its configured tags. It understands primitive and literal unions,
-simple arrays and flat custom event details. Unsupported named types stay `unknown`. Tags without
-a manifest keep their open attributes. TypeScript allows extra hyphenated JSX names, so validate
-runtime data separately.
+`fyrqo sync`, `dev` and `build` write the types of the elements of every package in your `package.json` that
+declares a `customElements` manifest, to `.fyrqo/types/elements.d.ts`. Importing the element is enough:
+
+```tsx
+import '@prismora/elements/badge'
+
+export const State = () => <pm-badge tone="succes">Active</pm-badge>
+// Type '"succes"' is not assignable to … Did you mean '"success"'?
+```
+
+An attribute takes the values its manifest lists, a function or a signal that gives one of them, and nothing
+(`undefined`). An attribute is text in HTML, so a number may be written as text and a list as JSON. Fyrqo reads primitive
+types, unions of literals, simple arrays and flat event details. A type of the package's own name stays open, and so do
+tags without a manifest. TypeScript allows extra hyphenated JSX names, so validate runtime data separately. A package
+that is not in your `package.json` is typed for the tags you name in `elements`.
 
 ```tsx
 export function Picker() {
