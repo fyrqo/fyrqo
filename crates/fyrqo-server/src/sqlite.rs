@@ -4,7 +4,9 @@
 
 use crate::turns::{Gate, alone, turn_of};
 use futures_util::FutureExt;
-use fyrqo::data::{batch_result, Database, KvStore, SqlStatement, TxBody, decode, encode, expired, expires_at, run_result};
+use fyrqo::data::{
+    Database, KvStore, SqlStatement, TxBody, batch_result, decode, encode, expired, expires_at, run_result,
+};
 use fyrqo::{BoxFuture, Result, Value};
 use rusqlite::types::{Value as Sql, ValueRef};
 use std::sync::atomic::{AtomicBool, Ordering};
