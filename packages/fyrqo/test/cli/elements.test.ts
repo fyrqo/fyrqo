@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
+import { eventDetail } from '../../src/cli/element-detail.ts'
 import { writeElementTypes } from '../../src/cli/element-types.ts'
 import { elementDefinitions } from '../../src/cli/elements.ts'
 import { LoadingReport } from '../../src/cli/loading-report.ts'
@@ -132,6 +133,20 @@ test('types the elements of every package an app lists, and refuses what they do
             ],
             events: [
               { name: 'ui-pick', type: { text: 'CustomEvent<{ value: string; item: Item }>' } },
+              {
+                name: 'ui-move',
+                type: {
+                  text: 'CustomEvent<Move>',
+                  references: [{ name: 'Move', package: 'ui', start: 12, end: 16 }],
+                },
+              },
+              {
+                name: 'ui-far',
+                type: {
+                  text: 'CustomEvent<{ far: Far }>',
+                  references: [{ name: 'Far', package: 'not-installed', start: 19, end: 22 }],
+                },
+              },
             ],
           },
         ],
@@ -161,9 +176,11 @@ test('types the elements of every package an app lists, and refuses what they do
       }),
       'node_modules/ui/package.json': JSON.stringify({
         name: 'ui',
-        exports: { './badge': './badge.js' },
+        exports: { '.': { types: './index.d.ts' }, './badge': './badge.js' },
         customElements: './custom-elements.json',
       }),
+      'node_modules/ui/index.d.ts':
+        'export interface Move { from: string; to: { column: string; index: number } }',
       'node_modules/ui/badge.js': '',
       'node_modules/ui/badge.d.ts': 'export {}',
       'node_modules/ui/custom-elements.json': JSON.stringify(manifest),
@@ -172,7 +189,9 @@ test('types the elements of every package an app lists, and refuses what they do
       'src/routes/+page.tsx': page(`<ui-badge tone="success" size={2} dot items={items}>A</ui-badge>
         <ui-badge tone={() => 'danger'} size="2" dot={undefined} title="t">B</ui-badge>
         <ui-badge steps={[1, 2]} label={3}>D</ui-badge><ui-badge steps="[1, 2]" label="three">E</ui-badge>
-        <ui-badge on:ui-pick={(event: CustomEvent<{ item: Item }>) => { event.detail.item.name }}>C</ui-badge>`),
+        <ui-badge on:ui-pick={(event: CustomEvent<{ item: Item }>) => { event.detail.item.name }}>C</ui-badge>
+        <ui-badge on:ui-move={(event) => { const at: number = event.detail.to.index; return at }}>F</ui-badge>
+        <ui-badge on:ui-far={(event) => event.detail.far.whatever}>G</ui-badge>`),
       'src/routes/wrong/+page.tsx': page(`<ui-badge tone="succes">A</ui-badge>
         <ui-badge size={[2]}>B</ui-badge>`),
     }),
@@ -186,6 +205,42 @@ test('types the elements of every package an app lists, and refuses what they do
     said,
   ).toEqual(['src/routes/wrong/+page.tsx "succes"', 'src/routes/wrong/+page.tsx number[]'])
 }, 30_000)
+
+test('the detail of an event: every form of the grammar, names by their packages, and no other text', () => {
+  const said = (text: string, references: unknown[] = []) =>
+    eventDetail({ text, references }, (name) => name === 'ui')
+  const move = { name: 'Move', package: 'ui', start: 12, end: 16 }
+  expect(said('CustomEvent<Move>', [move])).toBe('import("ui").Move')
+  expect(said('CustomEvent<Move>')).toBe('unknown')
+  expect(
+    said("CustomEvent<{ a: string, b?: 'x, y' | 'z; w'; c: { d: number[]; e: [1, -2] | null } }>"),
+  ).toBe('unknown')
+  expect(
+    said("CustomEvent<{ a: string, b?: 'x, y' | 'z; w'; c: { d: number[]; e: [1, 2] | null } }>"),
+  ).toBe('{ "a": string; "b"?: "x, y" | "z; w"; "c": { "d": number[]; "e": [1, 2] | null } }')
+  const file = { name: 'File', package: 'global:', start: 20, end: 24 }
+  const option = { name: 'Option', package: '@x/not-here' }
+  expect(
+    said('CustomEvent<{ file: File; all: (Option & { g?: string })[] }>', [file, option]),
+  ).toBe('{ "file": File; "all": (any & { "g"?: string })[] }')
+  expect(said('CustomEvent<{ by: Record<string, Move> }>', [{ ...move, start: 33 }])).toBe(
+    '{ "by": Record<string, import("ui").Move> }',
+  )
+  for (const text of [
+    'CustomEvent<string>; declare global { interface Window { x: 1 } }',
+    'CustomEvent<typeof import("fs")>',
+    'CustomEvent<`${string}`>',
+    'CustomEvent<{ [key: string]: number }>',
+    'CustomEvent<string> // more',
+    'CustomEvent<',
+    'Event',
+    '',
+  ])
+    expect(said(text)).toBe('unknown')
+  // A package name is written into a file that TypeScript reads.
+  expect(said('CustomEvent<Move>', [{ ...move, package: 'ui").x; type A = ("' }])).toBe('unknown')
+  expect(eventDetail(undefined, () => true)).toBe('unknown')
+})
 
 test('route registrations exclude comments and unrelated boundaries, and identify eager owners', async () => {
   const root = create({
