@@ -223,7 +223,7 @@ export interface NativeRenderJob {
   path: string
   file: string
   page: boolean
-  /** Any status is fine (the 404 page). */
+  /** The 404 page: any status is fine, and no route answers. */
   anyStatus?: boolean
   /** Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). */
   headers?: Record<string, string>

@@ -9649,7 +9649,7 @@ A page or file for a native render: the URL, and the file it is written to (unde
 | `path` | `string` | Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). |
 | `file` | `string` |  |
 | `page` | `boolean` |  |
-| `anyStatus?` | `boolean` | Any status is fine (the 404 page). |
+| `anyStatus?` | `boolean` | The 404 page: any status is fine, and no route answers. |
 | `headers?` | `Record<string, string>` | Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). |
 
 #### `OutputFile`

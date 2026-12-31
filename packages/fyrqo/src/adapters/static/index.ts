@@ -16,6 +16,7 @@ import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapter
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
+import { ENV_ROUTES_EXCLUDE } from '#config/defaults'
 import type { FileRule, HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
@@ -60,7 +61,10 @@ interface Job extends NativeRenderJob {
 }
 
 interface ServerEntry {
-  handler: (request: Request, platform: { prerender: true }) => Promise<Response>
+  handler: (
+    request: Request,
+    platform: { prerender: true; env?: Record<string, string | undefined> },
+  ) => Promise<Response>
   routes: RouteDef[]
   options?: {
     i18n?: Parameters<typeof sitemap>[0]
@@ -69,6 +73,9 @@ interface ServerEntry {
     headers?: HeaderRule[]
   }
 }
+
+/** The address that the 404 page is made for. */
+const NOT_FOUND = '/404'
 
 /** Route rules a static host can't follow (it runs no code): `cors`, `bodyLimit` and `timeout` need a server. */
 const SERVER_RULES = ['cors', 'bodyLimit', 'timeout'] as const
@@ -195,7 +202,10 @@ async function renderFiles(
           ...job.headers,
         },
       }),
-      { prerender: true },
+      // The 404 page is that of an address without a route, also in an app whose `/[year]` would answer there.
+      job.anyStatus
+        ? { prerender: true, env: { ...process.env, [ENV_ROUTES_EXCLUDE]: NOT_FOUND } }
+        : { prerender: true },
     )
     if (res.status !== 200 && !job.anyStatus)
       throw new Error(`Prerender ${job.path} returned ${res.status}`)
@@ -251,7 +261,7 @@ function staticFiles(
   )
   const notFound = { file: '404.html', page: true, anyStatus: true, owner: 'the 404 page' }
   // The `url` its head and components see: a name of ours would stand in the links they make of it.
-  return [...files, { path: '/404', ...notFound }]
+  return [...files, { path: NOT_FOUND, ...notFound }]
 }
 
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */

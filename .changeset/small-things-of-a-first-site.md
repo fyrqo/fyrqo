@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes (Build): the `404.html` of a static site is made for the address `/404`. A `head` function that writes its `url` into a link or `og:url` put `/__fyrqo_404__` there, a name of Fyrqo's own.
+Changes (Build): the `404.html` of a static site is made for the address `/404`. A `head` function that writes its `url` into a link or `og:url` put `/__fyrqo_404__` there, a name of Fyrqo's own. In an app with a route such as `/[year]` or `/[...rest]`, that route's page became the `404.html`; now it is always the page for an address without a route.
 
 `fyrqo preview` of a static site takes the headers of a build that ran beside it. It kept those it started with, and their Content-Security-Policy refused the scripts of the new pages until it was started again.
 

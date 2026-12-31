@@ -172,7 +172,7 @@ pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
 /// and what runs beside the app, until `render` is done.
 async fn at_build<T>(
     app: &fyrqo::App,
-    render: impl AsyncFnOnce(Arc<dyn Platform>) -> std::io::Result<T>,
+    render: impl AsyncFnOnce(Arc<ServerPlatform>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
     let host = Host::new(
         Arc::new(HashMap::new()),
@@ -207,7 +207,7 @@ async fn at_build<T>(
 /// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`), once per locale
 /// with `i18n` (`/es/about.html`…); returns the root-relative paths of the files written.
 pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> std::io::Result<Vec<String>> {
-    at_build(app, async |platform| prerender_on(app, paths, client_dir, &platform).await).await
+    at_build(app, async |platform| prerender_on(app, paths, client_dir, &(platform as Arc<dyn Platform>)).await).await
 }
 
 async fn prerender_on(
@@ -248,7 +248,7 @@ pub struct RenderJob {
     /// Request it as a page (`accept: text/html`).
     #[serde(default)]
     pub page: bool,
-    /// Any status is fine (the 404 page).
+    /// The 404 page: any status is fine, and no route answers.
     #[serde(default)]
     pub any_status: bool,
     /// Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`).
@@ -274,7 +274,7 @@ async fn render_answers_on(
     app: &fyrqo::App,
     jobs: &[RenderJob],
     out: &Path,
-    platform: &Arc<dyn Platform>,
+    platform: &Arc<ServerPlatform>,
 ) -> std::io::Result<Answers> {
     let mut answers = Answers::new();
     for job in jobs {
@@ -289,7 +289,10 @@ async fn render_answers_on(
             req = req.header(k.as_str(), v.as_str());
         }
         let req = req.body(fyrqo::Body::Empty).map_err(|e| std::io::Error::other(e.to_string()))?;
-        let res = app.fetch(req, platform.clone()).await;
+        // Also in an app whose `/[year]` would answer there.
+        let address = req.uri().path().trim_end_matches('/');
+        let platform = if job.any_status { Arc::new(platform.without(address)) } else { platform.clone() };
+        let res = app.fetch(req, platform).await;
         if res.status() != 200 && !job.any_status {
             return Err(std::io::Error::other(format!("Prerender {} returned {}", job.path, res.status())));
         }
@@ -439,6 +442,29 @@ mod tests {
             let jobs: Vec<RenderJob> = serde_json::from_value(job).unwrap();
             assert_eq!(render(&app, &jobs, &dir).await.unwrap(), 1);
             assert_eq!(std::fs::read_to_string(dir.join("share")).unwrap(), href);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The build's own side of it: `packages/fyrqo/test/adapters/static/build.test.ts`.
+    #[tokio::test]
+    async fn no_route_answers_for_the_404_page() {
+        let mut module = EndpointModule::default();
+        module.handlers.insert("GET".into(), handler_fn(|_| async move { Ok(fyrqo::text("a year", 200)) }));
+        let mut route = Route::new("/[year]");
+        route.endpoint = Some(module);
+        let app = AppBuilder::default().route(route).build().unwrap();
+        let dir = std::env::temp_dir().join(format!("fyrqo-missing-{}", std::process::id()));
+        for path in ["/404", "/404/", "https://acme.dev/404"] {
+            let jobs = json!([
+                { "path": path, "file": "404.html", "any_status": true },
+                { "path": "/1999", "file": "1999" },
+            ]);
+            let jobs: Vec<RenderJob> = serde_json::from_value(jobs).unwrap();
+            render(&app, &jobs, &dir).await.unwrap();
+            let text = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+            assert_eq!(text("1999"), "a year");
+            assert_ne!(text("404.html"), "a year", "{path}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

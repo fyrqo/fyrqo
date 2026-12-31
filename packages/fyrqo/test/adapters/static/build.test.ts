@@ -433,6 +433,29 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   expect(read('404.html')).toBe('/404/')
 })
 
+describe('404.html is the page of an address without a route', () => {
+  const server = JSON.stringify(join(import.meta.dir, '../../../src/server/index.ts'))
+  for (const pattern of ['/about', '/[year]', '/[...rest]'])
+    for (const trailingSlash of ['never', 'always'] as const)
+      test(`in an app with ${pattern}, trailingSlash '${trailingSlash}'`, async () => {
+        const ctx = app('[]')
+        writeFileSync(
+          ctx.serverEntry,
+          `import { createHandler } from ${server}
+const page = { default: ({ params }) => 'page ' + JSON.stringify(params), prerender: { entries: () => [{ year: '1999', rest: 'a' }] } }
+const missing = { default: ({ url }) => 'nothing at ' + url.pathname }
+export const routes = [{ id: '${pattern}', pattern: '${pattern}', layouts: [], page }]
+export const options = { trailingSlash: '${trailingSlash}' }
+export const handler = createHandler({ routes, manifest: { islands: {}, loader: '' }, options, notFound: missing })
+`,
+        )
+        await staticAdapter().build({ ...ctx, trailingSlash, log: () => {} })
+        const text = readFileSync(join(ctx.outDir, 'static', '404.html'), 'utf8')
+        expect(text).toContain('nothing at /404')
+        expect(text).not.toContain('page {')
+      })
+})
+
 describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {
   /** S3's website hosting: the file with exactly this name, for a folder its index. */
   const ask = (dir: string, address: string): string | undefined => {
