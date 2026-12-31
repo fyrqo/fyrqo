@@ -1,5 +1,67 @@
 # fyrqo
 
+## 0.41.0
+
+### Minor Changes
+
+- 4e17230: Changes (Pages): with `app.trailingSlash: 'always'`, the `url` that `head` gets ends with the slash, on every server. A canonical link made of `url.pathname` named an address that only redirects. `ctx.url` everywhere else and `ctx.path` are as before.
+  
+  **What to do:** if your `head` adds the slash itself (`${url.pathname}/`), take it out.
+- 4e17230: Changes (Pages): `app.site: 'https://acme.dev'` says once where the site runs (RFC 0054). Each page gets its canonical link from it, with the slash of `app.trailingSlash`, unless its `head` has one. The build writes a `sitemap.xml` of the prerendered pages, without those with `noindex`, unless the app has one itself. Before, both came with `i18n` only. `i18n.site` and `og.site` take it as their default, and a prerendered page has it in its `url`.
+  
+  A site with `i18n` and `routing: 'none'`, whose languages share their addresses, gets a `sitemap.xml` too. With `i18n.site`, a route of your own at `/sitemap.xml` that a server answers is no longer hidden by the file that the build writes.
+- 4e17230: Changes (Pages): the elements of every package in your `package.json` that declares a `customElements` manifest are typed in JSX, also
+  when a page imports them itself and `elements` does not name them: `<pm-badge tone="succes">` is a type error with the
+  right word beside it. An attribute also takes a function or a signal, a number as text and a list as JSON. A manifest
+  that cannot be read types nothing and stops no build.
+  
+  **What to do:** run `fyrqo sync`. A value that TypeScript knows as `string` only, where an element lists its values,
+  needs those values as its type (`as const`, or the type the package exports).
+- 4e17230: `fyrqo build --report files` says why each island is one, and how much JavaScript it adds: the event, `ref`, `signal()`,
+  hook or directive that makes it an island, with its line, the size that only this island brings, and the file or package
+  that most of it comes from. `loading.json` has all of it under `islands`.
+
+### Patch Changes
+
+- 4e17230: A function that only the browser calls, such as `onMount(mountMap)` with a `mountMap` that uses `document` in a file of its
+  own, no longer stops a build for Rust. The build still says so where a loader, an endpoint or a component calls it.
+- 4e17230: Changes (Rust): an island with functions on its tags, as in `<p title={() => name.value}>{() => name.value}</p>`, is drawn by the server. Before, the Rust server sent its place empty, and the browser drew it.
+  
+  A Duoryn server draws such an island too. Before, its page stayed JavaScript.
+- 4e17230: A constant that an app only reads, such as a table of icons behind `paths[name]`, stays in the Duoryn server, whatever other
+  code of the app does to objects that look like it. Before, one line such as `store[key] = value` in any file could keep the
+  pages that read the table in JavaScript.
+  
+  <!-- docs: none, the guide describes the rule for constants that may be changed, which stays the same -->
+- 4e17230: `backend: { javascript: 'refuse' }` works with `--runtime duoryn` too: the build stops when a route or a part of one would be left to the JavaScript, and names each with its reason. Until now only a Rust server kept to the option, and a build for Duoryn went on without a word. The guide says what the author of a package with a Duoryn form has to know about calls at the same time.
+  
+  Changes (Build): `fyrqo build --runtime duoryn` stops in an app with `javascript: 'refuse'` when some of its code stays JavaScript.
+- 4e17230: TypeScript accepts a signal as a child, `<p>{count}</p>`, as the guide shows it. It worked before, and the type refused it.
+- 4e17230: Changes (Rust): a signal that a component hands on is a signal there too. `<Half count={count} />` with `count.value` inside, `const ui = { count: signal(1) }` with `ui.count.value`, and a signal in a list or as an argument were read as nothing on the Rust server, so the page came without their values until the browser took over.
+- 4e17230: Changes (Build): the `404.html` of a static site is made for the address `/404`. A `head` function that writes its `url` into a link or `og:url` put `/__fyrqo_404__` there, a name of Fyrqo's own. In an app with a route such as `/[year]` or `/[...rest]`, that route's page became the `404.html`; now it is always the page for an address without a route.
+  
+  `fyrqo preview` of a static site takes the headers of a build that ran beside it. It kept those it started with, and their Content-Security-Policy refused the scripts of the new pages until it was started again.
+  
+  `fyrqo dev` of a static site no longer says how much of the app stays JavaScript on the compiled servers: a static host runs none.
+  
+  Tests with `fyrqo/test/dom` keep the timers of the runtime. A server started in the same process, such as Miniflare's, stopped with `.unref is not a function`.
+  
+  `fyrqo <command> --help` tells of that command and the options it reads. It printed the help of all of them.
+  
+  The build warns when a font of `og.fonts` is a variable one. Preview pictures show it in one weight, whatever the card asks for.
+  
+  The static build reads `public/_redirects`. It warns about a rule that leads to an address without a file, and about one for the address of a page: Cloudflare Pages never shows that page, and Netlify never follows that rule.
+- 4e17230: A saved store with a `URL` field keeps its tabs in step. A browser copies no `URL` to another tab: the write was saved, but the other tabs got none of its fields, the page reported a `DataCloneError`, and the next write of another tab put the old values back.
+  
+  Changes (State): the `client code` of a page with a saved store sends a write that a browser can't copy to another tab in its serialized form.
+- 4e17230: - With `app.trailingSlash: 'always'`, `og:url` is the address with the slash. The other one only redirects.
+  - `css.split` warns about two files only when both set the same property of a selector, and names it. Two components with private properties of their own on `:root` are no conflict.
+  - The types of a service know its `worker.ts`, which an editor checked with no types of the app.
+  - A card of `og` keeps a `;` inside of a text or a `url(…)` in its styles.
+  - A build over `budgets.clientJs` names the pages and files with the most JavaScript, and `budgets.pageJs`, the limit for one page.
+  - `fyrqo doctor` compares the route types with the routes, not their dates. After an edit of a page it said they were old, and `fyrqo sync` did not change that.
+  - Guides: [Bring an existing API](https://www.fyrqo.com/docs/existing-api) for one made with Hono, Express or a Worker, structured data in a page, and the Bun version that Cloudflare builds need.
+
 ## 0.40.0
 
 ### Minor Changes
