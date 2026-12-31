@@ -7,6 +7,7 @@ import { DUORYN_BEHIND, DUORYN_GIVEN } from '#config/defaults-duoryn'
 import type { Types } from '../targets/checker.ts'
 import { holdsFunction, missing, type Type, unknownIn } from '../targets/types.ts'
 import { type Change, mayChange, mayChangeField } from './changes.ts'
+import type { Held } from './held.ts'
 import { isFound, linkOf } from './links.ts'
 import type { Typed } from './module.ts'
 import { named, text } from './names.ts'
@@ -64,7 +65,10 @@ export class MayGive {
   readonly read = new Set<string>()
   private readonly known = new Map<string, boolean>()
 
-  constructor(private readonly files: readonly Typed[]) {}
+  constructor(
+    private readonly files: readonly Typed[],
+    private readonly held: Held,
+  ) {}
 
   /** Whether the constant `name` of `unit`, or what is at `fields` of it, stays the `type` that it is at the start. */
   has(unit: Unit, name: string, fields: readonly string[], type: Type): boolean {
@@ -74,7 +78,7 @@ export class MayGive {
     const counts = (change: Change, types: Types, isIt: boolean): boolean =>
       fields.length
         ? mayChangeField(change, types, { fields, type }, isIt)
-        : mayChange(change, types, type, isIt)
+        : mayChange(change, types, type, isIt, this.held.has(unit.source, name))
     const is = !changedIn(this.files, unit, name, counts)
     this.known.set(path, is)
     return is

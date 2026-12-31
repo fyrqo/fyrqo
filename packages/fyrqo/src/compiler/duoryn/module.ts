@@ -20,6 +20,7 @@ import { contextCalls, joinedSaid, type Said, saidIn } from './contexts.ts'
 import { callsIn, constantsIn, deedsIn, orderOf, regionsIn, throwsRedirect } from './deeds.ts'
 import { actionOf, type DuoFunction, endpointsOf } from './endpoint.ts'
 import { changedIn, isData, MayGive, typeOfConstant } from './given.ts'
+import { Held } from './held.ts'
 import { type HookOf, hookName, isLast, Locals } from './hooks.ts'
 import { Files, type Found, IMAGE_FILE, type Source } from './links.ts'
 import { ModuleText } from './module-text.ts'
@@ -91,6 +92,8 @@ export class App {
   readonly locals: Locals | undefined
   /** The constants that the JavaScript beside the program may give it. */
   private readonly mayGive: MayGive | undefined
+  /** The constants that have one name only. */
+  private readonly held: Held
   /** Where JSON of another server is read after something that must be done once, by the unit. */
   readonly late = new Map<Unit, Set<number>>()
 
@@ -145,7 +148,8 @@ export class App {
       }
       this.units.push(new Unit(source, types, pathOf, own))
     }
-    this.mayGive = serving?.asks.gives ? new MayGive(this.typed()) : undefined
+    this.held = new Held(this.typed().map(([source]) => source))
+    this.mayGive = serving?.asks.gives ? new MayGive(this.typed(), this.held) : undefined
     for (const unit of this.units) {
       this.fixed(unit)
       this.straight(unit)
@@ -190,7 +194,7 @@ export class App {
     const item = unit.source.scan.constants.get(name)
     if (!item) return
     const change = changedIn(this.typed(), unit, name, (place, types, isIt) =>
-      mayChange(place, types, type, isIt),
+      mayChange(place, types, type, isIt, this.held.has(unit.source, name)),
     )
     if (!change) return
     const { source, line } = change

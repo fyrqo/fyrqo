@@ -8,7 +8,8 @@ import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
 import { scopeNames } from '../routes.ts'
 import { insideAlone } from '../rust/lists-alone.ts'
 import type { Types } from '../targets/checker.ts'
-import { kindsOf, type Type } from '../targets/types.ts'
+import { holdsFunction, kindsOf, type Type } from '../targets/types.ts'
+import { readsIn } from './held.ts'
 import { nameOf, type Scan } from './scan.ts'
 
 /** What a place changes: this field, the items of a list, what is in a `Map` or a `Set`, or something of any name. */
@@ -87,6 +88,15 @@ export class Changes {
   private names: Names = this.file
   /** The members that change something in an object that was made there, as `sums[kind].push` and `sums.all` do. */
   private readonly apart = new Set<unknown>()
+  /** The names at the top of the file whose object gets another name, or is given to something. */
+  private readonly handed = new Set<string>()
+  /** The files that `import()` loads. */
+  readonly loads: string[] = []
+  /** Names that only read what they stand for, and the methods that are called. */
+  private readonly reads = new Set<unknown>()
+  private readonly called = new Set<unknown>()
+  /** A getter has the object that it belongs to. */
+  private hasGetters = false
 
   constructor(
     program: unknown,
@@ -99,6 +109,7 @@ export class Changes {
         for (const member of insideAlone(asNodes(body))) this.apart.add(member)
     })
     this.each(program, known, (node) => this.changes(node))
+    this.each(program, known, (node) => this.hands(node))
   }
 
   /** Calls `visit` for each node, with the names of its place. */
@@ -116,6 +127,27 @@ export class Changes {
     for (const [key, part] of Object.entries(node))
       if (key !== 'parent') this.each(part, known, visit)
     this.names = around
+  }
+
+  /** Whether something else than `name`, which is at the top of the file, may have its object as well. */
+  isHandedOn(name: string): boolean {
+    return this.hasGetters || this.handed.has(name)
+  }
+
+  /** Notes which names hand their object on. What is around a name comes before it. */
+  private hands(node: AnyNode): void {
+    const callee = asNode(node.type === 'TaggedTemplateExpression' ? node.tag : node.callee)
+    if (callee) this.called.add(unwrapTs(callee))
+    if (node.type === 'ImportExpression') {
+      const from = asNode(node.source)?.value
+      // Whatever it loads.
+      this.loads.push(typeof from === 'string' ? from : '.')
+    }
+    if (node.type === 'Property' && /^[gs]et$/.test(String(node.kind))) this.hasGetters = true
+    for (const read of readsIn(node, this.called)) this.reads.add(read)
+    if (node.type !== 'Identifier' || this.reads.has(node)) return
+    const name = nameOf(node)
+    if (this.home(name) === this.file) this.handed.add(name)
   }
 
   /** The names among which `name` is here. */
@@ -334,9 +366,29 @@ const lacks = ({ is }: Type): boolean => is === 'maybe' || is === 'nothing'
 const hasField = (part: Type, name: string): boolean =>
   part.is === 'table' || (part.is === 'record' && part.fields.has(name))
 
-/** Whether the place may change something in a constant of the type `type`. `isIt`: it names the constant. */
-export function mayChange(change: Change, types: Types, type: Type, isIt: boolean): boolean {
-  const parts = [...partsOf(type)]
+/** What is in a constant without the object itself, which has a function that gets it as `this` or hands it on. */
+function insideOf(type: Type): Set<Type> {
+  const parts = partsOf(type)
+  if (holdsFunction(type)) return parts
+  const [own] = parts
+  const inside = new Set<Type>()
+  if (own && 'of' in own) partsOf(own.of, inside)
+  if (own?.is === 'record') for (const field of own.fields.values()) partsOf(field, inside)
+  return inside
+}
+
+/**
+ * Whether the place may change something in a constant of the type `type`. `isIt`: it names the constant. `isHeld`: nothing
+ * else has the object itself (`held.ts`).
+ */
+export function mayChange(
+  change: Change,
+  types: Types,
+  type: Type,
+  isIt: boolean,
+  isHeld: boolean,
+): boolean {
+  const parts = [...(isHeld && !isIt ? insideOf(type) : partsOf(type))]
   if (parts.length === 0) return false
   // The code of an own class says itself what its `bag.add(row)` changes.
   if (change.method !== undefined && types.method(change.method)) return false
@@ -367,7 +419,7 @@ export function mayChangeField(
   isIt: boolean,
 ): boolean {
   if (change.name !== undefined && isIt) return true
-  if (mayChange(change, types, type, false)) return true
+  if (mayChange(change, types, type, false, false)) return true
   const { what, of, alone } = change
   if (
     alone ||
