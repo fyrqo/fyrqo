@@ -130,7 +130,7 @@ compressed files by default and tries the next available port unless you pass `-
 
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
-them.
+them, and each path is in the file once.
 
 A `_redirects` file in `public/` is copied as it is, for Netlify and Cloudflare Pages. The build warns about a rule whose
 target it has no file for, and about one for the address of a page: Cloudflare Pages follows that rule and never shows

@@ -153,19 +153,24 @@ test('an app goes into the build of the site, and out of it again', () => {
     'logo.svg': '<svg/>',
     _redirects: '/admin/before /admin/orders 302\n/old /new 301\n',
   })
-  expect(joined._headers).toBe(`${before._headers}/admin
+  // Each path once, and what the app says for all of its pages is also there for its first one.
+  expect(joined._headers).toBe(`/*
+  P: web
+/_fyrqo/*
+  Cache-Control: max-age=9
+/admin
   ! P
   P: admin
+  X-All: yes
 /admin/*
   ! P
   P: admin
+  X-All: yes
 /admin/plans
   content-type: application/json
 # Ours
 /admin/orders
   X-Own: yes
-/admin/*
-  X-All: yes
 `)
   expect(said).toEqual(['admin → /admin of web: 7 files', 'also outside /admin: logo.svg'])
   expect(JSON.parse(readFileSync(site.serve, 'utf8')).static.endpoints).toEqual({

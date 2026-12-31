@@ -2,15 +2,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { FileRule } from '#config/headers'
-import {
-  hostPaths,
-  normalizedPath,
-  otherSpelling,
-  overlap,
-  pathRegex,
-  type TrailingSlash,
-} from '#config/paths'
+import { normalizedPath, overlap, pathRegex, type TrailingSlash } from '#config/paths'
 import { bundleServer } from './bundle.ts'
+import { eachPathOnce, headerBlocks } from './header-blocks.ts'
 import { ownBun } from './own-bun.ts'
 import { fileRules, staticRules } from './rules.ts'
 
@@ -159,34 +153,11 @@ export function headerRoutes(
 /**
  * The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files,
  * then the build's rules. Hosts join the values of a header two rules set, so a rule takes a header back (`! Name`)
- * before setting it when an earlier rule could have set it too: the last rule wins, as on the servers.
+ * before setting it when an earlier rule could have set it too: the last rule wins, as on the servers. Each path is
+ * there once.
  */
 export function headersFile(ctx: HeadersContext = {}): string {
-  const rules = staticRules(ctx)
-  const lines: string[] = []
-  rules.forEach((rule, i) => {
-    const before = rules.slice(0, i).filter((r) => overlap(r, rule))
-    const setBefore = (name: string): boolean =>
-      before.some((r) =>
-        Object.keys(r.set ?? {}).some((n) => n.toLowerCase() === name.toLowerCase()),
-      )
-    /** `again`: for the other spelling of the path before, which some hosts take for the same path. */
-    const add = (path: string, again: boolean): void => {
-      const body: string[] = []
-      for (const [name, value] of Object.entries(rule.set ?? {})) {
-        if (again || setBefore(name)) body.push(`  ! ${name}`)
-        body.push(`  ${name}: ${value}`)
-      }
-      for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
-      if (body.length > 0) lines.push(path, ...body)
-    }
-    for (const path of hostPaths(rule)) {
-      add(path, false)
-      const other = otherSpelling(path)
-      if (other) add(other, true)
-    }
-  })
-  return `${lines.join('\n')}\n`
+  return eachPathOnce(headerBlocks(ctx))
 }
 
 /**
@@ -199,7 +170,7 @@ export function writeHeaders(out: string, ctx: HeadersContext = {}): void {
   const ours = headersFile(ctx)
   // Built again into the same folder: the file already starts with our rules.
   const kept = own.startsWith(ours) ? own.slice(ours.length) : own && `\n${own}`
-  writeFileSync(file, ours + kept)
+  writeFileSync(file, eachPathOnce(ours + kept))
 }
 
 /**

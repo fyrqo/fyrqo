@@ -197,6 +197,8 @@ export const AREAS = {
     bundle: 'bundle.ts',
     // The headers and the address that prerendered files get, for the CLI and every adapter.
     endpoints: 'endpoints.ts',
+    // The text of `_headers`, for an app that is put into the build of another.
+    'header-blocks': 'header-blocks.ts',
     host: 'host.ts',
     origin: 'origin.ts',
     // The Bun a command gives the compiled program it starts, for the app's JavaScript beside it.

@@ -9627,7 +9627,8 @@ function headerRoutes(ctx?: HeadersContext): {
 
 The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files,
 then the build's rules. Hosts join the values of a header two rules set, so a rule takes a header back (`! Name`)
-before setting it when an earlier rule could have set it too: the last rule wins, as on the servers.
+before setting it when an earlier rule could have set it too: the last rule wins, as on the servers. Each path is
+there once.
 
 ```ts
 function headersFile(ctx?: HeadersContext): string

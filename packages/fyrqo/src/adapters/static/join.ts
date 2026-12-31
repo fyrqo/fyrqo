@@ -9,8 +9,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { headersFile } from '#adapters/utils'
 import { endpointRules } from '#adapters/utils/endpoints'
+import { eachPathOnce, headerBlocks } from '#adapters/utils/header-blocks'
 import { sayHeaderLimit } from '#adapters/utils/rules'
 import { type FileRule, resolveHeaders } from '#config/headers'
 import type { ServeOptions } from '#spec'
@@ -114,19 +114,30 @@ export function folderRules(
   return [{ path: folder, set, remove }, ...own]
 }
 
-/** The rules of a `_headers` or `_redirects` file that an app wrote itself, for its folder. */
-function ownLines(text: string, folder: string): string {
-  let kept = true
-  const lines = text.split('\n').flatMap((line) => {
-    if (!line.startsWith('/')) return kept ? [line] : []
-    const [path = '', ...rest] = line.split(/(?=\s)/)
+/** The rules of a `_headers` file that an app wrote itself, for its folder. */
+function ownHeaders(text: string, folder: string): string {
+  // A rule is its path and the lines after it.
+  const [before = '', ...rules] = text.split(/^(?=\/)/m)
+  const own = rules.flatMap((rule) => {
+    const [line = '', ...said] = rule.trimEnd().split('\n')
+    const path = line.trim()
     // In these files `/` is the home page alone.
     const at = path === '/' ? undefined : narrowed(path, folder)
-    kept = at !== undefined
     if (at === undefined) return []
-    return [(at === path ? path : `${at}/*`) + rest.join('')]
+    return (at === path ? [path] : [at, `${at}/*`]).map((to) => [to, ...said].join('\n'))
   })
-  return lines.join('\n').trim()
+  return own.length ? [before.trim(), ...own].filter(Boolean).join('\n') : ''
+}
+
+/** The redirects of a `_redirects` file that an app wrote itself, for its folder. */
+function ownRedirects(text: string, folder: string): string {
+  const own = text.split('\n').flatMap((line) => {
+    const [path = '', ...rest] = line.trim().split(/(?=\s)/)
+    if (!path.startsWith('/')) return line.startsWith('#') ? [line] : []
+    const at = path === '/' ? undefined : narrowed(path, folder)
+    return at === undefined ? [] : [(at === path ? path : `${at}/*`) + rest.join('')]
+  })
+  return own.join('\n')
 }
 
 /** The addresses of a second sitemap, in the first. */
@@ -207,14 +218,14 @@ function joinRules(site: BuiltSite, app: BuiltSite, folder: string, joined: Join
       path: `${app.immutable.prefix}*`,
       set: { 'Cache-Control': app.immutable.cacheControl },
     })
-  const made = (headers: readonly FileRule[]) => headersFile({ headers, immutable })
+  const made = (headers: readonly FileRule[]) => headerBlocks({ headers, immutable })
   const all = [...rules, ...extra]
   const more = made([...all, ...endpointRules(typed, all)]).slice(made(rules).length)
-  const own = ownLines(textAt(join(app.client, HEADERS)) ?? '', folder)
+  const own = ownHeaders(textAt(join(app.client, HEADERS)) ?? '', folder)
   change(site, joined, HEADERS, (was) =>
-    [was.trimEnd(), more.trimEnd(), own, ''].filter((part, i) => part || i === 3).join('\n'),
+    eachPathOnce(`${[was.trimEnd(), more.trimEnd(), own].filter(Boolean).join('\n')}\n`),
   )
-  const redirects = ownLines(textAt(join(app.client, REDIRECTS)) ?? '', folder)
+  const redirects = ownRedirects(textAt(join(app.client, REDIRECTS)) ?? '', folder)
   // Before those of the site: the first that matches is the one that counts.
   if (redirects) change(site, joined, REDIRECTS, (was) => `${redirects}\n${was}`)
   const endpoints = { ...typed, ...ours.static?.endpoints }

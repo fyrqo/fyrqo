@@ -44,7 +44,9 @@ export default defineConfig({
 - A value is one line of Latin-1 text (`é`, not `日`). The build stops at a header that cannot be sent.
 - On static hosts, `_headers` gets the same rules. Cloudflare and Netlify join the values of a header that two rules
   set, so Fyrqo writes `! Name` first where an earlier rule could have set the header: the last rule wins there too.
-- A `_headers` file of your own in `public/` is still kept, after the generated rules. Cloudflare reads the first 100
+- A `_headers` file of your own in `public/` is still kept, after the generated rules. Each path is in the file once,
+  with what the generated rules and yours say of it, because Cloudflare Pages reads only the last block of a path. To
+  replace a header, take it away first: `! X-Frame-Options`, then `X-Frame-Options: SAMEORIGIN`. Cloudflare reads the first 100
   rules of the file (`/docs` and `/docs/*` are two). The build warns when there are more.
 - With [`i18n`](/docs/i18n#rules-and-route-lists), a rule covers the page in every language.
 
