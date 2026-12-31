@@ -487,6 +487,12 @@ pub fn href(route: &crate::Value, params: &crate::Value, options: &crate::Value)
 }
 
 /// A link as `app.trailingSlash: 'always'` serves it: `/about?q=1` becomes `/about/?q=1`.
+///
+/// ```
+/// use fyrqo::router::closed;
+/// assert_eq!(closed("/about?q=1#a".into()), "/about/?q=1#a");
+/// assert_eq!(closed("/".into()), "/");
+/// ```
 pub fn closed(href: String) -> String {
     crate::paths::slash_href(href, "always")
 }
