@@ -3,7 +3,8 @@
  * file's own route) and `href()` inlining (calls with literal arguments become strings).
  */
 import { dirname, relative } from 'node:path'
-import type { Program } from 'oxc-parser'
+import { type Program, parseSync } from 'oxc-parser'
+import type { TrailingSlash } from '#config/paths'
 import { href } from '#router'
 import { type AnyNode, anyNode, asNode, asNodes, isNode } from './ast.ts'
 
@@ -150,11 +151,11 @@ function staticValue(n: AnyNode): { value: unknown } | undefined {
 function inlined(n: AnyNode): string | undefined {
   const args = asNodes(n.arguments).map(staticValue)
   if (args.length === 0 || args.some((a) => !a)) return undefined
-  const [route, params, options] = args.map((a) => a?.value)
+  const [route, params, options, slashes] = args.map((a) => a?.value)
   if (typeof route !== 'string') return undefined
   try {
-    const call = href as (r: string, p?: unknown, o?: unknown) => string
-    return JSON.stringify(call(route, params, options))
+    const call = href as (r: string, p?: unknown, o?: unknown, s?: unknown) => string
+    return JSON.stringify(call(route, params, options, slashes))
   } catch {
     // A missing param: leave the call, which throws the same error at run time.
     return undefined
@@ -237,11 +238,8 @@ export function scopeNames(node: AnyNode): string[] {
   return out
 }
 
-/**
- * Replaces `href('/about')`, `href('/blog/[slug]', { slug: 'a' })` and other calls whose
- * arguments are all literals with the string they return, so static links cost nothing.
- */
-export function inlineHref(source: string, program: Program): string {
+/** The calls of the framework's `href` in a module, however the import is named. */
+function hrefCalls(program: Program): AnyNode[] {
   const locals = new Set<string>()
   for (const stmt of asNodes(program.body)) {
     if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') continue
@@ -252,27 +250,53 @@ export function inlineHref(source: string, program: Program): string {
         locals.add((sp.local as AnyNode).name as string)
     }
   }
-  if (locals.size === 0) return source
-  const edits: { start: number; end: number; text: string }[] = []
+  if (locals.size === 0) return []
+  const calls: AnyNode[] = []
   // Walks with the import names a nested binding shadows (a parameter, a local, a catch binding):
   // a call through one of those is someone else's function, never the framework's `href`.
   const walk = (node: AnyNode, shadowed: ReadonlySet<string>): void => {
     const declared = scopeNames(node).filter((name) => locals.has(name) && !shadowed.has(name))
     const inner = declared.length ? new Set([...shadowed, ...declared]) : shadowed
     const callee = node.type === 'CallExpression' ? nameOf(node.callee) : undefined
-    const text = callee && locals.has(callee) && !inner.has(callee) ? inlined(node) : undefined
-    if (text !== undefined) {
-      edits.push({ start: node.start, end: node.end, text })
-      return
-    }
+    if (callee && locals.has(callee) && !inner.has(callee)) calls.push(node)
     visit(node, (child) => {
       walk(child, inner)
       return false
     })
   }
   walk(anyNode(program), new Set())
+  return calls
+}
+
+/**
+ * Replaces `href('/about')`, `href('/blog/[slug]', { slug: 'a' })` and other calls whose
+ * arguments are all literals with the string they return, so static links cost nothing.
+ */
+export function inlineHref(source: string, program: Program): string {
   let out = source
-  for (const e of edits.sort((a, b) => b.start - a.start))
-    out = out.slice(0, e.start) + e.text + out.slice(e.end)
+  for (const call of hrefCalls(program).sort((a, b) => b.start - a.start)) {
+    const text = inlined(call)
+    if (text !== undefined) out = out.slice(0, call.start) + text + out.slice(call.end)
+  }
+  return out
+}
+
+/**
+ * The module with the app's `trailingSlash: 'always'` in its `href()` calls, as their last argument. Done to the source,
+ * so that the browser and every server write the same link. Other apps' modules stay as they are.
+ */
+export function slashedLinks(file: string, source: string, slashes?: TrailingSlash): string {
+  if (slashes !== 'always' || !source.includes('href')) return source
+  const { program } = parseSync(file, source, { lang: /\.[jt]sx$/.test(file) ? 'tsx' : 'ts' })
+  let out = source
+  for (const call of hrefCalls(program).sort((a, b) => b.end - a.end)) {
+    const args = asNodes(call.arguments)
+    const last = args.at(-1)
+    if (!last || args.length > 3 || args.some(({ type }) => type === 'SpreadElement')) continue
+    const rest = Array(3 - args.length)
+      .fill(', {}')
+      .join('')
+    out = `${out.slice(0, last.end)}${rest}, 'always'${out.slice(last.end)}`
+  }
   return out
 }

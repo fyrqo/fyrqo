@@ -109,7 +109,8 @@ They answer 404 there; a server adapter serves them.
 
 `/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 The one `404.html` answers for every address, so a `head` function sees `/404` as its `url` there. Leave out a canonical
-link on such a page.
+link on such a page. It is made from the `+404.tsx` of the deepest folder that holds every page: `src/routes/+404.tsx`, or
+`src/routes/admin/+404.tsx` in an app whose pages are all under `/admin`.
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in

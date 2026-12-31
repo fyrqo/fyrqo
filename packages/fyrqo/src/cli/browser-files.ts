@@ -70,6 +70,7 @@ export function browserFiles(
             mode: 'dom',
             root: config.root,
             env,
+            slashes: config.app.trailingSlash,
             onServerEnv: (file, reads) => serverEnv.set(file, reads),
           }),
         ],

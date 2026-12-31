@@ -486,6 +486,11 @@ pub fn href(route: &crate::Value, params: &crate::Value, options: &crate::Value)
     Ok(out)
 }
 
+/// A link as `app.trailingSlash: 'always'` serves it: `/about?q=1` becomes `/about/?q=1`.
+pub fn closed(href: String) -> String {
+    crate::paths::slash_href(href, "always")
+}
+
 /// A route id as a type: `fyrqo sync` writes one per route to `.fyrqo/rust/routes.rs`
 /// (`fyrqo::routes!()`), so a misspelled route is a compile error and params are a struct.
 pub trait Route: 'static {

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { BunPlugin } from 'bun'
-import { compile, fyrqoPlugin, routeFileId } from '../../src/compiler/index.ts'
+import { compile, fyrqoPlugin, routeFileId, slashedLinks } from '../../src/compiler/index.ts'
 
 const ssr = (src: string, file = 'x.tsx') => compile(src, file, { mode: 'ssr', id: file })
 const dom = (src: string, file = 'x.tsx') => compile(src, file, { mode: 'dom', id: file })
@@ -36,6 +36,24 @@ export const c = href('/about')`
     expect(out).toContain("link('/blog/[slug]', { slug: p.s })")
     expect(out).toContain("link('/blog/[slug]')")
     expect(out).toContain("href('/about')")
+  })
+
+  test("the links of an app with `trailingSlash: 'always'` end with the slash", () => {
+    const src = `import { href } from 'fyrqo'
+export const a = href('/about')
+export const b = href('/')
+export const c = href('/docs/[...rest]', { rest: 'guide/file.txt' })
+export const d = href('/blog/[slug]', { slug: 'a b' }, { search: { page: 2 }, hash: 'top' })
+export const e = (slug: string) => href('/blog/[slug]', { slug: href('/x') + slug })
+export const f = (own: [string]) => href(...own)`
+    const linked = slashedLinks('x.tsx', src, 'always')
+    const { code } = ssr(linked)
+    for (const link of ['/about/', '/', '/docs/guide/file.txt', '/blog/a%20b/?page=2#top'])
+      expect(code).toContain(`= "${link}"`)
+    expect(code).toContain(`href('/blog/[slug]', { slug: "/x/" + slug }, {}, 'always')`)
+    expect(code).toContain('href(...own)')
+    for (const other of ['never', 'ignore', undefined] as const)
+      expect(slashedLinks('x.tsx', src, other)).toBe(src)
   })
 
   test('a local binding that shadows the import is not the framework href', () => {

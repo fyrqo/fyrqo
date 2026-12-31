@@ -3,13 +3,14 @@ import { dirname, relative, sep } from 'node:path'
 import type { BunPlugin, OnResolveArgs } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
+import type { TrailingSlash } from '#config/paths'
 import { CodeFiles } from './code-files.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
 import type { HookCall } from './islands.ts'
 import { OUTBOUND_IMPORT, readsGlobalFetch } from './outbound.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
-import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
+import { type RouteIdIssue, routeFileId, routeIdIssues, slashedLinks } from './routes.ts'
 import { browserPart } from './server-exports.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
 
@@ -51,6 +52,8 @@ export interface FyrqoPluginOptions {
    * removed. The browser build fails on them; the server build has no use for it.
    */
   onServerEnv?: (file: string, reads: string[]) => void
+  /** `app.trailingSlash`: what `href()` makes of a path. */
+  slashes?: TrailingSlash | undefined
   /** Browser build: which route files it takes whole, and which it cuts down to their islands. */
   cuts?: RouteCuts
 }
@@ -157,7 +160,9 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   const outbound = (file: string, source: string): string =>
     ssr && ownModule(file) && readsGlobalFetch(file, source) ? OUTBOUND_IMPORT : ''
   const unchanged = (_file: string, source: string): string => source
-  const { source: change = unchanged, output = unchanged } = options
+  const { source: given = unchanged, output = unchanged, slashes } = options
+  const change = (file: string, source: string): string =>
+    ownModule(file) ? slashedLinks(file, given(file, source), slashes) : given(file, source)
   // A server can be bundled more than once.
   const told = new Set<string>()
   return {
@@ -193,7 +198,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
       })
       // In modules without JSX, declared scripts are localized, route files checked, public variables inlined, and `fetch`
       // bounded on the server.
-      if (check || options.env || ssr || options.i18n || cuts)
+      if (check || options.env || ssr || options.i18n || cuts || slashes === 'always')
         build.onLoad({ filter: APP_SCRIPT }, async (args) => {
           const kind = ROUTE_SCRIPT.exec(args.path)?.[1]
           // Without JSX, a page or a layout passes on a component of another file.
@@ -202,8 +207,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           const env = envOf(args.path)
           const i18n = options.i18n?.(args.path)
           const page = !ssr && PAGE_SCRIPT.test(args.path)
-          if (!i18n && !routeFile && !env && !page && !cuts && !(ssr && ownModule(args.path)))
-            return undefined
+          if (!i18n && !routeFile && !page && !cuts && !ownModule(args.path)) return undefined
           const text = await Bun.file(args.path).text()
           const changed = change(args.path, text)
           cuts?.read(changed, args.path)

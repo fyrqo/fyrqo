@@ -1,3 +1,4 @@
+import { slashHref, type TrailingSlash } from '#config/paths'
 import { buildPath } from './match.ts'
 import type { EndpointId, PageId, RouteParams, SearchInput, SearchValue } from './types.ts'
 
@@ -31,15 +32,18 @@ export function searchString(search: Record<string, unknown> = {}): string {
 
 /**
  * A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
- * `/blog/hello`. Unknown routes and missing or extra params are type errors.
+ * `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+ * type errors.
  */
 export function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
 export function href(
   route: string,
   params: Record<string, string | undefined> = {},
   options: { search?: Record<string, unknown>; hash?: string } = {},
+  // `app.trailingSlash`, which the compiler adds to the calls of an app that has it (`slashedLinks`).
+  slashes?: TrailingSlash,
 ): string {
-  const path = buildPath(route, params as Record<string, string>)
+  const path = slashHref(buildPath(route, params as Record<string, string>), slashes)
   const hash = options.hash ? `#${options.hash.replace(/^#/, '')}` : ''
   return `${path}${searchString(options.search)}${hash}`
 }

@@ -815,6 +815,7 @@ export async function build(
         output: (file, code) => said(file, code),
         root: config.root,
         env,
+        slashes: config.app.trailingSlash,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
         routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
         reactive,
@@ -990,6 +991,7 @@ export async function build(
           output: files.rewrite,
           root: config.root,
           env,
+          slashes: config.app.trailingSlash,
           reactive,
           onServerEnv: (file, reads) => serverEnv.set(file, reads),
           onCss,
@@ -1141,7 +1143,10 @@ export async function build(
     root: config.root,
     dir: join(config.workDir, 'cache', 'before-paint'),
     define: { ...builtInEnv(dev, config.service?.form?.name), ...BROWSER_DEFINE },
-    plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
+    plugins: [
+      frameworkResolver(config.root),
+      fyrqoPlugin({ mode: 'dom', root: config.root, env, slashes: config.app.trailingSlash }),
+    ],
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
   const beforePaint = painted.map((p) => p.code)
