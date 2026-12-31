@@ -3,7 +3,7 @@
  * The browser refuses any other, and the module that makes one stops while it loads: Lit does, and the elements or the
  * island that import it never start.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type Node, parseSync, Visitor } from 'oxc-parser'
 import type { HeaderRule } from '#config/headers'
@@ -150,7 +150,9 @@ export function refusedHtml(root: string, built: Built): string | undefined {
     (file) =>
       /\.[cm]?[jt]sx?$/.test(file) &&
       !file.includes('/node_modules/') &&
-      !relative(root, file).startsWith('..'),
+      !relative(root, file).startsWith('..') &&
+      // An entry that the build makes up has no file.
+      existsSync(file),
   )
   const places = own.flatMap((file) =>
     plainHtml(file, readFileSync(file, 'utf8')).map(

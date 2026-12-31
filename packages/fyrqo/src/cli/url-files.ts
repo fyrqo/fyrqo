@@ -4,7 +4,7 @@
  * own among the bundles, and the code its address. Scripts are bundled for it, with everything they import.
  */
 import { copyFileSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { extname, join, relative, resolve } from 'node:path'
+import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { BuildConfig, BuildMetafile, BuildOutput, BunPlugin } from 'bun'
 import { parseSync, Visitor } from 'oxc-parser'
@@ -242,7 +242,7 @@ export class UrlFiles {
         const next = [...this.#scripts].filter(([key]) => code.includes(pending(key)))
         if (!again && !next.length) {
           this.#copy(code)
-          return joined(built, parts)
+          return joined(withoutEmpty(built, clientDir), parts)
         }
         for (const { path } of built.outputs) rmSync(path, { force: true })
         for (const [key, { file, classic, module }] of next) {
@@ -262,6 +262,31 @@ export class UrlFiles {
     } finally {
       if (script) this.#bundling.pop()
     }
+  }
+}
+
+/**
+ * A build without the empty files that Bun leaves for a stylesheet or for types in a module of several entries. No file
+ * imports one, so no browser asks for it.
+ */
+function withoutEmpty(built: BuildOutput, clientDir: string): BuildOutput {
+  const files = Object.entries(built.metafile?.outputs ?? {})
+  const imported = new Set(files.flatMap(([, { imports }]) => imports.map(({ path }) => path)))
+  const empty = files.filter(
+    ([path, { bytes, entryPoint }]) =>
+      bytes === 0 && !entryPoint && path.endsWith('.js') && !imported.has(path),
+  )
+  if (!built.metafile || !empty.length) return built
+  const names = new Set(empty.map(([path]) => basename(path)))
+  // Bun writes these, and does not name all of them among its outputs.
+  for (const [path] of empty) rmSync(join(clientDir, path), { force: true })
+  return {
+    ...built,
+    outputs: built.outputs.filter(({ path }) => !names.has(basename(path))),
+    metafile: {
+      ...built.metafile,
+      outputs: Object.fromEntries(files.filter(([path]) => !names.has(basename(path)))),
+    },
   }
 }
 

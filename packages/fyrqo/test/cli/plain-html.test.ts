@@ -49,7 +49,12 @@ test('the build names the places when the policy asks for Trusted Types', () => 
   writeFileSync(file, `export const draw = (el: Element) => {\n  el.innerHTML = '<svg/>'\n}\n`)
   const built = (security: Parameters<typeof securityRule>[0]) => ({
     clientDir: root,
-    clientInputs: [file, join(root, 'node_modules/lib/a.js'), join(root, '../elsewhere.ts')],
+    clientInputs: [
+      file,
+      join(root, 'fyrqo-elements-1.js'),
+      join(root, 'node_modules/lib/a.js'),
+      join(root, '../elsewhere.ts'),
+    ],
     fileHeaders: [securityRule(security, 'production', [])],
     head: '',
     sizes: [],

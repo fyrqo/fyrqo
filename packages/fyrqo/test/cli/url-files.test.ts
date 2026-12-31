@@ -193,3 +193,22 @@ export default function Home() {
     }
   }, 15_000)
 })
+
+test('a stylesheet that two islands import leaves no empty script', async () => {
+  const island = (name: string) => `import './box.css'
+export const ${name} = () => <button class="box" onClick={() => console.log('${name}')}>${name}</button>
+`
+  const root = create({
+    'src/routes/+page.tsx': `import { A } from '../components/A.tsx'
+import { B } from '../components/B.tsx'
+export default () => <><A /><B /></>
+`,
+    'src/components/A.tsx': island('A'),
+    'src/components/B.tsx': island('B'),
+    'src/components/box.css': '.box { color: red }',
+  })
+  const { clientDir, sizes } = await buildApp(root)
+  const scripts = [...new Bun.Glob('**/*.js').scanSync(clientDir)]
+  expect(scripts.filter((file) => !textOf(clientDir, file))).toEqual([])
+  expect(sizes.map(({ file }) => file.replace(/^\//, '')).sort()).toEqual(scripts.sort())
+})
