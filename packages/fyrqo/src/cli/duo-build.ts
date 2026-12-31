@@ -193,6 +193,17 @@ function staying(
   return [...routes.map(({ pattern, why }) => `${pattern}: ${why}`), ...says.losses]
 }
 
+/** Stops a build whose app lets no JavaScript run beside its program (`backend.javascript: 'refuse'`) when some would. */
+function refuseBeside({ backend }: ResolvedConfig, would: readonly string[]): void {
+  if (backend.javascript !== 'refuse' || !would.length) return
+  throw new Error(
+    [
+      "[fyrqo] `backend.javascript: 'refuse'` keeps all JavaScript out of what the server in Duoryn answers. These need it:",
+      ...would.map((line) => `  ${line}`),
+    ].join('\n'),
+  )
+}
+
 /** The program of the app for `fyrqo dev`, whose JavaScript is in the process of the dev server, and what stays in that. */
 export async function devProgram(
   config: ResolvedConfig,
@@ -227,6 +238,14 @@ export async function buildDuoryn(
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
   const server = await buildDuoServer(config, parts, log)
+  const sends = files && made
+  // An endpoint's file has a type of its own, which the program knows by the ending alone.
+  const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
+  const { i18n } = parts
+  const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
+  const sent = sends ? [...pages, ...answers] : []
+  // The Rust server beside it has refused what it can't have.
+  if (!rust) refuseBeside(config, staying(around, stays, sent, server))
   const to = join(dir, rust ? DUORYN_FRONT : DUORYN_PROGRAM)
   copyFileSync(server.file, to)
   const size = (statSync(to).size / 1024).toFixed(0)
@@ -242,12 +261,7 @@ export async function buildDuoryn(
       `${rest} answers all routes, as this holds for every request: ${all.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${rust ? 'rust' : 'ts'}\` answers them faster`,
     )
   else {
-    const sends = files && made
-    // An endpoint's file has a type of its own, which the program knows by the ending alone.
-    const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))
-    const { i18n } = parts
-    const pages = i18n ? prerendered.map((page) => pageAt(i18n, page).path) : prerendered
-    const own = [...withoutMade(stays, sends ? [...pages, ...answers] : []), ...server.stays]
+    const own = [...withoutMade(stays, sent), ...server.stays]
     // A page of errors alone needs no more of it than those that Fyrqo leaves to it.
     whole &&= own.every(({ pattern }) => !isRoute(pattern))
     if (own.length) log([`${rest} answers`, ...listed(own)].join('\n'))
