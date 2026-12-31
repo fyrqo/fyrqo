@@ -295,7 +295,7 @@ type JsonOnly<O> = O extends { response: AsyncIterable<unknown> }
         : never
     : unknown
 /** `call(contract, args)`: the contract's method and path, typed by its schemas. */
-interface Call<Data extends boolean = false> {
+export interface ClientCall<Data extends boolean = false> {
   <C extends Callable>(
     contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>),
     args: ResultArgs<CallOp<C>>,
@@ -307,7 +307,7 @@ interface Call<Data extends boolean = false> {
 }
 
 /** One method of the client (`get`, `post`…): typed by the path's operation. */
-interface Verb<P, M extends Method, Data extends boolean = false> {
+export interface ClientVerb<P, M extends Method, Data extends boolean = false> {
   <K extends PathsWith<P, M>>(
     path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>),
     args: ResultArgs<OpOf<P, K, M>>,
@@ -320,8 +320,8 @@ interface Verb<P, M extends Method, Data extends boolean = false> {
 
 type Methods<P, Data extends boolean> = 0 extends 1 & P
   ? // biome-ignore lint/suspicious/noExplicitAny: untyped calls return what the server sent.
-    { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: Call<Data> }
-  : { [M in Method]: Verb<P, M, Data> } & { call: Call<Data> }
+    { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: ClientCall<Data> }
+  : { [M in Method]: ClientVerb<P, M, Data> } & { call: ClientCall<Data> }
 
 export type Client<P> = Methods<P, false>
 

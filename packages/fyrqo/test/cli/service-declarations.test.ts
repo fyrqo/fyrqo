@@ -170,6 +170,62 @@ export const GET = async () => json(shelf())
     expect(errors).not.toContain('items')
   }, 120_000)
 
+  test('helpers beside the endpoints need no types written by hand', async () => {
+    const root = project({
+      'services/api/access.ts': `import { createClient, credentials } from 'fyrqo/client'
+import { contract, implement, Problem, problem, s } from 'fyrqo/openapi'
+import { error, type HookRequestContext, json, redirect, type RequestContext } from 'fyrqo/server'
+interface Paths { '/users/[id]': { get: { response: { id: string } } } }
+export const users = createClient<Paths>({ baseUrl: 'http://users', auth: credentials(() => 'x') })
+export async function signedIn(ctx: HookRequestContext) {
+  if (!ctx.cookies.get('sid')) throw error(401)
+  return { locals: { user: { id: 'u1' } } }
+}
+export function known(ctx: HookRequestContext) {
+  if (!ctx.locals.user) return problem(403, { detail: 'Who are you?' })
+}
+export const User = s.object({ id: s.string() })
+export const getUser = contract({ method: 'GET', path: '/me', responses: { 200: User, 401: Problem } })
+export const answer = implement(getUser, () => json({ id: 'u1' }))
+export const partsOf = (ctx: RequestContext) => ({
+  kv: ctx.kv, db: ctx.db, files: ctx.files, jobs: ctx.jobs, session: ctx.session, channels: ctx.channels,
+})
+export const rows = (ctx: RequestContext) => ctx.db.batch?.<[{ id: number }]>([{ sql: 'SELECT 1 AS id' }])
+export const away = () => redirect(303, '/sign-in')
+`,
+      'services/api/routes/me/+server.ts': `import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+import { known, signedIn, User } from '../../access.ts'
+export const before = [signedIn, known]
+export const GET = route({ before: [signedIn], responses: { 200: User } }, (ctx) => json(ctx.locals.user))
+`,
+    })
+    expect(await sync(root)).toEqual([])
+    expect(read(root, '.fyrqo/services/api/tsconfig.client.json').files).toContain(
+      '../../../services/api/access.ts',
+    )
+  }, 120_000)
+
+  test('a helper that TypeScript can write no declaration for is named, with what TypeScript says', async () => {
+    const root = project({
+      'services/api/hidden.ts': `const mark: unique symbol = Symbol('mark')
+export const marked = () => ({ [mark]: 1, n: 1 })
+export const makes = () => class { private a = 1 }
+`,
+      'services/api/routes/hidden/+server.ts': `import { json } from 'fyrqo/server'
+import { makes, marked } from '../../hidden.ts'
+export const before = [() => { makes() }]
+export const inner = marked
+export const GET = async () => json({ n: marked().n })
+`,
+    })
+    const [note, more] = await sync(root)
+    expect(more).toBeUndefined()
+    expect(note).toStartWith(
+      'api: services/api/hidden.ts has no declaration that other services can read (TS4',
+    )
+  }, 120_000)
+
   test('apps that share their routes are one program, and without TypeScript there are no declarations', async () => {
     const shared = project({
       'fyrqo.config.ts': `export default { services: {

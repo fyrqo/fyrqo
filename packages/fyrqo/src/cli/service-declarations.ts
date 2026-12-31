@@ -105,7 +105,7 @@ async function compile(bin: string, cwd: string, project: string): Promise<Compi
 const declarationOf = (dir: string, file: string): string =>
   join(dir, relative(parse(file).root, file)).replace(SOURCE, '.d.$1ts')
 
-/** `file` and the declarations it reaches in its folder. */
+/** `file` and the declarations it reaches in its folder, also those of the app that TypeScript did not write. */
 function reached(file: string, seen = new Set<string>()): Set<string> {
   if (seen.has(file) || !existsSync(file)) return seen.add(file)
   seen.add(file)
@@ -117,6 +117,7 @@ function reached(file: string, seen = new Set<string>()): Set<string> {
       join(to, 'index.d.ts'),
     ].find((candidate) => candidate !== to && existsSync(candidate))
     if (named) reached(named, seen)
+    else if (SOURCE.test(to)) seen.add(to.replace(SOURCE, '.d.$1ts'))
   }
   return seen
 }
@@ -217,7 +218,8 @@ export async function writeDeclarations(
     const sources = new Map(emitted.files.map((file) => [declarationOf(next, file), file]))
     for (const file of endpoints) {
       const all = reached(declarationOf(next, file))
-      const fault = [...all].find((d) => unknown.has(d) || !existsSync(d))
+      // One that is missing first: the files that name it have an error only for that.
+      const fault = [...all].find((d) => !existsSync(d)) ?? [...all].find((d) => unknown.has(d))
       if (fault === undefined)
         for (const d of all) {
           const source = sources.get(d)

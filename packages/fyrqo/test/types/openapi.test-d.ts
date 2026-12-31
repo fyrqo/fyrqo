@@ -1,6 +1,7 @@
 // Type tests of `fyrqo/openapi`: schemas, routes, contracts and the OpenAPI document (RFC 0019, RFC 0020).
 // Type-checked by `bun run typecheck`, never run.
 import { expectTypeOf } from 'bun:test'
+import type * as client from 'fyrqo/client'
 import {
   ApiError,
   type ApiErrorOf,
@@ -11,7 +12,9 @@ import {
   type BooleanSchema,
   buildUrl,
   type Client,
+  type ClientCall,
   type ClientOptions,
+  type ClientVerb,
   type Contract,
   checkResponse,
   contract,
@@ -44,6 +47,7 @@ import {
   type Params,
   type Problem,
   type ProblemDetails,
+  type ProblemResponse,
   paginate,
   parseSearch,
   problem,
@@ -299,6 +303,13 @@ route({ before: [stamp] }, async (ctx: OwnContext & { locals: HookLocals<typeof 
 contract({ path: '/x' })
 
 // Errors as problem details.
+expectTypeOf(problem(404)).toEqualTypeOf<ProblemResponse>()
+expectTypeOf<ProblemResponse>().toExtend<Response>()
+// The parts of a client, as `fyrqo/client` has them.
+expectTypeOf<ClientCall>().toEqualTypeOf<client.ClientCall>()
+expectTypeOf<ClientVerb<{ '/x': { get: { response: string } } }, 'get'>>().toEqualTypeOf<
+  client.ClientVerb<{ '/x': { get: { response: string } } }, 'get'>
+>()
 expectTypeOf(problem).toExtend<(status: number, details?: ProblemDetails) => Response>()
 expectTypeOf<
   ResponseData<Promise<TypedResponse<{ a: 1 }> | ReturnType<typeof problem>>>

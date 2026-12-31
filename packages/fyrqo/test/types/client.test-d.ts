@@ -15,10 +15,12 @@ import {
   buildUrl,
   type CallOptions,
   type Client,
+  type ClientCall,
   type ClientOptions,
   type ClientRequest,
   type ClientSchemas,
   type Clients,
+  type ClientVerb,
   createClient,
   createDataClient,
   type DataClient,
@@ -71,6 +73,8 @@ expectTypeOf<keyof ApiSchemas>().toBeNever()
 // The app's own paths, which a client has without a type argument: by route id first.
 expectTypeOf<AppPaths>().toEqualTypeOf<RoutePaths & Omit<ApiPaths, keyof RoutePaths>>()
 expectTypeOf(createClient()).toEqualTypeOf<Client<AppPaths>>()
+expectTypeOf<ClientCall>().toEqualTypeOf<Client<AppPaths>['call']>()
+expectTypeOf<ClientVerb<AppPaths, 'get'>>().toEqualTypeOf<Client<AppPaths>['get']>()
 // Other services' APIs (`clients` in the config), by name: `createClient<Clients['billing']>()`, typed from each one's
 // OpenAPI document (`.fyrqo/types/clients/<name>.d.ts`, tested with tsc in test/cli/clients.test.ts).
 expectTypeOf<keyof Clients>().toBeNever()

@@ -9,3 +9,5 @@ Changes (Build): an app sees the types of another app's API, not its source (RFC
 Changes (API): the helper types take a route of another app: `ResponseOf<Services['api'], '/users/[id]'>`, with a method or a status after it. So do `Params`, `Query`, `Body`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError`.
 
 `createClient({ init: { credentials: 'include' } })` sends the visitor's session cookie to an API on another origin. `init` takes what goes to `fetch` with each call. The guide [APIs and services](https://www.fyrqo.com/docs/services#the-visitors-session) shows both sides.
+
+What a function beside your endpoints returns has a public name, also without a type written by hand: `ProblemResponse` of `problem()` in `fyrqo/openapi`, `ClientCall` and `ClientVerb` of a client in `fyrqo/client`, `Jobs` and `ServerChannels` in `fyrqo/server`. TypeScript wrote no declaration for a file with such a function. When it still cannot, `fyrqo sync` names that file and what TypeScript says of it.

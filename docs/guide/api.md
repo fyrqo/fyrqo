@@ -2261,6 +2261,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. |
 | `HookRequestContext` | What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path (`'/_fyrqo/ch/chat'`) when the request opens a channel connection. |
 | `Init` | `init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). |
+| `Jobs` | `ctx.jobs`: queue work that must happen, see the dead letters, retry one. |
 | `KvStore` | JSON values, with an optional time to live in seconds. |
 | `LocaleManifest` | The build's portable language policy, free of message text and server config. |
 | `LocaleRequest` | The request, as resolution reads it. |
@@ -2294,6 +2295,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
 | `SecurityReport` | A change report: what one response had that the inventory does not list. |
 | `SecurityReporter` | `securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket). |
+| `ServerChannels` | The app's channels, each with the events of its contract. |
 | `ServiceOptions` | A service's start file (`defineService({ … })`): its routes folder, hooks and plugins, and any other option a single app has. |
 | `SessionSettings` | `app.session` as a handler made in code takes it: `store` may be the app's own `SessionStore` (TS runtime). |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie: `app.session.store` takes any object with these methods (RFC 0018; Fyrqo ships the interface and `kvSessionStore`, not drivers for other products). |
@@ -2675,6 +2677,16 @@ type Init = (input: {
 }) => unknown
 ```
 
+#### `Jobs`
+
+`ctx.jobs`: queue work that must happen, see the dead letters, retry one. The same on both runtimes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `send` | `<N extends JobName>(name: N, ...args: SendArgs<N>): Promise<string>` | Queues a run of the job `name`; resolves with its id once queued. The payload is checked by its schema. |
+| `failed` | `(limit?: number): Promise<FailedJob[]>` | The dead letters, newest first (`limit`: default 100). |
+| `retry` | `(id: string): Promise<boolean>` | Queues a dead letter again, with its attempts counted from zero. False when there is none with that id. |
+
 #### `KvStore`
 
 JSON values, with an optional time to live in seconds.
@@ -3035,6 +3047,18 @@ A change report: what one response had that the inventory does not list. The sam
 
 ```ts
 type SecurityReporter = (report: SecurityReport) => unknown
+```
+
+#### `ServerChannels`
+
+The app's channels, each with the events of its contract.
+
+```ts
+type ServerChannels = {
+    readonly [N in keyof Channels]: ChannelSender<Channels[N] extends {
+        contract: infer C;
+    } ? C : Contract>;
+}
 ```
 
 #### `ServiceOptions`
@@ -4312,10 +4336,12 @@ function isNetworkError(error: unknown): boolean
 | `CallOptions` | What one call may add, whatever the endpoint: these override the client's own. |
 | `Client` |  |
 | `ClientAuth` | Credentials for the operations that declare `security` (`credentials()` makes one): `add` runs before each try, `challenge` on a 401, and says whether the call should go again once (nothing of the app ran), now with a credential. |
+| `ClientCall` | `call(contract, args)`: the contract's method and path, typed by its schemas. |
 | `ClientOptions` |  |
 | `ClientRequest` | One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`). |
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`. |
 | `ClientSchemas` | The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. |
+| `ClientVerb` | One method of the client (`get`, `post`…): typed by the path's operation. |
 | `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
 | `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`). |
 | `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
@@ -4466,6 +4492,17 @@ Credentials for the operations that declare `security` (`credentials()` makes on
 | `add` | `(request: ClientRequest, operation: string): unknown` |  |
 | `challenge` | `(response: Response, operation: string): boolean \| Promise<boolean>` |  |
 
+#### `ClientCall`
+
+`call(contract, args)`: the contract's method and path, typed by its schemas.
+
+```ts
+interface ClientCall<Data extends boolean = false> {
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), args: ResultArgs<CallOp<C>>): Promise<Result<CallOp<C>, Res<CallOp<C>>>>;
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>;
+}
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -4507,6 +4544,17 @@ The named schemas of each client's document: `ClientSchemas['billing']['Invoice'
 
 ```ts
 interface ClientSchemas {
+}
+```
+
+#### `ClientVerb`
+
+One method of the client (`get`, `post`…): typed by the path's operation.
+
+```ts
+interface ClientVerb<P, M extends Method, Data extends boolean = false> {
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), args: ResultArgs<OpOf<P, K, M>>): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>;
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>;
 }
 ```
 
@@ -5373,7 +5421,9 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `ApiSecuritySchemes` | The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so `route({ security })` takes only their names. |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
+| `ClientCall` | `call(contract, args)`: the contract's method and path, typed by its schemas. |
 | `ClientOptions` |  |
+| `ClientVerb` | One method of the client (`get`, `post`…): typed by the path's operation. |
 | `Contract` | An endpoint's contract: `contract({ method, path, …schemas })`. |
 | `ContractAction` | A page `action` that implements a contract: `form` is the fields' state, or what the handler returned. |
 | `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
@@ -5394,6 +5444,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `OperationEntry` | What `operations.json` holds of one `route()`: its schemas, `security`, and its `Deprecation` and `Sunset`. |
 | `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
+| `ProblemResponse` | A `problem()` answer. |
 | `Query` | The validated query of an operation. |
 | `RequestOf` | Everything a call sends: a field with a default may be left out, and a transform is still to come. |
 | `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`). |
@@ -5458,6 +5509,17 @@ The validated body of an operation, `undefined` without one. Of `POST`, without 
 type Body<E, A extends HttpMethod | RouteWith<E, M, 'POST'> = 'POST', M extends MethodOf<E, A> = never> = Field<Op<E, A, M, 'POST'>, 'body', undefined>
 ```
 
+#### `ClientCall`
+
+`call(contract, args)`: the contract's method and path, typed by its schemas.
+
+```ts
+interface ClientCall<Data extends boolean = false> {
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), args: ResultArgs<CallOp<C>>): Promise<Result<CallOp<C>, Res<CallOp<C>>>>;
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>;
+}
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -5472,6 +5534,17 @@ type Body<E, A extends HttpMethod | RouteWith<E, M, 'POST'> = 'POST', M extends 
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
 | `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. |
 | `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the visitor's session cookie, see `init`. |
+
+#### `ClientVerb`
+
+One method of the client (`get`, `post`…): typed by the path's operation.
+
+```ts
+interface ClientVerb<P, M extends Method, Data extends boolean = false> {
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), args: ResultArgs<OpOf<P, K, M>>): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>;
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>;
+}
+```
 
 #### `Contract`
 
@@ -5667,6 +5740,14 @@ type Params<E, A extends HttpMethod | RouteOf<E> = 'GET', M extends MethodOf<E, 
 | `title?` | `string` |  |
 | `detail?` | `string` |  |
 | `instance?` | `string` |  |
+
+#### `ProblemResponse`
+
+A `problem()` answer. The mark is for types only: beside a `json()` answer, the data's type still counts.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~problem?` | `true` |  |
 
 #### `Query`
 
