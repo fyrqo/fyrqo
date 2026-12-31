@@ -451,6 +451,10 @@ export async function GET(ctx: RequestContext<'/api/invoice/[id]'>) {
 
 A route a service's lists leave out isn't in its type. The calls are HTTP: each service runs where it's deployed, at the URL you give it. The call says nothing about the visitor, so check in this endpoint who may read the invoice, in a [`guard`](/docs/sessions#guards) or in the handler. For a service in another repository, see [Other services' APIs](/docs/openapi#other-services-apis).
 
+A client asks without a slash at the end. When the project has `app: { trailingSlash: 'always' }` for its pages, give the
+API `app: { trailingSlash: 'ignore' }`. Otherwise each call goes through a 308, which a browser does not follow for the
+preflight of another origin.
+
 ### Each app with options of its own
 
 A caller sees the types of another app, not its code. `fyrqo sync` has your TypeScript write the declarations of each
