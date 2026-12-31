@@ -168,10 +168,13 @@ interface Node {
 
 const VOID = new Set(['img', 'br', 'hr', 'source', 'meta', 'link', 'input'])
 
+/** A declaration: up to a `;` that is in no text and in no `url(…)`. */
+const DECLARATION = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"[^"]*"|'[^']*'|[^)"'])*\)|[^;])+/g
+
 /** `font-size: 12px; color: red` → `{ fontSize: '12px', color: 'red' }`. */
 function styleObject(css: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const decl of css.split(';')) {
+  for (const decl of css.match(DECLARATION) ?? []) {
     const i = decl.indexOf(':')
     if (i < 0) continue
     const key = decl.slice(0, i).trim()

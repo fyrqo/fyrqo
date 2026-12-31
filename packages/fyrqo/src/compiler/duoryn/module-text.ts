@@ -383,6 +383,7 @@ export class ModuleText {
       },
       compared: this.app.serving?.asks.compared,
       audits: this.app.serving?.asks.audits === true,
+      slashed: this.app.serving?.asks.slashed === true,
       locals: this.app.locals,
       session: this.app.serving?.session,
       speech: this.app.serving?.asks.speech,

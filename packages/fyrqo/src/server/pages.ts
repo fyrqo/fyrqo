@@ -4,7 +4,7 @@ import { LANG, RENDER_TIMEOUT } from '#config/defaults'
 import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import { type Maybe, whenHere } from '#config/maybe'
-import type { TrailingSlash } from '#config/paths'
+import { slashHref, type TrailingSlash } from '#config/paths'
 import { readLate } from '#config/read-late'
 import { currentScope, isThenable, type JSX, Suspense, type SuspenseProps } from '#core'
 import {
@@ -212,6 +212,36 @@ function withPromises(
 }
 
 /** The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's). */
+/**
+ * What the parts of a page say in their `head`, from the outermost layout to the page. With `trailingSlash: 'always'`
+ * the `url` that they get has its slash: a canonical link made of it names the page, not a redirect to it.
+ */
+function headOf(
+  parts: readonly { head?: unknown }[],
+  ctx: RequestContext,
+  results: readonly unknown[],
+  slashes: TrailingSlash,
+): HeadData {
+  const head: HeadData = {}
+  const resolve = (): void => {
+    for (const [i, part] of parts.entries()) resolveHead(part, ctx, results[i], head)
+  }
+  const own = Object.getOwnPropertyDescriptor(ctx, 'url')
+  if (slashes !== 'always' || !own || !parts.some((part) => typeof part.head === 'function'))
+    resolve()
+  else {
+    // Only for them: `ctx.path` and the page itself have the path that routes are matched by.
+    const value = new URL(slashHref(ctx.url.href, slashes))
+    Object.defineProperty(ctx, 'url', { configurable: true, enumerable: true, value })
+    try {
+      resolve()
+    } finally {
+      Object.defineProperty(ctx, 'url', own)
+    }
+  }
+  return head
+}
+
 function renderDocument(
   pages: PageContext,
   leaf: { head?: unknown },
@@ -224,10 +254,8 @@ function renderDocument(
   promises: PagePromises,
 ): Maybe<Response> {
   const { app, dev, slashes, report, i18n } = pages
-  const head: HeadData = {}
-  for (const [i, l] of layouts.entries()) resolveHead(l, ctx, results[i], head)
   const leafData = results[results.length - 1]
-  resolveHead(leaf, ctx, leafData, head)
+  const head = headOf([...layouts, leaf], ctx, results, slashes)
 
   const propsWarn = app.options?.islands?.propsWarn
   const renderCtx: RenderContext = {

@@ -380,7 +380,12 @@ test.skipIf(!cargo)('the session is the request’s, and a change of it is kept'
         })
         const line = response.headers.getSetCookie().find((l) => /session/i.test(l))
         if (line) cookies[i] = line.split(';')[0] ?? ''
-        const shown = [response.status, await response.json(), plain(line ?? 'none')] as const
+        // What is left of a session, in whole minutes: a second can pass between the two servers.
+        const left = plain(line ?? 'none').replace(
+          /Max-Age=(\d+)/,
+          (_, seconds: string) => `Max-Age=${Math.ceil(Number(seconds) / 60) * 60}`,
+        )
+        const shown = [response.status, await response.json(), left] as const
         return { shown, cache: response.headers.get('cache-control') }
       }),
     )

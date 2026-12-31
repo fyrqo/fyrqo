@@ -57,6 +57,8 @@ export interface Asks {
   readonly compared?: ReadonlySet<string> | undefined
   /** An event of `ctx.audit()` is a line in the log: the app has no `audit` of its own, and no traces. */
   readonly audits?: boolean | undefined
+  /** `trailingSlash: 'always'`: a `head` is given the address with its slash. */
+  readonly slashed?: boolean | undefined
   /** The app hears of errors (`handleError`): the JavaScript answers the request again and tells it. */
   readonly told?: boolean | undefined
   /** The app's JavaScript runs beside the program, and may tell it what constants are (`given.ts`). */

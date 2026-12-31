@@ -43,6 +43,12 @@ describe('og', () => {
   })
 
   test('card HTML: quoted and unquoted attributes, in linear time', () => {
+    const styled = toNodes(
+      `<p style="background:url(data:image/svg+xml;base64,AA==);content:'a;b';color:red;--x:1">t</p>`,
+    )
+    expect(JSON.stringify(styled)).toContain(
+      `"style":{"background":"url(data:image/svg+xml;base64,AA==)","content":"'a;b'","color":"red","--x":"1"}`,
+    )
     const root = toNodes(`<p a="x y" b='z' c=d"e f>t</p><br/>`)
     expect(root.props.children).toEqual([
       { type: 'p', props: { a: 'x y', b: 'z', c: 'd"e', f: '', children: ['t'] } },

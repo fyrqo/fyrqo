@@ -1922,14 +1922,21 @@ impl Inner {
     {
         let cv = ctx.to_value();
         let mut head = HeadData::default();
+        // `trailingSlash: 'always'`: a canonical link made of the `url` names the page, not a redirect to it.
+        let slashed = (crate::paths::slash_mode(self.options.trailing_slash) == "always").then(|| {
+            let mut url = ctx.url.clone();
+            url.pathname = crate::paths::slash_href(url.pathname, "always");
+            with_field(&cv, "url", url.to_value())
+        });
+        let given = slashed.as_ref().unwrap_or(&cv);
         for (i, l) in layouts.iter().enumerate() {
             if let Some(h) = &l.head {
-                head.merge(h(&with_data(&cv, &results[i])))?;
+                head.merge(h(&with_field(given, "data", results[i].clone())))?;
             }
         }
         let leaf_data = results.last().cloned().unwrap_or_default();
         if let Some(h) = &leaf_head {
-            head.merge(h(&with_data(&cv, &leaf_data)))?;
+            head.merge(h(&with_field(given, "data", leaf_data.clone())))?;
         }
         let prerender = ctx.prerenders();
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
@@ -2392,10 +2399,10 @@ fn to_value<T: serde::Serialize + 'static>(t: &T) -> Value {
 }
 
 #[cfg(feature = "renderer")]
-fn with_data(ctx: &Value, data: &Value) -> Value {
+fn with_field(ctx: &Value, name: &'static str, value: Value) -> Value {
     let mut fields =
         if let Value::Object(own) = ctx { crate::js::Object::clone(own) } else { crate::js::Object::new() };
-    fields.set(crate::js::Key::fixed("data"), data.clone());
+    fields.set(crate::js::Key::fixed(name), value);
     Value::Object(Arc::new(fields))
 }
 

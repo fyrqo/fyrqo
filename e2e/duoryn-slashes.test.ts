@@ -62,5 +62,10 @@ for (const [name, config] of Object.entries(SLASH_APPS))
           const init = { signal: AbortSignal.timeout(2000) }
           expect((await got(both.duo, root + path + end, init)).status, path).toBe(200)
         }
+        // A canonical link made of the address names the page, and not a redirect to it.
+        const { body } = await got(both.duo, `${root}/linked${end}`, {})
+        const slash = name.startsWith('always') ? '/' : ''
+        expect(body).toContain(`/linked${slash}">`)
+        expect(body).toContain(`<title>At ${root}/linked${slash}</title>`)
       }))
   })

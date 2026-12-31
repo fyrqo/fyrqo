@@ -34,6 +34,16 @@ export const head = ({ url }: HeadContext) => ({
 })
 export default () => <p>some</p>
 `,
+  // A link made of the address, by the page and by a function that it calls.
+  'src/routes/linked/+page.tsx': `import type { HeadContext } from 'fyrqo'
+const shared = (url: URL): string => 'https://shop.example' + url.pathname + '?of=' + url.href
+export const head = ({ url }: HeadContext) => ({
+  title: 'At ' + url.pathname,
+  meta: [{ property: 'og:url', content: shared(url) }],
+  links: [{ rel: 'canonical', href: url.origin + url.pathname }],
+})
+export default ({ url }: { url: URL }) => <p>{url.pathname}</p>
+`,
   'src/routes/items/[id]/+page.tsx': `import type { PageProps } from 'fyrqo'
 export default ({ params }: PageProps<'/items/[id]'>) => <p>{params.id}</p>
 `,
@@ -63,6 +73,8 @@ const BARE = [
   '/own',
   '/some',
   '/some?own',
+  '/linked',
+  '/linked?p=2',
   '/items/a%2Fb',
   '/items/a.b',
   '/still',

@@ -41,6 +41,29 @@ export const head = ({ url }: { url: URL }) => ({
 })
 ```
 
+## Structured data
+
+Search engines read [structured data](https://schema.org) from a script element of the page. Write it in the component:
+
+```tsx title="src/routes/articles/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+
+export const loader = async () => ({ title: 'Opening hours', day: '2026-12-31' })
+
+export default function Article({ data }: PageProps<'/articles/[slug]'>) {
+  const about = { '@context': 'https://schema.org', '@type': 'Article', headline: data.title, datePublished: data.day }
+  return (
+    <article>
+      <h1>{data.title}</h1>
+      <script type="application/ld+json">{JSON.stringify(about)}</script>
+    </article>
+  )
+}
+```
+
+The server writes the text so that no value can end the script. A `script-src` of your policy does not apply to it, as a
+browser does not run it.
+
 ## Site-wide tags
 
 Favicons, theme colours and fonts go in `fyrqo.config.ts`:
