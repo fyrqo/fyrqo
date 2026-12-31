@@ -160,7 +160,7 @@ pub trait Database: MaybeSend + MaybeSync {
     fn dialect(&self) -> Option<&str> {
         None
     }
-    /// Runs statements in order, atomically (all or none): one `{ changes, lastInsertRowid }` each.
+    /// Runs statements in order, atomically (all or none): one `{ changes, lastInsertRowid, rows }` each.
     fn batch<'a>(&'a self, statements: &'a [SqlStatement]) -> Option<BoxFuture<'a, Result<Vec<Value>>>> {
         let _ = statements;
         None
@@ -176,6 +176,16 @@ pub trait Database: MaybeSend + MaybeSync {
 /// `{ changes, lastInsertRowid }`, as `run` returns it.
 pub fn run_result(changes: f64, last_insert_rowid: f64) -> Value {
     Value::object([("changes", Value::Number(changes)), ("lastInsertRowid", Value::Number(last_insert_rowid))])
+}
+
+/// `{ changes, lastInsertRowid, rows }`, as `batch` returns it for each statement: `rows` are those of a `SELECT` or a
+/// `RETURNING`, else none.
+pub fn batch_result(changes: f64, last_insert_rowid: f64, rows: Vec<Value>) -> Value {
+    Value::object([
+        ("changes", Value::Number(changes)),
+        ("lastInsertRowid", Value::Number(last_insert_rowid)),
+        ("rows", Value::array(rows)),
+    ])
 }
 
 /// Files by key (`ctx.files`): R2 on Workers (`fyrqo-worker`), a folder on servers
@@ -474,7 +484,7 @@ impl DbCalls<'_> {
     pub async fn run(&self, sql: &Value, params: &Value) -> Result<Value> {
         self.0.run(&sql.to_js_string(), params.items()).await
     }
-    /// `await db.batch([{ sql, params }, …])`: one `{ changes, lastInsertRowid }` per statement. A driver without
+    /// `await db.batch([{ sql, params }, …])`: one `{ changes, lastInsertRowid, rows }` per statement. A driver without
     /// batches fails as calling the missing method does in TS.
     pub async fn batch(&self, statements: &Value) -> Result<Value> {
         let statements: Vec<SqlStatement> = statements

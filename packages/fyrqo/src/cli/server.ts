@@ -1,4 +1,6 @@
 export type {
+  BatchResult,
+  BatchResults,
   Database,
   DriverInput,
   DriverSource,
@@ -22,6 +24,8 @@ export {
   type ResolveOptions,
   resolveLocale,
 } from '#i18n/resolve'
+export type { Jobs } from '#jobs'
+export type { ServerChannels } from '#realtime'
 export type {
   After,
   ApiStatus,

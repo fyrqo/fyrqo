@@ -53,6 +53,7 @@ const entry: ServiceConfig = {
   isolation: 'error',
 }
 expectTypeOf<ServiceConfig['entry']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<ServiceConfig['into']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<ServiceConfig['isolation']>().toEqualTypeOf<Isolation | undefined>()
 expectTypeOf<Isolation>().toEqualTypeOf<'error' | 'warn' | 'off'>()
 expectTypeOf(

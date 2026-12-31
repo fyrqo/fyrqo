@@ -237,7 +237,7 @@ export const configSpec: Spec = {
               },
             ],
           },
-          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks.",
+          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default. In dev it only reports what it would refuse, unless `{ dev: … }` asks for it there.",
         },
         cspReportOnly: bool(
           'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',
@@ -715,6 +715,9 @@ export const configSpec: Spec = {
             of: { type: 'string' },
             doc: '`fyrqo dev` on one port: a request whose `Host` is one of these goes to this service, whatever its path.',
           },
+          into: str(
+            "Another app of `services` whose address this one shares, both with `staticAdapter()`. This one's pages have a folder of their own (`/admin`), and `fyrqo build` puts them into the other's build, with their header rules and 404 page.",
+          ),
           isolation: {
             type: 'enum',
             values: ['error', 'warn', 'off'],
@@ -780,7 +783,7 @@ if (configSpec.type === 'object') {
     }
     // A form takes what a named app takes, but the source: that is what the forms of an app share.
     const form: Record<string, Spec> = { ...named }
-    for (const key of ['entry', 'srcDir']) delete form[key]
+    for (const key of ['entry', 'srcDir', 'into']) delete form[key]
     const forms = (doc: string): Spec => ({
       type: 'record',
       doc,

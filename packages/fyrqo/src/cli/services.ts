@@ -229,6 +229,7 @@ export function serviceConfig(
     excludePlugins,
     entry: _entry,
     hosts: _hosts,
+    into: _into,
     isolation: _local,
     port,
     host,

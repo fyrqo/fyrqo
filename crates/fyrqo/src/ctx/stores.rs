@@ -47,7 +47,7 @@ impl Ctx {
     pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
         crate::data::DbCalls(self.database()?.as_ref()).run(sql, params).await
     }
-    /// `await ctx.db.batch(statements)`: atomic; one `{ changes, lastInsertRowid }` per statement.
+    /// `await ctx.db.batch(statements)`: atomic; one `{ changes, lastInsertRowid, rows }` per statement.
     pub async fn db_batch(&self, statements: &Value) -> Result<Value> {
         crate::data::DbCalls(self.database()?.as_ref()).batch(statements).await
     }

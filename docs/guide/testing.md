@@ -199,6 +199,31 @@ each. `loadApp` can't start a server in Duoryn.
 - The server's output goes to the test's output. `close()` stops it, and it stops with the test run anyway.
 - `startTimeout` is how long the binary may take to listen (default 30 seconds).
 
+### Answers of a build
+
+The check of each answer against its `responses` finds what TypeScript cannot, such as a wrong column name in a
+statement. `loadApp()` has it. A production build does not, and neither do tests that run against one, in a
+browser or on another host. Let a variable turn it on:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+const checked = process.env.CHECK_ANSWERS === '1'
+
+export default defineConfig({
+  api: { validateResponses: checked ? true : { dev: true } },
+  outDir: checked ? 'dist-checked' : 'dist',
+})
+```
+
+```sh
+CHECK_ANSWERS=1 bunx fyrqo build
+```
+
+The build decides it, not the start. Run the tests against `dist-checked`, and deploy the build without the variable.
+A handler that returns the wrong shape then answers with a [500 that names the field](/docs/openapi#response-validation).
+`loadApp(root, { dev: false })` makes a production build too, so it reads the same variable.
+
 ## Time and the network
 
 ```ts title="test/time-and-network.test.ts"

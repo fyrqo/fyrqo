@@ -35,6 +35,7 @@ export default function Home() {
 | **{{size:runtime}} runtime** | Compiled fine-grained signals bound directly to the DOM. No virtual DOM. |
 | **Global state** | Stores shared across islands, persisted to localStorage or IndexedDB, synced across tabs. |
 | **Instant navigation** | Speculation Rules prerender the next page; View Transitions animate it. Or opt into client navigation with loading states. |
+| **End-to-end types** | The browser calls your API with the types of its endpoints. No code generator, no types written twice. [See how](/docs/quick-start#end-to-end-types). |
 | **Every rendering mode** | SSR, streaming, prerender, ISR, client-only pages and static sites, chosen per page. |
 | **Runs anywhere** | The server is a web `Request → Response` handler. Adapters for Bun, Node, Deno, Cloudflare, Vercel, Netlify, AWS Lambda and static hosting. The same app can be a native server in [Rust or Duoryn](/docs/runtimes), a [desktop or mobile app](/docs/apps) and a [browser extension](/docs/extension). |
 | **Budgets in CI** | Every build reports brotli sizes and fails when you go over budget. |

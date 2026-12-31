@@ -11,6 +11,7 @@ import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { I18nOptions, RulesByPath } from '#spec'
+import { writeAdapterTypes } from './adapter-types.ts'
 import { sharedInConfig } from './addresses.ts'
 import { browserFiles } from './browser-files.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
@@ -22,6 +23,7 @@ import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { extensionIcons, type ResolvedIcon, tauriIcons } from './icons.ts'
 import { islandLines } from './island-report.ts'
 import { saidSchedules } from './job-apps.ts'
+import { appsInto, joinApps } from './join-apps.ts'
 import { foreignPages, isStatic as isStaticHost } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
@@ -37,7 +39,7 @@ import { packageNotes, servesBundle } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps, serviceContext } from './services.ts'
 import { type SharedSchedules, schedulesNote } from './shared-schedules.ts'
-import { refusedPolicies } from './trusted-types.ts'
+import { refusals } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
@@ -199,6 +201,12 @@ const iconsFor = (icon: ResolvedIcon, root: string) => ({
   extension: (dir: string) => extensionIcons(icon, dir, root),
 })
 
+/** Where the types of adapters say something. They are for editors, so a build goes on without them. */
+const said = [
+  (m: string): void => console.log(`  ${m}`),
+  (m: string): void => console.warn(`  ${m}`),
+] as const
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -215,6 +223,7 @@ async function buildInto(
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
+  await writeAdapterTypes([config], ...said)
   const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
@@ -236,7 +245,7 @@ async function buildInto(
   checkRenderOptions(routes, host, warn, config.app.rules)
   if (!isStatic) for (const m of await buildNotes(config, routes, serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
-  for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
+  for (const note of [storeObjectNote(config.app.cache), ...refusals(root, result)])
     if (note) warn(note)
   const styleCheck =
     config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)
@@ -366,10 +375,14 @@ export async function buildServices(
   options: BuildCommandOptions,
 ): Promise<void> {
   const { app, services } = await loadServices(root, 'production', overrides, names)
+  appsInto(app.services)
   for (const { message, fix } of sharedInConfig(app, services))
     console.warn(`  [fyrqo] ${message}, so ${fix}`)
   // Each build writes local types. A partial build must never replace a complete client registry.
-  if (!names.length) await writeServicesTypes(app, services)
+  if (!names.length) {
+    await writeAdapterTypes([app, ...services], ...said)
+    await writeServicesTypes(app, services)
+  }
   const read = new Map<string, string>()
   const taken = new Map<string, string>()
   await runApps(services, options.parallel ?? 1, async (config) => {
@@ -383,6 +396,7 @@ export async function buildServices(
       )
       await buildApp(config, options, taken)
     }
+  await joinApps(root, app.services, services)
   removeSingleBuild(app)
 }
 

@@ -107,6 +107,19 @@ export function newAlerts(
 const run = (cmd: string[], cwd = ROOT) =>
   Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
 
+/**
+ * How many alerts of each `rule\tfile` main still has, from lines of rule, file and the time of its repair. GitHub lists
+ * one that was dismissed first and repaired later as dismissed: when it comes back, it is new.
+ */
+export function stillThere(lines: string, known = new Map<string, number>()): Map<string, number> {
+  for (const line of lines.split('\n').filter(Boolean)) {
+    const [rule = '', file = '', repaired = ''] = line.split('\t')
+    const key = `${rule}\t${file}`
+    if (!repaired) known.set(key, (known.get(key) ?? 0) + 1)
+  }
+  return known
+}
+
 /** What main already has, from GitHub: `rule\tfile` → how many. `undefined` when it cannot be asked. */
 export function knownOnMain(): Map<string, number> | undefined {
   const remote = run(['git', 'remote', 'get-url', 'origin']).stdout.toString().trim()
@@ -120,11 +133,10 @@ export function knownOnMain(): Map<string, number> | undefined {
       '--paginate',
       `repos/${slug}/code-scanning/alerts?tool_name=CodeQL&ref=refs/heads/main&state=${state}&per_page=100`,
       '--jq',
-      '.[] | [.rule.id, .most_recent_instance.location.path] | @tsv',
+      '.[] | [.rule.id, .most_recent_instance.location.path, .fixed_at] | @tsv',
     ])
     if (asked.exitCode !== 0) return undefined
-    for (const key of asked.stdout.toString().split('\n').filter(Boolean))
-      known.set(key, (known.get(key) ?? 0) + 1)
+    stillThere(asked.stdout.toString(), known)
   }
   return known
 }

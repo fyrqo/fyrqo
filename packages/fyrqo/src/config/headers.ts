@@ -27,7 +27,7 @@ export type CspDirectives = Record<string, string[] | false>
 
 /** `security` in fyrqo.config.ts. Each key is a header; `false` leaves it out. */
 export interface SecurityConfig {
-  /** `Content-Security-Policy`. `true`: a strict default policy; an object changes its directives. Off by default, and not sent in dev unless `{ dev: … }` asks. */
+  /** `Content-Security-Policy`. `true`: a strict default policy; an object changes its directives. Off by default. In dev it only reports what it would refuse, unless `{ dev: … }` asks for it. */
   csp?: Env<boolean | CspDirectives>
   /** Send `Content-Security-Policy-Report-Only` instead, to try a policy before enforcing it. */
   cspReportOnly?: boolean
@@ -228,13 +228,11 @@ export function inlineScripts(html: string): string[] {
   return out
 }
 
-// A plain value applies outside dev. A per-stage object chooses where to send it.
+// A plain value is for every stage. A per-stage object chooses where to send it.
 function cspFor(s: SecurityConfig, stage: Stage) {
   return isPerStage(s.csp)
     ? resolveEnv(s.csp, stage)
-    : stage === 'dev'
-      ? undefined
-      : (s.csp as boolean | CspDirectives | undefined)
+    : (s.csp as boolean | CspDirectives | undefined)
 }
 
 // A style element directive takes precedence over style-src. Leave explicit denials,
@@ -321,7 +319,7 @@ export function resolveSecurity(security: SecurityConfig | undefined): SecurityC
 
 /**
  * `security` as one rule for every path. `hashes` are the CSP hashes of the inline scripts the build writes;
- * the CSP is left out in dev unless asked for there.
+ * in dev the CSP only reports, unless `{ dev: … }` asks for it there.
  */
 export function securityRule(
   security: SecurityConfig | undefined,
@@ -361,8 +359,11 @@ export function securityRule(
   const csp = cspFor(s, stage)
   if (csp) {
     const ancestors = frame === 'DENY' ? "'none'" : frame ? "'self'" : undefined
-    set[s.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'] =
-      cspValue(csp, s.cspNonce ? [...hashes, d.CSP_NONCE_SOURCE] : hashes, ancestors, styleHashes)
+    // In dev a plain value is tried: the page says what the build would refuse, and nothing is blocked.
+    const trial = stage === 'dev' && !isPerStage(s.csp)
+    set[
+      s.cspReportOnly || trial ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'
+    ] = cspValue(csp, s.cspNonce ? [...hashes, d.CSP_NONCE_SOURCE] : hashes, ancestors, styleHashes)
   }
   return { path: '/*', set, remove: [] }
 }

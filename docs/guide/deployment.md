@@ -109,7 +109,8 @@ They answer 404 there; a server adapter serves them.
 
 `/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 The one `404.html` answers for every address, so a `head` function sees `/404` as its `url` there. Leave out a canonical
-link on such a page.
+link on such a page. It is made from the `+404.tsx` of the deepest folder that holds every page: `src/routes/+404.tsx`, or
+`src/routes/admin/+404.tsx` in an app whose pages are all under `/admin`.
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
@@ -119,6 +120,9 @@ build lists such addresses. Choose other params for them, or use a server adapte
 
 Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
 
+A second app of the project can share the address: `services: { admin: { into: 'web' } }` puts its build into that of
+`web`, with its own security headers and 404 page. See [two static apps under one address](/docs/services#two-static-apps-under-one-address).
+
 To change the publish folder, use `staticAdapter({ dir: 'site/export' })`. Both `fyrqo build` and
 `fyrqo preview` use `site/export` inside `outDir`. Keep it separate from `server`, `client`, `security`
 and `sourcemaps`. The preview reports a missing static build if that folder is absent. It serves
@@ -126,7 +130,7 @@ compressed files by default and tries the next available port unless you pass `-
 
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
-them.
+them, and each path is in the file once.
 
 A `_redirects` file in `public/` is copied as it is, for Netlify and Cloudflare Pages. The build warns about a rule whose
 target it has no file for, and about one for the address of a page: Cloudflare Pages follows that rule and never shows

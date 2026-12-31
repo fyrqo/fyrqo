@@ -303,6 +303,12 @@ export class Body {
       if (operation.fails) this.keep()
       return true
     }
+    // i32x4.extract_lane
+    if (op === 0xfd1b) {
+      const of = this.popped(1)
+      this.push(`(wasm::quarter::<${item(args, 0)}>(${of[0]?.code}) as i32)`, of)
+      return true
+    }
     const half = HALVES.get(op)
     if (half) {
       const lane = item(args, 0)

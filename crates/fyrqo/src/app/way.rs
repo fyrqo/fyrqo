@@ -55,7 +55,7 @@ impl Inner {
                 || (route.page.is_some() && (self.i18n.is_some() || answers(route, "GET")))
                 || watched,
             alone: false,
-            silent: rules.cors.is_none() && rules.headers.is_none(),
+            silent: rules.cors.is_none() && rules.headers.is_none() && super::ruled::kept_from_caches(rules).is_none(),
         };
         way.alone = answers(route, method)
             && route.page.is_none()
@@ -285,5 +285,7 @@ mod tests {
         assert!(!of_rule("cors", r#"{"origins":["*"]}"#).silent);
         assert!(!of_rule("headers", r#"{"set":{"x-a":"b"}}"#).silent);
         assert!(!of_options(r#"{"cors":{"origins":["*"]}}"#).silent);
+        assert!(!of_rule("cache", r#""no-store""#).silent);
+        assert!(of_rule("cache", r#""public, max-age=60""#).silent);
     }
 }

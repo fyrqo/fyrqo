@@ -14,6 +14,8 @@ import {
   type RequestContext,
 } from 'fyrqo/router'
 import {
+  type BatchResult,
+  type BatchResults,
   type Database,
   type DriverInput,
   type DriverSource,
@@ -57,9 +59,16 @@ expectTypeOf<SqlStatement>().toEqualTypeOf<{ sql: string; params?: readonly unkn
 expectTypeOf<Database['transaction']>().toEqualTypeOf<
   (<T>(fn: (tx: Database) => Promise<T>) => Promise<T>) | undefined
 >()
-expectTypeOf<Database['batch']>().toEqualTypeOf<
-  ((statements: readonly SqlStatement[]) => Promise<RunResult[]>) | undefined
->()
+type Lists = [{ id: number }, { title: string }]
+declare const batch: NonNullable<Database['batch']>
+expectTypeOf<undefined>().toExtend<Database['batch']>()
+expectTypeOf(batch([{ sql: 'SELECT 1' }])).toEqualTypeOf<Promise<BatchResult[]>>()
+expectTypeOf<BatchResult>().toExtend<RunResult & { rows: Record<string, unknown>[] }>()
+// A tuple names the rows of each statement.
+expectTypeOf(batch<Lists>([])).toEqualTypeOf<Promise<BatchResults<Lists>>>()
+expectTypeOf<BatchResults<Lists>[0]['rows']>().toEqualTypeOf<{ id: number }[]>()
+expectTypeOf<BatchResults<Lists>[1]['rows']>().toEqualTypeOf<{ title: string }[]>()
+expectTypeOf<BatchResults<Lists>['length']>().toEqualTypeOf<2>()
 expectTypeOf({
   query: async () => [],
   run: async () => ({ changes: 0, lastInsertRowid: 0 }),

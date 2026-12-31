@@ -251,6 +251,15 @@ export function negotiate(accept: string | null | undefined, offered: readonly s
   return best
 }
 
+/** Whether a `Cache-Control` value forbids sharing the response (`private`, `no-store`; RFC 9111 §5.2.2). */
+export function notShared(cacheControl: string | null | undefined): boolean {
+  if (!cacheControl) return false
+  return cacheControl.split(',').some((d) => {
+    const name = d.split('=', 1)[0]?.trim().toLowerCase()
+    return name === 'private' || name === 'no-store'
+  })
+}
+
 /**
  * What `request.headers.get(name)` gives; `name` in small letters. The Node host makes the `Headers` of a request in
  * JavaScript, each line of them checked again, and most requests are answered after a look at one or two.

@@ -156,7 +156,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 
 | Key | What | Default |
 | --- | --- | --- |
-| `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
+| `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store`. One that keeps answers out of caches holds for errors too | pages `no-cache` |
 | `rateLimit` | `{ limit, window, key }`: past `limit` requests per `window` seconds, a 429 before anything of the route runs | none |
 | `headers` | Response headers by name; `null` removes one | none |
 | `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
@@ -197,12 +197,13 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be
   open), and `cors`, `bodyLimit` and `timeout` are warnings naming the rule.
 
-`fyrqo routes` prints the layouts that cover each endpoint, then each route's effective rules, for its page and each
-method, and where each value came from:
+`fyrqo routes` prints the layouts that cover each endpoint, the [`summary`](/docs/openapi) of its methods, then each route's
+effective rules, for its page and each method, and where each value came from:
 
 ```text
 ✓ /admin/users  page + endpoint
     layouts +layout, admin/+layout
+    GET     List the users
     page    cache: private  ← admin/+layout
     GET     rateLimit: 20 per 60s by session  ← admin/+layout
     POST    bodyLimit: 1000000 bytes  ← /api/**
@@ -244,7 +245,7 @@ import { href } from 'fyrqo'
 <a href={href('/search', {}, { search: { q: 'signals', page: 2 }, hash: 'results' })}>Search</a>
 ```
 
-`href` takes a page or endpoint id and its params, checked by TypeScript: an unknown route, a missing param or an extra one is a type error. Params are URL-encoded: a `[param]` is one segment, so a `/` in its value becomes `%2F` (`href('/record/[id]', { id: 'a/b' })` is `/record/a%2Fb`, and `ctx.params.id` reads `a/b` back), while a `[...rest]` value keeps its slashes. `search` is written like `URLSearchParams` (arrays repeat the key, `undefined` is left out), and `hash` is appended. Calls with literal arguments are inlined at build time, so a plain `href('/about')` costs nothing at runtime. A plain `<a href="/about">` still works.
+`href` takes a page or endpoint id and its params, checked by TypeScript: an unknown route, a missing param or an extra one is a type error. Params are URL-encoded: a `[param]` is one segment, so a `/` in its value becomes `%2F` (`href('/record/[id]', { id: 'a/b' })` is `/record/a%2Fb`, and `ctx.params.id` reads `a/b` back), while a `[...rest]` value keeps its slashes. `search` is written like `URLSearchParams` (arrays repeat the key, `undefined` is left out), and `hash` is appended. With `app.trailingSlash: 'always'` the path ends with the slash, so the link needs no redirect. Calls with literal arguments are inlined at build time, so a plain `href('/about')` costs nothing at runtime. A plain `<a href="/about">` still works.
 
 ### Search params
 

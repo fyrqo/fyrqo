@@ -7,6 +7,7 @@ import { lifecycleHeaders } from '#config/api'
 import { API_SECURITY_CHECK } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveHeaders, wantsNonce } from '#config/headers'
+import { notShared } from '#config/http'
 import { routeKept } from '#config/paths'
 import type { RouteDef } from '#router'
 import { ACTION, buildRules, ENDPOINT_METHODS, type ResolvedRules } from '#router/rules'
@@ -244,12 +245,20 @@ export function rulesCode(all: RulesByRoute): string {
     all,
     ({ cors }) => {
       if (!cors) return undefined
-      const { origins, credentials = false, exposeHeaders = [] } = cors
-      const made = `Cors { origins: ${listText(origins)}, credentials: ${credentials}, expose: ${text(exposeHeaders.join(', '))} }`
+      const { origins, originsEnv, credentials = false, exposeHeaders = [] } = cors
+      const named = originsEnv
+        ? `originsOn(${text(originsEnv)}, ${listText(origins)}, ${credentials})`
+        : listText(origins)
+      const made = `Cors { origins: ${named}, credentials: ${credentials}, expose: ${text(exposeHeaders.join(', '))} }`
       if (!lists.includes(made)) lists.push(made)
       return `withCors(answer, CORS_${lists.indexOf(made)})`
     },
     'answer',
+  )
+  const kept = chosen(
+    all,
+    ({ cache }) => (cache !== undefined && notShared(cache) ? text(cache) : undefined),
+    '""',
   )
   const most = chosen(
     all,
@@ -261,14 +270,16 @@ export function rulesCode(all: RulesByRoute): string {
     ({ asks: schemes }) => schemes && (schemes.map(credential).join(' || ') || 'false'),
     'true',
   )
-  return `${lists.map((made, i) => `private const CORS_${i}: Cors = ${made}\n`).join('')}/// More bytes than any body has.
+  return `${lists.map((made, i) => `private const CORS_${i}: Cors${made.includes('originsOn(') ? ' uses env' : ''} = ${made}\n`).join('')}/// More bytes than any body has.
 private const WHOLE = 9007199254740991
 /// How many bytes a body may have by the rules of a route.
 private fn mostOf(route: Int, method: Text) -> Int { return ${most} }
 /// Whether a request has a credential, where \`security\` asks for one.
 private fn mayAsk(route: Int, method: Text) -> Bool uses net { return ${asks} }
 /// The answer with what \`cors\` says of it.
-private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net { return ${crossed} }
+private fn crossed(route: Int, method: Text, answer: Answer) -> Answer uses net, env { return ${crossed} }
+/// The \`Cache-Control\` that a rule gives every answer of a route which has none, an error as well: no cache may keep it.
+private fn keptByRule(route: Int, method: Text) -> Text { return ${kept} }
 /// Whether a rule takes the header \`name\` away from the answers of a route.
 private fn isTaken(route: Int, method: Text, name: Text) -> Bool { return ${removed} }
 /// Sets the headers of the rules that an answer has not set itself. \`alone\`: a CDN would follow those of its own.

@@ -147,6 +147,20 @@ pub fn twice(half: u64) -> u128 {
     u128::from(half) | u128::from(half) << 64
 }
 
+/// A vector with the same quarter four times.
+#[inline(always)]
+#[must_use]
+pub fn fourfold(quarter: u32) -> u128 {
+    twice(u64::from(quarter) | u64::from(quarter) << 32)
+}
+
+#[inline(always)]
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+pub fn quarter<const LANE: u32>(vector: u128) -> u32 {
+    (vector >> (LANE * 32)) as u32
+}
+
 #[inline(always)]
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]

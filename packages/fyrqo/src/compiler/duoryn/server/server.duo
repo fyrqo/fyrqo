@@ -1183,6 +1183,14 @@ fn cachedAs(answer: Answer, cache: Text, given: Bool) -> Result<Answer> {
 /// What the `cors` of a route lets pages of other sites do with its answers.
 record Cors { origins: List<Text>, credentials: Bool, expose: Text }
 
+/// The origins that the variable `name` of the host lists, else those of the build. "*" lets nobody in with credentials.
+fn originsOn(name: Text, built: List<Text>, credentials: Bool) -> List<Text> uses env {
+    let said = environment(name).getOr("").replace(",", " ").replace("\n", " ").replace("\t", " ")
+    let own = said.split(" ").filter(origin => origin != "")
+    if own.len == 0 { return built }
+    return if credentials && own.contains("*") { emptyList<Text>() } else { own }
+}
+
 /// An answer that a page of another site may read, when `cors` names its site.
 fn withCors(answer: Answer, cors: Cors) -> Answer uses net {
     let varies = varied(answer, "origin")

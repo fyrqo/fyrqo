@@ -12,8 +12,8 @@ pub use bytes::{add_bytes, bitmask, equal_bytes, greater_bytes, min_bytes};
 pub use host::{call, output, sys};
 pub use machine::{Answer, Deep, Machine, Stop, unreachable};
 pub use numbers::{
-    add_floats, div, div_floats, div_u, half, max, min, mul_floats, promote, rem, rem_u, shuffle, sub_floats, twice,
-    whole, with_half,
+    add_floats, div, div_floats, div_u, fourfold, half, max, min, mul_floats, promote, quarter, rem, rem_u, shuffle,
+    sub_floats, twice, whole, with_half,
 };
 
 use std::sync::Mutex;
@@ -30,6 +30,11 @@ type Main = fn(&mut Machine, i64) -> Answer<()>;
 pub struct Code {
     data: Data,
     main: Main,
+    /// What a program that has answered a call goes on with.
+    again: Main,
+    /// Where its stack ends, and the first place that it gets when it asks for memory.
+    top: usize,
+    heap: usize,
     /// The functions whose last call took long.
     slow: Mutex<Vec<&'static str>>,
     any_slow: AtomicBool,
@@ -38,7 +43,13 @@ pub struct Code {
 impl Code {
     #[must_use]
     pub const fn new(data: Data, main: Main) -> Code {
-        Code { data, main, slow: Mutex::new(Vec::new()), any_slow: AtomicBool::new(false) }
+        Code::own(data, main, main, machine::TOP, machine::HEAP)
+    }
+
+    /// A program that says how large its memory is at first, and where in it its stack ends.
+    #[must_use]
+    pub const fn own(data: Data, main: Main, again: Main, top: usize, heap: usize) -> Code {
+        Code { data, main, again, top, heap, slow: Mutex::new(Vec::new()), any_slow: AtomicBool::new(false) }
     }
 }
 

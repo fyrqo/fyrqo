@@ -39,7 +39,7 @@ pub(super) struct Kept {
     shared: crate::ctx::Commons,
     nonce: Option<Arc<str>>,
     observed: Option<Arc<crate::timing::Observed>>,
-    /// For what is measured, and for what goes on after the answer.
+    /// For what is measured, for what goes on after the answer, and for origins that the host names.
     platform: Option<Arc<dyn Platform>>,
 }
 
@@ -234,7 +234,7 @@ impl Inner {
         }
         let mode = crate::paths::slash_mode(self.options.trailing_slash);
         let path = crate::paths::canonical_path(parts.uri.path(), mode);
-        self.preflight_cors(&path, &parts.headers, platform).map(|c| preflight(&parts.headers, &c))
+        self.preflight_cors(&path, &parts.headers, platform).map(|c| preflight(&parts.headers, &c, Some(platform)))
     }
 
     /// The context of a request whose locale is the app's one language, or not known yet.
@@ -343,7 +343,7 @@ impl Inner {
             shared: ctx.shared.clone(),
             nonce: ctx.nonce.clone(),
             observed: ctx.observed.clone(),
-            platform: (watched || ctx.observed.is_some()).then(|| ctx.platform.clone()),
+            platform: (watched || ctx.observed.is_some() || self.asks_host(ctx)).then(|| ctx.platform.clone()),
         }
     }
 
@@ -470,10 +470,13 @@ impl Inner {
             // An answer for the client router is the visitor's as well.
             personal |= crate::response::navigation_redirect(method, asked, origin, visitor.other, &mut response);
         }
-        // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
-        let defaulted = defaulted(&response);
         // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
         let own = answered.map(|a| &*a.rules);
+        if let Some(cache) = own.and_then(ruled::kept_from_caches) {
+            crate::headers::kept_by_rule(&mut response, cache);
+        }
+        // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
+        let defaulted = defaulted(&response);
         if let Some(cdn) = self.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
             response = ruled::with_cdn_tags(response, cdn, own);
         }
@@ -512,7 +515,7 @@ impl Inner {
             }
         };
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
-            Some(c) => with_cors(asked, response, c),
+            Some(c) => with_cors(asked, response, c, kept.platform.as_deref()),
             None => response,
         };
         if let (Some(o), Some(clock)) = (&kept.observed, &kept.platform)

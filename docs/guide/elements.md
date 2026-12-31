@@ -131,7 +131,7 @@ securityHeaders({
 })
 ```
 
-The list is not sent in dev. `fyrqo build` reads the files for the browser and warns about each policy that
+In dev the list only reports: the console names a policy that it does not allow. `fyrqo build` reads the files for the browser and warns about each policy that
 your list does not allow, with the file that makes it and the line to add. It finds names written out in the
 code. When a library puts a name together while it runs, the browser's console shows the refused name.
 [Prismora](/docs/styling#using-a-design-system-prismora) needs `lit-html` and `prismora`, and
@@ -201,7 +201,8 @@ export const State = () => <pm-badge tone="succes">Active</pm-badge>
 
 An attribute takes the values its manifest lists, a function or a signal that gives one of them, and nothing
 (`undefined`). An attribute is text in HTML, so a number may be written as text and a list as JSON. Fyrqo reads primitive
-types, unions of literals, simple arrays and flat event details. A type of the package's own name stays open, and so do
+types, unions of literals and simple arrays. `event.detail` has the type of the manifest, with names of the package's own
+where the manifest says where they are imported from (`type.references` of the standard). Other names stay open, and so do
 tags without a manifest. TypeScript allows extra hyphenated JSX names, so validate runtime data separately. A package
 that is not in your `package.json` is typed for the tags you name in `elements`.
 

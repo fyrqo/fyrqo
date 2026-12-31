@@ -3,6 +3,7 @@ export type { CodeFile } from './code-files.ts'
 export { CodeFiles, hasState } from './code-files.ts'
 export { DEV_SIGNALS } from './dev-signals.ts'
 export { DevTransforms } from './dev-transforms.ts'
+export { jsLiteral } from './edits.ts'
 export { Effects, EVERYWHERE, STOP } from './effects.ts'
 export type { EnvOptions, EnvRead } from './env.ts'
 export {
@@ -32,6 +33,14 @@ export { fyrqoPlugin, inputFile, RouteCuts } from './plugin.ts'
 export type { ModuleFiles, ModuleOutline, ReactiveLookup } from './reactive-imports.ts'
 export { findExport, moduleOutline, reactiveImports, receivers } from './reactive-imports.ts'
 export type { RouteFileId, RouteIdIssue } from './routes.ts'
-export { FUNCTIONS, inlineHref, nameOf, routeFileId, routeIdIssues, visit } from './routes.ts'
+export {
+  FUNCTIONS,
+  inlineHref,
+  nameOf,
+  routeFileId,
+  routeIdIssues,
+  slashedLinks,
+  visit,
+} from './routes.ts'
 export type { CompileMode, CompileOptions, CompileResult } from './transform.ts'
 export { CompileError, compile } from './transform.ts'

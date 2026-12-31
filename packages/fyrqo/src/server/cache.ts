@@ -33,15 +33,6 @@ export interface CacheStore {
   keys?(): Iterable<string> | Promise<Iterable<string>>
 }
 
-/** Whether a `Cache-Control` value forbids sharing the response (`private`, `no-store`; RFC 9111 §5.2.2). */
-export function notShared(cacheControl: string | null | undefined): boolean {
-  if (!cacheControl) return false
-  return cacheControl.split(',').some((d) => {
-    const name = d.split('=', 1)[0]?.trim().toLowerCase()
-    return name === 'private' || name === 'no-store'
-  })
-}
-
 /** Textual bodies only: a cached copy is kept as text, which would garble an image or a download. */
 export function textual(contentType: string | null): boolean {
   if (!contentType) return true

@@ -439,8 +439,8 @@ export declare namespace JSX {
   }
 }
 
-/** A function component. */
+/** A function component. Without a type argument, one that takes no props. */
 export type Component<P = Record<string, never>> = (props: P) => JSX.Element
 
-/** Props for components that accept children. */
-export type ParentProps<P = Record<string, never>> = P & { children?: JSX.Element }
+/** Props for components that accept children: `ParentProps` for these alone, `ParentProps<{ title: string }>` for more. */
+export type ParentProps<P = unknown> = P & { children?: JSX.Element }

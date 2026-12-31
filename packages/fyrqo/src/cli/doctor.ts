@@ -15,11 +15,13 @@ import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { ignored, projectNeeds } from './project-needs.ts'
 import { routeTypeSources } from './route-type-sources.ts'
+import { servicesRouteTypes } from './service-run.ts'
 
 /** Something `doctor` found: how bad, what, and how to fix it. */
 export interface Finding {
   service?: string
-  level: 'error' | 'warning'
+  /** `note`: nothing is wrong. */
+  level: 'error' | 'warning' | 'note'
   message: string
   fix: string
 }
@@ -42,9 +44,12 @@ const line = (version: string): string => version.split('.').slice(0, 2).join('.
 
 /** Whether `fyrqo sync` would write other route types. By their dates they looked old after every edit of a page. */
 async function isStale(config: ResolvedConfig, types: string): Promise<boolean> {
+  const have = readFileSync(types, 'utf8')
+  // With named apps the file has the routes of all of them.
+  if (Object.keys(config.services).length > 0)
+    return (await servicesRouteTypes(config.root)) !== have
   const sources = routeTypeSources(config, findCrates(config.root, config.backend.crate))
-  const { text } = await routeTypesText(dirname(types), config.routesDir, sources)
-  return text !== readFileSync(types, 'utf8')
+  return (await routeTypesText(dirname(types), config.routesDir, sources)).text !== have
 }
 
 function enabledFeatures(config: ResolvedConfig) {

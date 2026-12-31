@@ -189,13 +189,16 @@ export const AREAS = {
   'adapters/netlify': {},
   'adapters/node': {},
   'adapters/rust': {},
-  'adapters/static': {},
+  // An app that is put into the build of another, for `fyrqo build`.
+  'adapters/static': { join: 'join.ts' },
   'adapters/utils': {
     names: 'names.ts',
     background: 'background.ts',
     bundle: 'bundle.ts',
     // The headers and the address that prerendered files get, for the CLI and every adapter.
     endpoints: 'endpoints.ts',
+    // The text of `_headers`, for an app that is put into the build of another.
+    'header-blocks': 'header-blocks.ts',
     host: 'host.ts',
     origin: 'origin.ts',
     // The Bun a command gives the compiled program it starts, for the app's JavaScript beside it.

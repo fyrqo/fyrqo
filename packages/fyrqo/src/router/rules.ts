@@ -221,6 +221,7 @@ function corsOf(v: unknown): Spec.CorsOptions | false | null {
   const expose = strings(v.exposeHeaders)
   return {
     origins: strings(v.origins) ?? [],
+    ...(typeof v.originsEnv === 'string' ? { originsEnv: v.originsEnv } : {}),
     credentials: v.credentials === true,
     ...(methods ? { methods } : {}),
     ...(headers ? { headers } : {}),

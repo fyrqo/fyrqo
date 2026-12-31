@@ -13,13 +13,16 @@ const SCHEME = 'duo:'
 
 /**
  * How the compiler's own JavaScript opens a library: how many lines its source has, where those behind them are of the
- * compiler itself. With `true` it needs a large memory at a fixed place, which only a program of its own has.
+ * compiler itself. Before 0.21, `false` in front of them says that it needs no large memory at a fixed place. Since then
+ * two behind them say that it keeps nothing from one call to the next, and needs no files. What is not so has a program
+ * of its own.
  */
-const OPENED = /\bopen\(module, false, (\d+), /
+const OPENED = /\bopen\(module, (?:false, (\d+)|(\d+), false, false), /
 
 /** A library as Rust, or `undefined` when only a program of its own can run it. */
 function asRust({ js, wasm }: DuoOutput): { code: string; lines: number } | undefined {
-  const lines = OPENED.exec(js)?.[1]
+  const [, before, since] = OPENED.exec(js) ?? []
+  const lines = before ?? since
   if (!lines) return undefined
   try {
     return { code: wasmToRust(readFileSync(wasm)), lines: Number(lines) }

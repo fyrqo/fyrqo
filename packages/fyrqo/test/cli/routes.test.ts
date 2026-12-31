@@ -174,3 +174,36 @@ test('fyrqo routes: what only the server caches, why, and what to write when it 
     "  ← its own guard (for everybody: export const cache = 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400')",
   )
 })
+
+test('fyrqo routes: what each method of an endpoint is for, from its `summary` or its contract', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-routes-'))
+  const file = (path: string, ...lines: string[]): void => {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), `${lines.join('\n')}\n`)
+  }
+  file(
+    'contracts/users.ts',
+    "import { contract } from 'fyrqo/openapi'",
+    "export const getUser = contract({ method: 'GET', path: '/users/[id]', summary: 'Get a user' })",
+  )
+  file('contracts/index.ts', "export * from './users.ts'")
+  file(
+    'routes/users/[id]/+server.ts',
+    "import { getUser as contract } from '../../../contracts/index.ts'",
+    'export const GET = implement(contract, async () => json({}))',
+    "export const PATCH = route({ summary: 'Rename a user', body }, async () => json({}))",
+    'export const DELETE = route({ tags: [] }, async () => json({}))',
+    'export const PUT = route({ summary: words.put }, async () => json({}))',
+    "export const POST = implement(contractOf('x'), async () => json({}))",
+  )
+  file('routes/health/+server.ts', "export const GET = () => new Response('ok')")
+  const text = formatRouteReport(await routeReport(join(dir, 'routes'), undefined), undefined)
+  expect(text.split('\n').slice(0, 6)).toEqual([
+    '✓ /health      endpoint',
+    '    layouts none',
+    '✓ /users/[id]  endpoint',
+    '    layouts none',
+    '    GET     Get a user',
+    '    PATCH   Rename a user',
+  ])
+})

@@ -391,6 +391,17 @@ describe('ssr mode', () => {
     expect(text).toBe('<p title="`${1}`">`` $$5 $&#123;no&#125; \\\\n \\` &lt;/script&gt; tea$</p>')
   })
 
+  test('content that is written out in the JSX is in the element, on both sides', () => {
+    const src = `export const A = () => <p><i innerHTML="<b>1 &amp; 2</b>" /><i textContent="a < b" /><i innerHTML={'<u>x</u>'} /></p>`
+    expect(dom(src).code).toContain(
+      `_$template("<p><i><b>1 & 2</b></i><i>a &lt; b</i><i><u>x</u></i></p>")`,
+    )
+    const { code } = ssr(src)
+    expect(code).toContain(`_$raw("<b>1 & 2</b>")`)
+    expect(code).toContain(`_$esc("a < b", false)`)
+    expect(code).not.toMatch(/innerHTML|textContent/)
+  })
+
   test('handles innerHTML, spread and self-closing elements', () => {
     const { code } = ssr('export const A = (p) => <div {...p} innerHTML={p.html} />')
     expect(code).toContain(

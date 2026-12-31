@@ -27,6 +27,11 @@ impl AnsweredBy {
     }
 }
 
+/// The `cache` of rules, where it keeps answers out of shared caches: that holds for an error as well.
+pub(super) fn kept_from_caches(rules: &RouteRules) -> Option<&str> {
+    rules.cache.as_deref().filter(|cache| crate::cache::not_shared(Some(cache)))
+}
+
 impl Ctx {
     /// What answers this request, once routed.
     pub(super) fn answered_by(&self) -> Option<&AnsweredBy> {
@@ -230,6 +235,35 @@ impl Inner {
         })
     }
 
+    /// Whether the host may name the origins that read this answer (`cors.originsEnv`).
+    pub(super) fn asks_host(&self, ctx: &Ctx) -> bool {
+        let named = |cors: Option<&crate::spec::CorsOptions>| cors.is_some_and(|c| c.origins_env.is_some());
+        named(self.options.cors_options())
+            || self.options.rules.as_ref().is_some_and(|rules| !rules.is_empty())
+            || ctx.answered_by().is_some_and(|a| named(a.rules.cors.as_ref().and_then(Toggle::on)))
+    }
+
+    /// The origins of other sites that may post forms and open channels on this host (`cors.originsEnv`).
+    pub(super) fn trusted_on(&self, platform: &dyn Platform) -> std::borrow::Cow<'_, [String]> {
+        match self.options.cors_options().filter(|c| c.origins_env.is_some()) {
+            Some(cors) => super::trusted_with(&self.options, Some(&crate::builtins::origins_on(cors, platform))).into(),
+            None => (&*self.trusted).into(),
+        }
+    }
+
+    /// The rules of a channel's address on this host.
+    pub(super) fn channel_rules_on(&self, platform: &dyn Platform) -> Arc<RouteRules> {
+        match self.options.cors_options().filter(|c| c.origins_env.is_some()) {
+            Some(_) => Arc::new(super::channel_rules(&self.trusted_on(platform))),
+            None => self.channel_rules.clone(),
+        }
+    }
+
+    /// A form post `app.csrf` refuses: from another site, unless it is turned off (`false`) or the origin is trusted.
+    pub(super) fn refused_post(&self, ctx: &Ctx) -> bool {
+        self.options.csrf.unwrap_or(crate::defaults::CSRF) && super::cross_site(ctx, &self.trusted_on(&*ctx.platform))
+    }
+
     /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
     /// route a request with these headers gets: a browser's preflight has no version header, so the default version's.
     pub(super) fn preflight_cors(
@@ -239,7 +273,7 @@ impl Inner {
         platform: &dyn Platform,
     ) -> Option<crate::spec::CorsOptions> {
         if self.channel_at(path, platform).is_some() {
-            return self.channel_rules.cors.as_ref().and_then(Toggle::on).cloned();
+            return self.channel_rules_on(platform).cors.as_ref().and_then(Toggle::on).cloned();
         }
         let unprefixed = self
             .i18n

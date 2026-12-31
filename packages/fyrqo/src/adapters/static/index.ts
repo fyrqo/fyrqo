@@ -68,6 +68,8 @@ interface ServerEntry {
     platform: { prerender: true; env?: Record<string, string | undefined> },
   ) => Promise<Response>
   routes: RouteDef[]
+  /** The folders that have an error page of their own. */
+  fallbacks?: readonly { pattern: string }[]
   options?: {
     i18n?: I18nOptions
     rules?: RulesByPath[]
@@ -77,8 +79,17 @@ interface ServerEntry {
   }
 }
 
-/** The address that the 404 page is made for. */
-const NOT_FOUND = '/404'
+/**
+ * The address that the 404 page is made for: in the deepest folder with a `+404` or `+error` that holds every page. An
+ * app whose pages are all under `/admin` has its page in `routes/admin/+404.tsx`, and none at the root.
+ */
+function notFoundPath({ routes, fallbacks = [] }: ServerEntry): string {
+  const pages = routes.filter((route) => route.page).map((route) => route.pattern)
+  const holds = (folder: string) =>
+    !folder.includes('[') && pages.every((page) => page === folder || page.startsWith(`${folder}/`))
+  const folders = fallbacks.map(({ pattern }) => pattern).filter((p) => p !== '/' && holds(p))
+  return `${folders.sort((a, b) => b.length - a.length)[0] ?? ''}/404`
+}
 
 /** Route rules a static host can't follow (it runs no code): `cors`, `bodyLimit` and `timeout` need a server. */
 const SERVER_RULES = ['cors', 'bodyLimit', 'timeout'] as const
@@ -189,7 +200,7 @@ async function renderFiles(
   out: string,
   all: Job[],
   { handler, options }: ServerEntry,
-  site: string | undefined,
+  { site, missing }: { site: string | undefined; missing: string },
 ): Promise<EndpointHeaders> {
   ctx.log(`rendering ${all.length} static files`)
   const { headers: rules } = options ?? {}
@@ -207,7 +218,7 @@ async function renderFiles(
       }),
       // The 404 page is that of an address without a route, also in an app whose `/[year]` would answer there.
       job.anyStatus
-        ? { prerender: true, env: { ...process.env, [ENV_ROUTES_EXCLUDE]: NOT_FOUND } }
+        ? { prerender: true, env: { ...process.env, [ENV_ROUTES_EXCLUDE]: missing } }
         : { prerender: true },
     )
     if (res.status !== 200 && !job.anyStatus)
@@ -249,6 +260,7 @@ async function staticJobs(routes: readonly RouteDef[], paths: readonly string[] 
 function staticFiles(
   jobs: Awaited<ReturnType<typeof staticJobs>>,
   i18n: I18nOptions | undefined,
+  missing: string,
 ): Job[] {
   const files: Job[] = jobs.flatMap(({ path, isPage, owner, pattern }) =>
     i18n && isPage
@@ -264,7 +276,7 @@ function staticFiles(
   )
   const notFound = { file: '404.html', page: true, anyStatus: true, owner: 'the 404 page' }
   // The `url` its head and components see: a name of ours would stand in the links they make of it.
-  return [...files, { path: NOT_FOUND, ...notFound }]
+  return [...files, { path: missing, ...notFound }]
 }
 
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
@@ -296,7 +308,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       cpSync(ctx.clientDir, out, { recursive: true })
       const site = siteOrigin(options.origin, app?.i18n?.site, app?.site, ctx.ogSite)
 
-      const all = staticFiles(jobs, i18n)
+      const missing = notFoundPath(entry)
+      const all = staticFiles(jobs, i18n, missing)
       // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
       // prefix root page and the sitemap list them.
       const written = all
@@ -312,7 +325,10 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(app ?? {}, ctx.report, ctx.log)
-      const endpoints = await renderFiles(report ? { ...ctx, report } : ctx, out, all, entry, site)
+      const endpoints = await renderFiles(report ? { ...ctx, report } : ctx, out, all, entry, {
+        site,
+        missing,
+      })
       if (!site) {
         const holds = ({ page, anyStatus, file }: Job): boolean =>
           page && !anyStatus && holdsLocalhost(readFileSync(join(out, file), 'utf8'))

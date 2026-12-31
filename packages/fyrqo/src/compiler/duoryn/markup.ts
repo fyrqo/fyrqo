@@ -69,13 +69,16 @@ function written(p: Printer, piece: Piece, to: string): string[] {
       return add(to, escaped(p, asText(p, code), code.type))
     }
     case 'raw': {
+      // What the author wrote out is looked at now, and not again for each request.
+      const fixed = piece.value.op === 'text'
+      if (piece.value.op === 'text') own(p, piece.value.value)
       const code = p.value(piece.value)
       // The islands and the images of a page are found in its HTML, so there may be no other text that looks like one.
       const cut = (when: unknown, name: 'js_raw' | 'js_raw_script', html: string): string =>
         when ? p.cut(p.js(name, html)) : html
       const raw = (html: string): string =>
         cut(
-          p.around.compared,
+          p.around.compared && !fixed,
           'js_raw_script',
           cut(p.around.islands || p.around.images, 'js_raw', html),
         )

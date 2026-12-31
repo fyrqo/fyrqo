@@ -1,5 +1,5 @@
 /**
- * Island loader, inlined into pages that contain islands (about 1.6 KB with Brotli).
+ * Island loader, inlined into pages that contain islands (about 1.8 KB with Brotli).
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
@@ -15,6 +15,7 @@ import {
   ISLAND_VISIBLE_MARGIN,
 } from '#config/defaults'
 import type { IslandState } from './index.ts'
+import './press.ts'
 
 type Mount = (fn: () => unknown, el: Element) => () => void
 

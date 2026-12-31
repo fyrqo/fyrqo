@@ -79,7 +79,8 @@ export interface PageContext {
   pagesServed: (platform: unknown) => boolean
   slashes: TrailingSlash
   csrf: boolean
-  trusted: string[]
+  /** Origins of other sites that may post forms and open channels here, on this host. */
+  trusted: (platform: unknown) => string[]
   i18n: { o: NonNullable<AppOptions['i18n']>; rt: I18nRuntime } | null
   prefs: AppOptions['preferences'] | null
   fallbacks: (Fallback & { id: string; params: FolderParams })[]
@@ -294,7 +295,8 @@ function renderDocument(
     // Client navigation shows `+loading` here while the next page loads.
     if (outlet) node = [new SSRNode('<fyrqo-outlet>'), node, new SSRNode('</fyrqo-outlet>')]
     for (let i = layouts.length - 1; i >= 0; i--) {
-      const layout = layouts[i] as LayoutModule
+      const layout = layouts[i]
+      if (!layout) continue
       shown[i] = node
       // An `async` layout is called once, and the page in it drawn in each pass.
       const children = (isAsync(layout.default) ? new Late(() => shown[i]) : node) as JSX.Element
@@ -365,7 +367,7 @@ async function runAction(
   promises: PagePromises,
 ): Promise<{ form: unknown; status: number }> {
   if (!page.action) throw refusal(headers, 405, 'Method Not Allowed', { allow: 'GET, HEAD' })
-  if (csrf && crossSite(ctx, trusted)) {
+  if (csrf && crossSite(ctx, trusted(platformOf(ctx)))) {
     ctx.audit('csrf.refused', { path: ctx.url.pathname })
     throw refusal(headers, 403, 'Cross-site form submission')
   }

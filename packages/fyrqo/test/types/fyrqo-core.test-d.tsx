@@ -224,6 +224,23 @@ expectTypeOf<Component<{ name: string }>>().toEqualTypeOf<
 expectTypeOf<ParentProps<{ id: number }>>().toEqualTypeOf<
   { id: number } & { children?: JSX.Element }
 >()
+// Without a type argument, `ParentProps` is the children alone, and `Component` takes no props at all.
+expectTypeOf<ParentProps>().toEqualTypeOf<{ children?: JSX.Element }>()
+const Frame = (p: ParentProps) => <section>{p.children}</section>
+export const framed = <Frame>text</Frame>
+export const frameOfTwo = (
+  <Frame>
+    <p>one</p>
+    <p>two</p>
+  </Frame>
+)
+export const emptyFrame = <Frame />
+// @ts-expect-error `ParentProps` has no `title`
+export const badFrame = <Frame title="x">text</Frame>
+const Rule: Component = () => <hr />
+export const rule = <Rule />
+// @ts-expect-error a component without props takes none
+export const badRule = <Rule title="x" />
 const Greeting: Component<{ name: string }> = (p) => p.name
 export const greeting = <Greeting name="Ada" />
 // @ts-expect-error a component's props are checked

@@ -80,12 +80,14 @@ export const BUDGETS = {
   // 1.56 KB until such a form was sent once, with the button that was pressed, and never by the browser when only a
   // script is to send it: +38 B, 1,591 → 1,629 B.
   // 1.6 KB until the start of each island was a task of its own, apart from its code: +27 B, 1,629 → 1,656 B.
-  loader: 1.62 * 1024,
+  // 1.62 KB until a press during an animated page change reached what is under it (`dom/press.ts`; the browser gives it to the root
+  // element, and nothing happened): +0.2 KB, also in the two below.
+  loader: 1.82 * 1024,
   // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
   // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
-  'loader-router': 1.71 * 1024,
+  'loader-router': 1.91 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.68 * 1024,
+  'loader-lifecycle': 1.88 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -260,7 +262,8 @@ export const BUDGETS = {
   // 9.28 KB until a page kept its one address however an overlay closes, and a menu that closes stopped no link to
   // another site and no download chosen in it: +107 B, 9,487 → 9,594 B.
   // 9.38 KB until the router started and went on where a browser takes no more changes of the history: +0.01 KB.
-  router: 9.4 * 1024,
+  // 9.4 KB until a press during an animated page change reached what is under it (see `loader`): +0.19 KB.
+  router: 9.6 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -277,7 +280,8 @@ export const BUDGETS = {
   // 9.64 KB until the build wrote the regexes of `+loading` pages (see `router`): -140 B, 9,863 → 9,723 B.
   // 9.51 KB until a page kept its one address however an overlay closes (see `router`): +93 B, 9,723 → 9,816 B.
   // 9.6 KB until the same change.
-  'router-split': 9.62 * 1024,
+  // 9.62 KB until a press during an animated page change counted (see `loader`): +0.19 KB.
+  'router-split': 9.82 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   // 1.5 KB until the rules became one source with the program in Duoryn, in plain records: +60 B, 1,534 → 1,594 B.
@@ -294,22 +298,28 @@ export const BUDGETS = {
   // Validate path segments, handle non-JSON bodies and release stream deadlines after headers.
   // 1.63 KB until a call that changed something let go of the pages client navigation fetched ahead: +46 B,
   // 1,662 → 1,708 B.
-  client: 1.67 * 1024,
+  // 1.67 KB until `isNetworkError()` and the 401 that outlives a sign-in dialog (RFC 0055): +35 B for noting the
+  // failures of the network, and +23 B for reading that 401 in time, 1,766 B. The function itself is a module of its own.
+  client: 1.73 * 1024,
   // Opt-in file uploads, cursor pagination and incremental JSON events (RFC 0019).
   // The same response and cancellation rules apply to data methods.
   // 2.31 KB until a call that changed something let go of the pages fetched ahead (see `client`): +47 B, 2,412 B.
-  'client-data': 2.36 * 1024,
+  // 2.36 KB until the same change as in `client`: 2,461 B.
+  'client-data': 2.41 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
   // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
   // code compresses 5 B worse with main's changes around it (1,773 B). 1.74 KB until the API reference page (RFC
   // 0031): the same code, byte for byte the same length, but the minifier names three helpers the other way round
   // and brotli finds 20 B less to share (1,793 B).
   // Includes the base client and its response handling. 2 KB until the change of `client`: +48 B, 2,093 B.
-  'client-retry': 2.05 * 1024,
+  // 2.05 KB until the same change as in `client`: 2,152 B.
+  'client-retry': 2.11 * 1024,
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
   // Includes the base client and its response handling. 2.14 KB until the change of `client`: +48 B, 2,230 B.
-  'client-auth': 2.18 * 1024,
+  // 2.18 KB until the `init` option (RFC 0055): +4 B here, 2,233 B, and +9 B in `client`, inside its budget.
+  // 2.19 KB until the same change as in `client`: 2,269 B.
+  'client-auth': 2.22 * 1024,
 }
 
 export interface Size {

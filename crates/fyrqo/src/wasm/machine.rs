@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 const PAGE: usize = 65_536;
-/// Where Duoryn's compiler has put a program and its data, which take at most 8 MiB, and its stack below that place.
-const TOP: usize = 12 * 1024 * 1024;
-/// The first place that a program gets when it asks for memory.
+/// Where Duoryn's compiler has put a program and its data, which take at most 8 MiB, and its stack below that place, in
+/// a program that does not say it (before 0.21).
+pub(super) const TOP: usize = 12 * 1024 * 1024;
+/// The first place that such a program gets when it asks for memory.
 pub(super) const HEAP: usize = TOP + PAGE;
 /// The most that one call can have.
 pub(super) const CEILING: usize = 256 * 1024 * 1024;
@@ -169,6 +170,10 @@ mod engine {
 #[derive(Debug)]
 pub struct Machine {
     memory: Vec<u8>,
+    /// The first place that is not the program's from the start.
+    heap: usize,
+    /// It has answered a call.
+    begun: bool,
     /// The memory that nobody has, in the order of its places.
     free: Vec<(usize, usize)>,
     /// The address that the stack of this thread may not grow down to.
@@ -185,18 +190,21 @@ pub struct Machine {
 
 impl Machine {
     pub(super) fn new(code: &Code, terms: Terms) -> Machine {
-        let mut memory = vec![0; HEAP];
+        let (top, heap) = (code.top, code.heap);
+        let mut memory = vec![0; heap];
         for (at, bytes) in code.data {
             memory[*at..at + bytes.len()].copy_from_slice(bytes);
         }
         // What a program finds on its stack when it starts: how many arguments it has, and where they are. It has its name.
-        let name = TOP + 40;
-        1_u64.write(&mut memory[TOP..TOP + 8]);
-        (name as u64).write(&mut memory[TOP + 8..TOP + 16]);
+        let name = top + 40;
+        1_u64.write(&mut memory[top..top + 8]);
+        (name as u64).write(&mut memory[top + 8..top + 16]);
         memory[name..name + 7].copy_from_slice(b"library");
         Machine {
             memory,
-            free: vec![(HEAP, CEILING)],
+            heap,
+            begun: false,
+            free: vec![(heap, CEILING)],
             lowest: usize::MAX,
             turns: TURNS,
             terms,
@@ -220,8 +228,9 @@ impl Machine {
         self.read = 0;
         self.output.clear();
         self.errors.clear();
+        let run = if std::mem::replace(&mut self.begun, true) { code.again } else { code.main };
         #[allow(clippy::cast_possible_wrap)]
-        (code.main)(self, TOP as i64)
+        run(self, code.top as i64)
     }
 
     /// The first line of each function, which holds up to so many `VALUES`: whether the stack has room for it.
@@ -331,9 +340,27 @@ impl Machine {
         Some(from)
     }
 
+    /// Gives the program `size` bytes from a place that it names, with what is there, or nothing when that is too much.
+    pub(super) fn claim(&mut self, from: i32, size: i64) -> Option<()> {
+        let from = from.cast_unsigned() as usize;
+        let size = usize::try_from(size).ok().filter(|size| (1..=CEILING).contains(size))?.next_multiple_of(4096);
+        let end = Some(from + size).filter(|end| *end <= CEILING)?;
+        if end > self.memory.len() {
+            self.memory.resize(end.next_multiple_of(PAGE), 0);
+        }
+        // Nobody else gets it: what is free before and behind it stays free.
+        let free = std::mem::take(&mut self.free);
+        self.free = free
+            .into_iter()
+            .flat_map(|(start, to)| [(start, to.min(from)), (start.max(end), to)])
+            .filter(|(start, to)| start < to)
+            .collect();
+        Some(())
+    }
+
     /// Takes memory back. `None` when the program did not have it.
     pub(super) fn unmap(&mut self, from: i64, size: i64) -> Option<()> {
-        let from = usize::try_from(from).ok().filter(|from| *from >= HEAP && from.is_multiple_of(4096))?;
+        let from = usize::try_from(from).ok().filter(|from| *from >= self.heap && from.is_multiple_of(4096))?;
         let size = usize::try_from(size).ok().filter(|size| (1..=CEILING).contains(size))?.next_multiple_of(4096);
         let to = from + size;
         if to > self.memory.len() {
@@ -418,6 +445,36 @@ mod tests {
         }
         assert_eq!(m.map(i64::try_from(CEILING).unwrap()), None);
         assert_eq!(m.size(), HEAP);
+    }
+
+    #[test]
+    fn a_place_that_a_program_names_is_its_own_with_what_is_there() {
+        let mut m = machine();
+        // Between what others get: they go around it.
+        let at = HEAP + 4 * UNIT;
+        let from = i32::try_from(at).unwrap();
+        m.claim(from, 5000).unwrap();
+        assert_eq!(m.free, [(HEAP, at), (at + 2 * UNIT, CEILING)]);
+        assert_eq!(m.map(8 * 4096), Some(at + 2 * UNIT));
+        m.store::<i64>(from, 0, 7).unwrap();
+        m.claim(from, 5000).unwrap();
+        assert_eq!(m.load::<i64>(from, 0).unwrap(), 7);
+        for (from, size) in [(from, 0), (from, -1), (from, i64::MAX), (i32::MAX, 4096)] {
+            assert_eq!(m.claim(from, size), None, "{from} {size}");
+        }
+    }
+
+    #[test]
+    fn a_program_goes_on_where_it_has_answered_a_call() {
+        static LIBRARY: Code = Code::own(&[], |m, _| m.store(0, 0, 1_i64), |m, _| m.store(0, 8, 2_i64), 1024, 4096);
+        let clock = Clock::new(0.0);
+        let terms = Terms { clock, limit: Duration::from_secs(1), alone: None };
+        let mut m = Machine::new(&LIBRARY, terms.clone());
+        assert_eq!((m.size(), m.map(1)), (4096, Some(4096)));
+        for _ in 0..2 {
+            m.run(&LIBRARY, terms.clone(), b"").unwrap();
+        }
+        assert_eq!([0, 8].map(|at| m.load::<i64>(at, 0).unwrap()), [1, 2]);
     }
 
     #[test]

@@ -98,6 +98,16 @@ export function madeOfBuild<T>(file: string, make: () => T): () => T {
 const exported = (path: string): string =>
   existsSync(path) ? path : path.replace(/\.html$/, '/index.html')
 
+/** The 404 page of the nearest folder, as Cloudflare Pages takes it: an app that is in the build of another has its own. */
+export function nearestNotFound(dir: string, path: string): string {
+  const folders = path.split('/').filter((part) => part && !/^\.+$|[\\\0]|%/.test(part))
+  for (; folders.length; folders.pop()) {
+    const file = join(dir, ...folders, '404.html')
+    if (existsSync(file)) return file
+  }
+  return join(dir, '404.html')
+}
+
 const exportedFiles: Files = {
   // The folder has no `about.html` where `stat` finds one: ask it each time.
   has: () => true,
@@ -148,8 +158,8 @@ export async function preview(
       throw new Error(`No static build at ${staticDir}. Run fyrqo build first.`)
     // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
     // Lighthouse runs match production.
-    const missing = (): Response =>
-      new Response(Bun.file(join(staticDir, '404.html')), {
+    const missing = (request: Request): Response =>
+      new Response(Bun.file(nearestNotFound(staticDir, new URL(request.url).pathname)), {
         status: 404,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       })

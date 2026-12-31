@@ -44,7 +44,9 @@ export default defineConfig({
 - A value is one line of Latin-1 text (`é`, not `日`). The build stops at a header that cannot be sent.
 - On static hosts, `_headers` gets the same rules. Cloudflare and Netlify join the values of a header that two rules
   set, so Fyrqo writes `! Name` first where an earlier rule could have set the header: the last rule wins there too.
-- A `_headers` file of your own in `public/` is still kept, after the generated rules. Cloudflare reads the first 100
+- A `_headers` file of your own in `public/` is still kept, after the generated rules. Each path is in the file once,
+  with what the generated rules and yours say of it, because Cloudflare Pages reads only the last block of a path. To
+  replace a header, take it away first: `! X-Frame-Options`, then `X-Frame-Options: SAMEORIGIN`. Cloudflare reads the first 100
   rules of the file (`/docs` and `/docs/*` are two). The build warns when there are more.
 - With [`i18n`](/docs/i18n#rules-and-route-lists), a rule covers the page in every language.
 
@@ -110,6 +112,10 @@ Every key you don't set takes its strictest value:
 - `contentTypeOptions: 'nosniff'` and `referrerPolicy: 'strict-origin-when-cross-origin'`;
 - `sri: true`;
 - `report: true`: pages whose scripts or security headers change are reported ([below](#script-inventory-and-change-reports)).
+
+The policies go with every answer, JSON as well. A browser opens JSON as a document too, and scanners look for them there.
+Over HTTP/2 and HTTP/3 a header that repeats costs a byte or two after the first answer of a connection. An app that answers
+nothing but JSON can leave the long one out: `securityHeaders({ preset: 'strict', csp: false })`.
 
 A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
 adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
@@ -237,11 +243,14 @@ export default defineConfig({
   An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
   one that runs a sanitizer. That is the point: raw HTML is a decision made in one place. A library can make a policy
   too, as [elements built with Lit](/docs/elements#trusted-types-policies-of-a-library) do: `fyrqo build` warns about
-  one that your list does not allow.
+  one that your list does not allow. It also names the lines of your browser code that write HTML from a plain string.
+  HTML that is written out in the JSX, `innerHTML="<b>1</b>"`, is part of the page's template and needs no policy.
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
   (`Content-Security-Policy-Report-Only`) without blocking it.
-- **In dev** the policy is not sent, since the dev server adds scripts of its own. Ask for it there with
-  `csp: { dev: true, preview: true, production: true }` (the dev client's script is hashed too).
+- **In dev** the policy is tried: `fyrqo dev` sends it as `Content-Security-Policy-Report-Only`, so nothing is blocked,
+  and the console names what the build would refuse. HTML from a string, `eval` and inline scripts open the error overlay
+  too, with the line of your source. `csp: { dev: true, preview: true, production: true }` enforces the policy in dev (the
+  dev client's script is hashed too), and `csp: { preview: true, production: true }` sends none there.
 - **Inline scripts of your own** in a page (`<script>` with code in JSX) are not hashed: move the code to a file, or add
   its hash to `script-src`. Fyrqo pages have no `on*` attributes (events are compiled to listeners), so no
   `'unsafe-inline'` is needed for them.

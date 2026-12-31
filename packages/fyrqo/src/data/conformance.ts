@@ -265,9 +265,16 @@ function atomicChecks(on: TableCheck): ConformanceCheck[] {
         { sql: `INSERT INTO ${t} (id, name) VALUES (?, ?)`, params: [1, 'a'] },
         { sql: `INSERT INTO ${t} (id, name) VALUES (?, ?)`, params: [2, 'b'] },
         { sql: `UPDATE ${t} SET name = ? WHERE id = ?`, params: ['c', 1] },
+        { sql: `SELECT id, name FROM ${t} WHERE id = ?`, params: [1] },
       ])
-      same('results', results.length, 3)
-      for (const [i, r] of results.entries()) runResult(`statement ${i + 1}`, r, 1)
+      same('results', results.length, 4)
+      for (const [i, r] of results.slice(0, 3).entries()) runResult(`statement ${i + 1}`, r, 1)
+      const given = [[], [], [], [{ id: 1, name: 'c' }]]
+      same(
+        'the rows of each statement',
+        results.map((r) => r.rows),
+        given,
+      )
       same('the rows', await names(db, t), ['c', 'b'])
       same('an empty batch', await db.batch([]), [])
     }),

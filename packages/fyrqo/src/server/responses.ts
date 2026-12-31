@@ -214,6 +214,20 @@ export function finish(
   return response
 }
 
+/**
+ * `response` with the `cache` of its route's rules, which keeps it out of shared caches: that holds for an error as well,
+ * whoever threw it. What the app itself says stays, and a `headers` rule of the config may still replace it.
+ */
+export function keptByRule(response: Response, cache: string): Response {
+  const said = response.headers.get('cache-control')
+  const own = defaulted.get(response)
+  if (isUpgrade(response) || (said !== null && !(said === 'private' && own?.has('cache-control'))))
+    return response
+  const out = editHeaders(response, (h) => h.set('cache-control', cache))
+  defaulted.set(out, new Set([...(own ?? []), 'cache-control']))
+  return out
+}
+
 /** `response` with the session's `Set-Cookie`: for this visitor alone, whatever the app says of caches. */
 export function withCookie(response: Response, cookie: string): Response {
   const out = editHeaders(response, (headers) => {

@@ -35,6 +35,8 @@ export interface WasmModule {
   table: ReadonlyMap<number, number>
   data: readonly { at: number; bytes: Uint8Array }[]
   exports: ReadonlyMap<string, number>
+  /** With a memory of its own (Duoryn 0.21): the bytes that it begins with, and where the stack ends. */
+  own?: { memory: number; top: number }
 }
 
 /** One instruction. The numbers of those with a prefix are `0xfc00` and `0xfd00` more than what follows that. */
@@ -158,6 +160,11 @@ export class Reader {
   }
 }
 
+/** The bytes of a page of memory. */
+const PAGE = 65_536
+/** The part of an address that is its place, in the memory of 256 MiB that `crates/fyrqo/src/wasm` has. */
+const MASK = 0x0fff_ffff
+
 /** Sections that say nothing which the Rust needs: names, the size of the table, the number of data parts. */
 const LEFT_OUT = new Set([0, 4, 12])
 
@@ -169,6 +176,9 @@ export function readModule(bytes: Uint8Array): WasmModule {
   const table = new Map<number, number>()
   const data: { at: number; bytes: Uint8Array }[] = []
   const exports = new Map<string, number>()
+  const globals: number[] = []
+  const places = new Map<string, number>()
+  let memory: number | undefined
   const r = new Reader(bytes, 8)
   /** Parts of data and of the table can have forms that need more than their place. */
   const plain = (): void => {
@@ -196,12 +206,30 @@ export function readModule(bytes: Uint8Array): WasmModule {
     ],
     [3, () => own.push(item(types, r.number()))],
     [
+      5,
+      () => {
+        // The most that it can have is what the host gives to every program.
+        const most = r.byte() & 1
+        memory = r.number() * PAGE
+        if (most) r.number()
+      },
+    ],
+    [
+      6,
+      () => {
+        r.kind()
+        if (r.byte() !== 0) throw new NotTranslated('a global that changes')
+        globals.push(r.offset())
+      },
+    ],
+    [
       7,
       () => {
         const name = r.text()
         const kind = r.byte()
         const at = r.number()
         if (kind === 0) exports.set(name, at)
+        if (kind === 3) places.set(name, item(globals, at))
       },
     ],
     [
@@ -244,5 +272,10 @@ export function readModule(bytes: Uint8Array): WasmModule {
     else if (!LEFT_OUT.has(id)) throw new NotTranslated(`the section ${id}`)
     r.at = end
   }
-  return { bytes, types, imports, functions, table, data, exports }
+  const module = { bytes, types, imports, functions, table, data, exports }
+  if (memory === undefined) return module
+  const top = places.get('top')
+  if (top === undefined || places.get('mask') !== MASK)
+    throw new NotTranslated('this kind of memory')
+  return { ...module, own: { memory, top } }
 }

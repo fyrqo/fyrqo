@@ -134,6 +134,18 @@
     },
     "0054": {
       "adds": "`app.site`: the address of the site, for canonical links, a sitemap, `i18n.site` and `og.site`"
+    },
+    "0055": {
+      "adds": "`ResponseOf<Services['api'], '/users/[id]'>` and the other helper types for another app, `init` of `createClient`, `isNetworkError`, declarations of each app for its callers"
+    },
+    "0056": {
+      "adds": "`services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page"
+    },
+    "0057": {
+      "adds": "`cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels"
+    },
+    "0058": {
+      "adds": "`rows` in each result of `ctx.db.batch()`, with a type for each statement"
     }
   },
   "features": [
@@ -1579,18 +1591,66 @@
       "rfc": "0054",
       "id": "site-canonical",
       "feature": "Each page has a canonical link at `app.site`, on every server, unless its `head` has one",
-      "status": "todo"
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
     },
     {
       "rfc": "0054",
       "id": "site-sitemap",
       "feature": "The build writes a `sitemap.xml` of the prerendered pages of a site in one language, without those with `noindex`",
-      "status": "todo"
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
     },
     {
       "rfc": "0054",
       "id": "site-defaults",
       "feature": "`i18n.site`, `og.site` and the `url` of a prerendered page take `app.site` as their default",
+      "status": "done",
+      "commit": "4e17230",
+      "date": "2026-12-31"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-names",
+      "feature": "`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError` take the API of another app, its route and a method",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-init",
+      "feature": "`createClient({ init })` goes to `fetch`: `{ credentials: 'include' }` sends the visitor's cookies to an API on another origin",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-network-error",
+      "feature": "`isNetworkError(error)`: no answer came to a call of the typed client, told apart from a timeout, an aborted call and what the API said",
+      "status": "todo"
+    },
+    {
+      "rfc": "0055",
+      "id": "call-declarations",
+      "feature": "An app sees the declarations of the other apps' endpoints, not their source: with other compiler options and without their global types",
+      "status": "todo"
+    },
+    {
+      "rfc": "0056",
+      "id": "apps-into-one-address",
+      "feature": "The files, header rules, redirects, 404 page and sitemap of a static app go into the build of the app that has the address",
+      "status": "todo"
+    },
+    {
+      "rfc": "0057",
+      "id": "origins-env",
+      "feature": "`originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers",
+      "status": "todo"
+    },
+    {
+      "rfc": "0058",
+      "id": "batch-rows",
+      "feature": "`ctx.db.batch<[Order, Count]>()` gives the rows of each statement on SQLite and D1, on the JavaScript and Rust servers",
       "status": "todo"
     }
   ]

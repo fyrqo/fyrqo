@@ -31,7 +31,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `ErrorBoundary` | Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense` region that streams later, or while rendering or updating in the browser. |
 | `For` | Renders `children` for each item of `each`. |
 | `getOwner` | Returns the active owner, for libraries that need to re-enter it later. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `isSignal` | True for objects with a reactive `.value` (signals and computeds). |
 | `isThenable` | True for promises and other thenables. |
 | `JSX` |  |
@@ -137,7 +137,8 @@ function getOwner(): Owner | null
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -378,7 +379,7 @@ function useContext<T>(ctx: Context<T>): T
 | `PageId` | Ids of routes with a `+page`. |
 | `PageProps` | Props of a page. |
 | `Params` |  |
-| `ParentProps` | Props for components that accept children. |
+| `ParentProps` | Props for components that accept children: `ParentProps` for these alone, `ParentProps<{ title: string }>` for more. |
 | `Platform` | What the host passes with each request. |
 | `ReadonlySignal` | A read-only reactive value. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
@@ -429,7 +430,7 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 
 #### `Component`
 
-A function component.
+A function component. Without a type argument, one that takes no props.
 
 ```ts
 type Component<P = Record<string, never>> = (props: P) => JSX.Element
@@ -628,10 +629,10 @@ type PageProps<R = unknown, P extends Params = Params> = IsId<R> extends true ? 
 
 #### `ParentProps`
 
-Props for components that accept children.
+Props for components that accept children: `ParentProps` for these alone, `ParentProps<{ title: string }>` for more.
 
 ```ts
-type ParentProps<P = Record<string, never>> = P & {
+type ParentProps<P = unknown> = P & {
     children?: JSX.Element;
 }
 ```
@@ -1731,7 +1732,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | `beforeNavigate` | Runs before every client navigation. |
 | `closeLayers` | What Back and Forward do to overlays, told the state of the entry arrived at. |
 | `historyLayer` | Gives an open overlay (dialog, menu, sheet) its own history entry, so the back button (Android back, iOS swipe, browser back) closes it instead of leaving the page. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `navigate` | Goes to `href`: a client navigation when the router runs, otherwise a normal page load. |
 | `navigation` | Reactive navigation state. |
 | `refresh` | Reloads the current page's data and HTML, keeping scroll and island state. |
@@ -1777,7 +1778,8 @@ function historyLayer(onBack: () => void): () => void
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -1890,7 +1892,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. |
 | `error` | Creates an `HttpError` to throw or return. |
 | `fetchPublic` | `fetch` for an address that a visitor typed: a link to preview, a webhook to call. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses. |
@@ -2022,7 +2024,8 @@ const fetchPublic: (url: string | URL, init?: FetchPublicInit) => Promise<Respon
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -2229,6 +2232,8 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
 | `AppDatabase` | `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of `drivers.db` (its own methods included). |
 | `AuditSink` | `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). |
+| `BatchResult` | What each statement of a `batch` reports: `rows` are those of a `SELECT` or a `RETURNING`, else none. |
+| `BatchResults` | The results of a `batch`, one for each statement: `BatchResults<[User, Post]>` for two with rows of their own. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel): runs after routing and the guards up to its own file's, before the handler. |
 | `BeforeResult` | What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add. |
 | `CacheDirectives` | `export const cache` as an object: the directives of `Cache-Control`. |
@@ -2256,6 +2261,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. |
 | `HookRequestContext` | What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path (`'/_fyrqo/ch/chat'`) when the request opens a channel connection. |
 | `Init` | `init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). |
+| `Jobs` | `ctx.jobs`: queue work that must happen, see the dead letters, retry one. |
 | `KvStore` | JSON values, with an optional time to live in seconds. |
 | `LocaleManifest` | The build's portable language policy, free of message text and server config. |
 | `LocaleRequest` | The request, as resolution reads it. |
@@ -2285,10 +2291,11 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `Rules` | The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031 §1, typed by `fyrqo sync`). |
 | `RuleSchema` | A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. |
 | `RunningApp` | The app as `onStart` and `onStop` see it: the host's environment and the app's stores. |
-| `RunResult` | What `run` and each statement of `batch` report. |
+| `RunResult` | What `run` reports. |
 | `SearchParams` | `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the page's when it exports one, else the endpoint's), `{}` without one. |
 | `SecurityReport` | A change report: what one response had that the inventory does not list. |
 | `SecurityReporter` | `securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket). |
+| `ServerChannels` | The app's channels, each with the events of its contract. |
 | `ServiceOptions` | A service's start file (`defineService({ … })`): its routes folder, hooks and plugins, and any other option a single app has. |
 | `SessionSettings` | `app.session` as a handler made in code takes it: `store` may be the app's own `SessionStore` (TS runtime). |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie: `app.session.store` takes any object with these methods (RFC 0018; Fyrqo ships the interface and `kvSessionStore`, not drivers for other products). |
@@ -2339,6 +2346,24 @@ waits for what it promises; an event it fails on is one JSON line on standard er
 
 ```ts
 type AuditSink = (event: AuditEvent) => unknown
+```
+
+#### `BatchResult`
+
+What each statement of a `batch` reports: `rows` are those of a `SELECT` or a `RETURNING`, else none.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `rows` | `Row[]` |  |
+
+#### `BatchResults`
+
+The results of a `batch`, one for each statement: `BatchResults<[User, Post]>` for two with rows of their own.
+
+```ts
+type BatchResults<Rows extends readonly unknown[] = Record<string, unknown>[]> = {
+    -readonly [I in keyof Rows]: BatchResult<Rows[I]>;
+}
 ```
 
 #### `Before`
@@ -2440,7 +2465,7 @@ and `dialect` are optional: check before use (`if (ctx.db.transaction)`), as a q
 | `run` | `(sql: string, params?: readonly unknown[]): Promise<RunResult>` | Runs a statement: how many rows it changed, and the last inserted row id. |
 | `dialect?` | `string` | The SQL it speaks (`sqlite`, `postgres`, `mysql`…), so a query builder or an ORM on top can adapt. |
 | `transaction?` | `<T>(fn: (tx: Database) => Promise<T>): Promise<T>` | Runs `fn` in a transaction: committed when it resolves, rolled back when it throws (and the error goes on). Statements inside go through `tx`, not `ctx.db`: on the built-in SQLite driver, `ctx.db` waits until the transaction ends. Not on D1, which has `batch`. |
-| `batch?` | `(statements: readonly SqlStatement[]): Promise<RunResult[]>` | Runs statements in order, atomically: all of them, or none when one fails. |
+| `batch?` | `<Rows extends readonly unknown[] = Record<string, unknown>[]>(statements: readonly SqlStatement[]): Promise<BatchResults<Rows>>` | Runs statements in order, atomically: all of them, or none when one fails. Each says what it changed and gives its rows, so several lists are one trip: `const [users, posts] = await db.batch<[User, Post]>([…])`. |
 
 #### `DeploymentCheckpoint`
 
@@ -2651,6 +2676,16 @@ type Init = (input: {
     env: Record<string, unknown>;
 }) => unknown
 ```
+
+#### `Jobs`
+
+`ctx.jobs`: queue work that must happen, see the dead letters, retry one. The same on both runtimes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `send` | `<N extends JobName>(name: N, ...args: SendArgs<N>): Promise<string>` | Queues a run of the job `name`; resolves with its id once queued. The payload is checked by its schema. |
+| `failed` | `(limit?: number): Promise<FailedJob[]>` | The dead letters, newest first (`limit`: default 100). |
+| `retry` | `(id: string): Promise<boolean>` | Queues a dead letter again, with its attempts counted from zero. False when there is none with that id. |
 
 #### `KvStore`
 
@@ -2977,7 +3012,7 @@ The app as `onStart` and `onStop` see it: the host's environment and the app's s
 
 #### `RunResult`
 
-What `run` and each statement of `batch` report.
+What `run` reports.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -3012,6 +3047,18 @@ A change report: what one response had that the inventory does not list. The sam
 
 ```ts
 type SecurityReporter = (report: SecurityReport) => unknown
+```
+
+#### `ServerChannels`
+
+The app's channels, each with the events of its contract.
+
+```ts
+type ServerChannels = {
+    readonly [N in keyof Channels]: ChannelSender<Channels[N] extends {
+        contract: infer C;
+    } ? C : Contract>;
+}
 ```
 
 #### `ServiceOptions`
@@ -3703,7 +3750,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 One form of an app: any option of a named app but the source, which all its forms share.
 
 ```ts
-type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 ```
 
 #### `FyrqoConfig`
@@ -3759,7 +3806,7 @@ type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 9 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 10 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
@@ -4015,6 +4062,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
+| `into?` | `string` | Another app of `services` whose address this one shares. Both are static, and this one has its pages in a folder of its own (`/admin`): `fyrqo build` puts its files, header rules and 404 page into the build of the other. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 | `forms?` | `Record<string, FormConfig>` | The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its own over them, and is built, started and deployed as `<app>-<form>`. |
 
@@ -4190,34 +4238,13 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 
 | Export | What it does |
 | --- | --- |
-| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `backoff` | Exponential backoff with full jitter, for `createClient({ retry: backoff() })` or one call's `retry`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
 | `createDataClient` | Create the opt-in data client. |
 | `credentials` | Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). |
-| `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`. |
-
-#### `ApiError`
-
-A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
-`isApiError<typeof getUser>(e)` types `problem` by `status`.
-
-```ts
-class ApiError<F extends {
-    status: number;
-    problem: unknown;
-} = {
-    status: number;
-    problem: ProblemBody | null;
-}> extends Error {
-    readonly status: F['status'];
-    readonly problem: F['problem'];
-    readonly response: Response;
-    constructor(status: F['status'], problem: F['problem'], response: Response);
-}
-```
+| `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract, a `route()` handler, or another app's API and its route): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`. |
+| `isNetworkError` | Whether a call failed because no answer came: no connection, or a server that nobody can reach. |
 
 #### `backoff`
 
@@ -4264,6 +4291,9 @@ call that got the 401 goes again, once, only when it is Fyrqo's own missing-cred
 before the guards, hooks and handler, so nothing of the app ran. Any other 401 (a handler's, a guard's, after a
 write perhaps) is the answer. Operations that never answer 401 never get a credential.
 
+It is not `fetch`'s `credentials`: the cookies a browser keeps for another origin go with
+`createClient({ init: { credentials: 'include' } })`.
+
 ```ts
 function credentials(hook: AuthHook): ClientAuth
 ```
@@ -4271,17 +4301,29 @@ function credentials(hook: AuthHook): ClientAuth
 #### `isApiError`
 
 Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI
-path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
+path, a contract, a `route()` handler, or another app's API and its route):
+`if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
 
 ```ts
-function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, M>
+function isApiError<E = never, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, A, M>
+```
+
+#### `isNetworkError`
+
+Whether a call failed because no answer came: no connection, or a server that nobody can reach. `false` for a
+timeout (`error.name === 'TimeoutError'`), a call that its `signal` ended, and an answer, also one that breaks off.
+An answer that CORS keeps from the page counts as none: a browser does not tell the page which it was.
+
+```ts
+function isNetworkError(error: unknown): boolean
 ```
 
 ### Types of `fyrqo/client`
 
 | Type | What it is |
 | --- | --- |
-| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
+| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of another app `isApiError<Services['api'], '/users/[id]'>(e)`). |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
 | `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
@@ -4294,16 +4336,17 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `CallOptions` | What one call may add, whatever the endpoint: these override the client's own. |
 | `Client` |  |
 | `ClientAuth` | Credentials for the operations that declare `security` (`credentials()` makes one): `add` runs before each try, `challenge` on a 401, and says whether the call should go again once (nothing of the app ran), now with a credential. |
+| `ClientCall` | `call(contract, args)`: the contract's method and path, typed by its schemas. |
 | `ClientOptions` |  |
 | `ClientRequest` | One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`). |
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`. |
 | `ClientSchemas` | The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. |
+| `ClientVerb` | One method of the client (`get`, `post`…): typed by the path's operation. |
 | `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
-| `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. |
+| `ErrorHook` | Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`). |
 | `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
 | `ErrorStatus` | Every status a call can fail with, 300 to 599: a finite union, so `status === 404` narrows. |
 | `Failure` | How a call to operation `O` can fail: `{ status, problem }` for each error status it declares, with that status' body, and for every other status the problem any server may send (`null` when the body isn't JSON). |
-| `HttpMethod` | The methods an endpoint answers. |
 | `Operation` |  |
 | `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemBody` | An RFC 9457 problem as any server may send it: what `problem` holds for a status the endpoint doesn't declare. |
@@ -4320,12 +4363,25 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config: `createClient<Services['billing']>({ baseUrl })`. |
 | `SuccessStatus` | Every 2xx status. |
 
+#### `ApiError`
+
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `status` | `F['status']` |  |
+| `problem` | `F['problem']` |  |
+| `response` | `Response` |  |
+
 #### `ApiErrorOf`
 
-The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it).
+The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of
+another app `isApiError<Services['api'], '/users/[id]'>(e)`).
 
 ```ts
-type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>
+type ApiErrorOf<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Thrown<Op<E, A, M>>
 ```
 
 #### `ApiPaths`
@@ -4342,7 +4398,7 @@ interface ApiPaths {
 What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; status: 404; problem } | …`.
 
 ```ts
-type ApiResult<E, M extends HttpMethod = 'GET'> = Result<Op<E, M>, Field<Op<E, M>, 'response', unknown>>
+type ApiResult<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Result<Op<E, A, M>, Field<Op<E, A, M>, 'response', unknown>>
 ```
 
 #### `ApiSchemas`
@@ -4409,10 +4465,10 @@ type AuthScheme = {
 
 #### `Body`
 
-The validated body of an operation, `undefined` without one.
+The validated body of an operation, `undefined` without one. Of `POST`, without a method.
 
 ```ts
-type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+type Body<E, A extends HttpMethod | RouteWith<E, M, 'POST'> = 'POST', M extends MethodOf<E, A> = never> = Field<Op<E, A, M, 'POST'>, 'body', undefined>
 ```
 
 #### `CallOptions`
@@ -4436,19 +4492,31 @@ Credentials for the operations that declare `security` (`credentials()` makes on
 | `add` | `(request: ClientRequest, operation: string): unknown` |  |
 | `challenge` | `(response: Response, operation: string): boolean \| Promise<boolean>` |  |
 
+#### `ClientCall`
+
+`call(contract, args)`: the contract's method and path, typed by its schemas.
+
+```ts
+interface ClientCall<Data extends boolean = false> {
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), args: ResultArgs<CallOp<C>>): Promise<Result<CallOp<C>, Res<CallOp<C>>>>;
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>;
+}
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
+| `init?` | `Omit<RequestInit, 'method' \| 'headers' \| 'body' \| 'signal'>` | What each call hands to `fetch` beside its own parts: `{ credentials: 'include' }` sends the visitor's cookies to another origin and takes those it sets. A hook sees it in `request.init`, and may change it for one call. |
 | `fetch?` | `typeof fetch` |  |
 | `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. |
 | `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
-| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
-| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. |
+| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the visitor's session cookie, see `init`. |
 
 #### `ClientRequest`
 
@@ -4479,6 +4547,17 @@ interface ClientSchemas {
 }
 ```
 
+#### `ClientVerb`
+
+One method of the client (`get`, `post`…): typed by the path's operation.
+
+```ts
+interface ClientVerb<P, M extends Method, Data extends boolean = false> {
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), args: ResultArgs<OpOf<P, K, M>>): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>;
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>;
+}
+```
+
 #### `DataClient`
 
 A client that can send files, iterate cursor pages and decode streamed events.
@@ -4491,7 +4570,8 @@ type DataClient<P> = Methods<P, true> & {
 
 #### `ErrorHook`
 
-Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error.
+Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error (`isNetworkError`).
+The call waits for it, and fails with what it throws, if it throws.
 
 ```ts
 type ErrorHook = (error: unknown, request: ClientRequest) => unknown
@@ -4502,12 +4582,7 @@ type ErrorHook = (error: unknown, request: ClientRequest) => unknown
 The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
 
 ```ts
-type ErrorOf<E, M extends HttpMethod = 'GET'> = {
-    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
-        status: S;
-        problem: Responses<Op<E, M>>[S];
-    };
-}[keyof Responses<Op<E, M>>]
+type ErrorOf<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Refusals<Responses<Op<E, A, M>>>
 ```
 
 #### `ErrorStatus`
@@ -4535,14 +4610,6 @@ type Failure<O> = {
 }
 ```
 
-#### `HttpMethod`
-
-The methods an endpoint answers.
-
-```ts
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-```
-
 #### `Operation`
 
 | Member | Type | What it is |
@@ -4557,7 +4624,7 @@ type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 A route's params (the same for every method), or a contract's.
 
 ```ts
-type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+type Params<E, A extends HttpMethod | RouteOf<E> = 'GET', M extends MethodOf<E, A> = never> = A extends RouteOf<E> ? NonNullable<Field<E[A][[M] extends [never] ? keyof E[A] : keyof E[A] & Lowercase<M>], 'params', Record<string, never>>> : E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, A>, 'params', Record<string, never>>
 ```
 
 #### `ProblemBody`
@@ -4578,7 +4645,7 @@ An RFC 9457 problem as any server may send it: what `problem` holds for a status
 The validated query of an operation.
 
 ```ts
-type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+type Query<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Field<Op<E, A, M>, 'query', Record<string, never>>
 ```
 
 #### `RequestHook`
@@ -4595,9 +4662,9 @@ Everything a call sends: a field with a default may be left out, and a transform
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `params` | `Params<E, M>` |  |
-| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
-| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
+| `params` | `Params<E, A, M>` |  |
+| `query` | `Field<Sent<Found<E, A, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, A, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseHook`
@@ -4611,10 +4678,11 @@ type ResponseHook = (response: Response, request: ClientRequest) => Response | v
 #### `ResponseOf`
 
 The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
-`ResponseOf<'/api/users', 'POST', 201>`).
+`ResponseOf<'/api/users', 'POST', 201>`). For another app, its API and the route come first:
+`ResponseOf<Services['api'], '/users/[id]'>`, `ResponseOf<Services['api'], '/users', 'POST', 201>`.
 
 ```ts
-type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+type ResponseOf<E, A extends HttpMethod | number | RouteWith<E, Exclude<B, number>> = 'GET', B extends number | MethodOf<E, A> = never, S extends number = never> = A extends RouteOf<E> ? Answer<Op<E, A, Exclude<B, number>>, Extract<B, number> | S> : A extends number ? Answer<Op<E, 'GET'>, A> : Answer<Op<E, A>, B>
 ```
 
 #### `Result`
@@ -4707,7 +4775,6 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | Export | What it does |
 | --- | --- |
 | `apiDts` | `.fyrqo/types/api.d.ts`: fills `ApiPaths` for `createClient()`. |
-| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
 | `ArraySchema` | Array items checked by a single schema, created by `s.array(item)`. |
 | `BooleanSchema` | A boolean value from `s.boolean()`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
@@ -4759,27 +4826,6 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 
 ```ts
 function apiDts(doc: Json, module?: string): string
-```
-
-#### `ApiError`
-
-A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
-`isApiError<typeof getUser>(e)` types `problem` by `status`.
-
-```ts
-class ApiError<F extends {
-    status: number;
-    problem: unknown;
-} = {
-    status: number;
-    problem: ProblemBody | null;
-}> extends Error {
-    readonly status: F['status'];
-    readonly problem: F['problem'];
-    readonly response: Response;
-    constructor(status: F['status'], problem: F['problem'], response: Response);
-}
 ```
 
 #### `ArraySchema`
@@ -5369,12 +5415,15 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 
 | Type | What it is |
 | --- | --- |
-| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
+| `ApiError` | A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else `null`). |
+| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of another app `isApiError<Services['api'], '/users/[id]'>(e)`). |
 | `ApiResult` | What a call with `throw: false` resolves to: `{ ok: true; data } \| { ok: false; status: 404; problem } \| …`. |
 | `ApiSecuritySchemes` | The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so `route({ security })` takes only their names. |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
+| `ClientCall` | `call(contract, args)`: the contract's method and path, typed by its schemas. |
 | `ClientOptions` |  |
+| `ClientVerb` | One method of the client (`get`, `post`…): typed by the path's operation. |
 | `Contract` | An endpoint's contract: `contract({ method, path, …schemas })`. |
 | `ContractAction` | A page `action` that implements a contract: `form` is the fields' state, or what the handler returned. |
 | `ErrorOf` | The error answers an operation declares: `{ status: 404; problem: NotFound } \| …`. |
@@ -5383,7 +5432,6 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `FormSubmitted` | `form` after a post the action took: what it returned. |
 | `FormValues` | The text a form sent, by field: what goes back in its inputs. |
 | `FromSchema` | The TS type a JSON Schema describes. |
-| `HttpMethod` | The methods an endpoint answers. |
 | `Infer` |  |
 | `InferInput` | The type a source accepts before parsing (a form's fields): `s.*`'s, a Standard Schema's input, a JSON Schema's. |
 | `InferSource` | The type a source accepts after parsing: `s.*` with its defaults, a Standard Schema's output, a JSON Schema's. |
@@ -5396,6 +5444,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `OperationEntry` | What `operations.json` holds of one `route()`: its schemas, `security`, and its `Deprecation` and `Sunset`. |
 | `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
+| `ProblemResponse` | A `problem()` answer. |
 | `Query` | The validated query of an operation. |
 | `RequestOf` | Everything a call sends: a field with a default may be left out, and a transform is still to come. |
 | `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`). |
@@ -5413,12 +5462,25 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `TypeOnly` | `type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types). |
 | `WebhookSpec` | An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks). |
 
+#### `ApiError`
+
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `status` | `F['status']` |  |
+| `problem` | `F['problem']` |  |
+| `response` | `Response` |  |
+
 #### `ApiErrorOf`
 
-The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it).
+The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it, and for a route of
+another app `isApiError<Services['api'], '/users/[id]'>(e)`).
 
 ```ts
-type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>
+type ApiErrorOf<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Thrown<Op<E, A, M>>
 ```
 
 #### `ApiResult`
@@ -5426,7 +5488,7 @@ type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>
 What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; status: 404; problem } | …`.
 
 ```ts
-type ApiResult<E, M extends HttpMethod = 'GET'> = Result<Op<E, M>, Field<Op<E, M>, 'response', unknown>>
+type ApiResult<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Result<Op<E, A, M>, Field<Op<E, A, M>, 'response', unknown>>
 ```
 
 #### `ApiSecuritySchemes`
@@ -5441,10 +5503,21 @@ interface ApiSecuritySchemes {
 
 #### `Body`
 
-The validated body of an operation, `undefined` without one.
+The validated body of an operation, `undefined` without one. Of `POST`, without a method.
 
 ```ts
-type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+type Body<E, A extends HttpMethod | RouteWith<E, M, 'POST'> = 'POST', M extends MethodOf<E, A> = never> = Field<Op<E, A, M, 'POST'>, 'body', undefined>
+```
+
+#### `ClientCall`
+
+`call(contract, args)`: the contract's method and path, typed by its schemas.
+
+```ts
+interface ClientCall<Data extends boolean = false> {
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), args: ResultArgs<CallOp<C>>): Promise<Result<CallOp<C>, Res<CallOp<C>>>>;
+    <C extends Callable>(contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>), ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>;
+}
 ```
 
 #### `ClientOptions`
@@ -5453,13 +5526,25 @@ type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
 | --- | --- | --- |
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
+| `init?` | `Omit<RequestInit, 'method' \| 'headers' \| 'body' \| 'signal'>` | What each call hands to `fetch` beside its own parts: `{ credentials: 'include' }` sends the visitor's cookies to another origin and takes those it sets. A hook sees it in `request.init`, and may change it for one call. |
 | `fetch?` | `typeof fetch` |  |
 | `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. |
 | `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
-| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
-| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. The call waits for them; what one throws is what the call fails with. |
+| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. For the visitor's session cookie, see `init`. |
+
+#### `ClientVerb`
+
+One method of the client (`get`, `post`…): typed by the path's operation.
+
+```ts
+interface ClientVerb<P, M extends Method, Data extends boolean = false> {
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), args: ResultArgs<OpOf<P, K, M>>): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>;
+    <K extends PathsWith<P, M>>(path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>), ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>;
+}
+```
 
 #### `Contract`
 
@@ -5485,12 +5570,7 @@ A page `action` that implements a contract: `form` is the fields' state, or what
 The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
 
 ```ts
-type ErrorOf<E, M extends HttpMethod = 'GET'> = {
-    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
-        status: S;
-        problem: Responses<Op<E, M>>[S];
-    };
-}[keyof Responses<Op<E, M>>]
+type ErrorOf<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Refusals<Responses<Op<E, A, M>>>
 ```
 
 #### `FieldErrors`
@@ -5552,14 +5632,6 @@ type FromSchema<S> = S extends {
 } ? FromSchema<A> : S extends {
     readonly allOf: infer A extends readonly unknown[];
 } ? Simplify<UnionToIntersection<FromSchema<A[number]>>> : S extends Json ? Typed<S> : unknown
-```
-
-#### `HttpMethod`
-
-The methods an endpoint answers.
-
-```ts
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 ```
 
 #### `InferInput`
@@ -5657,7 +5729,7 @@ type OperationEntry = ReturnType<typeof routeSchemas> & {
 A route's params (the same for every method), or a contract's.
 
 ```ts
-type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+type Params<E, A extends HttpMethod | RouteOf<E> = 'GET', M extends MethodOf<E, A> = never> = A extends RouteOf<E> ? NonNullable<Field<E[A][[M] extends [never] ? keyof E[A] : keyof E[A] & Lowercase<M>], 'params', Record<string, never>>> : E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, A>, 'params', Record<string, never>>
 ```
 
 #### `ProblemDetails`
@@ -5669,12 +5741,20 @@ type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ?
 | `detail?` | `string` |  |
 | `instance?` | `string` |  |
 
+#### `ProblemResponse`
+
+A `problem()` answer. The mark is for types only: beside a `json()` answer, the data's type still counts.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~problem?` | `true` |  |
+
 #### `Query`
 
 The validated query of an operation.
 
 ```ts
-type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+type Query<E, A extends HttpMethod | RouteWith<E, M> = 'GET', M extends MethodOf<E, A> = never> = Field<Op<E, A, M>, 'query', Record<string, never>>
 ```
 
 #### `RequestOf`
@@ -5683,9 +5763,9 @@ Everything a call sends: a field with a default may be left out, and a transform
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `params` | `Params<E, M>` |  |
-| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
-| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
+| `params` | `Params<E, A, M>` |  |
+| `query` | `Field<Sent<Found<E, A, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, A, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseData`
@@ -5702,10 +5782,11 @@ type ResponseData<T> = Answered<T> extends Response ? Answered<T> extends {
 #### `ResponseOf`
 
 The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
-`ResponseOf<'/api/users', 'POST', 201>`).
+`ResponseOf<'/api/users', 'POST', 201>`). For another app, its API and the route come first:
+`ResponseOf<Services['api'], '/users/[id]'>`, `ResponseOf<Services['api'], '/users', 'POST', 201>`.
 
 ```ts
-type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+type ResponseOf<E, A extends HttpMethod | number | RouteWith<E, Exclude<B, number>> = 'GET', B extends number | MethodOf<E, A> = never, S extends number = never> = A extends RouteOf<E> ? Answer<Op<E, A, Exclude<B, number>>, Extract<B, number> | S> : A extends number ? Answer<Op<E, 'GET'>, A> : Answer<Op<E, A>, B>
 ```
 
 #### `ResponseTypes`
@@ -7685,7 +7766,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
 | `fileFor` | The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`. |
 | `hostPlatform` | What the host passed (`env`, `ctx`, …), typed as the app's `Platform`. |
-| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`. |
+| `href` | A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` → `/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. |
 | `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
 | `requestLocals` | A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`: what the hooks return). |
 | `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
@@ -7800,7 +7881,8 @@ const hostPlatform: (platform: unknown) => Platform
 #### `href`
 
 A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
-`/blog/hello`. Unknown routes and missing or extra params are type errors.
+`/blog/hello`, or `/blog/hello/` with `app.trailingSlash: 'always'`. Unknown routes and missing or extra params are
+type errors.
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
@@ -9545,7 +9627,8 @@ function headerRoutes(ctx?: HeadersContext): {
 
 The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files,
 then the build's rules. Hosts join the values of a header two rules set, so a rule takes a header back (`! Name`)
-before setting it when an earlier rule could have set it too: the last rule wins, as on the servers.
+before setting it when an earlier rule could have set it too: the last rule wins, as on the servers. Each path is
+there once.
 
 ```ts
 function headersFile(ctx?: HeadersContext): string

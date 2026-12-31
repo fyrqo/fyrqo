@@ -384,6 +384,34 @@ Vercel and Netlify want the project or site to exist: create it once. If yours h
 
 When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
 
+### Two static apps under one address
+
+A static host serves one folder. An app of its own at `/admin` says whose address it shares:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { staticAdapter } from 'fyrqo/adapters/static'
+
+export default defineConfig({
+  adapter: staticAdapter(),
+  services: {
+    web: { routes: { exclude: ['/admin'] } },
+    admin: { into: 'web', routes: { include: ['/admin'] } },
+  },
+})
+```
+
+`fyrqo build` puts the finished `admin` into `dist/web/static/`, which is the folder to deploy:
+
+- Its pages, scripts and other files go beside those of `web`. When both have a file of the same name with other content, the build stops and names it.
+- Its header rules count for `/admin` alone, and those of `web` no longer do there. Each app keeps its own `security`. The rules in `public/_headers` and `public/_redirects` come along.
+- Its 404 page becomes `/admin/404.html`. Cloudflare Pages takes the 404 page of the nearest folder, and so does `fyrqo preview web`. Netlify and GitHub Pages know only the one at the root.
+- Its sitemap goes into the one of `web`. The `robots.txt` is that of `web`.
+
+`fyrqo build admin` alone renews its part of `dist/web`, and `fyrqo build web` alone takes the last build of `admin`. All pages of `admin` need a folder of their own, here `/admin`. A link from one app to the other loads the page anew, as they share no client router.
+
+A worker script gets the policy of the address it is at. If `admin` starts one, set its `assetsPrefix` to `/admin/_fyrqo/`.
+
 **Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
 
 ## Calls between services
@@ -398,7 +426,7 @@ bunx tsc -p .fyrqo/services/web/tsconfig.json
 bunx tsc -p .fyrqo/services/admin/tsconfig.json
 ```
 
-The projects extend the root compiler options and include local route, layout, job, channel and hook declarations. The combined declarations omit ambiguous keys. A single root type check can therefore report an unknown route for an overlapping path. Previously the first service silently supplied its types to the others. The service-specific HTTP client map remains available across projects.
+The projects extend the root compiler options, refer to the [declarations of the other apps](#each-app-with-options-of-its-own) and include local route, layout, job, channel and hook declarations. The combined declarations omit ambiguous keys. A single root type check can therefore report an unknown route for an overlapping path. Previously the first service silently supplied its types to the others. The service-specific HTTP client map remains available across projects.
 
 `fyrqo build web` resolves only the named entries. Run `fyrqo sync` for the full client registry, or `fyrqo build` to check and build everything. A partial build preserves the existing registry. Keep shared contracts in modules that can be imported without starting another service. The runtime and adapter are validated after the target's settings are merged. Use `fyrqo info --json` for service names, output directories, adapters, runtimes and detected Rust crate versions.
 
@@ -422,6 +450,136 @@ export async function GET(ctx: RequestContext<'/api/invoice/[id]'>) {
 ```
 
 A route a service's lists leave out isn't in its type. The calls are HTTP: each service runs where it's deployed, at the URL you give it. The call says nothing about the visitor, so check in this endpoint who may read the invoice, in a [`guard`](/docs/sessions#guards) or in the handler. For a service in another repository, see [Other services' APIs](/docs/openapi#other-services-apis).
+
+A client asks without a slash at the end. When the project has `app: { trailingSlash: 'always' }` for its pages, give the
+API `app: { trailingSlash: 'ignore' }`. Otherwise each call goes through a 308, which a browser does not follow for the
+preflight of another origin.
+
+### Each app with options of its own
+
+A caller sees the types of another app, not its code. `fyrqo sync` has your TypeScript write the declarations of each
+app's endpoints, with the options and the global types of that app (`Env` on Cloudflare). The projects in
+`.fyrqo/services/<name>/tsconfig.json` refer to them. So `web` can be stricter than `api`, and needs none of its types:
+
+```sh
+bunx fyrqo sync
+bunx tsc -p .fyrqo/services/web/tsconfig.json
+```
+
+An editor reads the source behind the declarations. A change of a schema in `api` shows in `web` as you type, with no
+command in between. `fyrqo dev` and `fyrqo build` write the declarations again, for a `tsc` beside them.
+
+An app with a `tsconfig.json` of its own names the apps it calls in `references`, which `extends` does not hand on:
+
+```json title="services/web/tsconfig.json"
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noUncheckedIndexedAccess": true },
+  "include": [".", "../../.fyrqo/services/web/types", "../../.fyrqo/types/services.d.ts"],
+  "references": [{ "path": "../../.fyrqo/services/api/tsconfig.client.json" }]
+}
+```
+
+- **After a pull or in CI**, run `fyrqo sync` before `tsc -p`. `tsc -b` does not work with these projects: it would build `api` without the files that only its own project names.
+- **What only one app knows** has no meaning in another. When an endpoint answers with a global type of its app, `fyrqo sync` names the file, and callers read its source as before. Export the type from a module instead.
+- **In an editor**, a type that a handler infers from its own `Env` is `any` for callers. `tsc` has the right one. A schema in [`responses`](/docs/openapi) is right in both.
+- **Apps that share a routes folder** are one program, with one set of options. They refer to nothing.
+- **TypeScript has to be installed** in the project. Without it, there are no declarations and no references.
+
+### Types of another app's API
+
+`ResponseOf`, `Body`, `Query`, `Params`, `ErrorOf`, `RequestOf`, `ApiResult` and `ApiErrorOf` name [a part of a call](/docs/openapi#typed-client).
+For another app, write its API, the route, and the method when it is not the usual one (`POST` for `Body`, `GET` for the others):
+
+```ts title="src/lib/invoices.ts"
+import { type Body, isApiError, type ResponseOf, type Services } from 'fyrqo/client'
+
+type Billing = Services['billing']
+
+export type Invoice = ResponseOf<Billing, '/invoices/[id]'>
+export type Created = ResponseOf<Billing, '/invoices', 'POST', 201> // the body of one status
+export type NewInvoice = Body<Billing, '/invoices'>
+
+export function whyNot(e: unknown): string | undefined {
+  if (isApiError<Billing, '/invoices/[id]'>(e) && e.status === 404) return e.problem?.title
+}
+```
+
+A route that the app does not have is a type error that lists those it has. So is a method that the route does not answer.
+
+### The visitor's session
+
+A page at `app.example.com` that calls `api.example.com` calls another origin. A browser sends no cookies there unless
+the call says so, and shows the page no answer unless the API allows it. So both sides need a line.
+
+The page passes `credentials` to `fetch`, with `init`:
+
+```ts title="src/lib/api.ts"
+import { createClient, type Services } from 'fyrqo/client'
+
+export const api = createClient<Services['api']>({
+  baseUrl: 'https://api.example.com',
+  init: { credentials: 'include' },
+})
+```
+
+The API names the origin of the page and allows credentials:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { cors } from 'fyrqo/plugins'
+
+export default defineConfig({
+  services: {
+    web: { routes: { exclude: ['/api'] } },
+    api: {
+      routes: { include: ['/api'] },
+      plugins: [cors({ origins: ['https://app.example.com'], credentials: true })],
+    },
+  },
+})
+```
+
+- **Whose cookie.** The [session](/docs/sessions) is the API's: its answer to the sign-in sets the cookie, and the browser sends it to `api.example.com` alone. The server of `app.example.com` does not see it.
+- **Same site.** The session cookie is `SameSite=Lax`, which subdomains of one domain satisfy. An API at another domain (`api.example.net`) does not get it.
+- **Forms.** An origin in `cors()` may post forms and files too. It needs no entry in [`app.trustedOrigins`](/docs/security#cross-site-form-posts).
+- **In the page only.** A loader of `app.example.com` never gets that cookie, so `init` does nothing for it. Make these calls in an island, or give the loader a token of its own.
+
+**When the session has ended**, the API answers 401. `auth` can open a sign-in dialog and send the call again:
+
+```ts title="src/lib/api.ts"
+import { createClient, type Services } from 'fyrqo/client'
+import { askToSignIn } from './sign-in.ts' // opens the dialog: true once signed in, false when it is closed
+
+let dialog: Promise<boolean> | undefined
+
+export const api = createClient<Services['api']>({
+  baseUrl: 'https://api.example.com',
+  timeout: 10_000,
+  auth: {
+    add: (request) => {
+      request.init.credentials = 'include'
+    },
+    // Calls that are refused at the same time wait for the same dialog.
+    challenge: () => {
+      dialog ??= askToSignIn().finally(() => {
+        dialog = undefined
+      })
+      return dialog
+    },
+  },
+})
+```
+
+- **`add`** runs before each try. It can do what `init` does, so you need only one of them.
+- **`challenge`** runs once per call, on its first 401, and may take as long as it likes. After `true`, the same call goes again, with the whole `timeout`. After `false`, it fails with the 401.
+- **A `POST` goes again too.** That is right when the API refuses in a `guard` or a `before` hook, before anything is written. If a handler can answer 401 after a change, return `false` for it.
+- **The dialog** needs a client without this `auth` for its own call. A wrong password is a 401 too, and would open the dialog again.
+
+[`isNetworkError()`](/docs/openapi#typed-errors) tells a page without a connection from one that the API refused.
+
+`init` takes the other options of `fetch` too, such as `cache`. The method, the headers, the body and the signal are the
+client's own. [`credentials()`](/docs/openapi#credentials-in-the-typed-client) is something else: a token for each operation that asks for one.
 
 ## Isolation
 
@@ -496,6 +654,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
+| `into?` | `string` | Another app of `services` whose address this one shares. Both are static, and this one has its pages in a folder of its own (`/admin`): `fyrqo build` puts its files, header rules and 404 page into the build of the other. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 | `forms?` | `Record<string, FormConfig>` | The forms the app is built in, by name: a site, a desktop app, an extension. Each has the app's options with its own over them, and is built, started and deployed as `<app>-<form>`. |
 
@@ -504,7 +663,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 One form of an app: any option of a named app but the source, which all its forms share.
 
 ```ts
-type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir'>
+type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 ```
 
 ### `Isolation`

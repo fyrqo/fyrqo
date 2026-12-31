@@ -16,12 +16,22 @@ export interface KvStore {
   delete(key: string): Promise<void>
 }
 
-/** What `run` and each statement of `batch` report. */
+/** What `run` reports. */
 export interface RunResult {
   /** Rows the statement inserted, changed or deleted. */
   changes: number
   /** The row id of the last insert (SQLite and D1); drivers without one give 0. */
   lastInsertRowid: number
+}
+
+/** What each statement of a `batch` reports: `rows` are those of a `SELECT` or a `RETURNING`, else none. */
+export interface BatchResult<Row = Record<string, unknown>> extends RunResult {
+  rows: Row[]
+}
+
+/** The results of a `batch`, one for each statement: `BatchResults<[User, Post]>` for two with rows of their own. */
+export type BatchResults<Rows extends readonly unknown[] = Record<string, unknown>[]> = {
+  -readonly [I in keyof Rows]: BatchResult<Rows[I]>
 }
 
 /** One statement of a `batch`: SQL with `?` placeholders, and its values. */
@@ -47,8 +57,13 @@ export interface Database {
    * transaction ends. Not on D1, which has `batch`.
    */
   transaction?<T>(fn: (tx: Database) => Promise<T>): Promise<T>
-  /** Runs statements in order, atomically: all of them, or none when one fails. */
-  batch?(statements: readonly SqlStatement[]): Promise<RunResult[]>
+  /**
+   * Runs statements in order, atomically: all of them, or none when one fails. Each says what it changed and gives its
+   * rows, so several lists are one trip: `const [users, posts] = await db.batch<[User, Post]>([…])`.
+   */
+  batch?<Rows extends readonly unknown[] = Record<string, unknown>[]>(
+    statements: readonly SqlStatement[],
+  ): Promise<BatchResults<Rows>>
 }
 
 /** A stored file: its bytes as a stream, and what is known about it. */

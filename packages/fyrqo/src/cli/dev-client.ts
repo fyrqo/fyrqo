@@ -11,6 +11,7 @@
 import { DEV_SIGNALS } from '#compiler'
 import { STORES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
+import { REFUSED, watchPolicy } from './dev-policy.ts'
 import { liveSignals } from './dev-signals.ts'
 import { mapStack, STACK_PATH } from './dev-stack.ts'
 export const RELOAD_PATH = '/__fyrqo/reload'
@@ -80,6 +81,7 @@ const client = (
   signalsKey: string,
   original: typeof mapStack,
   stackPath: string,
+  refused: string,
 ): void => {
   const css = `:host{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgb(10 8 6/.72);backdrop-filter:blur(6px);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#f6efe9}
 .box{inline-size:min(100% - 2rem,56rem);max-block-size:calc(100% - 2rem);overflow:auto;background:#1b1512;border:1px solid #ff6a0055;border-top:4px solid #ff6a00;border-radius:12px;padding:1.25rem 1.5rem;box-shadow:0 30px 80px #000a}
@@ -148,6 +150,15 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
       (e as CustomEvent).detail,
     )
   })
+  // What the Content-Security-Policy of the build would refuse (`dev-policy.ts`), also before this script ran.
+  const refusal = ([message, at]: [string, string]) => show('Refused in the build', message, at)
+  addEventListener(refused, (e) => {
+    if (!(e instanceof CustomEvent)) return
+    e.preventDefault()
+    refusal(e.detail)
+  })
+  const [earlier] = Reflect.get(globalThis, Symbol.for(refused)) ?? []
+  if (earlier) refusal(earlier)
   if (initial) show('Build error', initial)
   // Reloads keep your place: the client router turns off the browser's own scroll restoration.
   const KEY = 'fyrqo:dev-scroll'
@@ -322,5 +333,6 @@ export function devClient(buildError: string | null = null, service?: string): s
     .join(',')
   const key = scriptJson(DEV_SIGNALS)
   // At once: the islands of a page that is still being sent start before any module script of its head.
-  return `<script>(${liveSignals.toString()})(${key})</script><script type="module">(${client.toString()})(${args},${updatesPage.toString()},${key},${mapStack.toString()},${scriptJson(STACK_PATH + own)})</script>`
+  const refused = scriptJson(REFUSED)
+  return `<script>(${liveSignals.toString()})(${key});(${watchPolicy.toString()})(${refused})</script><script type="module">(${client.toString()})(${args},${updatesPage.toString()},${key},${mapStack.toString()},${scriptJson(STACK_PATH + own)},${refused})</script>`
 }

@@ -11,7 +11,14 @@ import { safeKey } from './fs-files.ts'
 import { keptInMemory } from './in-memory.ts'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
-import type { Database, FileStore, KvStore, RunResult } from './types.ts'
+import type {
+  BatchResults,
+  Database,
+  FileStore,
+  KvStore,
+  RunResult,
+  SqlStatement,
+} from './types.ts'
 import { type ClientKeys, Expiring, encode, readers } from './values.ts'
 
 export {
@@ -31,7 +38,16 @@ export { inMemory, sqliteInMemory } from './in-memory.ts'
 export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
-export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
+export type {
+  BatchResult,
+  BatchResults,
+  Database,
+  FileStore,
+  KvStore,
+  RunResult,
+  SqlStatement,
+  StoredFile,
+} from './types.ts'
 export { type ClientKeys, Expiring } from './values.ts'
 
 export type { DataOptions, DriverOptions }
@@ -69,7 +85,7 @@ interface R2Binding {
   }>
 }
 interface D1Bound {
-  all(): Promise<{ results: unknown[] }>
+  all<T>(): Promise<{ results: T[] }>
   run(): Promise<{ meta: D1Meta }>
 }
 interface D1Meta {
@@ -78,7 +94,7 @@ interface D1Meta {
 }
 interface D1Binding {
   prepare(sql: string): { bind(...values: unknown[]): D1Bound }
-  batch(statements: D1Bound[]): Promise<{ meta: D1Meta }[]>
+  batch(statements: D1Bound[]): Promise<{ meta: D1Meta; results?: unknown[] }[]>
 }
 
 function binding<T>(bindings: Bindings, name: string | undefined, what: string): T {
@@ -111,7 +127,7 @@ const d1Result = (meta: D1Meta): RunResult => ({
   lastInsertRowid: meta.last_row_id ?? 0,
 })
 
-/** D1: rows as objects; `run` gives `{ changes, lastInsertRowid }`; `batch` is D1's own (atomic). */
+/** D1: rows as objects; `run` gives `{ changes, lastInsertRowid }`; `batch` is D1's own (atomic), with the rows. */
 export function d1(bindings: Bindings, name?: string): Database {
   const db = (): D1Binding => binding(bindings, name, 'db')
   const prepared = (sql: string, params: readonly unknown[] = []): D1Bound =>
@@ -121,15 +137,20 @@ export function d1(bindings: Bindings, name?: string): Database {
   return {
     dialect: 'sqlite',
     async query<T>(sql: string, params: readonly unknown[] = []) {
-      return (await prepared(sql, params).all()).results as T[]
+      return (await prepared(sql, params).all<T>()).results
     },
     async run(sql, params = []) {
       return d1Result((await prepared(sql, params).run()).meta)
     },
-    async batch(statements) {
-      if (statements.length === 0) return []
-      const results = await db().batch(statements.map((s) => prepared(s.sql, s.params)))
-      return results.map((r) => d1Result(r.meta))
+    async batch<Rows extends readonly unknown[]>(statements: readonly SqlStatement[]) {
+      const results = statements.length
+        ? await db().batch(statements.map((s) => prepared(s.sql, s.params)))
+        : []
+      // One result for each statement, in their order: the types of the rows are the caller's word, as in `query<T>`.
+      return results.map((r) => ({
+        ...d1Result(r.meta),
+        rows: r.results ?? [],
+      })) as BatchResults<Rows>
     },
   }
 }

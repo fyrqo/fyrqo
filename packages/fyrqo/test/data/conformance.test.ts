@@ -43,16 +43,21 @@ export function sqliteD1() {
           const r = stmt().run(...(values as never[]))
           return { meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } }
         },
+        // In a batch, D1 gives the rows of each statement beside its `meta`.
         runNow: () => {
-          const r = stmt().run(...(values as never[]))
-          return { meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } }
+          const before = db.query('SELECT total_changes() AS n').get() as { n: number }
+          const results = stmt().all(...(values as never[]))
+          const now = db
+            .query('SELECT total_changes() AS n, last_insert_rowid() AS last_row_id')
+            .get() as { n: number; last_row_id: number }
+          return { results, meta: { changes: now.n - before.n, last_row_id: now.last_row_id } }
         },
       }
     },
   })
   return {
     prepare,
-    async batch(statements: { runNow(): { meta: { changes: number; last_row_id: number } } }[]) {
+    async batch<Ran>(statements: { runNow(): Ran }[]) {
       return db.transaction(() => statements.map((s) => s.runNow()))()
     },
   }
@@ -173,8 +178,11 @@ describe('a driver that breaks a rule fails its check', () => {
       },
       async batch(statements) {
         const out = []
-        for (const s of statements) out.push(await inner.run(s.sql, s.params))
-        return out
+        for (const s of statements) {
+          const { batch } = inner
+          out.push(...((await batch?.([s])) ?? []))
+        }
+        return out as never
       },
     }
     expect(await failing(databaseConformance(() => careless))).toEqual([

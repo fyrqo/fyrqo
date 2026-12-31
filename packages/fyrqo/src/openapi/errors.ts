@@ -3,7 +3,8 @@
  * the status (`responses: { 404: NotFound }`), or a plain RFC 9457 problem for a status it doesn't declare. Types,
  * plus the error class the client throws.
  */
-import type { ApiErrorOf, HttpMethod } from './helpers.ts'
+import type { ApiErrorOf } from './helpers.ts'
+import type { HttpMethod, MethodOf, RouteWith } from './named-route.ts'
 
 /** An RFC 9457 problem as any server may send it: what `problem` holds for a status the endpoint doesn't declare. */
 export interface ProblemBody {
@@ -62,14 +63,33 @@ const field = (problem: unknown, key: string): string | undefined => {
   return typeof v === 'string' ? v : undefined
 }
 
+/** What an answer that is not 2xx comes with, before its endpoint says more. */
+type Refused = { status: number; problem: unknown }
+
 /**
  * A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
  * `null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
- * `isApiError<typeof getUser>(e)` types `problem` by `status`.
+ * `isApiError<typeof getUser>(e)` types `problem` by `status`; after `e instanceof ApiError` it is `unknown`.
  */
-export class ApiError<
-  F extends { status: number; problem: unknown } = { status: number; problem: ProblemBody | null },
-> extends Error {
+export interface ApiError<F extends Refused = { status: number; problem: ProblemBody | null }>
+  extends Error {
+  readonly status: F['status']
+  readonly problem: F['problem']
+  readonly response: Response
+}
+/** The class. Its `prototype` is what `instanceof` narrows to: that of a generic class would be `ApiError<any>`. */
+interface ApiErrorClass {
+  new <F extends Refused = { status: number; problem: ProblemBody | null }>(
+    status: F['status'],
+    problem: F['problem'],
+    response: Response,
+  ): ApiError<F>
+  readonly prototype: ApiError<Refused>
+}
+export const ApiError: ApiErrorClass = class<F extends Refused>
+  extends Error
+  implements ApiError<F>
+{
   constructor(
     readonly status: F['status'],
     readonly problem: F['problem'],
@@ -82,10 +102,13 @@ export class ApiError<
 
 /**
  * Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI
- * path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
+ * path, a contract, a `route()` handler, or another app's API and its route):
+ * `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
  */
-export function isApiError<E = never, M extends HttpMethod = 'GET'>(
-  error: unknown,
-): error is [E] extends [never] ? ApiError : ApiErrorOf<E, M> {
+export function isApiError<
+  E = never,
+  A extends HttpMethod | RouteWith<E, M> = 'GET',
+  M extends MethodOf<E, A> = never,
+>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, A, M> {
   return error instanceof ApiError
 }

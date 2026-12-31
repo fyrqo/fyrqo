@@ -1,5 +1,7 @@
 // Type tests of `fyrqo/server` (RFC 0020). Type-checked by `bun run typecheck`, never run.
 import { expectTypeOf } from 'bun:test'
+import type * as jobs from 'fyrqo/jobs'
+import type * as realtime from 'fyrqo/realtime'
 import type * as router from 'fyrqo/router'
 import {
   type After,
@@ -28,6 +30,7 @@ import {
   HttpError,
   href,
   type Init,
+  type Jobs,
   json,
   kvSessionStore,
   memoryCache,
@@ -50,6 +53,7 @@ import {
   revalidateTag,
   runtime,
   type SearchParams,
+  type ServerChannels,
   type SessionSettings,
   type SessionStore,
   sequence,
@@ -69,6 +73,9 @@ expectTypeOf<EndpointId>().toEqualTypeOf<router.EndpointId>()
 expectTypeOf(href).toEqualTypeOf<typeof router.href>()
 expectTypeOf<Platform>().toEqualTypeOf<router.Platform>()
 expectTypeOf<TlsInfo>().toEqualTypeOf<router.TlsInfo>()
+// `ctx.jobs` and `ctx.channels` by name, for a function of the app that hands them on.
+expectTypeOf<Jobs>().toEqualTypeOf<jobs.Jobs>()
+expectTypeOf<ServerChannels>().toEqualTypeOf<realtime.ServerChannels>()
 expectTypeOf<TlsPeer>().toEqualTypeOf<router.TlsPeer>()
 expectTypeOf<Prerender>().toEqualTypeOf<router.Prerender>()
 expectTypeOf<RequestContext<{ id: string }>>().toEqualTypeOf<

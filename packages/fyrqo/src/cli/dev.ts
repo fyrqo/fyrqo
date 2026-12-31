@@ -22,6 +22,7 @@ import {
 } from '#serve'
 import { bunMemory, bunProfiler, bunUpgrader } from '#serve/bun'
 import { decodedOr } from '#server'
+import { writeAdapterTypes } from './adapter-types.ts'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
 import {
@@ -168,11 +169,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const startPlatform = async (): Promise<void> => {
     const adapter = config.adapter
     const log = (m: string): void => console.log(`  ${say}${m}`)
-    try {
-      await adapter?.types?.({ root, srcDir: config.srcDir, workDir: config.workDir, log })
-    } catch (e) {
-      fail(e)
-    }
+    await writeAdapterTypes([config], log, fail)
     let next: DevPlatform | undefined
     try {
       next = await adapter?.devPlatform?.({

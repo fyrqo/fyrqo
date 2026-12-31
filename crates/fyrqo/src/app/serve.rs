@@ -5,7 +5,7 @@ use super::routing::{self, Found};
 use super::way::Way;
 use super::{
     AfterFn, AnsweredBy, Check, CtxCredentials, ENDPOINT_METHODS, Inner, Leaf, LoadFn, Route, answers, asked_method,
-    before_result, checks_of, hand_back, is_form, refused_post, set_header, vary_on, wants_page,
+    before_result, checks_of, hand_back, is_form, set_header, vary_on, wants_page,
 };
 use crate::answers::decision;
 use crate::defaults as d;
@@ -307,7 +307,7 @@ impl Inner {
         // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
         // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
         // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
-        if form && refused_post(&self.options, ctx, &self.trusted) {
+        if form && self.refused_post(ctx) {
             ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
             return Err(ctx.refusal(403, "Cross-site form submission", &[]));
         }

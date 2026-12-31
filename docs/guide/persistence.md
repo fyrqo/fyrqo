@@ -377,6 +377,18 @@ It updates with `history.replaceState`, and follows back/forward navigation and 
 
 Browsers allow a page some hundred changes of its address in ten seconds. `searchParam` keeps to that: bound to a slider, the address follows at once at first, then five times a second, and ends at the last value. The signal itself always has the value you set.
 
+The signal is text, also for `?page=2`, and holds what the visitor wrote, such as `?page=abc`. The server can read the same
+parameter with a schema, in the page's [`search`](/docs/routing#search-params). In an island, turn the text into what you
+need before you send it to an API that checks it:
+
+```ts
+import { computed } from 'fyrqo'
+import { searchParam } from 'fyrqo/store'
+
+const page = searchParam('page', '1')
+const number = computed(() => Math.max(1, Math.trunc(Number(page.value)) || 1)) // 1 for `abc`
+```
+
 ## Async data: `resource`
 
 ```ts

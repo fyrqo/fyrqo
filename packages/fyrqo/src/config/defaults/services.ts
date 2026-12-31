@@ -7,6 +7,9 @@
 export const SERVICE_ISOLATION = 'warn' as const
 /** Each service's work folder, inside `workDir`: `.fyrqo/services/<name>/` (its generated files, types and caches). */
 export const SERVICES_WORK_DIR = 'services'
+/** In its work folder: the project that the services which call it refer to, and the declarations that project has. */
+export const CLIENT_TSCONFIG = 'tsconfig.client.json'
+export const DECLARATIONS_DIR = 'declarations'
 /** `fyrqo dev`: every service on the dev port, under `/<name>` (`false`), or each on a port of its own (`true`). */
 export const DEV_SERVICE_PORTS = false
 

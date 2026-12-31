@@ -293,6 +293,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   SOURCEMAP_DIR: fixed(
     "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
   ),
+  CLIENT_TSCONFIG: fixed(
+    'A file of `.fyrqo` that `fyrqo sync` writes: `tsconfig.json` refers to it by this name.',
+  ),
+  DECLARATIONS_DIR: fixed(
+    'A folder of `.fyrqo` that `fyrqo sync` writes, and the generated types point into.',
+  ),
   SBOM_FILE: fixed(
     'A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there.',
   ),

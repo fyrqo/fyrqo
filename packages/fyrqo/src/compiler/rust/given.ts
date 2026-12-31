@@ -82,7 +82,9 @@ export function givenBuiltin(
   }
   if (name === 'href') {
     const args = em.texts(e, scope)
-    return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? U}, &${args[1] ?? U}, &${args[2] ?? U})?)`
+    const link = `fyrqo::router::href(&${args[0] ?? U}, &${args[1] ?? U}, &${args[2] ?? U})?`
+    // The fourth one is of the build (`slashedLinks`), in an app with `trailingSlash: 'always'`.
+    return `fyrqo::Value::str(${args[3] ? `fyrqo::router::closed(${link})` : link})`
   }
   return undefined
 }

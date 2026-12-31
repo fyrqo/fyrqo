@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { alertsOf, newAlerts, workflowConfig, workflowLanguages } from './codeql.ts'
+import { alertsOf, newAlerts, stillThere, workflowConfig, workflowLanguages } from './codeql.ts'
 
 const workflow = readFileSync(
   join(import.meta.dir, '..', '.github', 'workflows', 'codeql.yml'),
@@ -16,6 +16,11 @@ test("the scan reads the workflow's own languages and paths-ignore list", () => 
   expect(config).toContain("  - '**/node_modules'\n")
   // Nothing of the step that follows the block.
   expect(config).not.toContain('uses:')
+})
+
+test('an alert that was dismissed and then repaired is new when it comes back', () => {
+  const lines = 'rule\ta.ts\t\nrule\ta.ts\t\nrule\tb.ts\t2026-12-24T07:59:22Z\n'
+  expect([...stillThere(lines)]).toEqual([['rule\ta.ts', 2]])
 })
 
 test('an alert is new when main has fewer of that rule in that file', () => {

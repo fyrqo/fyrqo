@@ -3,7 +3,9 @@ export {
   ApiError,
   buildUrl,
   type Client,
+  type ClientCall,
   type ClientOptions,
+  type ClientVerb,
   createClient,
   type RoutePaths,
 } from './client.ts'
@@ -51,6 +53,7 @@ export {
   invalid,
   Problem,
   type ProblemDetails,
+  type ProblemResponse,
   parseSearch,
   problem,
   type ResponseData,

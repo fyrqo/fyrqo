@@ -157,7 +157,7 @@ private fn inTurn(request: Request, counted: Text) -> Response uses ${uses} {
 }
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
-private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console {
+private fn own(route: Int, request: Request, made: Answer) -> Response uses net, console, env {
     let answer = ${packs ? packedCode(packs, crossed(parts)) : crossed(parts)}
     var response = answer.response
     let mine = answer.own && ["GET", "HEAD"].contains(request.method)
@@ -173,7 +173,8 @@ private fn own(route: Int, request: Request, made: Answer) -> Response uses net,
             }
         }
     }
-    if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
+    let rule = if answer.names.contains("cache-control") { "" } else { keptByRule(route, request.method) }
+    if rule != "" { responseHeader("cache-control", rule) } else if mine && !answer.names.contains("cache-control") && !answer.names.contains("location") { responseHeader("cache-control", "private") }
     configured(route, request.method, answer.names, answer.alone)
 ${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
 }`

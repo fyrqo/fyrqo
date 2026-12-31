@@ -102,3 +102,46 @@ export function Counter() {
 ```
 
 Use it from any page. Because it uses a signal and a click handler, the compiler turns it into an island. The page stays HTML, and about 2.5 KB of JavaScript (compressed) loads when the button scrolls into view.
+
+## End-to-end types
+
+An endpoint says what it takes and what it answers:
+
+```ts title="src/routes/api/greet/[name]/+server.ts"
+import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
+export const GET = route(
+  { params: s.object({ name: s.string() }), responses: { 200: s.object({ text: s.string() }) } },
+  ({ params }) => json({ text: `Hello ${params.name}` }),
+)
+```
+
+The client knows it by its address:
+
+```tsx title="src/components/Greeting.tsx"
+import { signal } from 'fyrqo'
+import { createClient } from 'fyrqo/client'
+
+const api = createClient()
+
+export function Greeting() {
+  const text = signal('')
+  const greet = async () => {
+    const answer = await api.get('/api/greet/[name]', { params: { name: 'Ada' } })
+    text.value = answer.text // a string, from the schema
+  }
+  return (
+    <button type="button" onClick={greet}>
+      {text.value || 'Greet'}
+    </button>
+  )
+}
+```
+
+Rename `text` in the endpoint, and `bun run typecheck` stops at each place that reads it. A wrong address or a missing
+parameter does not compile either.
+
+If you know tRPC: this is as type-safe, but the endpoints are plain HTTP, so other programs can call them too. It works
+[between the apps of a project](/docs/services#calls-between-services), with [errors](/docs/openapi#typed-errors), and for
+[APIs with an OpenAPI document](/docs/openapi#other-services-apis).

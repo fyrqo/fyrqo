@@ -60,6 +60,8 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 - `export const prerender = true` renders at build time; a dynamic route lists its params with `export const prerender = { entries: () => [{ slug: 'a' }] }`.
 - `export const revalidate = 60` caches the page and refreshes it on the first request after 60 s; `{ every: 60 }` refreshes on a timer instead, `{ stale: false }` makes requests wait for a fresh copy, `{ tags: ['posts'] }` lets `revalidateTag('posts')` drop it. With `prerender` too, the build's copy starts the cache.
 - `export const cache` sets `Cache-Control`: a string, `{ maxAge, sMaxAge, ... }`, or `false` (`no-store`). The same three exports work on a `GET` endpoint.
+- Call an API with `createClient` from `fyrqo/client`, not with `fetch` and types of your own. It has end-to-end types: `createClient().get('/api/x')`, or `createClient<Services['api']>({ baseUrl })` for another app of the project.
+- The types come from the endpoint: answer with `json(data)`, or use `route({ body, responses }, handler)` with schemas. See https://www.fyrqo.com/docs/openapi#typed-client.
 - Loaders, actions and `head` never reach the browser. Only what you render or pass to an island as props does.
 
 ## Islands

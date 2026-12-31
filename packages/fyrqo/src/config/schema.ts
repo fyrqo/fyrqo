@@ -1,3 +1,5 @@
+import { record } from './guards.ts'
+
 /**
  * A tiny declarative option schema: enough to reject unknown or mistyped options with the exact
  * path, and to generate the options reference in the docs.
@@ -137,13 +139,10 @@ function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
       return
     }
     case 'env': {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const keys = Object.keys(value)
-        if (keys.length && keys.every((k) => STAGES.includes(k))) {
-          for (const k of keys)
-            check((value as Record<string, unknown>)[k], spec.of, `${path}.${k}`, out)
-          return
-        }
+      const stages = Object.entries(record(value) ?? {})
+      if (stages.length && stages.every(([k]) => STAGES.includes(k))) {
+        for (const [k, own] of stages) check(own, spec.of, `${path}.${k}`, out)
+        return
       }
       check(value, spec.of, path, out)
       return

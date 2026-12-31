@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { hostBundle } from '#adapters/utils/host'
 import type { RenderReport } from '#adapters/utils/report'
-import { inlineEnvSource, localize } from '#compiler'
+import { inlineEnvSource, localize, slashedLinks } from '#compiler'
 import {
   BESIDE_FILE,
   compileRustApp,
@@ -302,7 +302,8 @@ function sourceTransform(
   return {
     dev,
     transform: (file, source) => {
-      const code = inlineEnvSource(file, browserOnly.source(file, source), env).code
+      const linked = slashedLinks(file, browserOnly.source(file, source), config.app.trailingSlash)
+      const code = inlineEnvSource(file, linked, env).code
       const o = options?.(file)
       return o ? localize(code, file, { ...o, native: true }).code : code
     },

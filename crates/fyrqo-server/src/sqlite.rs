@@ -4,7 +4,9 @@
 
 use crate::turns::{Gate, alone, turn_of};
 use futures_util::FutureExt;
-use fyrqo::data::{Database, KvStore, SqlStatement, TxBody, decode, encode, expired, expires_at, run_result};
+use fyrqo::data::{
+    Database, KvStore, SqlStatement, TxBody, batch_result, decode, encode, expired, expires_at, run_result,
+};
 use fyrqo::{BoxFuture, Result, Value};
 use rusqlite::types::{Value as Sql, ValueRef};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,8 +120,21 @@ fn exec(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Resu
         let mut result = stmt.query(rusqlite::params_from_iter(params))?;
         while result.next()?.is_some() {}
     }
-    let changes = if before == c.total_changes() { 0 } else { c.changes() };
-    Ok(run_result(changes as f64, c.last_insert_rowid() as f64))
+    Ok(run_result(changed(c, before), c.last_insert_rowid() as f64))
+}
+
+/// The rows that the last statement wrote. `changes()` keeps the number of an earlier write when one writes nothing.
+#[allow(clippy::cast_precision_loss)]
+fn changed(c: &rusqlite::Connection, total_before: u64) -> f64 {
+    if total_before == c.total_changes() { 0.0 } else { c.changes() as f64 }
+}
+
+/// A statement of a batch: what it changed, and its rows. It runs once.
+#[allow(clippy::cast_precision_loss)]
+fn exec_rows(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Result<Value> {
+    let before = c.total_changes();
+    let found = rows(c, sql, params)?;
+    Ok(batch_result(changed(c, before), c.last_insert_rowid() as f64, found))
 }
 
 /// Runs `body` in a savepoint: kept when it succeeds, undone when it fails. In and out of a transaction.
@@ -144,7 +159,7 @@ fn owned(sql: &str, params: &[Value]) -> Result<(String, Vec<Sql>)> {
 
 /// A batch's statements in one savepoint: all or none.
 fn batch_with(c: &rusqlite::Connection, statements: Vec<(String, Vec<Sql>)>) -> rusqlite::Result<Vec<Value>> {
-    savepoint(c, "fyrqo_batch", |c| statements.into_iter().map(|(sql, p)| exec(c, &sql, p)).collect())
+    savepoint(c, "fyrqo_batch", |c| statements.into_iter().map(|(sql, p)| exec_rows(c, &sql, p)).collect())
 }
 
 /// `query`, `run`, `dialect` and `batch` of a `Database` whose `with(f)` runs `f` on its connection: the same for

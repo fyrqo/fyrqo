@@ -256,6 +256,8 @@ export interface ContractSchemas {
 export interface CorsOptions {
   /** Allowed origins, e.g. `['https://app.example.com']`; `['*']` allows any (not with `credentials`). */
   origins: string[]
+  /** Name of a variable of the host, e.g. `'APP_ORIGINS'`: when it is set, its origins (separated by commas or spaces) take the place of `origins`. */
+  originsEnv?: string
   /** Allow cookies and auth headers (`Access-Control-Allow-Credentials`). */
   credentials?: boolean
   /** Methods allowed in preflight answers. Default: GET, HEAD, POST, PUT, PATCH, DELETE. */

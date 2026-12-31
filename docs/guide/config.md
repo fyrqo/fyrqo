@@ -65,6 +65,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.processes` | `"auto" \| number` | `"auto"` | Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when `duoryn.processes` limits a program that both call). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
+| `backend.cors.originsEnv` | `string` | — | Name of a variable of the host, e.g. `APP_ORIGINS`: when it is set, its origins (separated by commas or spaces) take the place of `origins`. |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
 | `backend.cors.methods` | `string[]` | `["GET","HEAD","POST","PUT","PATCH","DELETE"]` | Allowed methods. |
 | `backend.cors.headers` | `string[]` | — | Allowed request headers. Default: whatever the preflight asks for. |
@@ -334,7 +335,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `images.cache` | `object` | — | The encoded-image cache, `cache/images` in `workDir`. |
 | `images.cache.maxAgeDays` | `number` | `30` | Cached files no build used for this many days are deleted. |
 | `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. Now the `securityHeaders()` plugin (`fyrqo/plugins`); works until 1.0. |
-| `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
+| `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default. In dev it only reports what it would refuse, unless `{ dev: … }` asks for it there. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |
 | `security.sri` | `boolean` | `false` | Subresource Integrity: an `integrity` hash on every script and stylesheet the build wrote, and an import map with the hash of each module, so the browser refuses a file changed on a CDN or in transit. |
 | `security.cspNonce` | `boolean` | `false` | A fresh nonce in `script-src` for every rendered page: on every script Fyrqo writes, and in `ctx.nonce` for the app's own (`<script nonce={…}>`). The hashes stay, so cached and prerendered pages still run. |
@@ -828,6 +829,8 @@ These can't be changed, and this is why.
 | `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
 | `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
+| `CLIENT_TSCONFIG` | `"tsconfig.client.json"` | A file of `.fyrqo` that `fyrqo sync` writes: `tsconfig.json` refers to it by this name. |
+| `DECLARATIONS_DIR` | `"declarations"` | A folder of `.fyrqo` that `fyrqo sync` writes, and the generated types point into. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |
 | `ENV_ROUTES_INCLUDE` | `"FYRQO_ROUTES_INCLUDE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

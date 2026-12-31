@@ -1,5 +1,6 @@
 import type { ISR_STATES } from '#config/defaults'
 import { CACHE_STATE_HEADER, CACHE_UNSHARED_TIME, SHARED_RUN_TIMEOUT } from '#config/defaults'
+import { notShared } from '#config/http'
 import { I18N_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { LOST, SharedRun, shared } from '#config/shared-run'
 import { isThenable } from '#core'
@@ -10,7 +11,6 @@ import {
   type CacheEntry,
   type CacheStore,
   cacheKey,
-  notShared,
   registerCache,
   type Spell,
   textual,

@@ -239,7 +239,7 @@ jobs:
       !cancelled() && !inputs.dry-run && needs.plan.outputs.npm != '[]' && needs.starters.result == 'success' &&
       (needs.crates-check.result == 'success' || needs.plan.outputs.crates == '[]')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment: npm
     permissions:
       id-token: write # trusted publishing, and the provenance
@@ -273,13 +273,13 @@ jobs:
             if [ -z "$theirs" ]; then
               if npm publish "$release/$archive" --ignore-scripts --provenance --access public --dry-run="$DRY_RUN" 2>&1 |
                 tee "$RUNNER_TEMP/npm.log"; then
-                # The next one installs this one: it is sent when npm shows this one, which may take five minutes.
+                # The next one installs this one: it is sent when npm shows this one, which took seven minutes on 31 Dec 2026.
                 if [ "$DRY_RUN" = true ] || [ "$id" = "${packages##*$'\n'}" ]; then continue; fi
               else
                 # Refused because npm has it: an attempt before this one sent it.
                 grep -q 'cannot publish over' "$RUNNER_TEMP/npm.log" || exit 1
               fi
-              for _ in $(seq 12); do
+              for _ in $(seq 36); do
                 sleep 30
                 theirs=$(integrity "$id")
                 if [ -n "$theirs" ]; then break; fi

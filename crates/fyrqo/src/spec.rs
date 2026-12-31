@@ -398,6 +398,9 @@ pub struct CorsOptions {
     /// Allowed origins, e.g. `['https://app.example.com']`; `['*']` allows any (not with `credentials`).
     #[serde(default)]
     pub origins: Vec<String>,
+    /// Name of a variable of the host, e.g. `'APP_ORIGINS'`: when it is set, its origins (separated by commas or spaces) take the place of `origins`.
+    #[serde(rename = "originsEnv", default, skip_serializing_if = "Option::is_none")]
+    pub origins_env: Option<String>,
     /// Allow cookies and auth headers (`Access-Control-Allow-Credentials`).
     #[serde(default)]
     pub credentials: bool,

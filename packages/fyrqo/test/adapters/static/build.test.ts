@@ -454,6 +454,32 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
       })
 })
 
+test('404.html is the page of the folder that holds every page', async () => {
+  const server = JSON.stringify(join(import.meta.dir, '../../../src/server/index.ts'))
+  const built = async (pages: string[], folders: string[]) => {
+    const ctx = app('[]')
+    writeFileSync(
+      ctx.serverEntry,
+      `import { createHandler } from ${server}
+const missing = (where) => ({ default: ({ url }) => 'missing in ' + where + ' at ' + url.pathname })
+export const routes = ${JSON.stringify(pages)}.map((pattern) => ({ id: pattern, pattern, layouts: [], page: { default: () => 'page' } }))
+export const fallbacks = ${JSON.stringify(folders)}.map((id) => ({ id, pattern: id, layouts: [], notFound: { page: missing(id), layouts: [] } }))
+export const handler = createHandler({ routes, fallbacks, manifest: { islands: {}, loader: '' }, options: {} })
+`,
+    )
+    await staticAdapter().build({ ...ctx, log: () => {} })
+    return readFileSync(join(ctx.outDir, 'static', '404.html'), 'utf8')
+  }
+  const inAdmin = ['/admin', '/admin/projects', '/admin/projects/one']
+  expect(await built(inAdmin, ['/admin'])).toContain('missing in /admin at /admin/404')
+  expect(await built(inAdmin, ['/admin', '/'])).toContain('missing in /admin at /admin/404')
+  // A folder that holds some of the pages only is not that of every address.
+  expect(await built(inAdmin, ['/admin/projects', '/'])).toContain('missing in / at /404')
+  expect(await built(['/administrators', '/admin'], ['/admin', '/'])).toContain(
+    'missing in / at /404',
+  )
+})
+
 describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {
   /** S3's website hosting: the file with exactly this name, for a folder its index. */
   const ask = (dir: string, address: string): string | undefined => {

@@ -132,6 +132,7 @@ const NEAREST = ['i32', 'u32 as i32', 'i32', 'u32 as i32', 'i64', 'u64 as i64', 
 
 /** Of 16 bytes, which are one number in Rust. The lane of an operation is its last argument. */
 const VECTORS: [number, Operation][] = [
+  [0x11, one((a) => `wasm::fourfold(${a} as u32)`)],
   [0x12, one((a) => `wasm::twice(${a} as u64)`)],
   [0x14, one((a) => `wasm::twice(${a}.to_bits())`)],
   [0x23, call('equal_bytes')],

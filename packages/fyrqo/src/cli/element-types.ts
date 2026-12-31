@@ -3,6 +3,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { writeIfChanged } from '#config/fs'
 import { record, records } from '#config/guards'
 import type { ResolvedConfig } from './config.ts'
+import { eventDetail } from './element-detail.ts'
 
 function json(file: string) {
   try {
@@ -21,22 +22,26 @@ function named(dir: string) {
   return file.startsWith(dir + sep) && existsSync(file) ? file : undefined
 }
 
+/** The folder of a package as an import in `root` finds it. */
+function installedAt(root: string, name: string) {
+  for (let at = root; ; at = dirname(at)) {
+    const dir = join(at, 'node_modules', name)
+    if (existsSync(join(dir, 'package.json'))) return dir
+    if (at === dirname(at)) return
+  }
+}
+
 /** The manifests of the packages an app lists: importing `library/button` is all it takes to use `<library-button>`. */
 function* installed(root: string) {
   const own = join(root, 'package.json')
   if (!existsSync(own)) return
   const pkg = json(own)
   const names = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
-  for (const name of new Set(names.flatMap((key) => Object.keys(record(pkg?.[key]) ?? {}))))
-    for (let at = root; ; at = dirname(at)) {
-      const dir = join(at, 'node_modules', name)
-      if (existsSync(join(dir, 'package.json'))) {
-        const file = named(dir)
-        if (file) yield file
-        break
-      }
-      if (at === dirname(at)) break
-    }
+  for (const name of new Set(names.flatMap((key) => Object.keys(record(pkg?.[key]) ?? {})))) {
+    const dir = installedAt(root, name)
+    const file = dir && named(dir)
+    if (file) yield file
+  }
 }
 
 /** Resolve from the actual entry point so packages can keep package.json private. */
@@ -78,34 +83,14 @@ function written(text: string) {
   return `Value<${parts.join(' | ')}>`
 }
 
-/**
- * What a handler finds in `event.detail`. A field of a type that only the package knows is `any`: with `unknown`, a
- * handler that names the package's own type for it (`CustomEvent<{ item: Item }>`) would be refused.
- */
-function detail(text: string) {
-  const param = /^CustomEvent<([\s\S]+)>$/.exec(text)?.[1]?.trim()
-  if (!param) return 'unknown'
-  if (!param.startsWith('{') || !param.endsWith('}')) return simple(param)
-  const parts = []
-  for (const member of param.slice(1, -1).split(/[;,]/)) {
-    if (!member.trim()) continue
-    const field = /^\s*(\w+)(\??):\s*(.+)$/.exec(member)
-    if (!field?.[1] || !field[3]) return 'unknown'
-    const type = simple(field[3])
-    parts.push(`${JSON.stringify(field[1]) + field[2]}: ${type === 'unknown' ? 'any' : type}`)
-  }
-  return `{ ${parts.join('; ')} }`
-}
-
-function properties(declaration: Record<string, unknown>) {
+function properties(declaration: Record<string, unknown>, reaches: (name: string) => boolean) {
   const props = new Map<string, string>()
   for (const key of ['attributes', 'events'])
     for (const item of records(declaration[key])) {
       if (typeof item.name !== 'string' || item.name.startsWith('_')) continue
-      const type = record(item.type)?.text
-      const text = typeof type === 'string' ? type : ''
-      if (key === 'events') props.set(`on:${item.name}`, `Handler<${detail(text)}>`)
-      else props.set(item.name, written(text))
+      const type = record(item.type)
+      if (key === 'events') props.set(`on:${item.name}`, `Handler<${eventDetail(type, reaches)}>`)
+      else props.set(item.name, written(typeof type?.text === 'string' ? type.text : ''))
     }
   return [...props].map(([key, value]) => `      ${JSON.stringify(key)}?: ${value}`).join('\n')
 }
@@ -140,12 +125,14 @@ export function writeElementTypes(
   }
   const definitions = new Map<string, Set<string>>()
   for (const [file, tags] of manifests) {
+    // The types are read from the app's folder, so a package that only the library has says nothing there.
+    const reaches = (name: string) => services.some(({ root }) => installedAt(root, name))
     for (const mod of records(json(file)?.modules))
       for (const d of records(mod.declarations)) {
         const tag = d.tagName
         if (typeof tag !== 'string' || (tags !== 'all' && !tags.has(tag))) continue
         const variants = definitions.get(tag) ?? new Set<string>()
-        variants.add(`{\n${properties(d)}\n    }`)
+        variants.add(`{\n${properties(d, reaches)}\n    }`)
         definitions.set(tag, variants)
       }
   }

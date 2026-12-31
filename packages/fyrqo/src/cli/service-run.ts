@@ -4,24 +4,27 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import type { BuildMetafile } from 'bun'
 import * as d from '#config/all-defaults'
 import { realPath } from '#config/fs'
 import { mergedRouteTypes, type ScanResult, scanRoutes, serviceEndpoints } from '#router/scan'
 import { hooksModule, writeAppTypes, writeChannelChecks, writeIfChanged } from './app-types.ts'
+import { writeBindingTypes } from './bindings.ts'
 import { importReaches, importsOf } from './boundary.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates } from './crates.ts'
 import { writeElementTypes } from './element-types.ts'
 import { writeEnvTypes } from './env.ts'
 import { formNames, pluginPaths } from './forms.ts'
+import { localeTypes } from './i18n/index.ts'
 import { jobFiles } from './jobs-build.ts'
 import { servedChannels } from './modules.ts'
 import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { writeProjects } from './service-projects.ts'
 import {
   ownerOf,
   type ResolvedService,
@@ -29,6 +32,7 @@ import {
   type ServiceOwnership,
   within,
 } from './services.ts'
+import { answersUnseen, UNSEEN, untypedApps } from './untyped-apps.ts'
 
 // Full builds already know all custom folders. Keep these boundaries for the lifetime of that resolution.
 const boundaries = new WeakMap<ResolvedService, ServiceOwnership[]>()
@@ -63,13 +67,17 @@ const scanOf = (c: ResolvedConfig): Promise<ScanResult> =>
     endpoints: rustApiFiles(c),
   })
 
-/** The text of `types/services.d.ts`: each service's endpoints, for `createClient<Services['billing']>()`. */
+/**
+ * The text of `types/services.d.ts`: each service's endpoints, for `createClient<Services['billing']>()`. `unseen`:
+ * its hooks answer for an API that Fyrqo can't see, so its entry is empty.
+ */
 export function servicesDts(
   outDir: string,
-  services: readonly { name: string; scan: ScanResult }[],
+  services: readonly { name: string; scan: ScanResult; unseen?: boolean }[],
 ): string {
   const entries = services.map(
-    (s) => `    ${JSON.stringify(s.name)}: ServiceApi<${serviceEndpoints(s.scan, outDir, '    ')}>`,
+    (s) =>
+      `${s.unseen ? `    /** Empty: src/hooks.ts answers, and no route says what. Types for its callers: ${UNSEEN} */\n` : ''}    ${JSON.stringify(s.name)}: ServiceApi<${serviceEndpoints(s.scan, outDir, '    ')}>`,
   )
   return `// Written by fyrqo from the services' routes. Do not edit.
 import type { ServiceApi } from 'fyrqo/client'
@@ -82,52 +90,63 @@ ${entries.join('\n')}
 `
 }
 
+/** What `writeServicesTypes` wrote, and what `fyrqo sync` has to say about it. */
+export interface ServicesTypes {
+  routes: number
+  notes: string[]
+}
+
 /**
  * The types of an app with services, in its work folder: `Services` (one entry per service), the routes of all of
  * them (shared ids belong to the service projects), every start file's plugins, and the data, security and
- * public variables of all. Each service's own build writes its own set in its work folder too.
+ * public variables of all. Each service's own build writes its own set in its work folder too. `retry`: look again at
+ * the endpoints whose declarations could not be written.
  */
 export async function writeServicesTypes(
   app: ResolvedConfig,
   services: readonly ResolvedConfig[],
   workspace = true,
-): Promise<{ routes: number }> {
+  retry = false,
+): Promise<ServicesTypes> {
   const scans = await Promise.all(services.map(scanOf))
   for (const [i, target] of services.entries()) {
     const scan = scans[i]
-    if (target.service && scan) writeProject(app, target, scan)
+    if (scan) writeRegistry(target, [target], [scan])
+    writeBindingTypes(target)
+    if (target.i18n)
+      writeIfChanged(join(target.workDir, 'types', 'i18n.d.ts'), localeTypes(target.i18n))
   }
   if (workspace) writeRegistry(app, services, scans)
-  return { routes: scans.reduce((n, s) => n + s.routes.length, 0) }
+  const parts = services.flatMap((target, i) => {
+    const scan = scans[i]
+    return scan ? [{ target, scan }] : []
+  })
+  const notes = untypedApps(parts).map(({ message }) => `${message}: ${UNSEEN}`)
+  notes.push(...(await writeProjects(app, parts, ownership(app, services), retry)))
+  return { routes: scans.reduce((n, s) => n + s.routes.length, 0), notes }
 }
 
-/** Each project augments the router, hooks, jobs and channels independently. */
-function writeProject(app: ResolvedConfig, target: ResolvedConfig, scan: ScanResult) {
-  const rel = (file: string) => relative(target.workDir, file).replaceAll('\\', '/')
-  const base = join(app.root, 'tsconfig.json')
-  const include = ['types/**/*.d.ts', rel(join(app.workDir, 'types', 'services.d.ts'))]
-  if (target.service?.entry) include.push(rel(target.service.entry))
-  for (const dir of [target.routesDir, target.channelsDir, target.jobsDir])
-    include.push(`${rel(dir)}/**/*`)
-  const hooks = hooksModule(target.hooksFile)
-  if (hooks) include.push(rel(hooks))
-  if (target.srcDir) include.push(rel(join(target.srcDir, d.WORKER_ENTRY)))
-  writeRegistry(target, [target], [scan])
-  if (existsSync(base))
-    writeIfChanged(
-      join(target.workDir, 'tsconfig.json'),
-      `${JSON.stringify(
-        {
-          extends: rel(base),
-          compilerOptions: { noEmit: true },
-          files: [],
-          include,
-          exclude: [],
-        },
-        null,
-        2,
-      )}\n`,
-    )
+/** What each service adds to `routes.d.ts` in the folder `outDir`. */
+const routeParts = (services: readonly ResolvedConfig[], scans: ScanResult[], outDir: string) =>
+  services.map((s, i) => {
+    const hooksFile = hooksModule(s.hooksFile)
+    return {
+      scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
+      options: {
+        routesDir: s.routesDir,
+        outDir,
+        channels: servedChannels(s),
+        jobs: jobFiles(s),
+        ...(hooksFile ? { hooks: hooksFile } : {}),
+      },
+    }
+  })
+
+/** What `routes.d.ts` of a project with services has to say: the routes of all of them. */
+export async function servicesRouteTypes(root: string): Promise<string> {
+  const { app, services } = await loadServices(root, 'dev')
+  const scans = await Promise.all(services.map(scanOf))
+  return mergedRouteTypes(routeParts(services, scans, join(app.workDir, 'types')))
 }
 
 function writeRegistry(
@@ -175,19 +194,7 @@ function writeRegistry(
     formNames(app),
   )
   if (app.routes.types) {
-    const parts = services.map((s, i) => {
-      const hooksFile = hooksModule(s.hooksFile)
-      return {
-        scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
-        options: {
-          routesDir: s.routesDir,
-          outDir,
-          channels: servedChannels(s),
-          jobs: jobFiles(s),
-          ...(hooksFile ? { hooks: hooksFile } : {}),
-        },
-      }
-    })
+    const parts = routeParts(services, scans, outDir)
     writeIfChanged(join(outDir, 'routes.d.ts'), mergedRouteTypes(parts))
     writeChannelChecks(
       outDir,
@@ -199,10 +206,10 @@ function writeRegistry(
       join(outDir, 'services.d.ts'),
       servicesDts(
         outDir,
-        services.map((s, i) => ({
-          name: nameOf(s),
-          scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
-        })),
+        services.map((s, i) => {
+          const scan = scans[i] ?? { routes: [], fallbacks: [], loading: [] }
+          return { name: nameOf(s), scan, unseen: answersUnseen(s, scan) }
+        }),
       ),
     )
 }
