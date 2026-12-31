@@ -490,16 +490,6 @@ query definition wins for a shared field. Local schema references point into
 uses `x-fyrqo-catch-all` and yields to the single-segment route when their OpenAPI paths
 would be indistinguishable.
 
-### The reference page
-
-The page is Fyrqo's own, rendered on the server from the document at build time, so the Rust runtime serves the same bytes. It reads any OpenAPI 3.x document, not only Fyrqo's.
-
-- **Navigation**: groups that nest to any depth, each with its description, collapsed or open; search (`/` or ⌘K) across operations, webhooks and schemas.
-- **Each operation**: parameters, body and responses as schema trees with their rules and examples; code samples (curl, `fetch`, `createClient`); its security, rate limit (`x-rate-limit`) and cache (`Cache-Control`); a permalink.
-- **The whole API**: environments (`servers`), authentication, webhooks, a schemas section with anchors, and the changelog between versions.
-- **Light and dark**: it follows the system, with a toggle (kept in `localStorage`).
-- **Small**: about 3.9 kB of script (gzip) for search, the switchers and Try it. Without JavaScript, everything else still reads.
-
 **In development only.** Give both plugins `enabled: { dev: true }`. A build then has neither of them, on every server:
 
 ```ts title="fyrqo.config.ts"
@@ -512,6 +502,16 @@ export default defineConfig({
 ```
 
 To write the document in a build and not serve it, use `openapi({ serve: { dev: true }, output: 'openapi.json' })`.
+
+### The reference page
+
+The page is Fyrqo's own, rendered on the server from the document at build time, so the Rust runtime serves the same bytes. It reads any OpenAPI 3.x document, not only Fyrqo's.
+
+- **Navigation**: groups that nest to any depth, each with its description, collapsed or open; search (`/` or ⌘K) across operations, webhooks and schemas.
+- **Each operation**: parameters, body and responses as schema trees with their rules and examples; code samples (curl, `fetch`, `createClient`); its security, rate limit (`x-rate-limit`) and cache (`Cache-Control`); a permalink.
+- **The whole API**: environments (`servers`), authentication, webhooks, a schemas section with anchors, and the changelog between versions.
+- **Light and dark**: it follows the system, with a toggle (kept in `localStorage`).
+- **Small**: about 3.9 kB of script (gzip) for search, the switchers and Try it. Without JavaScript, everything else still reads.
 
 **Who may read it.** Everybody, unless your app refuses. The document and the reference page are not routes: they have no layout, and no `guard` and no `before` hook runs for them. Compare `ctx.url.pathname` in [`handle`](/docs/middleware). Here that is enough, since each has one address, with no locale prefix and no translation:
 
