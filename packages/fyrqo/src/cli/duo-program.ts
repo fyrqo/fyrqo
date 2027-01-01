@@ -13,6 +13,7 @@ import {
   duoSources,
 } from './duo-compiler.ts'
 import { duoFile } from './duo-types.ts'
+import type { System } from './languages/systems.ts'
 
 /** What a program calls a function of a file: `lib/prices.total`. */
 export const unitName = (file: string, name: string): string => `${file}.${name}`
@@ -184,6 +185,7 @@ export function buildDuoProgram(
   config: DuoConfig,
   files: readonly DuoOutput[],
   limit: number,
+  system: System | undefined,
   name = 'app',
 ): Promise<string> {
   const sorted = [...files].sort((a, b) => (a.name < b.name ? -1 : 1))
@@ -197,5 +199,6 @@ export function buildDuoProgram(
     }),
     `${DUORYN_MAIN}.duo`,
     sources,
+    system,
   )
 }

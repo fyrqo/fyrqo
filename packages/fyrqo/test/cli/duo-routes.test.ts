@@ -306,7 +306,7 @@ describe('where a server in Duoryn runs', () => {
       leads(duoryn, { host: 'bun', system, machine: 'linux-x64' })
     expect(on('linux-x64')).toBeUndefined()
     expect(on('linux-x64-musl')).toBeUndefined()
-    expect(on('linux-arm64')).toContain('no native form')
+    expect(on('linux-arm64')).toBeUndefined()
     expect(on('windows-x64')).toContain('no native form')
   })
 
@@ -314,7 +314,7 @@ describe('where a server in Duoryn runs', () => {
     const root = create({ 'fyrqo.config.ts': 'export default {}' })
     const config = await loadConfig(root, 'production', {
       runtime: 'duoryn',
-      system: 'linux-arm64',
+      system: 'macos-arm64',
     })
     await expect(checkDuorynServer(config)).rejects.toThrow('--runtime ts')
   })

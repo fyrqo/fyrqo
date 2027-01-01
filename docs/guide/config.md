@@ -949,6 +949,7 @@ These can't be changed, and this is why.
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
 | `DUORYN_SERVER_LEAST` | `"0.20.0"` | What an older release of Duoryn can not do, which no option changes. |
+| `DUORYN_ARM64_LEAST` | `"0.21.0"` | What an older release of Duoryn can not do, which no option changes. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |

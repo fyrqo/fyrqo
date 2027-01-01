@@ -563,6 +563,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_SERVER_LEAST: fixed(
     'What an older release of Duoryn can not do, which no option changes.',
   ),
+  DUORYN_ARM64_LEAST: fixed('What an older release of Duoryn can not do, which no option changes.'),
   DUORYN_LONGEST: fixed('The longest time that Duoryn itself can limit a process to.'),
   DUORYN_START_TIMEOUT: fixed(
     'A Duoryn program starts within a few milliseconds: one that takes this long never will.',

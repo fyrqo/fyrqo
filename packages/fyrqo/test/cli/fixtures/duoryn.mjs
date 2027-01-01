@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
-  console.log('duoryn 0.0.0 (stand-in)')
+  console.log('duoryn 99.0.0 (stand-in)')
   process.exit(0)
 }
 const [, entry] = args
@@ -62,6 +62,7 @@ if (args[0] === 'build' && !args.includes('--library')) {
   writeFileSync(
     out,
     `#!${process.execPath}
+// for ${args.includes('--target') ? args[args.indexOf('--target') + 1] : 'x86-64'}
 const units = ${JSON.stringify(units)}
 const frame = (call, text) => {
   const body = Buffer.from(text)

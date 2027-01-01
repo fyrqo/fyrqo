@@ -190,6 +190,7 @@ pub const DUORYN_AHEAD_BYTES: u64 = 8_192;
 pub const DUORYN_AHEAD_PATIENCE: u64 = 20;
 pub const DUORYN_AHEAD_TIME: u64 = 2;
 pub const DUORYN_ALL_BEHIND: &str = "FYRQO_BEHIND_ALL";
+pub const DUORYN_ARM64_LEAST: &str = "0.21.0";
 pub const DUORYN_BEGUN: &str = "begun";
 pub const DUORYN_BEHIND: &str = "FYRQO_BEHIND";
 pub const DUORYN_BEHIND_COUNT: &str = "FYRQO_BEHIND_COUNT";

@@ -127,7 +127,7 @@ lib/prices.duo: compiled into the server
 
 - **Compiled into the server.** For a [Rust server](/docs/rust-backend), a Rust Worker on Cloudflare and a Tauri app with its server code in Rust, the build writes the compiled functions as Rust source and compiles it with the rest. They are a part of the one program, on every system that Rust has: no second process, and no JavaScript for them. Each call has a memory of its own and reaches nothing else, so a mistake in a function ends only its call.
 
-- **A program beside the server.** On Linux with an x86-64 processor, Bun, Node and Deno start one program with all your `.duo` files when the first function is called, and call it over a local socket that only the same user can open. It lies next to the server's code as `fyrqo-duoryn`, and needs nothing installed. The server starts it, watches it and ends it with itself. A [Rust server](/docs/rust-backend) does the same for the functions that need files, a network connection or an environment variable, and calls the program itself: no Bun runs for it. It starts the first process with itself, so a program that is missing or made for another system stops the server at its start.
+- **A program beside the server.** On Linux (x86-64 and ARM64), Bun, Node and Deno start one program with all your `.duo` files when the first function is called, and call it over a local socket that only the same user can open. It lies next to the server's code as `fyrqo-duoryn`, and needs nothing installed. The server starts it, watches it and ends it with itself. A [Rust server](/docs/rust-backend) does the same for the functions that need files, a network connection or an environment variable, and calls the program itself: no Bun runs for it. It starts the first process with itself, so a program that is missing or made for another system stops the server at its start.
 - **WebAssembly in the JavaScript that calls it** everywhere else, and always in the browser. For a Rust server on such a system that is the [JavaScript beside it](/docs/rust-backend#npm-packages).
 
 The calls, the types, the results and the errors are the same in all of them. `fyrqo dev` and [`loadApp`](/docs/testing) use the form of the server where this machine can run it, else WebAssembly.
@@ -154,9 +154,9 @@ The calls, the types, the results and the errors are the same in all of them. `f
 | System of the server | Native form |
 | --- | --- |
 | `linux-x64` | Yes |
-| `linux-arm64` | No: Duoryn has no native form for linux-arm64. |
+| `linux-arm64` | Yes (with Duoryn 0.21.0 or newer) |
 | `linux-x64-musl` | Yes (the same program, which needs no C library) |
-| `linux-arm64-musl` | No: Duoryn has no native form for linux-arm64-musl. |
+| `linux-arm64-musl` | Yes (with Duoryn 0.21.0 or newer) |
 | `macos-x64` | No: Duoryn has no native form for macos-x64. |
 | `macos-arm64` | No: Duoryn has no native form for macos-arm64. |
 | `windows-x64` | No: Duoryn has no native form for windows-x64. |

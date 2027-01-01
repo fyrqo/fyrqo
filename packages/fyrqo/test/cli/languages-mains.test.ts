@@ -32,9 +32,9 @@ test('a host has the servers that its adapter can deploy', () => {
     }
 })
 
-test('Duoryn is main on Linux with an x86-64 processor alone, and runs everywhere', () => {
+test('Duoryn is main on Linux alone, and runs everywhere', () => {
   const main = [...rows].filter(([, cells]) => cells[2]?.startsWith('Yes')).map(([name]) => name)
-  expect(main).toEqual(['Linux, x86-64'])
+  expect(main).toEqual(['Linux, x86-64', 'Linux, ARM64'])
   expect(rows.get('macOS')?.[2]).toBe('No: Duoryn has no native form for macOS')
   for (const [name, cells] of [...rows].slice(2))
     expect(

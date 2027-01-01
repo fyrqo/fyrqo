@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
 } from 'node:fs'
@@ -201,7 +202,7 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
       1_200_000,
     )
 
-  const program = system === 'linux-x64' || system === 'linux-x64-musl'
+  const program = system?.startsWith('linux-')
   test.skipIf(!duoryn || !program)(
     'answer in a server in Duoryn and beside it',
     async () => {
@@ -297,9 +298,20 @@ describe('a program for linux-x64', () => {
     const root = create(files(['duo']))
     const config = { root, srcDir: join(root, 'src'), workDir: join(root, '.fyrqo') }
     const sum = await compileDuo(config, join(config.srcDir, 'lib/sum.duo'))
-    const made = await buildDuoProgram(config, [sum], 5000)
+    const made = await buildDuoProgram(config, [sum], 5000, 'linux-x64')
     mkdirSync(resolve(out ?? ''), { recursive: true })
     cpSync(made, join(resolve(out ?? ''), `${system}.program`))
+  })
+
+  // The jobs on ARM64 start their own: here only what the file is for is read.
+  test.skipIf(!duoryn)('is another one for linux-arm64', async () => {
+    const root = create(files(['duo']))
+    const config = { root, srcDir: join(root, 'src'), workDir: join(root, '.fyrqo') }
+    const sum = await compileDuo(config, join(config.srcDir, 'lib/sum.duo'))
+    const machine = async (to: 'linux-x64' | 'linux-arm64') =>
+      readFileSync(await buildDuoProgram(config, [sum], 5000, to)).readUInt16LE(18)
+    // The processor in the head of a program for Linux: 62 is x86-64, 183 is ARM64.
+    expect([await machine('linux-x64'), await machine('linux-arm64')]).toEqual([62, 183])
   })
 
   const all = from ? [...new Bun.Glob('**/*.program').scanSync({ cwd: resolve(from) })] : []

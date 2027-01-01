@@ -23,7 +23,7 @@ import { duoFile, writeDuoTypes } from './duo-types.ts'
 import type { LanguageBuild, LanguageUse } from './languages/build.ts'
 import { hostOf } from './languages/hosts.ts'
 import { choiceLine, HOSTS } from './languages/matrix.ts'
-import { thisSystem } from './languages/systems.ts'
+import { type System, thisSystem } from './languages/systems.ts'
 import { isNative } from './runtimes.ts'
 import { COMPILE_IMPORTED } from './rust-wasm.ts'
 
@@ -215,6 +215,8 @@ export class DuoFiles {
     private readonly config: DuoConfig,
     /** The form of the functions where the server is deployed. */
     private readonly deployed: DuoForm = 'wasm',
+    /** What a program is made for. */
+    private readonly system: System | undefined = thisSystem(),
   ) {}
 
   /**
@@ -267,7 +269,8 @@ export class DuoFiles {
 
   /** Compiles a program with these files. */
   private program(files: readonly DuoOutput[], name?: string): Promise<string> {
-    return buildDuoProgram(this.config, files, limitOf(this.config.duoryn?.timeLimit), name)
+    const limit = limitOf(this.config.duoryn?.timeLimit)
+    return buildDuoProgram(this.config, files, limit, this.system, name)
   }
 
   /** The same next to a server. */
@@ -389,7 +392,7 @@ export async function openDuoryn(use: LanguageUse): Promise<LanguageBuild> {
   // The server of a compiled runtime is no part of this bundle: what stays JavaScript has a bundle of its own.
   const deployed = compiled ? undefined : use.choice()
   const form: DuoForm = deployed?.form === 'program' ? 'program' : 'wasm'
-  const duo = new DuoFiles(config, form)
+  const duo = new DuoFiles(config, form, deployed?.system)
   // The program that is deployed runs here too when this is such a machine.
   const here = form === 'program' && deployed?.system === thisSystem()
   const edge = config.adapter?.serverTarget === 'browser'

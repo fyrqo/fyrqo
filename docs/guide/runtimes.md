@@ -13,7 +13,7 @@ The server of an app is in one language, and you choose it for each build. Fyrqo
 | --- | --- |
 | **`runtime: 'ts'`** | Bun, Node, Deno, Cloudflare, Vercel, Netlify, Lambda |
 | **`runtime: 'rust'`** | native binary, Cloudflare Rust Worker, inside a Tauri app |
-| **`runtime: 'duoryn'`** | a native program on Linux with an x86-64 processor |
+| **`runtime: 'duoryn'`** | a native program on Linux, with an x86-64 or ARM64 processor |
 
 All serve the same HTML byte for byte (checked in CI), with the same options and defaults. The Rust and Duoryn runtimes are experimental: some rare cases still behave differently, and a Rust build stops at the code it can't compile ([how each host is tested](/docs/support#hosts)). An island whose HTML needs such code does not stop it: the build names the island, and the Rust server leaves [its HTML to the browser](/docs/rust-backend#islands).
 
@@ -33,7 +33,7 @@ export default defineConfig({
 | --- | --- |
 | `ts` | You want npm packages on the server, or the widest choice of hosts |
 | `rust` | You want lower latency and memory, one binary to ship, an offline desktop/mobile app, or a Rust codebase to grow into |
-| `duoryn` | Your busiest pages and endpoints [compile to Duoryn](/docs/duoryn#a-server-in-duoryn), on a Linux server with an x86-64 processor |
+| `duoryn` | Your busiest pages and endpoints [compile to Duoryn](/docs/duoryn#a-server-in-duoryn), on a Linux server with an x86-64 or ARM64 processor |
 
 On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages by default. Set `portable: true` to validate server code during development before switching to Rust. Rust builds always check compatibility. Explicit `portable: false` prevents switching to Rust. See [Rust backend](/docs/rust-backend).
 
@@ -46,7 +46,7 @@ Functions in other languages come along with each server: the crates of the app,
 | The server runs on | JavaScript is main (`ts`) | Rust is main (`rust`) | Duoryn is main (`duoryn`) |
 | --- | --- | --- | --- |
 | Linux, x86-64 | Yes. Rust in its process, Duoryn as a program beside it | Yes. Duoryn compiled into it, Bun beside it for code that stays JavaScript | Yes. The rest of the app in Bun, or in Rust, beside it |
-| Linux, ARM64 | Yes. Rust in its process, Duoryn as WebAssembly | Yes. Duoryn compiled into it, Bun beside it for code that stays JavaScript | No: Duoryn has no native form for Linux, ARM64 |
+| Linux, ARM64 | Yes. Rust in its process, Duoryn as a program beside it | Yes. Duoryn compiled into it, Bun beside it for code that stays JavaScript | Yes. The rest of the app in Bun, or in Rust, beside it |
 | macOS | Yes. Rust in its process, Duoryn as WebAssembly | Yes. Duoryn compiled into it, Bun beside it for code that stays JavaScript | No: Duoryn has no native form for macOS |
 | Windows | Yes. Rust in its process, Duoryn as WebAssembly | Yes. Duoryn compiled into it | No: Duoryn has no native form for Windows |
 | Cloudflare | Yes. Rust as WebAssembly, Duoryn as WebAssembly | Yes. Duoryn compiled into it | No |
