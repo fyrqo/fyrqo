@@ -18,7 +18,7 @@ import { author, compareSides, lasting, reasonIn, report } from './compare-relea
 import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-compare-test-')))
-afterAll(() => rmSync(work, { recursive: true, force: true }))
+afterAll(() => rmSync(work, { recursive: true, force: true }), 60_000)
 
 /** What every app has. */
 const COMMON = {
