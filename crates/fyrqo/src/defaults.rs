@@ -748,10 +748,13 @@ pub const TLS_SELF_SIGNED_DAYS: u64 = 90;
 pub const TLS_SELF_SIGNED_DIR: &str = "tls";
 pub const TRAILING_SLASH: &str = "never";
 pub const TRANSLATOR_BODY: u64 = 1_048_576;
-pub const TRANSLATOR_ENGINE: &str = "https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz";
-pub const TRANSLATOR_ENGINE_HASH: &str = "bNuuCwM/JnsIYQCKXcYKFT4Qc5vLMoB8Nbvz8ReIgs7xzebK8Sa+R8iEK8mLvNBe/WaZ6zrPaUQilLsRT/ea8Q==";
+pub const TRANSLATOR_ENGINE: &str =
+    "https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz";
+pub const TRANSLATOR_ENGINE_HASH: &str =
+    "bNuuCwM/JnsIYQCKXcYKFT4Qc5vLMoB8Nbvz8ReIgs7xzebK8Sa+R8iEK8mLvNBe/WaZ6zrPaUQilLsRT/ea8Q==";
 pub const TRANSLATOR_KEPT: u64 = 50_000;
-pub const TRANSLATOR_MODELS: &str = "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json";
+pub const TRANSLATOR_MODELS: &str =
+    "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json";
 pub const TRANSLATOR_MODELS_LOADED: u64 = 2;
 pub const TRANSLATOR_PATIENCE: u64 = 2_000;
 pub const TRANSLATOR_PORT: u64 = 8_790;

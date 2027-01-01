@@ -9,12 +9,20 @@ import {
   WORK_DIR,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import { CLASSES } from './defaults-classes.ts'
-import { generated, withDefaults } from './gen-defaults.ts'
+import { generate, generated, withDefaults } from './gen-defaults.ts'
 
 test('Rust and Duoryn have the TypeScript defaults', () => {
   const files = [...generated()]
   expect(files.length).toBeGreaterThan(3)
   for (const [file, code] of files) expect(readFileSync(file, 'utf8'), file).toBe(code)
+})
+
+test('the Rust file is laid out as `cargo fmt` does it', () => {
+  // Only what does not fit on a line of its own either may be longer than 120 (rustfmt.toml).
+  const long = generate()
+    .split('\n')
+    .filter((line) => line.startsWith('pub const') && line.length > 120)
+  expect(long.filter((line) => line.replace(/^.*? = /, '    ').length <= 120)).toEqual([])
 })
 
 test('a number in a Duoryn file is one of the defaults', () => {
