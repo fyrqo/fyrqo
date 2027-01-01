@@ -1677,19 +1677,25 @@
       "rfc": "0059",
       "id": "live-pages",
       "feature": "`livePages()` takes the sentences out of a finished page, keeps each translation by its content, and puts it in, on TypeScript servers and in Workers",
-      "status": "todo"
+      "status": "done",
+      "commit": "e847745",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0059",
       "id": "translation-server",
       "feature": "`fyrqo translator` serves Mozilla's translation models to `mozilla()`, by address and key",
-      "status": "todo"
+      "status": "done",
+      "commit": "e847745",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0060",
       "id": "agent-drafts",
       "feature": "`{ agent: 'codex' }` and `{ agent: 'claude' }` as the provider of drafts, in an empty folder and without the project",
-      "status": "todo"
+      "status": "done",
+      "commit": "e847745",
+      "date": "2027-01-01"
     }
   ]
 }

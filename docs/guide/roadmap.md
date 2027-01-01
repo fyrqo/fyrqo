@@ -112,8 +112,8 @@ For production deployments, see [named services](/docs/services) and the
 | [0056 Static apps under one address](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0056-static-apps-under-one-address.md) | `services.<name>.into`: a static app goes into the build of another, with its own headers and 404 page | 1 of 1 |
 | [0057 Origins from the host](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0057-origins-from-the-host.md) | `cors({ originsEnv })`: a variable of the host names the origins that may read answers, post forms and open channels | 1 of 1 |
 | [0058 Rows of a batch](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0058-rows-of-a-batch.md) | `rows` in each result of `ctx.db.batch()`, with a type for each statement | 1 of 1 |
-| [0059 Translating pages while they are served](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0059-text-made-at-run-time.md) | `livePages()` translates pages with text from a database while they are served, and `fyrqo translator` serves Mozilla's models | 0 of 2 |
-| [0060 Drafts by a coding agent](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0060-drafts-by-a-coding-agent.md) | `i18n.ai.provider: { agent }`: the coding agent you are signed in to drafts the translations of catalogs | 0 of 1 |
+| [0059 Translating pages while they are served](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0059-text-made-at-run-time.md) | `livePages()` translates pages with text from a database while they are served, and `fyrqo translator` serves Mozilla's models | 2 of 2 |
+| [0060 Drafts by a coding agent](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0060-drafts-by-a-coding-agent.md) | `i18n.ai.provider: { agent }`: the coding agent you are signed in to drafts the translations of catalogs | 1 of 1 |
 
 ### Every feature
 
@@ -450,12 +450,12 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0059: Translating pages while they are served
 
-- `livePages()` takes the sentences out of a finished page, keeps each translation by its content, and puts it in, on TypeScript servers and in Workers
-- `fyrqo translator` serves Mozilla's translation models to `mozilla()`, by address and key
+- ✅ `livePages()` takes the sentences out of a finished page, keeps each translation by its content, and puts it in, on TypeScript servers and in Workers ([e847745](https://github.com/fyrqo/fyrqo/commit/e847745), 2027-01-01)
+- ✅ `fyrqo translator` serves Mozilla's translation models to `mozilla()`, by address and key ([e847745](https://github.com/fyrqo/fyrqo/commit/e847745), 2027-01-01)
 
 #### RFC 0060: Drafts by a coding agent
 
-- `{ agent: 'codex' }` and `{ agent: 'claude' }` as the provider of drafts, in an empty folder and without the project
+- ✅ `{ agent: 'codex' }` and `{ agent: 'claude' }` as the provider of drafts, in an empty folder and without the project ([e847745](https://github.com/fyrqo/fyrqo/commit/e847745), 2027-01-01)
 
 <!-- tracker:end -->
 
