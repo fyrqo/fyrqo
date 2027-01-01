@@ -300,6 +300,40 @@ test('what a live stream says first is compared, though its reader hangs up on i
   }
 })
 
+test('two addresses with one limit for each visitor are the same, also when one version is slow at one', async () => {
+  const none = mkdtempSync(join(work, 'none-'))
+  const team = (slowAt: string) => {
+    const calls = new Map<string, number>()
+    return Bun.serve({
+      port: 0,
+      hostname: '0.0.0.0',
+      fetch: async (request, server) => {
+        const { pathname } = new URL(request.url)
+        if (!pathname.startsWith('/team/')) return new Response(null, { status: 404 })
+        if (pathname === slowAt) await Bun.sleep(5)
+        const from = server.requestIP(request)?.address ?? ''
+        const count = (calls.get(from) ?? 0) + 1
+        calls.set(from, count)
+        return new Response('', { headers: { ratelimit: `"team";r=${1000 - count};t=9` } })
+      },
+    })
+  }
+  const [old, now] = [team('/team/a'), team('/team/b')]
+  const version = ({ url }: { url: URL }) => ({ port: Number(url.port), files: none, dir: none })
+  try {
+    const { found } = await compareAnswers({
+      name: 'examples/team',
+      routes: ['/team/a', '/team/b'],
+      session: '',
+      old: version(old),
+      new: version(now),
+    })
+    expect(found).toEqual([])
+  } finally {
+    await Promise.all([old.stop(true), now.stop(true)])
+  }
+})
+
 test('a difference that nobody told counts when a second look finds one at the same place', () => {
   const page = { app: 'examples/shop', request: 'GET', part: 'body', old: '' }
   const told = { ...page, address: '/', new: 'told' }

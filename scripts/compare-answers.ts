@@ -515,6 +515,8 @@ class Comparison {
   readonly found: Difference[] = []
   asked = 0
   private visitors = 0
+  /** Who reads each address. */
+  private readonly readers = new Map<string, string>()
   private readonly old: Built
   private readonly now: Built
   private credentials: Record<string, string> = {}
@@ -532,6 +534,16 @@ class Comparison {
   private somebody(): string {
     const n = ++this.visitors
     return process.platform === 'linux' ? `127.1.${n >> 8}.${n & 255}` : '127.0.0.1'
+  }
+
+  /**
+   * The one visitor who reads an address. Addresses are read side by side, and those of one folder may share a limit:
+   * with one visitor for all, each server would count them in the order they happen to come.
+   */
+  private readerOf({ shown }: Place): string {
+    const from = this.readers.get(shown) ?? this.somebody()
+    this.readers.set(shown, from)
+    return from
   }
 
   private async ask(
@@ -591,7 +603,8 @@ class Comparison {
 
   /** Everything that only reads one address. Gives back the old version's page. */
   async read(at: Place, body = true): Promise<string> {
-    const [old, now] = await this.ask(at, GET, { body })
+    const from = this.readerOf(at)
+    const [old, now] = await this.ask(at, GET, { from, body })
     const again = (etag = '"none"'): Ask => ({
       name: 'GET with the ETag it had',
       method: 'GET',
@@ -599,8 +612,8 @@ class Comparison {
     })
     // One that only one version sends is a difference itself, and the 304 only follows from it.
     if (old.headers.etag && now.headers.etag)
-      await this.ask(at, again(old.headers.etag), { own: again(now.headers.etag), body })
-    await this.reads(at, READS.slice(1), { body })
+      await this.ask(at, again(old.headers.etag), { from, own: again(now.headers.etag), body })
+    await this.reads(at, READS.slice(1), { from, body })
     return old.headers['content-type']?.includes('html') ? old.body : ''
   }
 
@@ -608,6 +621,7 @@ class Comparison {
     await this.reads(
       at,
       READS.map((what) => this.signedIn(what)),
+      { from: this.readerOf(at) },
     )
   }
 
