@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 
 const guide = join(import.meta.dir, '..', 'docs', 'guide')
 const project = mkdtempSync(join(tmpdir(), 'fyrqo-samples-'))
-afterAll(() => rmSync(project, { recursive: true, force: true }))
+afterAll(() => rmSync(project, { recursive: true, force: true }), 60_000)
 
 /** `redis` (node-redis), as far as the samples use it before the first request. */
 const REDIS = `import { EventEmitter } from 'node:events'

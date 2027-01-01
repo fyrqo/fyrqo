@@ -10,7 +10,7 @@ import { type Crates, cratesOf, errorsIn } from './guide-rust.ts'
 import { guidePages } from './guide-samples.ts'
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-guide-rust-')))
-afterAll(() => rmSync(base, { recursive: true, force: true }))
+afterAll(() => rmSync(base, { recursive: true, force: true }), 60_000)
 
 const [[page = '', text = ''] = []] = guidePages(['storage'])
 const lineOf = (of: string, code: string): number =>

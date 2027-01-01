@@ -7,9 +7,10 @@ import { buildDeclarations } from './api-docs.ts'
 import { check, guidePages, samplesOf } from './guide-samples.ts'
 
 const folders: string[] = []
+// The folders hold whole projects: removing them takes its time on a busy machine.
 afterAll(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true })
-})
+}, 60_000)
 
 // What the samples import is typed by this checkout's sources.
 beforeAll(buildDeclarations, 60_000)
