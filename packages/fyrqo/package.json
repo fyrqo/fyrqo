@@ -381,6 +381,10 @@
       "types": "./dist/config/defaults/sessions.d.ts",
       "default": "./src/config/defaults/sessions.ts"
     },
+    "#config/defaults-translator": {
+      "types": "./dist/config/defaults/translator.d.ts",
+      "default": "./src/config/defaults/translator.ts"
+    },
     "#config/deps-map.json": "./src/config/deps-map.json",
     "#config/*": {
       "types": "./dist/config/*.d.ts",

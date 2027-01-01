@@ -146,6 +146,12 @@
     },
     "0058": {
       "adds": "`rows` in each result of `ctx.db.batch()`, with a type for each statement"
+    },
+    "0059": {
+      "adds": "`livePages()` translates pages with text from a database while they are served, and `fyrqo translator` serves Mozilla's models"
+    },
+    "0060": {
+      "adds": "`i18n.ai.provider: { agent }`: the coding agent you are signed in to drafts the translations of catalogs"
     }
   },
   "features": [
@@ -1666,6 +1672,24 @@
       "status": "done",
       "commit": "014624a",
       "date": "2027-01-01"
+    },
+    {
+      "rfc": "0059",
+      "id": "live-pages",
+      "feature": "`livePages()` takes the sentences out of a finished page, keeps each translation by its content, and puts it in, on TypeScript servers and in Workers",
+      "status": "todo"
+    },
+    {
+      "rfc": "0059",
+      "id": "translation-server",
+      "feature": "`fyrqo translator` serves Mozilla's translation models to `mozilla()`, by address and key",
+      "status": "todo"
+    },
+    {
+      "rfc": "0060",
+      "id": "agent-drafts",
+      "feature": "`{ agent: 'codex' }` and `{ agent: 'claude' }` as the provider of drafts, in an empty folder and without the project",
+      "status": "todo"
     }
   ]
 }

@@ -490,10 +490,12 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.ai.tokensPerMinute` | `number` | `100000` | Estimated tokens per rolling minute. |
 | `i18n.ai.tokensPerDay` | `number` | — | Optional estimated tokens per rolling day. |
 | `i18n.ai.include` | `string[]` | — | Required source file allowlist for provider requests. |
-| `i18n.ai.provider` | `function \| object` | — | Function, executable and literal arguments, or HTTPS batch endpoint. |
+| `i18n.ai.provider` | `function \| object` | — | Function, executable and literal arguments, HTTPS batch endpoint, or coding agent. |
 | `i18n.ai.provider.command` | `string[]` | — | Executable and arguments. Reads a JSON batch on stdin and writes translations to stdout. |
 | `i18n.ai.provider.endpoint` | `string` | — | HTTPS batch endpoint. |
 | `i18n.ai.provider.tokenEnv` | `string` | — | Name of a private token environment variable. |
+| `i18n.ai.provider.agent` | `"claude" \| "codex"` | — | The coding agent you are signed in to on this machine. |
+| `i18n.ai.provider.model` | `string` | — | Its model. Without it the agent takes its own default. |
 | `i18n.ai.store` | `object` | — | Optional review store for i18n pull. |
 | `i18n.ai.store.get` | `function` | — | Read one staged translation by locale and catalog key. |
 | `i18n.ai.store.set` | `function` | — | Stage a translation from an external application. The pull command only reads. |
@@ -715,6 +717,13 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |
 | `I18N_DYNAMIC_BYTES` | `4096` | `translate(text, { maxBytes })` bounds a single explicit dynamic translation. |
 | `I18N_LEASE_MS` | `120000` | `translationStore({ leaseMs })` and `fileTranslationStore(path, { leaseMs })`. |
+| `I18N_MOZILLA_URL` | `"MOZILLA_URL"` | `mozilla({ url })`. |
+| `I18N_MOZILLA_KEY` | `"MOZILLA_KEY"` | `mozilla({ key })`. |
+| `I18N_LIBRE_URL` | `"LIBRETRANSLATE_URL"` | `libreTranslate({ url })`. |
+| `I18N_LIBRE_KEY` | `"LIBRETRANSLATE_KEY"` | `libreTranslate({ key })`. |
+| `TRANSLATOR_PORT` | `8790` | `fyrqo translator --port` |
+| `TRANSLATOR_WORKER_MEMORY` | `850000000` | `fyrqo translator --workers` |
+| `I18N_AGENT_TIMEOUT_MS` | `300000` | `i18n.ai.timeoutMs` |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -939,6 +948,24 @@ These can't be changed, and this is why.
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |
+| `I18N_MARK_MATCH` | `0.6` | How sure the place of a link in a translated sentence has to be. Below it, the pieces beside the link are translated by themselves, so no link is lost. |
+| `I18N_LIVE_MESSAGES` | `50` | What one request to a translator holds: a page with more texts makes several. |
+| `I18N_LIVE_BYTES` | `20000` | What one request to a translator holds: a page with more text makes several. |
+| `I18N_LIVE_LEASE` | `120` | Frees a page whose translation ended with its host. What was kept until then stays. |
+| `I18N_LIVE_RETRY` | `60` | The first pause after a failure of the translator, in which readers get the original. |
+| `I18N_LIVE_RETRY_MAX` | `3600` | Upper bound on the growing pause after failures of the translator. |
+| `I18N_LIVE_FAILURES` | `86400` | How long failures count for the length of the pause. |
+| `I18N_LIVE_SAVE_MS` | `5000` | How much work on a long page is lost at most when its host ends it. |
+| `I18N_LIVE_EARLIER` | `604800` | How long the translations of an earlier version of a page stay in the store. |
+| `TRANSLATOR_MODELS` | `"https://storage.googleapis.com/moz-fx-translations-data-…` | Where Mozilla publishes its models. Each file is checked against that list's hash. |
+| `TRANSLATOR_ENGINE` | `"https://registry.npmjs.org/@browsermt/bergamot-translato…` | The one version of the engine this release was tested with. |
+| `TRANSLATOR_ENGINE_HASH` | `"bNuuCwM/JnsIYQCKXcYKFT4Qc5vLMoB8Nbvz8ReIgs7xzebK8Sa+R8iE…` | The hash of that version: another file is refused. |
+| `TRANSLATOR_MODELS_LOADED` | `2` | Bounds the memory of a worker. One that needs another model is replaced. |
+| `TRANSLATOR_PATIENCE` | `2000` | How often a worker changes its languages at most, as loading a model takes as long as many texts. |
+| `TRANSLATOR_TASK_CHARACTERS` | `300` | The share of a page one worker takes at once, which bounds its memory. |
+| `TRANSLATOR_BODY` | `1048576` | Bounds one request. `livePages` sends far less at once. |
+| `TRANSLATOR_WAITING` | `2000000` | Bounds the texts that wait in all: beyond it the server answers 503. |
+| `TRANSLATOR_KEPT` | `50000` | Bounds the translations in memory. The app keeps its own in `ctx.kv`. |
 | `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_BUN` | `"FYRQO_BUN"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `BESIDE_SOCKET_ENV` | `"FYRQO_BESIDE_SOCKET"` | Between a Rust server and the Bun it starts, which ship together. |

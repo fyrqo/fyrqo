@@ -53,6 +53,8 @@ const ALLOWED: Record<string, string> = {
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
+  'packages/fyrqo/src/i18n/translators.ts':
+    'the translation service the app names by its address, with the texts of listed pages; https but on its own network, no redirects',
   'packages/fyrqo/src/realtime/webtransport.ts':
     'explicit WebTransport sessions to the configured channel origin',
   'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',
@@ -67,6 +69,8 @@ const ALLOWED: Record<string, string> = {
   // Development and tests only
   'packages/fyrqo/src/cli/clients.ts':
     '`fyrqo sync` fetches the OpenAPI document of each client the config names by URL (never a build), and `fyrqo api diff` a document given as a URL',
+  'packages/fyrqo/src/cli/translator/models.ts':
+    "`fyrqo translator` alone: Mozilla's models and the engine from npm, each checked against its hash",
   'packages/fyrqo/src/cli/i18n/drafts.ts':
     'Only explicit i18n translate jobs may POST approved static messages to a configured HTTPS provider. No redirects, dry runs or build requests.',
   'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',

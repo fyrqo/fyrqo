@@ -101,6 +101,8 @@ export const I18N_BATCH = 40
 export const I18N_BATCH_TOKENS = 4000
 /** Per-attempt timeout of a draft provider. */
 export const I18N_TIMEOUT_MS = 60000
+/** The same for a coding agent, which thinks before it answers. */
+export const I18N_AGENT_TIMEOUT_MS = 300_000
 /** Retry a transient translation provider failure this many times. */
 export const I18N_RETRIES = 4
 
@@ -114,3 +116,26 @@ export const I18N_MIN_COVERAGE = 100
 /** Initial and longest wait between translation provider attempts. */
 export const I18N_RETRY_DELAY_MS = 250
 export const I18N_RETRY_MAX_MS = 8000
+
+// Translation of finished pages (`livePages`; RFC 0059).
+/** How alike the words of an element and those in the translated sentence are at least, for the element to go there. */
+export const I18N_MARK_MATCH = 0.6
+/** Texts and characters in one request to a translator: what is done by then is kept. */
+export const I18N_LIVE_MESSAGES = 50
+export const I18N_LIVE_BYTES = 20_000
+/** Seconds one request may take for the translation of a page before another one may try. */
+export const I18N_LIVE_LEASE = 120
+/** Seconds without a new attempt after a failure, twice as long after each, and the longest. */
+export const I18N_LIVE_RETRY = 60
+export const I18N_LIVE_RETRY_MAX = 3600
+/** Seconds failures are counted for. */
+export const I18N_LIVE_FAILURES = 86_400
+/** Milliseconds after which a long page's first part is kept: a host may end work that goes on after the answer. */
+export const I18N_LIVE_SAVE_MS = 5000
+/** Seconds the translations of a page's earlier version stay: it may come back, and another page may have them too. */
+export const I18N_LIVE_EARLIER = 604_800
+/** The variables that name a translation service and its key. */
+export const I18N_MOZILLA_URL = 'MOZILLA_URL'
+export const I18N_MOZILLA_KEY = 'MOZILLA_KEY'
+export const I18N_LIBRE_URL = 'LIBRETRANSLATE_URL'
+export const I18N_LIBRE_KEY = 'LIBRETRANSLATE_KEY'

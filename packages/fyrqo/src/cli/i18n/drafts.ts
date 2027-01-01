@@ -5,6 +5,7 @@ import * as d from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
 import type { TranslationBatch, TranslationRequest, TranslationStore } from '#i18n'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { askAgent } from './agent.ts'
 import { catalogFile, catalogText, readCatalog, readText } from './catalog.ts'
 import { pathMatcher } from './content.ts'
 import { type AppMessage, brokenTranslation, extractProject, syncCatalogs, TOKEN } from './index.ts'
@@ -146,6 +147,7 @@ async function send(
   signal: AbortSignal,
 ): Promise<unknown> {
   if (typeof provider === 'function') return provider(batch, { signal })
+  if ('agent' in provider) return askAgent(provider, batch, signal)
   const body = JSON.stringify(batch)
   if ('command' in provider) {
     if (!provider.command[0]) throw new Error('empty command')
@@ -206,10 +208,13 @@ async function request(
     const timeout = Promise.withResolvers<never>()
     const stop = () => timeout.reject(new Error('Translation job cancelled'))
     signal?.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(() => {
-      controller.abort()
-      timeout.reject(new Error('timeout'))
-    }, ai.timeoutMs ?? d.I18N_TIMEOUT_MS)
+    const timer = setTimeout(
+      () => {
+        controller.abort()
+        timeout.reject(new Error('timeout'))
+      },
+      ai.timeoutMs ?? ('agent' in provider ? d.I18N_AGENT_TIMEOUT_MS : d.I18N_TIMEOUT_MS),
+    )
     let result: unknown
     try {
       const abort = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal

@@ -129,6 +129,10 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
     !args.includes('-d') &&
     !args.includes('--dev') &&
     ['service', 'contracts', 'adapter', 'api', ...EXTRAS].some((key) => key === requested[0])
+  if (command === 'translator') {
+    const { translatorCommand } = await import('./translator/command.ts')
+    return translatorCommand(args.slice(1))
+  }
   if (command === 'init' || command === 'generate' || command === 'g' || scaffold) {
     const { projectCommand } = await import('./project.ts')
     return projectCommand(command, args.slice(1), root)

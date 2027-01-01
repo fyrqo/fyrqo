@@ -378,6 +378,15 @@ export const CONTEXT = {
     },
     (name: string) => `\`${name}()\` from fyrqo/i18n runs in the browser only.`,
   ),
+  liveTranslation: refused(
+    'translation of pages while they are served',
+    {
+      in: 'module',
+      code: "import { mozilla } from 'fyrqo/i18n'\nexport const f = () => mozilla()",
+    },
+    (name: string) =>
+      `\`${name}()\` from fyrqo/i18n runs on servers in TypeScript. A server in Rust has its texts from the catalogs.`,
+  ),
   messageFile: mistake(
     '`message()` in a file that is not searched for messages',
     {

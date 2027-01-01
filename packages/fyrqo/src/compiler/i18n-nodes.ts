@@ -1,73 +1,15 @@
 /** JSX sentence boundaries, slots and language-bearing literals in a parsed module. */
+import { decodeEntities } from '#config/entities'
 import { isRecord } from '#config/guards'
+import { INLINE, LETTER, META_NAME, NOT_TEXT, SKIPPED } from '#config/language-rules'
 import { escapeMessage } from '#config/text'
 import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
-import { cleanJsxText, decodeEntities } from './html.ts'
+import { cleanJsxText } from './html.ts'
 import type { MessageSource } from './i18n-source.ts'
 
 type Node = AnyNode
-export const LETTER = /\p{L}/u
-
-/** Elements whose content is never extracted (and that stay as they are inside a sentence). */
-export const SKIPPED = new Set([
-  'code',
-  'pre',
-  'kbd',
-  'samp',
-  'var',
-  'script',
-  'style',
-  'template',
-  'math',
-])
-
-/** Elements that are part of a sentence: they become numbered tags in its message. */
-const INLINE = new Set([
-  'a',
-  'abbr',
-  'b',
-  'bdi',
-  'bdo',
-  'br',
-  'cite',
-  'code',
-  'data',
-  'del',
-  'dfn',
-  'em',
-  'i',
-  'img',
-  'ins',
-  'kbd',
-  'mark',
-  'q',
-  's',
-  'samp',
-  'small',
-  'span',
-  'strong',
-  'sub',
-  'sup',
-  'time',
-  'u',
-  'var',
-  'wbr',
-])
-
 /** Elements whose content is text only (`<title>`): one string message. */
 export const TEXT_ONLY = new Set(['title', 'textarea', 'option'])
-
-/** Attributes extracted on every element and component. */
-export const ATTRIBUTES = new Set([
-  'title',
-  'alt',
-  'placeholder',
-  'aria-label',
-  'aria-description',
-  'aria-placeholder',
-  'aria-roledescription',
-  'aria-valuetext',
-])
 
 /** Attributes that are links, localized to the current locale (`data-locale="off"` opts out). */
 export const LINKS: Record<string, string> = {
@@ -80,10 +22,6 @@ export const LINKS: Record<string, string> = {
 
 /** What HTML calls a link's address: a custom element that declares one of these means the same. */
 export const LINK_ATTRIBUTES: ReadonlySet<string> = new Set(Object.values(LINKS))
-
-export const META_NAME = /^(description|og:.+|twitter:.+)$/
-/** URLs, paths, emails: not language. */
-export const NOT_TEXT = /^(\w+:|\/|\.\.?\/|#|www\.|[\w.+-]+@[\w-]+\.)/
 
 export const unwrap = (n: Node): Node => {
   let e = n

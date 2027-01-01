@@ -11,12 +11,13 @@
  * The same pass runs without ids to extract only (`fyrqo i18n extract`).
  */
 import { parseSync } from 'oxc-parser'
+import { decodeEntities } from '#config/entities'
+import { ATTRIBUTES, LETTER, META_NAME, NOT_TEXT, SKIPPED } from '#config/language-rules'
 import { escapeMessage, scriptJson } from '#config/text'
 import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
-import { cleanJsxText, decodeEntities } from './html.ts'
+import { cleanJsxText } from './html.ts'
 import { deferredData } from './i18n-data.ts'
 import {
-  ATTRIBUTES,
   attrLiteral,
   attrs,
   collapse,
@@ -25,13 +26,9 @@ import {
   heuristic,
   inline,
   isComponent,
-  LETTER,
   LINKS,
   letters,
-  META_NAME,
-  NOT_TEXT,
   type Piece,
-  SKIPPED,
   Slots,
   sentencePieces,
   TEXT_ONLY,

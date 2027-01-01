@@ -154,8 +154,19 @@ export const i18nOptions: Record<string, Spec> = {
                   tokenEnv: str('Name of a private token environment variable.'),
                 },
               },
+              {
+                type: 'object',
+                keys: {
+                  agent: {
+                    type: 'enum',
+                    values: ['claude', 'codex'],
+                    doc: 'The coding agent you are signed in to on this machine.',
+                  },
+                  model: str('Its model. Without it the agent takes its own default.'),
+                },
+              },
             ],
-            doc: 'Function, executable and literal arguments, or HTTPS batch endpoint.',
+            doc: 'Function, executable and literal arguments, HTTPS batch endpoint, or coding agent.',
           },
           store: {
             type: 'object',

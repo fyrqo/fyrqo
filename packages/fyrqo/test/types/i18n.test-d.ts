@@ -9,8 +9,15 @@ import {
   I18N_KEY,
   type I18nConfig,
   type I18nState,
+  type LiveAfter,
+  type LiveContext,
+  type LiveHandle,
+  type LivePagesOptions,
+  type LiveTranslator,
   type LocaleInfo,
   l,
+  libreTranslate,
+  livePages,
   locale,
   localeRoute,
   locales,
@@ -18,6 +25,7 @@ import {
   type MessageCatalog,
   m,
   message,
+  mozilla,
   navigateLocale,
   plural,
   rememberLocale,
@@ -35,6 +43,7 @@ import {
   translate,
   translationStore,
 } from 'fyrqo/i18n'
+import type { After, Handle } from 'fyrqo/server'
 import {
   bestFit,
   type LocaleManifest,
@@ -97,7 +106,10 @@ expectTypeOf<SwapHooks>().toEqualTypeOf<{
 
 // Machine translation: a provider takes a batch for one locale and returns one result per message.
 expectTypeOf<TranslationProvider>().toEqualTypeOf<
-  (batch: TranslationBatch, ctx: { signal: AbortSignal }) => Promise<TranslationResult>
+  (
+    batch: TranslationBatch,
+    ctx: { signal: AbortSignal; platform?: unknown },
+  ) => Promise<TranslationResult>
 >()
 expectTypeOf<TranslationBatch['messages']>().toEqualTypeOf<TranslationRequest[]>()
 expectTypeOf<TranslationRequest>().toExtend<{ id: string; notes: string[]; references: string[] }>()
@@ -145,3 +157,23 @@ expectTypeOf(formatLocale).returns.toEqualTypeOf<string>()
 expectTypeOf<LocaleRequest>().toMatchTypeOf<{ url: string; country?: string | null }>()
 expectTypeOf<LocaleResolution>().toMatchTypeOf<{ locale: string; path: string }>()
 expectTypeOf<ResolveOptions>().toMatchTypeOf<{ source: string; crossScript?: boolean }>()
+
+// Live pages (RFC 0059): a `handle` of `src/hooks.ts`, and its translators.
+expectTypeOf(livePages).toBeFunction()
+const handle = livePages({ translator: mozilla(), pages: ['/news/[slug]'] })
+expectTypeOf(handle).toEqualTypeOf<LiveHandle>()
+expectTypeOf<LiveHandle>().toExtend<Handle>()
+const after = livePages({ translator: mozilla() })
+expectTypeOf(after).toEqualTypeOf<LiveAfter>()
+expectTypeOf<LiveAfter>().toExtend<After>()
+expectTypeOf(mozilla).parameter(0).toEqualTypeOf<{ url?: string; key?: string } | undefined>()
+expectTypeOf(mozilla()).toEqualTypeOf<LiveTranslator>()
+expectTypeOf(
+  libreTranslate({ url: 'https://translate.example.com' }),
+).toEqualTypeOf<LiveTranslator>()
+expectTypeOf<LiveTranslator>().toExtend<TranslationProvider>()
+expectTypeOf<LiveTranslator['tags']>().toEqualTypeOf<boolean | undefined>()
+expectTypeOf<LivePagesOptions['pages']>().toEqualTypeOf<readonly string[] | undefined>()
+expectTypeOf<LiveContext['platform']>().toBeUnknown()
+// @ts-expect-error: which pages is never a guess, as their texts leave the app
+expectTypeOf<LiveAfter>().toExtend<Handle>()

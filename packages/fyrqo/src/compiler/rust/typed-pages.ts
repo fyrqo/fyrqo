@@ -2,8 +2,9 @@
  * Components, `<Show>` and `<For>` for a target that has a type for every value (`EmitContext.typed`). They are forms of
  * their own there (`targets/form.ts`), and what has none yet is refused, so the page stays JavaScript.
  */
+
+import { decodeEntities } from '#config/entities'
 import { jsxAttrName } from '../ast.ts'
-import { decodeEntities } from '../html.ts'
 import {
   type Field,
   held,
