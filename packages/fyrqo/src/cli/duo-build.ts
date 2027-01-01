@@ -32,6 +32,7 @@ import { describeImage, IMAGE_FILE } from './images/index.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
+import { thisSystem } from './languages/systems.ts'
 import { builtOptions } from './run-build.ts'
 
 /** Fails where a server in Duoryn does not run, or its compiler makes none, before anything is built. */
@@ -215,7 +216,7 @@ export async function devProgram(
     serveOptions: config.server,
   })
   const { buildDuoServer } = await import('./duo-server.ts')
-  const server = await buildDuoServer(config, parts, () => {})
+  const server = await buildDuoServer(config, parts, () => {}, thisSystem())
   return { file: server.file, stays: staying(around, stays, prerendered, server) }
 }
 
@@ -237,7 +238,7 @@ export async function buildDuoryn(
   const { parts, around, stays, files, made } = await duorynParts(config, serverEntry)
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
-  const server = await buildDuoServer(config, parts, log)
+  const server = await buildDuoServer(config, parts, log, placeOf(config).system)
   const sends = files && made
   // An endpoint's file has a type of its own, which the program knows by the ending alone.
   const answers = Object.keys(builtEndpoints(dir)).filter((name) => extname(name))

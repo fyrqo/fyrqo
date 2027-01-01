@@ -62,6 +62,8 @@ export const DUORYN_WAITING_MOST = 772_000
 export const DUORYN_WAITING_ENV = 'FYRQO_FRONT_WAITING'
 /** The oldest Duoryn that makes a server: 0.19 loses the second request of a connection whose first answer another process gives. */
 export const DUORYN_SERVER_LEAST = '0.20.0'
+/** The oldest Duoryn that makes programs for Linux on ARM64. */
+export const DUORYN_ARM64_LEAST = '0.21.0'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 65_536
 /** The server's program in `dist/server`. */

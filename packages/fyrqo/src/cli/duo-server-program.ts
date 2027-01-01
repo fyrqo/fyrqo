@@ -8,6 +8,7 @@ import { DuoFiles, lacking, limitOf, PROGRAM_FILE } from './duo.ts'
 import type { DuoNeeds, DuoOutput } from './duo-compiler.ts'
 import { unitName } from './duo-program.ts'
 import type { ProgramForms, ServerProgram } from './languages/build.ts'
+import { placeOf } from './languages/hosts.ts'
 
 const SCHEME = 'duo:'
 
@@ -33,7 +34,7 @@ function asRust({ js, wasm }: DuoOutput): { code: string; lines: number } | unde
 }
 
 export function duorynProgram(config: ResolvedConfig, forms: ProgramForms): ServerProgram {
-  const duo = new DuoFiles(config, 'program')
+  const duo = new DuoFiles(config, 'program', placeOf(config).system)
   const { processes, timeLimit } = config.duoryn ?? {}
   const libraries = new Map<string, ReturnType<typeof asRust>>()
   const isInside = (fn: DuoNeeds, made: DuoOutput): boolean => {

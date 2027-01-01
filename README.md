@@ -41,7 +41,7 @@
 | **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
 | **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
 | **Runs anywhere** | The server is `(Request) => Response`. Adapters: Bun, Node, Deno, Cloudflare Workers/Pages, Vercel, Netlify, AWS Lambda, static (SSG), or a native server in Rust. |
-| **[Three runtimes](https://www.fyrqo.com/docs/runtimes)** | Write TypeScript and build the server as TypeScript, Rust or [Duoryn](https://www.fyrqo.com/docs/duoryn) (a native program for Linux on x86-64). |
+| **[Three runtimes](https://www.fyrqo.com/docs/runtimes)** | Write TypeScript and build the server as TypeScript, Rust or [Duoryn](https://www.fyrqo.com/docs/duoryn) (a native program for Linux on x86-64 and ARM64). |
 | **[Browser extensions](https://www.fyrqo.com/docs/extension)** | Build an extension for Chrome and Firefox from the pages, islands and stores of your app, with a background script and content scripts. |
 | **[Custom elements](https://www.fyrqo.com/docs/elements)** | Register web components on the pages that use them and listen to typed events in TSX. |
 | **[Named services](https://www.fyrqo.com/docs/services)** | Share defaults and override routes, plugins and hosts per service. Switch traffic with the built-in [blue-green proxy](https://www.fyrqo.com/docs/blue-green). |
@@ -151,7 +151,7 @@ Every server adapter runs the same checks (pages, islands, prerender, ISR, strea
 
 ### Three runtimes: TypeScript, Rust or Duoryn
 
-Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 that answers the endpoints and pages it can compile, with the rest as JavaScript in Bun beside it. `fyrqo dev` runs on the runtime you build for. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
+Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels to Rust, with byte-identical HTML. A call of an npm package stays JavaScript, which Bun runs beside the binary. `fyrqo build --runtime duoryn` makes a native program for Linux on x86-64 and ARM64 that answers the endpoints and pages it can compile, with the rest as JavaScript in Bun beside it. `fyrqo dev` runs on the runtime you build for. To build an API under `/api` on any runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
 
 You can also import Rust crates and [`.duo` files](https://www.fyrqo.com/docs/duoryn) into TypeScript.
 

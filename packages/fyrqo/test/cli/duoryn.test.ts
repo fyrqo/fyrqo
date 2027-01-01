@@ -21,9 +21,10 @@ import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
 import { usedOutputs } from '../../src/cli/duo.ts'
 import { compileDuo, duoSources } from '../../src/cli/duo-compiler.ts'
+import { buildDuoProgram } from '../../src/cli/duo-program.ts'
 import { duoModule, syncDuoTypes } from '../../src/cli/duo-types.ts'
 import { programOf } from '../../src/cli/languages/build.ts'
-import { thisSystem } from '../../src/cli/languages/systems.ts'
+import { type System, thisSystem } from '../../src/cli/languages/systems.ts'
 import { checkPortable } from '../../src/cli/rust.ts'
 import { loadApp } from '../../src/cli/testing/app.ts'
 import { buildApp, buildError, island, PAGE, projects } from './fixtures/app.ts'
@@ -94,6 +95,26 @@ describe('the compiler', () => {
     const second = await compileDuo(config, file)
     expect(second.js).not.toBe('kept')
     expect(second.wasm).not.toBe(first.wasm)
+  })
+
+  test('makes a program for the processor of the server, and an old one is refused for ARM64', async () => {
+    const root = createApp({
+      ...APP,
+      'old.mjs': "console.log('duoryn 0.20.0 (portable, WebAssembly)')",
+    })
+    const config = await load(root)
+    const file = await compileDuo(config, join(root, 'src/lib/prices.duo'))
+    const made = async (system: System) =>
+      readFileSync(await buildDuoProgram(config, [file], 5000, system), 'utf8').split('\n')[1]
+    expect(await made('linux-x64')).toBe('// for x86-64')
+    // From the cache it is the right one too.
+    for (const system of ['linux-arm64', 'linux-arm64-musl', 'linux-arm64'] as const)
+      expect(await made(system)).toBe('// for arm64')
+    expect(await made('linux-x64')).toBe('// for x86-64')
+    const old = { ...config, duoryn: { compiler: 'old.mjs' } }
+    await expect(buildDuoProgram(old, [file], 5000, 'linux-arm64')).rejects.toThrow(
+      'A program for linux-arm64 needs Duoryn 0.21.0 or newer, and this is 0.20.0',
+    )
   })
 
   test('two builds at the same time give one output', async () => {

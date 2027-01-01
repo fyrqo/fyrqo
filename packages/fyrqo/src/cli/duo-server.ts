@@ -83,6 +83,7 @@ import { answering, SESSION_KEYS, sessionCode, visitCode } from './duo-session.t
 import { type Behind, helpers, LIMITED, start } from './duo-start.ts'
 import { duoFile } from './duo-types.ts'
 import { type Versions, versionRoute, versionsCode } from './duo-versions.ts'
+import type { System } from './languages/systems.ts'
 import { checksOf } from './validator-code.ts'
 import { duorynCheck, hasNoCheck } from './validator-duoryn.ts'
 import { SureChecks } from './validator-duoryn-sure.ts'
@@ -763,6 +764,7 @@ export async function buildDuoServer(
   config: ServerConfig,
   parts: ServerParts,
   log: (message: string) => void,
+  system: System | undefined,
 ): Promise<DuoServer> {
   let files: readonly DuoOutput[] = []
   let bound: readonly NativeFile[] = []
@@ -791,6 +793,7 @@ export async function buildDuoServer(
     }),
     'main.duo',
     sources,
+    system,
   )
   return { file, ...says }
 }

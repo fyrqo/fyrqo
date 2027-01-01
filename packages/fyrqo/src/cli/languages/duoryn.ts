@@ -1,4 +1,6 @@
 /** Duoryn (RFC 0046): functions in the app's own `.duo` files. */
+
+import { DUORYN_ARM64_LEAST } from '#config/defaults-duoryn'
 import type { Language, OnHost, OnSystem } from './matrix.ts'
 import type { System } from './systems.ts'
 
@@ -13,6 +15,7 @@ const COMPILES_ON: ReadonlySet<System> = new Set<System>([
   'windows-arm64',
 ])
 
+const NEEDS = `with Duoryn ${DUORYN_ARM64_LEAST} or newer`
 const none = (system: string): OnSystem => ({ none: `Duoryn has no native form for ${system}` })
 const PROGRAM: OnHost = { forms: ['program', 'wasm'], tried: true }
 const WASM: OnHost = { forms: ['wasm'], tried: true }
@@ -48,8 +51,8 @@ export const duoryn: Language = {
   systems: {
     'linux-x64': { tried: true },
     'linux-x64-musl': { tried: true, note: 'the same program, which needs no C library' },
-    'linux-arm64': none('linux-arm64'),
-    'linux-arm64-musl': none('linux-arm64-musl'),
+    'linux-arm64': { tried: true, note: NEEDS },
+    'linux-arm64-musl': { tried: true, note: NEEDS },
     'macos-x64': none('macos-x64'),
     'macos-arm64': none('macos-arm64'),
     'windows-x64': none('windows-x64'),

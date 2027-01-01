@@ -15,10 +15,11 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { codeFrame } from '#compiler/rust'
-import { DUORYN_SERVER_LEAST, ENV_DUORYN } from '#config/defaults-duoryn'
+import { DUORYN_ARM64_LEAST, DUORYN_SERVER_LEAST, ENV_DUORYN } from '#config/defaults-duoryn'
 import { isRecord } from '#config/guards'
 import { display } from './boundary.ts'
 import type { ResolvedConfig } from './config.ts'
+import type { System } from './languages/systems.ts'
 
 export type DuoConfig = Pick<ResolvedConfig, 'root' | 'srcDir' | 'workDir' | 'duoryn'>
 
@@ -167,10 +168,35 @@ function versionOf(file: string, root: string): Promise<string> {
 }
 
 /** Why a Duoryn of this version makes no server, or `undefined`. `said`: what `--version` prints. */
-export function oldForServer(said: string): string | undefined {
+export const oldForServer = (said: string): string | undefined =>
+  olderThan(
+    said,
+    DUORYN_SERVER_LEAST,
+    'A server in Duoryn',
+    'in an older one a few long calculations stop all other answers',
+  )
+
+function olderThan(said: string, least: string, what: string, why: string): string | undefined {
   const version = /\d+\.\d+\.\d+/.exec(said)?.[0]
-  if (!version || Bun.semver.order(version, DUORYN_SERVER_LEAST) >= 0) return undefined
-  return `[fyrqo] A server in Duoryn needs Duoryn ${DUORYN_SERVER_LEAST} or newer, and this is ${version}: in an older one a few long calculations stop all other answers. ${HOW} or in ${ENV_DUORYN}.`
+  if (!version || Bun.semver.order(version, least) >= 0) return undefined
+  return `[fyrqo] ${what} needs Duoryn ${least} or newer, and this is ${version}: ${why}. ${HOW} or in ${ENV_DUORYN}.`
+}
+
+/** How the compiler is told the processor of the server. Without a word it is x86-64, on every machine. */
+async function targetOf(
+  compiler: string,
+  root: string,
+  system: System | undefined,
+): Promise<string[]> {
+  if (!system?.startsWith('linux-arm64')) return []
+  const old = olderThan(
+    await versionOf(compiler, root),
+    DUORYN_ARM64_LEAST,
+    `A program for ${system}`,
+    'an older one makes programs for x86-64 alone',
+  )
+  if (old) throw new NoDuoryn(old)
+  return ['--target', 'arm64']
 }
 
 /** Fails when the compiler of this app is too old for a server. */
@@ -401,7 +427,7 @@ async function build(config: DuoConfig, compiler: string, file: string, dir: str
 }
 
 /**
- * A program of the generated `files`, whose main is `main`, for the system that the compiler makes programs for.
+ * A program of the generated `files`, whose main is `main`, for `system`, which is Linux on x86-64 when it is not named.
  * `sources`: the app's files in it. `name`: whose program it is, so that a build leaves those of a dev server. Returns its
  * path in the cache.
  */
@@ -411,14 +437,16 @@ export async function compileDuoProgram(
   files: (from: string) => Record<string, string>,
   main: string,
   sources: ReadonlyMap<string, string>,
+  system: System | undefined,
 ): Promise<string> {
   const { root } = config
-  const parts = [files(join(cacheOf(config), 'program')), textsOf(root, sources)]
+  const target = await targetOf(compilerFile(config), root, system)
+  const parts = [files(join(cacheOf(config), 'program')), textsOf(root, sources), target]
   // No `.duo` file has an `@` in its folder's name.
   const dir = await cached(config, `@${duoSlug(name)}`, parts, async (compiler, made) => {
     for (const [name, text] of Object.entries(files(made))) writeFileSync(join(made, name), text)
     const [from, to] = [join(made, main), join(made, 'program')].map((path) => relative(root, path))
-    const { ok, said } = await run(compiler, ['build', from ?? '', '-o', to ?? ''], root)
+    const { ok, said } = await run(compiler, ['build', from ?? '', ...target, '-o', to ?? ''], root)
     if (!ok) throw larger(compiler, mistake(root, join(made, main), said))
     chmodSync(join(made, 'program'), 0o755)
   })
