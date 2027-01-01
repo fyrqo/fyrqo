@@ -31,7 +31,6 @@ test('attributes, the title and the description are texts, addresses and numbers
   expect(texts(html)).toEqual(['A & B', 'What it is', 'A blue shirt', 'Search'])
   expect(loud(html)).toBe(
     html
-      .replace('A &amp; B', 'A &amp; B')
       .replace('What it is', 'WHAT IT IS')
       .replace('A blue shirt', 'A BLUE SHIRT')
       .replace('"Search"', '"SEARCH"'),
