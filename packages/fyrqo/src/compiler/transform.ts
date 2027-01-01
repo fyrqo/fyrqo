@@ -1,5 +1,6 @@
 import type { Expression, JSXAttributeItem, JSXChild, JSXElement, Program } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
+import { decodeEntities } from '#config/entities'
 import { booleanText, delegated, escapeHtml } from '#config/text'
 import {
   type AnyNode,
@@ -19,7 +20,6 @@ import { jsLiteral, SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
   canBeFilled,
-  decodeEntities,
   escapeAttr,
   escapeText,
   type Foreign,

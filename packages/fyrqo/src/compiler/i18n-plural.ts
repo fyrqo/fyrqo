@@ -1,7 +1,9 @@
 /** `plural(n, { one, other })` as one message of the catalogs. */
+
+import { LETTER } from '#config/language-rules'
 import { escapeMessage } from '#config/text'
 import { asNode, asNodes, type AnyNode as Node } from './ast.ts'
-import { LETTER, Slots, textParts, unwrap } from './i18n-nodes.ts'
+import { Slots, textParts, unwrap } from './i18n-nodes.ts'
 import type { Directives, MessageSource } from './i18n-source.ts'
 
 const UNREAD =

@@ -4,7 +4,7 @@ import { unwrapTs } from '../ast.ts'
 import { type Field, held, type Spoken, type Value } from '../targets/form.ts'
 import { inEndpoint, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
-import type { LocaleEmitter } from './i18n.ts'
+import { type LocaleEmitter, notInRust } from './i18n.ts'
 import { isFn } from './nodes.ts'
 import { CONTEXT } from './rules/context.ts'
 
@@ -156,7 +156,7 @@ export function spokenCall(em: SpeechEmitter, name: string, e: Node, scope: Scop
       return { op: 'record', parts: [{ fields: all }], at }
     }
     default:
-      return em.fail(e, CONTEXT.browserOnly(name))
+      return em.fail(e, notInRust(name))
   }
 }
 

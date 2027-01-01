@@ -9,6 +9,11 @@ import { rust, rustStr, taking } from './print.ts'
 import { CONTEXT } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
+const LIVE = new Set(['livePages', 'mozilla', 'libreTranslate'])
+/** Why a function of `fyrqo/i18n` has no form in Rust. */
+export const notInRust = (name: string) =>
+  LIVE.has(name) ? CONTEXT.liveTranslation(name) : CONTEXT.browserOnly(name)
+
 export interface LocaleEmitter {
   readonly fn: Pick<FnState, 'render'>
   uid(prefix: string): string
@@ -70,7 +75,7 @@ export function i18nCall(em: LocaleEmitter, f: string, e: Node, scope: Scope): s
       if (!args[0] || unwrapTs(args[0]).type === 'Literal') return em.fail(e, CONTEXT.messageFile())
       return `fyrqo::i18n::deferred(&${value(args[0])}, &${value(args[1])})`
     default:
-      return em.fail(e, CONTEXT.browserOnly(f))
+      return em.fail(e, notInRust(f))
   }
 }
 

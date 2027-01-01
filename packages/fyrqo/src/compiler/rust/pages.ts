@@ -4,12 +4,12 @@
  * runtime gives. The emitter compiles the expressions in them.
  */
 
+import { decodeEntities } from '#config/entities'
 import { JSON_TYPE, KEPT_OUT } from '#config/raw-text'
 import { booleanText } from '#config/text'
 import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
-  decodeEntities,
   escapeAttr,
   escapeText,
   isContent,

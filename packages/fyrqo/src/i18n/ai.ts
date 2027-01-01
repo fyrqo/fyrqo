@@ -34,7 +34,11 @@ export interface TranslationResult {
 /** Function provider for a translation job. The command and HTTPS adapters use the same batch format. */
 export type TranslationProvider = (
   batch: TranslationBatch,
-  ctx: { signal: AbortSignal },
+  ctx: {
+    signal: AbortSignal
+    /** The host's platform of the request (`env` on Workers), for a translator of live pages. */
+    platform?: unknown
+  },
 ) => Promise<TranslationResult>
 
 /** A staging store for `fyrqo i18n pull`. An optional queue lets a background worker claim missing keys. */

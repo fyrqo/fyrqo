@@ -12,6 +12,7 @@
  * ones, so nothing is forced on an app without saying so.
  */
 import { type DefaultClass, fixed, option } from './defaults-class.ts'
+import { TRANSLATION } from './defaults-classes-translation.ts'
 import { WORKERS } from './defaults-classes-workers.ts'
 
 /** Two parts of one build speak so. */
@@ -498,41 +499,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred.',
   ),
   SERVICE_PARALLEL: option('`--parallel=N` on dev, preview and build'),
-  I18N_MIN_COVERAGE: option('`fyrqo i18n check --min <percent>`'),
-  I18N_DYNAMIC_BYTES: option(
-    '`translate(text, { maxBytes })` bounds a single explicit dynamic translation.',
-  ),
-  I18N_LEASE_MS: option(
-    '`translationStore({ leaseMs })` and `fileTranslationStore(path, { leaseMs })`.',
-  ),
-  I18N_EDIT_BYTES: fixed(
-    'The loopback dev editor accepts one bounded URL-encoded message per form. Larger edits use the catalog file.',
-  ),
-  I18N_RETRY_DELAY_MS: fixed(
-    'Initial pause between translation provider requests. Configure retries on i18n.ai.',
-  ),
-  I18N_RETRY_MAX_MS: fixed(
-    'Upper bound on the exponential pause between translation provider requests.',
-  ),
-  I18N_FUZZY_PAIRS: fixed(
-    'Caps candidate pairs during optional fuzzy matching of changed catalog text.',
-  ),
-  I18N_FUZZY_CELLS: fixed(
-    'Caps edit-distance work during optional fuzzy matching of changed catalog text.',
-  ),
-  I18N_REPORTS: fixed(
-    'Bounds what texts without a catalog entry can write into the log of dev and prerendering, each once.',
-  ),
-  I18N_PO_WIDTH: fixed(
-    "The width gettext's own tools wrap at, so catalogs don't change when they rewrite them.",
-  ),
-  I18N_RTL: fixed(
-    'A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`.',
-  ),
-
-  I18N_UNLOCALIZED: fixed(
-    "Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019).",
-  ),
+  ...TRANSLATION,
 
   // Jobs (RFC 0023)
   JOB_ATTEMPTS: option('`job({ retry: { attempts } })`'),

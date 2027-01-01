@@ -307,6 +307,7 @@ Not compiled:
 | Spread arguments of `verifyWebhook()` and `sign()` | `const a = await verifyWebhook(...xs)` | `verifyWebhook(...args)` is not portable. |
 | The page's locale and preferences in a handler | `const a = locale()` | `locale` reads the page's locale and preferences: use it in components (loaders and endpoints have `ctx.locale`). |
 | Functions of `fyrqo/i18n` for the browser |  | `setLocale()` from fyrqo/i18n runs in the browser only. |
+| Translation of pages while they are served |  | `mozilla()` from fyrqo/i18n runs on servers in TypeScript. A server in Rust has its texts from the catalogs. |
 
 ## Calls with `fetch`
 

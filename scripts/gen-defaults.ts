@@ -37,8 +37,12 @@ export function generated(): Map<string, string> {
 }
 
 function rust(name: string, value: unknown): string {
-  if (typeof value === 'string')
-    return `pub const ${name}: &str = ${JSON.stringify(value).replace(/\\u([0-9a-f]{4})/g, '\\u{$1}')};`
+  if (typeof value === 'string') {
+    // As rustfmt does: too long for one line, it stands on the next one where it fits.
+    const text = JSON.stringify(value).replace(/\\u([0-9a-f]{4})/g, '\\u{$1}')
+    const one = `pub const ${name}: &str = ${text};`
+    return one.length > 120 && text.length + 5 <= 120 ? one.replace(' = ', ' =\n    ') : one
+  }
   if (typeof value === 'boolean') return `pub const ${name}: bool = ${value};`
   if (typeof value === 'number')
     return Number.isInteger(value)

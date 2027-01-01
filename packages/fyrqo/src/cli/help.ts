@@ -42,6 +42,8 @@ Commands:
             export --locale code, import or pull --locale code [--file path],
             translate --locale code [--dry-run | --watch | --queued], review --locale code, approve --locale code --key id
             Choose the app with --service name.
+  translator  Serve Mozilla's translation models for live pages: --languages de,ta [--port 8790] [--host 0.0.0.0]
+            [--workers n] [--folder dir] [--fetch-only]. The key is in MOZILLA_KEY
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
   tauri init  Scaffold src-tauri for desktop and mobile [--service name] [--identifier com.example.app]

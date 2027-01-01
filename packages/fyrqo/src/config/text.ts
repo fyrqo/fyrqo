@@ -99,6 +99,10 @@ export function escapeMessage(text: string, plural = false): string {
   return text.replace(plural ? /[\\{<#]/g : /[\\{<]/g, '\\$&')
 }
 
+/** For a pattern of a message: what follows is not escaped (an even number of `\\` before it, or none). */
+// A plain string: a bundler keeps a tagged template in every island that reads this file.
+export const UNESCAPED = '(?<!(?:^|[^\\\\])(?:\\\\\\\\)*\\\\)'
+
 /** The text of a message with no slots: its `\x` escapes read as `x`. */
 export const unescapeMessage = (message: string): string => message.replace(/\\([\s\S])/g, '$1')
 

@@ -12,8 +12,17 @@ import type { I18nCookie, I18nPage, I18nRouting } from '#spec'
 import { type LinkOptions, localizeHref, pagePolicy, routeSpelling, splitPrefix } from './link.ts'
 import { parts, plain, pluralCategories, pluralCategory, type Tag } from './message.ts'
 
+export {
+  type LiveAfter,
+  type LiveContext,
+  type LiveHandle,
+  type LivePagesOptions,
+  type LiveTranslator,
+  livePages,
+} from './live.ts'
 export type { Tag } from './message.ts'
 export { translate, translationStore } from './queue.ts'
+export { libreTranslate, mozilla } from './translators.ts'
 /** A locale and its own name (`Español`), for language pickers. */
 export interface LocaleInfo {
   code: string

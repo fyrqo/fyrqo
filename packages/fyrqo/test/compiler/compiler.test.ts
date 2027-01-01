@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import {
-  cleanJsxText,
-  decodeEntities,
-  MATHML_ELEMENTS,
-  SVG_ELEMENTS,
-} from '../../src/compiler/html.ts'
+import { decodeEntities } from '#config/entities'
+import { cleanJsxText, MATHML_ELEMENTS, SVG_ELEMENTS } from '../../src/compiler/html.ts'
 import { CompileError, compile } from '../../src/compiler/index.ts'
 import { escapeHtml, part } from '../../src/server/runtime.ts'
 

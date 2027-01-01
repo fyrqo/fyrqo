@@ -3839,7 +3839,7 @@ type FormConfig = Omit<ServiceConfig, 'forms' | 'entry' | 'srcDir' | 'into'>
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
 | `editor?` | `boolean` | Enable a loopback-only catalog editor on the development server. |
 | `pseudo?` | `string` | Preview an expanded pseudo-translation in this existing locale during development. |
-| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; /** * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word. */ glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
+| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; } /** The coding agent you are signed in to, as a command on this machine. */ \| { agent: 'claude' \| 'codex'; model?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; /** * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word. */ glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
 | `from?` | `Record<string, string>` | The language each locale is translated from. |
 | `sourceByPath?` | `Record<string, string>` | Glob → source language, for code written in another language. |
@@ -6527,12 +6527,15 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `clearLocale` | Clear the locale cookie so the next neutral request uses automatic detection. |
 | `formatLocale` | Locale to pass to Intl formatters with the current language's optional override. |
 | `l` | A link in the current locale, or in `target` (`<a hreflang>`): compiled for `href` and `action`. |
+| `libreTranslate` | A LibreTranslate server. |
+| `livePages` | Translates pages into the language of the request: as a hook of a page or a layout, for those below it, or with `pages` as the `handle` of `src/hooks.ts`. |
 | `locale` | The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. |
 | `localeRoute` | The locale-neutral pathname (id) and the same path with search and fragment for a link. |
 | `locales` | Every locale with its own name, in config order. |
 | `localesFor` | Languages published for this path, in configuration order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
 | `message` | Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. |
+| `mozilla` | Mozilla's translation models on a server of your own, started with `fyrqo translator`. |
 | `navigateLocale` | Navigate without persisting a choice. |
 | `plural` | The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. |
 | `rememberLocale` | Remember an explicit choice, including the current locale, without navigating. |
@@ -6565,6 +6568,30 @@ A link in the current locale, or in `target` (`<a hreflang>`): compiled for `hre
 
 ```ts
 function l(href: unknown, target?: unknown): unknown
+```
+
+#### `libreTranslate`
+
+A LibreTranslate server.
+
+```ts
+function libreTranslate(options?: ServiceOptions): LiveTranslator
+```
+
+#### `livePages`
+
+Translates pages into the language of the request: as a hook of a page or a layout, for those below it, or with
+`pages` as the `handle` of `src/hooks.ts`.
+
+```ts
+export const after = [livePages({ translator: mozilla(), from: 'en' })]
+export const handle = livePages({ translator: mozilla(), pages: ['/blog/[slug]'], from: 'en' })
+```
+
+```ts
+function livePages(options: LivePagesOptions & {
+    pages: readonly string[];
+}): LiveHandle
 ```
 
 #### `locale`
@@ -6617,6 +6644,14 @@ Declare a text for `resolveMessage`: a literal, or a value from a document that 
 
 ```ts
 function message(text: string, context?: string): DeferredMessage
+```
+
+#### `mozilla`
+
+Mozilla's translation models on a server of your own, started with `fyrqo translator`.
+
+```ts
+function mozilla(options?: ServiceOptions): LiveTranslator
 ```
 
 #### `navigateLocale`
@@ -6725,6 +6760,11 @@ function translationStore(options: {
 | `Entry` | A translation: a message, or a plural's forms. |
 | `I18nConfig` | What the build defines in server and client bundles: the `i18n` options the runtime needs. |
 | `I18nState` | The request's locale, in the render scope (set by the server for each request). |
+| `LiveAfter` | An `after` hook of a page or a layout: for that page, or those below the layout. |
+| `LiveContext` | What `livePages` reads of a request. |
+| `LiveHandle` | A `handle` of `src/hooks.ts`: it runs for every request, and looks at the listed pages alone. |
+| `LivePagesOptions` |  |
+| `LiveTranslator` | A translator for live pages: a provider of catalogs is one too. |
 | `LocaleInfo` | A locale and its own name (`Español`), for language pickers. |
 | `MessageCatalog` | A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. |
 | `SwapHooks` | What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. |
@@ -6782,6 +6822,68 @@ The request's locale, in the render scope (set by the server for each request).
 | `find?` | `(key: string) => number \| undefined` | The id of a text of `i18n.content`, by its key. Only a server has them. |
 | `protocol` | `string` | `http:` or `https:`, for links to another locale's domain. |
 | `links?` | `LinkOptions` | The app's link rules (the server's options, so links don't depend on the bundle's define). |
+
+#### `LiveAfter`
+
+An `after` hook of a page or a layout: for that page, or those below the layout.
+
+```ts
+type LiveAfter = (input: {
+    ctx: LiveContext;
+    response: Response;
+}) => Promise<Response>
+```
+
+#### `LiveContext`
+
+What `livePages` reads of a request.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `request` | `Request` |  |
+| `url` | `URL` |  |
+| `locale` | `string` |  |
+| `route` | `{ id: string \| null; }` |  |
+| `kv` | `KvStore` |  |
+| `platform` | `unknown` |  |
+| `defer` | `(task: () => unknown): void` |  |
+
+#### `LiveHandle`
+
+A `handle` of `src/hooks.ts`: it runs for every request, and looks at the listed pages alone.
+
+```ts
+type LiveHandle = <Context extends LiveContext>(input: {
+    ctx: Context;
+    resolve: (ctx: Context) => Promise<Response>;
+}) => Promise<Response>
+```
+
+#### `LivePagesOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `translator` | `LiveTranslator` |  |
+| `pages?` | `readonly string[]` | For a `handle`: the routes whose pages are translated, by their ids (`/blog/[slug]`, `/products/**`). Leave out pages with data of one visitor: their texts go to the translator and into the store. |
+| `from?` | `string` | The language of the texts without a `lang` of their own. Without it only elements with another `lang` are read. |
+| `corrections?` | `Readonly<Record<string, Readonly<Record<string, string>>>>` | Your own translations of whole texts, by language. They come before the translator's. |
+| `glossary?` | `Record<string, string \| false>` | Terms for translators that take them. `false` keeps one as it is. |
+| `namespace?` | `string` | Another name begins anew, for example after a change of the translator. |
+| `wait?` | `number` | Milliseconds a page waits for its translation. |
+| `index?` | `boolean` | Lets search engines list translated pages. |
+| `store?` | `(ctx: LiveContext) => Pick<KvStore, 'get' \| 'set' \| 'delete' \| 'increment'>` | Where translations are kept: `ctx.kv` unless given. |
+| `timeoutMs?` | `number` |  |
+
+#### `LiveTranslator`
+
+A translator for live pages: a provider of catalogs is one too.
+
+```ts
+type LiveTranslator = TranslationProvider & {
+    /** It keeps numbered tags (`<0>…</0>`) in their places. Others get plain sentences, and Fyrqo places the tags. */
+    tags?: boolean;
+}
+```
 
 #### `LocaleInfo`
 
@@ -6843,6 +6945,8 @@ Function provider for a translation job. The command and HTTPS adapters use the 
 ```ts
 type TranslationProvider = (batch: TranslationBatch, ctx: {
     signal: AbortSignal;
+    /** The host's platform of the request (`env` on Workers), for a translator of live pages. */
+    platform?: unknown;
 }) => Promise<TranslationResult>
 ```
 

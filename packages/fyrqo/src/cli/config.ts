@@ -699,6 +699,8 @@ export interface I18nConfig {
       | TranslationProvider
       | { command: readonly [string, ...string[]] }
       | { endpoint: string; tokenEnv?: string }
+      /** The coding agent you are signed in to, as a command on this machine. */
+      | { agent: 'claude' | 'codex'; model?: string }
     store?: TranslationStore
     batch?: { maxMessages?: number; maxTokens?: number }
     timeoutMs?: number
