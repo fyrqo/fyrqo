@@ -221,7 +221,13 @@ export async function got(url: string, path: string, init: RequestInit = {}) {
   // Servers say differently how long the body is that they leave out for HEAD.
   const own = ['date', 'connection', 'keep-alive']
   if (init.method === 'HEAD') own.push('content-length', 'transfer-encoding')
-  const headers = [...answer.headers].filter(([name]) => !own.includes(name))
+  const headers = [...answer.headers]
+    .filter(([name]) => !own.includes(name))
+    // The seconds until a limit begins again: one can pass between two answers.
+    .map(([name, value]): [string, string] => [
+      name,
+      name === 'ratelimit' ? value.replace(/;t=\d+/, ';t=…') : value,
+    ])
   const body = (await answer.text()).replaceAll(url, '')
   return { status: answer.status, headers, body }
 }

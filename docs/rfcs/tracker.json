@@ -1615,43 +1615,57 @@
       "rfc": "0055",
       "id": "call-names",
       "feature": "`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError` take the API of another app, its route and a method",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0055",
       "id": "call-init",
       "feature": "`createClient({ init })` goes to `fetch`: `{ credentials: 'include' }` sends the visitor's cookies to an API on another origin",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0055",
       "id": "call-network-error",
       "feature": "`isNetworkError(error)`: no answer came to a call of the typed client, told apart from a timeout, an aborted call and what the API said",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0055",
       "id": "call-declarations",
       "feature": "An app sees the declarations of the other apps' endpoints, not their source: with other compiler options and without their global types",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0056",
       "id": "apps-into-one-address",
       "feature": "The files, header rules, redirects, 404 page and sitemap of a static app go into the build of the app that has the address",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0057",
       "id": "origins-env",
       "feature": "`originsEnv` of `cors()` and `rules.cors`: the host's list takes the place of the config's, on the three servers",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     },
     {
       "rfc": "0058",
       "id": "batch-rows",
       "feature": "`ctx.db.batch<[Order, Count]>()` gives the rows of each statement on SQLite and D1, on the JavaScript and Rust servers",
-      "status": "todo"
+      "status": "done",
+      "commit": "014624a",
+      "date": "2027-01-01"
     }
   ]
 }
