@@ -1,5 +1,84 @@
 # fyrqo
 
+## 0.42.0
+
+### Minor Changes
+
+- 014624a: Two static apps can share one address: `services: { admin: { into: 'web' } }`. `fyrqo build` puts the pages, files, header rules, redirects, 404 page and sitemap of `admin` into the build of `web`, each with its own security policy. `fyrqo preview web` serves both.
+- 014624a: `cors({ origins, originsEnv: 'APP_ORIGINS' })`: the host names the origins. Where the variable is set, its origins take the place of those in the config, so one build serves a trial address and the live one. It holds for answers, preflights, forms and channels, on the JavaScript, Rust and Duoryn servers, and in `rules.cors` of a path or a route.
+  
+  A `cache` rule that keeps answers out of caches (`cache: false`, `'no-store'`, `'private'`) now holds for errors as well. What a handler, a guard or a hook threw had no `Cache-Control` (a 401, 403 or 429), or only `private`.
+  
+  Changes (Requests): With `cache: false` in the rules of a path or a route, an error there is sent with `Cache-Control: no-store`, and with `cache: 'private'` as `private`. Before, only what the handler returned had it.
+- 014624a: `fyrqo dev` tries the Content-Security-Policy of your build. It sends the policy as `Content-Security-Policy-Report-Only`, so nothing is blocked, and says what the build would refuse: HTML from a string, `eval` and inline scripts in the error overlay with the line of your source, an address that no directive names in the console. Before, a page could work in development and lose its drawings in the build. `fyrqo build` names the lines of browser code that write HTML from a plain string when the policy asks for Trusted Types.
+  
+  Changes (Build): `fyrqo dev` sends `Content-Security-Policy-Report-Only` when `csp` has a plain value.
+  
+  **What to do:** nothing. `csp: { preview: true, production: true }` sends no policy in dev, as before.
+- 014624a: Each result of `ctx.db.batch()` has the `rows` of its statement, on SQLite and D1, on the JavaScript and Rust servers (RFC 0058). Several lists are one trip to the database: `const [orders, open] = await ctx.db.batch<[Order, Count]>([…])`, then `orders.rows`. A `RETURNING` gives its rows too.
+  
+  Changes (Data): a result of `ctx.db.batch()` has one more field, `rows`.
+  
+  **What to do:** nothing in an app. A database driver of your own with a `batch` returns `rows` in each result, `[]` for a statement without any. `databaseConformance` checks it.
+- 014624a: Changes (Build): an app sees the types of another app's API, not its source (RFC 0055). `fyrqo sync`, `fyrqo dev` and `fyrqo build` have your TypeScript write declarations of each app's endpoints, with the options and the global types of that app, and the generated project of each other app refers to them. The caller no longer needs the API's `Env`, and does not check its files with its own compiler options. In an editor, a change of a schema still shows in the caller at once.
+  
+  **What to do:** where an app has a `tsconfig.json` of its own, name the apps it calls: `"references": [{ "path": "../../.fyrqo/services/api/tsconfig.client.json" }]`. Run `fyrqo sync` before `tsc -p`.
+  
+  Changes (API): the helper types take a route of another app: `ResponseOf<Services['api'], '/users/[id]'>`, with a method or a status after it. So do `Params`, `Query`, `Body`, `ErrorOf`, `RequestOf`, `ApiResult`, `ApiErrorOf` and `isApiError`.
+  
+  `createClient({ init: { credentials: 'include' } })` sends the visitor's session cookie to an API on another origin. `init` takes what goes to `fetch` with each call. The guide [APIs and services](https://www.fyrqo.com/docs/services#the-visitors-session) shows both sides.
+  
+  What a function beside your endpoints returns has a public name, also without a type written by hand: `ProblemResponse` of `problem()` in `fyrqo/openapi`, `ClientCall` and `ClientVerb` of a client in `fyrqo/client`, `Jobs` and `ServerChannels` in `fyrqo/server`. TypeScript wrote no declaration for a file with such a function. When it still cannot, `fyrqo sync` names that file and what TypeScript says of it.
+- 014624a: Changes (API): after `error instanceof ApiError`, `error.problem` is `unknown` and no longer `any`.
+  
+  **What to do:** where the type check now stops, name the endpoint: `isApiError<'/api/users/[id]'>(error)` types `problem` by `status`. `isApiError(error)` alone gives the fields of any problem.
+  
+  `isNetworkError(error)` from `fyrqo/client` says that no answer came to a call, in the same way in each browser. A timeout, an aborted call and an answer of the API are not network errors.
+  
+  When `auth.challenge` of the typed client waited longer than the `timeout`, for a sign-in dialog say, and then returned `false`, the call failed with a `TimeoutError`. It now fails with the 401.
+  
+  Changes (API): an app that calls its API with the typed client loads other `client code` for it, `at most 0.1 KB more` with Brotli.
+
+### Patch Changes
+
+- 014624a: Content that is written out in quotes is in the element: `<p innerHTML="<b>1</b>" />` and `<p textContent="1 of 2" />` drew an empty element with an attribute of that name. Only the form with braces worked. Written-out HTML is now part of the page's template, so a policy with Trusted Types does not refuse it in an island either.
+- 014624a: `event.detail` of an element's event has the type that the package's `custom-elements.json` names, also one of the package's own: with `type.references` in the manifest, `on:pm-move` of a board gives a `KanbanMove` without a cast. Types inside types, lists of values and unions are read whole; before, a detail with an object in it was cut at its first comma. A name that the manifest does not place stays `any` inside an object, and `unknown` by itself.
+- 014624a: Changes (Languages): the functions of `.duo` files are compiled into a Rust server, a Rust Worker and a Tauri app with Duoryn 0.21 too.
+  
+  Its libraries have a new form, which Fyrqo did not know: a Rust server ran the functions in a program beside it, and the builds for a Rust Worker and for Tauri stopped. Everything else works with 0.20 and 0.21 alike.
+- 014624a: Changes (Hosts): each path is in the `_headers` of a build once, with all that the build's rules and your own file say of it.
+  
+  Cloudflare Pages reads only the last block of a path. With a rule for `/**` beside `security`, or a `/*` in your own `public/_headers`, the pages were sent there without the headers of the first block, such as the Content-Security-Policy. The servers were not affected.
+  
+  **What to do:** build and deploy again when your site is on Cloudflare Pages. When your own `public/_headers` sets a header that `security` sets too, take it away first (`! X-Frame-Options`): the host joins two values.
+  
+  Changes (Hosts): on Cloudflare Workers, the `cache-control` of the files in `/_fyrqo/` has its value once. With rules for `cache` in the app it was there twice.
+  
+  Changes (Hosts): in the file `/_headers`, a path `/…` that had two blocks has one.
+  
+  Changes (Hosts): in the file `/_headers`, the lines for `Cache-Control` stand in the one block of their path.
+- 014624a: `href()` gives the address that answers. With `app.trailingSlash: 'always'`, `href('/contact')` is `/contact/`, in pages, islands and on a Rust or Duoryn server alike. It gave `/contact`, and each click on such a link went through a redirect.
+  
+  Changes (Pages): with `app.trailingSlash: 'always'`, links made with `href()` end with the slash.
+  
+  **What to do:** if your code adds the slash to a link of `href()` itself, take it out.
+- 014624a: A build no longer writes empty scripts. The bundler left one for each stylesheet that several islands import. No page asked for them, but they were deployed, and counted among the files of the report.
+- 014624a: The `404.html` of a static site comes from the `+404.tsx` of the deepest folder that holds every page. An app whose pages are all under `/admin` has it in `routes/admin/+404.tsx`, and the host got an almost empty page of 200 bytes instead, without a word from the build.
+- 014624a: `ParentProps` without a type argument takes children: `(props: ParentProps) => …` compiled, but `<Frame>text</Frame>` did not.
+- 014624a: Changes (Pages): a press during an animated page change goes to the link, button or field under the pointer.
+  
+  Browsers show pictures of the page while a View Transition runs and give a press to the page as a whole: for about a quarter of a second after each page change nothing reacted. Now the press ends the animation and counts, on every page with an island or the client router.
+  
+  Changes (Pages): an app with islands or the client router loads other `client code`, `at most 0.3 KB more` with Brotli.
+  
+  Changes (Pages): the loader in the page, `<script…>`, has the code for this in it.
+- 014624a: `fyrqo routes` shows the `summary` of each method of an endpoint, from `route()` or from its contract.
+- 014624a: - `fyrqo sync` and `fyrqo build` write the types of a named app's adapter, such as `Env` and `Platform.env` on Cloudflare. Only `fyrqo dev` did, so `fyrqo sync && tsc -p services/api` stopped in a fresh checkout with `Cannot find name 'Env'`. `fyrqo sync` also writes the locales and the `bindings` of each named app.
+  - `fyrqo sync` says when the typed client of an app stays empty because its hooks answer for an API that Fyrqo cannot see, and the generated `services.d.ts` says it at that app. The guide [Bring an existing API](https://www.fyrqo.com/docs/existing-api#types-for-its-callers) shows how its callers get types.
+- 014624a: - `fyrqo sync` and `fyrqo check` note an API of the project whose endpoints all return a plain `Response`: `createClient` then knows its addresses and not its answers. `fyrqo check` also notes an API that answers in its hooks. In the JSON of `fyrqo check` these have the level `note`, and the exit code stays 0.
+  - The `AGENTS.md` of a new app says how to call an API with end-to-end types.
+  - `fyrqo doctor` and `fyrqo check` compare the route types of a project with named apps with the routes of all of them. They said they were old, also right after `fyrqo sync`.
+
 ## 0.41.0
 
 ### Minor Changes
